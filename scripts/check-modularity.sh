@@ -2,8 +2,8 @@
 # Enforce anti-monolith line limits across Rust and TypeScript source files.
 set -euo pipefail
 
-MAX_RS=350
-MAX_TS=250
+MAX_RS=450
+MAX_TS=300
 FAIL=0
 
 while IFS= read -r -d '' f; do

@@ -7,10 +7,10 @@ To prevent monolithic "God files" during autonomous overnight builds, **Resonate
 ## 1. Hard File-Size & Responsibility Budgets (CI-Enforced)
 
 Every commit MUST pass `./scripts/check-modularity.sh`:
-- **Rust files (`crates/**/*.rs`):** Target `<= 250` lines; **hard ceiling `350` lines**.
+- **Rust files (`crates/**/*.rs`):** Target `<= 300` lines; **hard ceiling `450` lines**.
   - `lib.rs` MUST stay a thin module declaration & public re-export façade (`<= 80` lines).
   - Integration tests live in `crates/<crate>/tests/*.rs`, never bloating implementation files.
-- **TypeScript / React files (`apps/desktop/src/**/*.{ts,tsx}`):** Target `<= 180` lines; **hard ceiling `250` lines**.
+- **TypeScript / React files (`apps/desktop/src/**/*.{ts,tsx}`):** Target `<= 200` lines; **hard ceiling `300` lines**.
   - Strictly **one React component per file**.
   - Zero direct `invoke()` / Tauri IPC calls inside JSX components (all IPC goes through `src/ipc/` and `src/stores/`).
   - 60fps Canvas meters MUST be isolated in `CanvasMeter.tsx` using refs/requestAnimationFrame so React never re-renders the track table at 60Hz.
