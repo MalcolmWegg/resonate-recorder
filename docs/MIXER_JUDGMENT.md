@@ -72,3 +72,9 @@ Every recorded Poly/Mono BWF file MUST be 100% compatible with:
 - **Portable Drive-Resident State:** Store `project.json`, reusable Track Templates, and the **SQLite Take Log database** directly inside BOTH the Primary and Backup project folders (kept in sync atomically). If the cart laptop dies on set, plugging either SSD into a spare Windows laptop resumes the exact Shoot Day, Roll, Scene/Take counter, Track Names, and Take Log within seconds.
 - **Track Color Groups:** Built-in visual color groups across 64 channels (e.g., `Mix = Gold`, `Boom = Green`, `Lav = Cyan`, `Plant = Purple`, customizable) for instant high-stress scanning.
 - **Single-Screen & Multi-Monitor Pop-Outs:** Default single-window all-in-one cart layout optimized for 13–15" laptops/tablets, PLUS detachable **pop-out windows** (Take Browser, Sound Report, Oversized Timecode) for dual-screen cart rigs.
+
+---
+
+## 9. Windows Packaging & Offline Model Distribution
+- **Dual Windows Distribution:** Ship BOTH a standard Windows `.msi` installer AND a **zero-install Portable `.zip`** (config/cache stored beside the `.exe` when a `portable.flag` file is present, so a mixer can run straight off a USB stick on any rental cart laptop).
+- **Lightweight Installer + Optional Offline Whisper Model:** Keep the base app small (~20 MB) and offer a 1-click "Download Offline Transcription Model" (`tiny.en` / `base.en` / `small.en`) in Settings, cached locally for 100% offline on-set word-jump transcription.
