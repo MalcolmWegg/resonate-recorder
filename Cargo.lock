@@ -15,6 +15,14 @@ name = "rr-core"
 version = "0.1.0"
 
 [[package]]
+name = "rr-daemon"
+version = "0.1.0"
+
+[[package]]
+name = "rr-diagnostics"
+version = "0.1.0"
+
+[[package]]
 name = "rr-reports"
 version = "0.1.0"
 

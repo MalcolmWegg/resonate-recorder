@@ -1,0 +1,328 @@
+# Resonate Recorder — Reliability & DPC Engineering Reference
+
+**Document:** `docs/RELIABILITY_AND_DPC.md`
+**Product:** Resonate Recorder (Rust + Tauri v2, Windows production sound cart recorder)
+**License:** MIT
+**Status:** Locked-in mission-critical reliability mechanisms
+
+---
+
+## 1. Process Isolation Architecture
+
+### 1.1 Overview
+
+Resonate Recorder is split into two OS processes:
+
+| Process | Role | Failure Domain |
+|---|---|---|
+| `rr-daemon` | Out-of-process Rust Audio Engine Daemon | Audio capture, disk writing, timecode, checksums |
+| `apps/desktop` | Tauri v2 UI shell (WebView2) | Rendering, user interaction, meters, transport |
+
+The daemon is the **single source of truth** for all recording state. The UI is a **dumb terminal** that renders daemon state and sends commands. If the UI crashes, freezes, or is killed, the daemon continues rolling uninterrupted.
+
+### 1.2 IPC Transport
+
+| Platform | Transport | Path |
+|---|---|---|
+| Windows | Named Pipe (duplex, message-mode) | `\\.\pipe\rr-daemon-{session_id}` |
+| Linux | Unix Domain Socket (SOCK_SEQPACKET) | `/run/user/{uid}/rr-daemon-{session_id}.sock` |
+
+**Protocol:** Length-prefixed JSON frames (4-byte LE length header + UTF-8 JSON payload). All messages are idempotent where possible; every request carries a monotonically increasing `seq_id` for correlation.
+
+**Message classes:**
+- `HELLO` / `WELCOME` — handshake with protocol version negotiation
+- `STATE_FULL` — complete daemon state snapshot (transport, armed, rolling, file paths, TC, meters, alerts, drive status)
+- `STATE_DELTA` — incremental state patch (JSON Merge Patch, RFC 7396)
+- `CMD_*` — UI → daemon commands (arm, record, stop, split, mark, etc.)
+- `ACK` / `NACK` — command acknowledgment with error detail
+- `ALERT` — high-priority asynchronous alert (dropout, disk full, TC drift, DPC spike)
+- `PING` / `PONG` — 500 ms heartbeat both directions
+
+### 1.3 UI Crash / Freeze Survival
+
+- The daemon **never** depends on the UI for any recording-critical operation.
+- If the UI process dies, the daemon detects pipe closure and continues rolling.
+- On UI restart, the UI reconnects and sends `HELLO`. The daemon responds with `STATE_FULL`, and the UI rebuilds its entire view from that snapshot — meters, transport state, file paths, alert history, drive status, timecode, and take metadata.
+- If the UI freezes (no `PONG` for 3 s), the daemon marks the UI as `degraded` and continues. When the UI recovers, it receives a `STATE_FULL` on next successful heartbeat.
+- The daemon maintains a **ring buffer of the last 10,000 state deltas** (bounded, ~8 MB) so a briefly disconnected UI can fast-forward without a full resync if the pipe was only interrupted, not the process.
+
+### 1.4 Daemon Watchdog
+
+- The daemon spawns an internal **watchdog thread** pinned to a dedicated core (default Core 1, configurable).
+- Watchdog checks every 250 ms:
+  - Audio callback last-fire timestamp (must be < 2× buffer period + 5 ms)
+  - Disk write queue depth (must be < high-water mark)
+  - IPC heartbeat from UI (informational only — never triggers daemon action)
+  - Memory usage (RSS must be < configured ceiling, default 4 GB)
+- If the audio callback stalls > 500 ms, the watchdog:
+  1. Logs a `CRITICAL_AUDIO_STALL` event with stack trace of the RT thread
+  2. Attempts a **graceful engine restart** (finalize current file, re-open device, resume into `_PART2`)
+  3. If restart fails, the daemon exits with code `0xRR01` and the UI shows a recovery prompt
+- The watchdog itself is watched by the OS-level service manager (Windows Service / systemd) which restarts the daemon on unexpected exit.
+
+---
+
+## 2. Windows DPC / ISR Latency Watchdog & Mitigation
+
+### 2.1 Always-On Zero-Admin RT Callback Jitter Monitor
+
+Implemented in `rr-diagnostics` as a lock-free ring buffer inside the audio callback.
+
+**Mechanism:**
+
+- On every audio callback invocation, read `QueryPerformanceCounter()` (QPC).
+- Compute delta from previous callback timestamp.
+- Expected delta = `buffer_size_frames / sample_rate` (e.g., 512 / 48000 = 10.6667 ms).
+- Jitter = `|actual_delta - expected_delta|`.
+- Push jitter sample into a **lock-free SPSC ring buffer** (capacity 65,536 samples).
+- A non-RT telemetry thread drains the ring every 100 ms and computes:
+  - Live peak jitter (rolling 10 s window)
+  - p99 jitter (rolling 60 s window)
+  - p99.9 jitter (rolling 60 s window)
+  - Count of jitter samples > 1 ms, > 5 ms, > 10 ms
+- Telemetry is exposed via IPC as `STATE_DELTA` patches at 10 Hz.
+
+**UI Alert Badge:**
+
+- Green: p99 < 1 ms
+- Yellow (`DPC/JITTER` badge): p99 ≥ 1 ms or any single sample > 5 ms
+- Red (`DPC CRITICAL` badge): any single sample > 10 ms or p99 > 5 ms
+
+All thresholds are user-configurable. Zero admin rights required — this is pure userspace timing.
+
+### 2.2 Active DPC Reduction
+
+Applied automatically at daemon startup and re-verified every 30 s:
+
+| Mechanism | API | Detail |
+|---|---|---|
+| RT thread core pinning | `SetThreadAffinityMask` | Pin audio callback thread to a core **other than Core 0** (default: highest-numbered physical core). Core 0 is avoided because legacy ACPI, NIC, and timer DPCs are typically affinitized there. |
+| MMCSS Pro Audio | `AvSetMmThreadCharacteristicsW(L"Pro Audio", &taskIndex)` | Elevates RT thread to MMCSS Pro Audio class with priority 1 (highest within class). Also sets `AvSetMmThreadPriority` to `AVRT_PRIORITY_CRITICAL`. |
+| Prevent sleep / display off | `SetThreadExecutionState(ES_CONTINUOUS \| ES_SYSTEM_REQUIRED \| ES_DISPLAY_REQUIRED)` | Called on daemon start; cleared on clean shutdown. Prevents S3/S4 sleep and monitor-off during recording. |
+| Timer resolution | `timeBeginPeriod(1)` | Requests 1 ms timer resolution for the process. Called at daemon start, `timeEndPeriod(1)` at shutdown. |
+| WebView2 GPU throttle (optional) | Tauri config + runtime flag | Disables WebView2 hardware acceleration and caps UI at 30 fps during recording. Reduces GPU DPC pressure from `nvlddmkm.sys` / `igdkmd64.sys`. Toggleable in Settings → Performance. |
+
+### 2.3 Pre-Flight Cart Health Check
+
+Runs automatically when the user clicks **Arm** (and manually via Diagnostics → Pre-Flight Check). Each check is non-blocking and produces PASS / WARN / FAIL.
+
+| Check | Method | Threshold |
+|---|---|---|
+| Power Plan | Read `powercfg /getactivescheme` | WARN if not High Performance or Ultimate Performance |
+| USB Selective Suspend | Read registry `HKLM\SYSTEM\CurrentControlSet\Control\Power\PowerSettings\2a737441-1930-4402-8d77-b2bebba308a3\48e6b7a6-50f5-4782-a5d4-53bb8f07e226` | WARN if enabled on any USB audio device |
+| PCIe ASPM | Read `HKLM\SYSTEM\CurrentControlSet\Control\Power\PowerSettings\501a4d13-42af-4429-9fd1-a8218c268e20\ee12f906-d277-404b-b6da-e5fa1a576df5` | WARN if ASPM enabled on audio/Dante NIC |
+| Defender Exclusions | `Get-MpPreference` via PowerShell | FAIL if Primary or Backup record paths are not excluded from real-time scanning |
+| Wi-Fi / BT Active | `Get-NetAdapter` + Bluetooth LE enumeration | WARN if any Wi-Fi or BT adapter is connected/active during record |
+| FAT32 4 GB Limit | `GetVolumeInformationW` on record paths | FAIL if any record path is FAT32 (4 GB file limit) |
+| Sequential Write Benchmark | 1 GB sequential write test (direct I/O, no cache) to each record drive | WARN if sustained write < 30 MB/s per active channel count (e.g., 64ch × 24-bit × 48 kHz = 9.2 MB/s; warn if < 3× headroom) |
+| ASIO Buffer Advisor | Query ASIO driver for current buffer size | Recommend buffer ≥ 512 samples at 48 kHz if jitter p99 > 1 ms; recommend ≥ 1024 if p99 > 3 ms |
+
+### 2.4 Optional Elevated ETW Kernel-DPC / Kernel-Interrupt Tracer
+
+**Feature:** "Diagnose DPC Spike" button in Diagnostics.
+
+**Requires:** Administrator elevation (UAC prompt). Launches a separate elevated helper process (`rr-dpc-tracer.exe`) that:
+
+1. Starts an **ETW kernel trace session** with providers:
+   - `Microsoft-Windows-Kernel-DPC` (DPC events)
+   - `Microsoft-Windows-Kernel-Interrupt` (ISR events)
+   - `Microsoft-Windows-Kernel-Power` (power management events)
+2. Collects for a user-specified duration (default 60 s) or until stopped.
+3. Stops the session and aggregates events by **driver name** (from the DPC/ISR event's `ImageName` field).
+4. Produces a ranked report:
+
+```
+Top DPC/ISR offenders (60s trace):
+  1. nvlddmkm.sys     — 1,842 DPCs, 38.2 ms total, max 4.1 ms
+  2. Netwtw10.sys     —   412 DPCs, 12.7 ms total, max 2.8 ms
+  3. ACPI.sys         —   203 DPCs,  6.1 ms total, max 1.9 ms
+  4. storport.sys     —    98 DPCs,  3.4 ms total, max 0.9 ms
+```
+
+5. Maps known offenders to remediation hints (e.g., "Update NVIDIA driver", "Disable Wi-Fi adapter", "Check ACPI firmware settings").
+
+This is functionally equivalent to LatencyMon's driver attribution, but integrated into the cart workflow.
+
+---
+
+## 3. Audio Interface Dropout Recovery & Clock Drift
+
+### 3.1 Auto-Reconnect Loop
+
+**Trigger:** ASIO/Dante/USB device disconnect, driver error, or callback stall > 500 ms.
+
+**Sequence:**
+
+1. **Detect** — RT callback receives error code or stops firing (watchdog timeout).
+2. **Finalize cleanly** — The current WAV/RF64 file is finalized immediately:
+   - Flush all buffered samples from the write-behind queue
+   - Write final RF64 header with correct `ds64` sample count
+   - Write XXH64/SHA-256 checksums
+   - Log `DEVICE_DROPOUT` event with exact sample position and wall-clock timestamp
+3. **Alert** — Send `ALERT` to UI: "AUDIO DEVICE DROPOUT — take finalized at 01:23:45:12, attempting reconnect…" (red banner, audible alarm if enabled).
+4. **Reconnect loop** — Every 2 s, attempt to re-open the device with the same parameters (sample rate, buffer size, channel count). Exponential backoff capped at 10 s. Maximum retry duration: user-configurable (default: infinite — cart keeps trying until user cancels).
+5. **On reconnect** — Immediately start a new file: `{take_name}_PART2.wav` (incrementing `_PART3`, `_PART4`, … for repeated dropouts).
+   - The new file's **TimeReference** field (BWF `bext` chunk) is set to the exact sample count of the original take at dropout, so the concatenated files form a continuous timeline.
+   - The new file's start timecode is the LTC timecode at the moment of reconnect.
+6. **Sound Report entry** — Logs:
+   - Dropout timestamp (wall clock + timecode + sample position)
+   - Dropout duration in samples and milliseconds
+   - Exact sample count lost (gap between finalize and reconnect)
+   - Device error code / driver message
+7. **Never crash** — All device errors are caught. The daemon remains alive and responsive throughout.
+
+### 3.2 Bit-Pure Sample Clock — No Resampling, Ever
+
+- Resonate Recorder **never** resamples, varispeeds, or sample-rate-converts audio.
+- The audio device's hardware clock is the **only** clock source for samples.
+- If the device reconnects at a different sample rate, the daemon **refuses** to record and alerts the user (no silent SRC).
+- All files are written at the device's native rate with the exact sample count received from the driver.
+
+### 3.3 LTC vs Sample-Clock Drift Monitor
+
+**Mechanism:**
+
+- A dedicated LTC reader thread decodes SMPTE 12M LTC from the selected input channel (or dedicated LTC input).
+- Every 1 second, the daemon compares:
+  - **Expected LTC position** = LTC at take start + (samples recorded / sample rate)
+  - **Actual LTC position** = decoded LTC frames
+- Drift = `actual - expected`, measured in frames.
+
+**Alert thresholds:**
+
+| Drift | Action |
+|---|---|
+| < ±0.25 frames | Normal |
+| ≥ ±0.25 frames | Yellow `TC DRIFT` badge |
+| ≥ ±0.5 frames | Red `TC DRIFT CRITICAL` alert + Sound Report entry |
+| ≥ ±2.0 frames | Automatic take split with new TimeReference (configurable) |
+
+**Sound Report entry:**
+
+```
+TC DRIFT WARNING at 00:14:32:08 (take TC 01:00:00:00):
+  Expected LTC: 01:14:32:08
+  Actual LTC:   01:14:32:09
+  Drift: +1 frame over 872.0 seconds (0.00115 fps)
+  Sample clock: 48000.0 Hz nominal, measured 48000.055 Hz
+```
+
+This catches the classic "Dante clock vs. recorder clock" mismatch before it becomes a sync disaster in post.
+
+---
+
+## 4. Crash Safety, Auto-Split, Slow-Drive Stall Absorption & DIT Checksums
+
+### 4.1 Single Continuous RF64 with Header Flush
+
+- **Format:** RF64 (RIFF64) — supports > 4 GB files natively.
+- **Header flush:** The RF64 header (including `ds64` chunk with running sample count) is flushed to disk every **5 seconds** (default, configurable 1–60 s).
+- On power loss, the file is recoverable up to the last header flush + whatever data blocks were physically written.
+- The `ds64` chunk contains a `table` entry that is updated on each flush, so even a mid-write power loss leaves a parseable file.
+
+### 4.2 Sample-Accurate Auto-Split
+
+- **Modes:** Off (single file) / 2 GB / 4 GB / 30 min / 60 min / custom size.
+- **Mechanism:** The split decision is made **inside the audio callback** at the exact sample boundary. The callback:
+  1. Writes the final sample of the current file
+  2. Flushes the write-behind queue for that file
+  3. Finalizes the RF64 header
+  4. Opens the next file (`_PART2`, `_PART3`, …) with TimeReference set to the cumulative sample count
+  5. Continues writing the next sample — **zero samples lost**
+- Split is seamless; no audio gap, no click, no missing samples.
+
+### 4.3 Startup Crash-Recovery Scanner
+
+- On daemon startup, scans all configured record paths for files with the Resonate Recorder extension (`.wav`, `.rf64`) that have an **unfinalized marker** (a magic value in the `ds64` chunk or a sidecar `.rr-partial` file).
+- For each unfinalized file:
+  1. Parses the last flushed header to determine the valid sample count
+  2. Truncates the file to the valid data length
+  3. Rewrites the RF64 header with correct sizes
+  4. Computes and writes checksums
+  5. Renames file to `{name}_RECOVERED.wav`
+- The UI shows a **1-click recovery dialog**: "Found 3 unfinalized takes from previous session. [Recover All] [Ignore]"
+- Recovery is non-destructive — original partial data is preserved as `{name}.rr-partial` until the user confirms.
+
+### 4.4 Per-Drive RAM Write-Behind Queue
+
+- Each record drive has its own **write-behind queue** in RAM:
+  - Default size: **128 MB** per drive (configurable 64–256 MB)
+  - At 64ch × 24-bit × 48 kHz = 9.2 MB/s, 128 MB = **~14 seconds** of buffering
+- **Purpose:** Absorb SD card / exFAT wear-leveling stalls, USB mass storage hiccups, and slow-drive latency spikes (3–5 s stalls are fully absorbed).
+- **Queue-depth alarm:** If the queue exceeds 75% capacity, a yellow `DRIVE QUEUE HIGH` alert fires. At 95%, a red `DRIVE STALL IMMINENT` alert fires and the UI shows the drive as critical.
+- If the queue overflows (drive stalled longer than buffer capacity), the daemon:
+  1. Finalizes the current file immediately
+  2. Logs `DRIVE_OVERFLOW` with exact sample count lost
+  3. Continues recording to the **backup drive only** (if available)
+  4. Alerts the user with a red banner
+
+### 4.5 On-the-Fly Checksumming & DIT Manifests
+
+- **During recording:** XXH64 (fast, non-cryptographic) is computed incrementally on every audio block written to each drive. SHA-256 is computed in parallel on a low-priority thread (catches up during idle I/O).
+- **After take stop:** The daemon verifies **Primary == Backup byte-for-byte** by comparing XXH64 and SHA-256 digests. Result shown in UI: `✓ Primary == Backup (SHA-256 verified)` or `✗ MISMATCH — see Sound Report`.
+- **Per-Roll manifests:**
+  - `{roll_name}.mhl` — Media Hash List (XML format, compatible with Silverstack / ShotPut Pro)
+  - `{roll_name}.sha256` — Plain SHA-256 manifest (one line per file: `<hash>  <filename>`)
+  - Both written to the root of each record drive after every take stop.
+- **Catch-Up Sync:** If the backup drive disconnects mid-take and reconnects later, the UI offers **1-click Catch-Up Sync**:
+  1. Compares file lists on Primary and Backup
+  2. Copies missing files from Primary to Backup
+  3. Verifies checksums after copy
+  4. Reports "Backup synchronized — N files copied, all checksums verified"
+
+---
+
+## 5. Mandatory Automated Chaos & Fault-Injection CI Suite (CT 111)
+
+All tests run in CI on every PR and nightly on `main`. Hardware-in-the-loop tests run on a dedicated test rig with a virtual audio device (VB-Audio Matrix or custom loopback driver) and a USB relay for power-cycling test drives.
+
+### 5.1 CT-111-A: 64-Channel Stress & Flat-RSS Memory-Leak Test
+
+- **Duration:** 60 seconds accelerated headless stress in CT 111 CI on every commit (plus 24-hour soak mode for nightly/pre-release runs)
+- **Channels:** 64 ch × 24-bit × 48 kHz (9.2 MB/s per drive)
+- **Drives:** Primary NVMe + Backup SATA SSD
+- **Assertions:**
+  - Zero dropped samples (verified by sample-count continuity across all files)
+  - Zero unfinalized files
+  - RSS memory growth < 5 MB over 24 h (flat-RSS requirement)
+  - All checksums verified
+  - No DPC jitter p99 > 1 ms sustained
+- **Failure:** Any assertion failure blocks merge.
+
+### 5.2 CT-111-B: Mid-Take Backup Disconnect & ENOSPC Fault Injection
+
+- **Scenario 1 — Backup disconnect:**
+  1. Start 64-ch recording to Primary + Backup
+  2. At T+60 s, physically disconnect Backup drive (USB relay)
+  3. Verify: recording continues on Primary, yellow alert fires, no sample loss
+  4. At T+120 s, reconnect Backup drive
+  5. Verify: Catch-Up Sync offered, files copied, checksums match
+- **Scenario 2 — Disk full (ENOSPC):**
+  1. Fill Backup drive to 99% capacity
+  2. Start recording
+  3. Verify: Backup drive fills, red alert fires, recording continues on Primary only
+  4. Verify: no crash, no corrupted files, Sound Report logs exact sample position of Backup failure
+- **Assertions:** Zero sample loss on Primary, zero crashes, all manifests correct.
+
+### 5.3 CT-111-C: Hard Power-Loss Truncation & Recovery
+
+- **Procedure:**
+  1. Start 64-ch recording
+  2. At T+30 s, **hard power-off** the entire test machine (no clean shutdown)
+  3. Power on, launch Resonate Recorder
+  4. Verify: Crash-Recovery Scanner finds the unfinalized take
+  5. Click "Recover All"
+  6. Verify recovered file with `mediainfo` and `ffprobe`:
+     - File is valid RF64/WAV
+     - Sample count matches expected (≥ last header flush position)
+     - Audio decodes cleanly with zero PCM corruption.
+
+### 5.4 CT-111-D: RT Callback Jitter / DPC Spike Injection Test
+
+- **Procedure:**
+  1. Run 64-ch Virtual Test Signal recording with simulated callback jitter spikes (`2 ms`, `5 ms`, `10 ms` artificial delays injected on the virtual backend callback).
+  2. Verify:
+     - Lock-free `rtrb` ring buffer absorbs spikes without sample loss or writer crash.
+     - `rr-diagnostics` jitter monitor records accurate peak & p99 latency in `µs`/`ms`.
+     - `DPC / JITTER` alert fires immediately when spike exceeds `> 40%` of buffer period or `> 1.5 ms`.
+     - Alert is logged to the Sound Report and pushed to UI over IPC.

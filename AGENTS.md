@@ -7,6 +7,7 @@ Before writing any code, read:
 - `SPEC.md` — Product vision, crate boundaries, Milestone 0–6 roadmap.
 - `PROGRESS.md` — Current milestone status and next task.
 - `docs/MIXER_JUDGMENT.md` — Authoritative on-set production sound mixer judgment (live-roll locks, backup-drive catch-up sync, Wild/False Take rules, LTC exclusion, pre-roll cue marker, 4-way Resolve/Avid/Premiere/Pro Tools dual metadata, Take Playback, LAN Web Companion).
+- `docs/RELIABILITY_AND_DPC.md` — Process isolation (`rr-daemon`), Windows DPC/ISR watchdog & ETW driver attribution (`rr-diagnostics`), dropout `_PART2` recovery, TC drift monitor, DIT `.mhl`/`.sha256` manifests, slow-drive stall absorption, and mandatory CT 111 chaos tests.
 - `docs/AUDIO_PIPELINE.md` — Real-time thread topology, RAM budget, zero-alloc callback contract, monitor matrix.
 - `docs/BWF_IXML_SPEC.md` — Byte-exact WAV/RF64, BEXT v2, iXML 2.10, crash-safe flushing, in-place re-tagging, False Take workflow.
 - `docs/TIMECODE_AND_ROLL.md` — SMPTE 12M LTC decoder/synth, ToD clock, MTC, Auto-Roll state machine.
@@ -29,3 +30,4 @@ Before writing any code, read:
    - Never force-push. Commit cleanly per completed milestone/sub-milestone only after all checks pass.
    - Always update `PROGRESS.md` and append a concise summary to `REPORT.md` at the end of every run.
 - `docs/MIXER_JUDGMENT.md` — Authoritative on-set production sound mixer judgment (live-roll locks, backup-drive catch-up sync, Wild/False Take rules, LTC exclusion, pre-roll cue marker, 4-way Resolve/Avid/Premiere/Pro Tools dual metadata, Take Playback, LAN Web Companion).
+- `docs/RELIABILITY_AND_DPC.md` — Process isolation (`rr-daemon`), Windows DPC/ISR watchdog & ETW driver attribution (`rr-diagnostics`), dropout `_PART2` recovery, TC drift monitor, DIT `.mhl`/`.sha256` manifests, slow-drive stall absorption, and mandatory CT 111 chaos tests.

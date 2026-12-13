@@ -7,6 +7,8 @@ members = [
     "crates/rr-storage",
     "crates/rr-reports",
     "crates/rr-control",
+    "crates/rr-diagnostics",
+    "crates/rr-daemon",
 ]
 
 [workspace.package]
