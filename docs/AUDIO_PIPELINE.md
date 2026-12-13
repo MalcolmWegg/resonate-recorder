@@ -322,3 +322,14 @@ The headphone output source is **exclusive** (one at a time):
 ---
 
 *Document version: 1.0 — Resonate Recorder Audio Pipeline*
+---
+
+## 6. Dual-ASIO Worker & DVS Headphone Monitoring Guardrails
+- **3-Mode DVS Headphone Monitoring (Zero Risk to Recorded Audio):**
+  1. **Local WASAPI Output (Laptop Jack / USB DAC):** Read-only downstream tap via lock-free ring buffer with micro-ASRC. Zero impact on DVS recorded samples even if the DAC glitches or disconnects.
+  2. **DVS ASIO Output (Ch 1–2):** Bidirectional DVS output straight to console Cue return or Dante headphone amp (~2–4 ms, single clock domain).
+  3. **Dual Simultaneous Output:** DVS Out + local WASAPI backup/director feed.
+- **True Dual-ASIO (`rr-asio-worker`):** To bypass Windows' 1-ASIO-driver-per-process limit (e.g., 64ch DVS ASIO + 32ch USB Mixing Console ASIO simultaneously), spawn an isolated `rr-asio-worker` subprocess per secondary ASIO driver streaming planar `f32` audio over lock-free Windows named shared memory into `rr-daemon`.
+- **Clock Sync & Phase-Coherence Guardrail:**
+  - Hardware-clocked devices (Dante/Wordclock/AES) support **per-device static latency offset calibration** (samples) for sample-locked alignment.
+  - Unsynced secondary devices use transparent `rubato` ASRC and MUST display an explicit amber **`UNSYNCED · ASRC ±ppm (Not Phase-Coherent)`** badge in the Patchbay so operators never mix phase-critical mics across unsynced clocks.
