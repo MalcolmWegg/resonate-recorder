@@ -343,3 +343,10 @@ To recover from Windows DPC hangovers (wedged/garbled/channel-shifted ASIO drive
   2. Tear down and re-init the ASIO/WASAPI driver cleanly (`Stop -> DisposeBuffers -> Re-Init -> Start`).
   3. Resume seamlessly into `_PART2.WAV` stamped with exact new `TimeReference`, log the gap in the Sound Report, and show an amber `DRIVER AUTO-RESET — RESUMED` banner.
 - **Anti-Loop Circuit Breaker:** Maximum **2 auto-resets within 30 seconds**. If the interface remains dead/unplugged, halt reset retries, preserve finalized files, and fall back to a low-overhead 2-second reconnect probe with a crimson `AUDIO INTERFACE LOST` alert.
+
+---
+
+## 7. Set Wi-Fi Security (LAN Companion & Control APIs)
+- Bind HTTP/WebSocket/OSC servers strictly to `127.0.0.1` by default (explicit opt-in toggle to bind LAN interface).
+- Require a rotating **6-digit PIN / QR session token** for Mixer Mode (transport/metadata edits); Read-Only Monitor & Boom Op Sides view can be enabled separately.
+- Zero filesystem-traversal or arbitrary file-deletion endpoints over HTTP/WS/OSC.

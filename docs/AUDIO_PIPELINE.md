@@ -333,3 +333,9 @@ The headphone output source is **exclusive** (one at a time):
 - **Clock Sync & Phase-Coherence Guardrail:**
   - Hardware-clocked devices (Dante/Wordclock/AES) support **per-device static latency offset calibration** (samples) for sample-locked alignment.
   - Unsynced secondary devices use transparent `rubato` ASRC and MUST display an explicit amber **`UNSYNCED · ASRC ±ppm (Not Phase-Coherent)`** badge in the Patchbay so operators never mix phase-critical mics across unsynced clocks.
+
+---
+
+## 7. Mix-Bus-Only Conditioning & MIT-Clean ASIO Loading
+- **Mix-Bus-Only Conditioning (ISOs Stay 100% Bit-Pure):** Optional per-channel **Polarity Flip (`Ø`)**, **80 Hz 2nd-order Butterworth HPF**, and **0–20 ms Delay Alignment** (to time-align Boom vs. digital wireless Lavs like Axient/A20) applied strictly on the internal software Mix L/R bus—zero processing on recorded ISO tracks.
+- **MIT-Clean Windows ASIO:** Never commit proprietary Steinberg ASIO SDK headers into the repo; load installed ASIO drivers via clean-room Windows Registry COM (`HKLM\SOFTWARE\ASIO`) or optional build-time `ASIO_SDK_DIR`.

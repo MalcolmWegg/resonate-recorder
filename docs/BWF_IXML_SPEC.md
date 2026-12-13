@@ -356,3 +356,10 @@ Every `rr-bwf` integration test suite MUST validate generated files against exte
 - **`mediainfo --Output=XML <file.wav>`**: Verify channel count, sample rate, bit depth, BEXT `TimeReference`, `OriginationDate`, `OriginationTime`, and iXML `SCENE` / `TAKE` / `TAPE` / `CIRCLED` / `TRACK_LIST` fields.
 - **`ffprobe -v error -show_format -show_streams <file.wav>`**: Verify valid RIFF/RF64 container, exact frame count, and decodable PCM stream for 16-bit, 24-bit, and 32-bit float Poly & Mono outputs.
 - **In-place re-tag check**: SHA-256 of the raw `data` chunk payload MUST be bit-for-bit identical before and after re-tagging.
+
+---
+
+## 7. Windows Filename Sanitization, Extended Paths & Audit Trail
+- **Strict Sanitizer:** Automatically replace Windows-illegal characters (`: / \ ? * " < > |`) and reserved names (`CON`, `PRN`, `AUX`, `NUL`, `COM1..9`, `LPT1..9`) with `_` before file creation so odd Scene/Project text can never block a live roll.
+- **Extended Paths:** Prefix absolute Windows paths with `\\?\` when approaching `MAX_PATH` (`260` chars).
+- **Immutable Audit Log (`audit.jsonl`):** Append-only JSONL log inside both Primary & Backup project folders recording every Roll, Stop, False Take, Metadata Re-Tag, Driver Reset, and Drive Disconnect with ISO-8601 UTC + Timecode.

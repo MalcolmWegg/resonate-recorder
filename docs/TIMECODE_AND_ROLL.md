@@ -324,3 +324,9 @@ The synthesizer is used in the following unit tests:
 ---
 
 *End of document.*
+
+---
+
+## 6. Midnight Rollover & Exact `1000/1001` Pull-Down Math (Mandatory Unit Tests)
+- **Midnight Wrap-Around (`23:59:59:FF -> 00:00:00:00`):** Auto-Roll and TC Drift MUST treat `23:59:59 -> 00:00:00` as forward `+1` frame progression (never a negative 24-hour jump). BEXT `TimeReference` stays anchored at the take start sample count since midnight.
+- **Exact Integer Pull-Down Ratios:** For `23.976` (`24000/1001`) and `29.97` (`30000/1001`), compute `TimeReference` and frame durations using exact rational/u128 integer arithmetic (`48000 * 1001 / 24000 = 2002` samples/frame at 48 kHz) — zero floating-point drift over 12-hour rolls.
