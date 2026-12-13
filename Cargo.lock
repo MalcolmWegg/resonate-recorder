@@ -200,6 +200,9 @@ version = "0.1.0"
 [[package]]
 name = "rr-timecode"
 version = "0.1.0"
+dependencies = [
+ "serde",
+]
 
 [[package]]
 name = "rustversion"
