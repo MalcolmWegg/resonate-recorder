@@ -4,6 +4,7 @@ Every autonomous or human contributor working on **Resonate Recorder** MUST foll
 
 ## 1. Source of Truth
 Before writing any code, read:
+- `docs/DESIGN_PHILOSOPHY.md` — **THE CONSTITUTION:** Calm Hardware Deck, Precision Hardware Instrument (zero bouncy animations, color=meaning), Quiet-on-Set (no unsolicited sounds or blocking modals while rolling), 30-Second First Roll, Capture Always Wins, Open Data.
 - `SPEC.md` — Product vision, crate boundaries, Milestone 0–6 roadmap.
 - `PROGRESS.md` — Current milestone status and next task.
 - `docs/MIXER_JUDGMENT.md` — Authoritative on-set production sound mixer judgment (live-roll locks, backup-drive catch-up sync, Wild/False Take rules, LTC exclusion, pre-roll cue marker, 4-way Resolve/Avid/Premiere/Pro Tools dual metadata, Take Playback, LAN Web Companion).
