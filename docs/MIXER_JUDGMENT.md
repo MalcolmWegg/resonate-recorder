@@ -9,7 +9,7 @@ This document captures Malcolm's explicit on-set production sound judgment from 
 - **Mix vs. ISO Tracks:** Support **BOTH** workflows:
   1. **Hardware-fed Mix channels (default):** e.g., Ch 1–2 fed from cart mixer/Dante (`Mix L/R`), Ch 3+ fed as ISOs—tagged `MIX` vs `ISO` in iXML `<TRACK_LIST>` and `bext.Description`.
   2. **Optional Internal Software Mix Bus:** Allow enabling an internal stereo Mix L/R bus generated from live ISO inputs and printed directly to assigned Mix tracks.
-- **Default Path & Filename Template:** `{PROJECT}/{ROLL}/{SCENE}_{TAKE}.WAV` (e.g., `MyFilm/DAY01/12A_T03.WAV`). Monophonic mode appends `_T{CH:02}`. Collisions auto-suffix `_01`, `_02` (never overwrite).
+- **Default Path & Filename Template:** `{PROJECT}/{ROLL}/{SCENE}_{TAKE}.WAV` (e.g., `MyFilm/S001/12A_T03.WAV`). Monophonic mode appends `_T{CH:02}`. Collisions auto-suffix `_01`, `_02` (never overwrite).
 
 ---
 

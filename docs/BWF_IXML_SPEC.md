@@ -343,8 +343,8 @@ A false take is triggered by the operator (hardware button, software command, or
 
 ### 5.2 Default Path & Filename Template
 
-- Default template: `{PROJECT}/{ROLL}/{SCENE}_{TAKE}.WAV` (e.g., `MyFilm/DAY01/12A_T03.WAV`).
-- Monophonic ISO mode appends `_T{CH:02}` (e.g., `MyFilm/DAY01/12A_T03_T01.WAV`).
+- Default template: `{PROJECT}/{ROLL}/{SCENE}_{TAKE}.WAV` (e.g., `MyFilm/S001/12A_T03.WAV`).
+- Monophonic ISO mode appends `_T{CH:02}` (e.g., `MyFilm/S001/12A_T03_T01.WAV`).
 - Collision detection automatically appends `_01`, `_02`, etc. — existing takes are never overwritten.
 
 ---
