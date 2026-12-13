@@ -9,6 +9,7 @@ Before writing any code, read:
 - `docs/MIXER_JUDGMENT.md` — Authoritative on-set production sound mixer judgment (live-roll locks, backup-drive catch-up sync, Wild/False Take rules, LTC exclusion, pre-roll cue marker, 4-way Resolve/Avid/Premiere/Pro Tools dual metadata, Take Playback, LAN Web Companion).
 - `docs/RELIABILITY_AND_DPC.md` — Process isolation (`rr-daemon`), Windows DPC/ISR watchdog & ETW driver attribution (`rr-diagnostics`), dropout `_PART2` recovery, TC drift monitor, DIT `.mhl`/`.sha256` manifests, slow-drive stall absorption, and mandatory CT 111 chaos tests.
 - `docs/PLAYBACK_AND_TOOLKIT.md` — Dual playback architecture (Take Review Player vs Show/Cue Playback Engine with simultaneous record + LTC out + varispeed + Sample Pad) and WildTrax-parity extensions (Batch Metadata/Note Banks, Snapshots + Recall Safe, Place-by-Timecode Conform, 512ch bitsets, BLE TC, Spectrum Analyzer, Guest Mode). Visual reference: `docs/ui-reference.jpg`.
+- `docs/ARCHITECTURE_MODULARITY.md` — Strict anti-monolith decomposition contract (Rust `.rs` <= 350 lines, React `.tsx`/`.ts` <= 250 lines, enforced by `./scripts/check-modularity.sh`).
 - `docs/AUDIO_PIPELINE.md` — Real-time thread topology, RAM budget, zero-alloc callback contract, monitor matrix.
 - `docs/BWF_IXML_SPEC.md` — Byte-exact WAV/RF64, BEXT v2, iXML 2.10, crash-safe flushing, in-place re-tagging, False Take workflow.
 - `docs/TIMECODE_AND_ROLL.md` — SMPTE 12M LTC decoder/synth, ToD clock, MTC, Auto-Roll state machine.
@@ -24,6 +25,7 @@ Before writing any code, read:
    - `cargo clippy --workspace --all-targets -- -D warnings`
    - `cargo test --workspace`
    - `cargo check --workspace --target x86_64-pc-windows-gnu`
+- `./scripts/check-modularity.sh` (MUST pass — zero monolithic files)
 6. **Cart-Grade UI (No Generic SaaS Slop):** Follow `docs/UI_WIREFRAMES.md` strictly—high-contrast dark instrument styling (Sound Devices / Boom Recorder aesthetic), 60fps Canvas meters (`-20 dBFS` ref, `2s` peak hold, `> -0.5 dBFS` red clip latch), `44x44px` minimum touch targets.
 7. **Safety & Repo Hygiene:**
    - Never touch files outside `/home/dev/projects/resonate-recorder`.
@@ -33,3 +35,4 @@ Before writing any code, read:
 - `docs/MIXER_JUDGMENT.md` — Authoritative on-set production sound mixer judgment (live-roll locks, backup-drive catch-up sync, Wild/False Take rules, LTC exclusion, pre-roll cue marker, 4-way Resolve/Avid/Premiere/Pro Tools dual metadata, Take Playback, LAN Web Companion).
 - `docs/RELIABILITY_AND_DPC.md` — Process isolation (`rr-daemon`), Windows DPC/ISR watchdog & ETW driver attribution (`rr-diagnostics`), dropout `_PART2` recovery, TC drift monitor, DIT `.mhl`/`.sha256` manifests, slow-drive stall absorption, and mandatory CT 111 chaos tests.
 - `docs/PLAYBACK_AND_TOOLKIT.md` — Dual playback architecture (Take Review Player vs Show/Cue Playback Engine with simultaneous record + LTC out + varispeed + Sample Pad) and WildTrax-parity extensions (Batch Metadata/Note Banks, Snapshots + Recall Safe, Place-by-Timecode Conform, 512ch bitsets, BLE TC, Spectrum Analyzer, Guest Mode). Visual reference: `docs/ui-reference.jpg`.
+- `docs/ARCHITECTURE_MODULARITY.md` — Strict anti-monolith decomposition contract (Rust `.rs` <= 350 lines, React `.tsx`/`.ts` <= 250 lines, enforced by `./scripts/check-modularity.sh`).

@@ -307,3 +307,11 @@ Resonate Recorder is a professional location sound tool. The UI must reject the 
 - **Minimum Target Size:** `44 x 44 px` on all primary transport, arm, solo, mute, and one-tap metadata buttons (False Take, Wild Track, Circle Take) for Windows cart tablets.
 - **Spacing:** Minimum `8 px` gap between destructive/mutually-exclusive controls (e.g., `REC` vs `FALSE TAKE`) to prevent fat-finger misfires on set.
 - **Visual Feedback:** Immediate press state (`< 16 ms`) + persistent color-coded state rings (red = REC, amber = PRE-ROLL/ARMED, green = TC LOCKED).
+
+---
+
+## 5. Approved UI Refinements (Post-Render Review)
+1. **No Standalone `★ CIRCLE` Button in Transport Bar:** Remove `★ CIRCLE` from the primary transport strip to reduce clutter; keep Circle toggleable inline inside the Take Browser / metadata editor.
+2. **Tactile Scene & Take Steppers + On-Screen Keypad:** Both `SCENE` and `TAKE` have large, easy-to-hit decrement/increment buttons (`SCENE`: `-`, `+A`, `+#`; `TAKE`: `-`, `+`). Clicking either the Scene or Take value directly opens `SlateKeypadModal` — a touch-friendly on-screen number pad & A–Z slate keyboard (`48x48px` keys).
+3. **Separate Headphone Monitor & Sound Report Panels:** `HeadphoneMonitorPanel` is strictly its own independent audio-monitoring strip. Sound Report (`PDF / CSV / ALE`) export lives cleanly in the Take Browser / Export toolbar — never combined into Headphone Monitoring.
+4. **Full-Width Columnar Take Browser with Separate Clickable Cells:** Display rich metadata across distinct columns (`SCENE`, `TAKE`, `ROLL`, `TC START`, `DUR`, `TRACKS`, `FLAGS`, `NOTES`, `PLAY`). Clicking `SCENE` or `TAKE` independently opens inline edit / on-screen keypad for that specific field.
