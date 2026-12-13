@@ -53,3 +53,22 @@ Every recorded Poly/Mono BWF file MUST be 100% compatible with:
 - **LAN Web Companion (`rr-control`):** Serve a lightweight mobile/tablet web UI from the local HTTP/WebSocket server with:
   - **Read-Only Monitor Mode** (for Boom Op / Script Supervisor: live TC, REC banner, Scene/Take/Notes).
   - **PIN-Protected Mixer Mode** (for Mixer on iPad/phone: live metadata edits, Circle/Wild/False tags, transport control).
+
+---
+
+## 7. Patchbay, Multi-Device Capture & Calibration Tone
+- **Arbitrary Input → Track Patchbay:** Any physical/virtual input channel can be patched to any logical recording track (`Track 1..64`).
+- **Contiguous Armed Poly WAV Packing:** When tracks are disarmed, Polyphonic WAVs pack **ONLY armed tracks contiguously** (Sound Devices / Boom Recorder standard) and record each track's logical channel index, interleave index, track name, and `MIX`/`ISO` function in iXML `<TRACK_LIST>` and `bext.Description`.
+- **Separate Headphone Monitor Output:** Allow routing the low-latency Headphone Monitor Matrix to an independent **WASAPI output device** (e.g., laptop headphone jack or USB DAC) while capturing from an ASIO driver (critical for Dante Virtual Soundcard rigs).
+- **Multi-Device Aggregate Capture:** Support capturing from multiple Windows sound cards simultaneously:
+  - One **Primary Master Device** (ASIO or WASAPI) sets the master sample clock.
+  - Secondary capture device(s) (WASAPI, or additional ASIO via isolated capture worker) patch into the same track pool.
+  - Hardware-clocked devices (Wordclock/AES/Dante) align directly; unsynced devices use transparent **ASRC drift compensation** (e.g., `rubato`) with a live UI indicator (`CLOCK LOCKED` vs `ASRC ±ppm`).
+- **Reference Tone Generator:** Built-in `1 kHz @ -20 dBFS` sine calibration tone, routable to armed Mix/ISO tracks and headphone monitor for head-of-roll camera/post alignment.
+
+---
+
+## 8. Portable Project State (5-Second Spare-Laptop Swap) & Cart Multi-Monitor
+- **Portable Drive-Resident State:** Store `project.json`, reusable Track Templates, and the **SQLite Take Log database** directly inside BOTH the Primary and Backup project folders (kept in sync atomically). If the cart laptop dies on set, plugging either SSD into a spare Windows laptop resumes the exact Shoot Day, Roll, Scene/Take counter, Track Names, and Take Log within seconds.
+- **Track Color Groups:** Built-in visual color groups across 64 channels (e.g., `Mix = Gold`, `Boom = Green`, `Lav = Cyan`, `Plant = Purple`, customizable) for instant high-stress scanning.
+- **Single-Screen & Multi-Monitor Pop-Outs:** Default single-window all-in-one cart layout optimized for 13–15" laptops/tablets, PLUS detachable **pop-out windows** (Take Browser, Sound Report, Oversized Timecode) for dual-screen cart rigs.
