@@ -326,3 +326,20 @@ All tests run in CI on every PR and nightly on `main`. Hardware-in-the-loop test
      - `rr-diagnostics` jitter monitor records accurate peak & p99 latency in `µs`/`ms`.
      - `DPC / JITTER` alert fires immediately when spike exceeds `> 40%` of buffer period or `> 1.5 ms`.
      - Alert is logged to the Sound Report and pushed to UI over IPC.
+
+---
+
+## 6. Safe Wedged-Driver Detection & Sub-Second Auto-Reset
+To recover from Windows DPC hangovers (wedged/garbled/channel-shifted ASIO drivers) **without ever causing false resets on clean takes**:
+
+- **Strict Hard-Wedge Triggers ONLY (Zero False Positives):**
+  1. Official ASIO `kAsioResetRequest` or `kAsioResyncRequest` callback from the driver.
+  2. Hard RT callback stall (`> 250 ms` with zero callbacks arriving from the driver).
+  3. Stuck **non-zero** DMA buffer (`>= 4` consecutive callbacks with bit-identical non-zero payload — strictly ignores all-zero/silent buffers!).
+  - *Single or occasional XRUNs/DPC spikes MUST NEVER trigger a driver reset* — only log the dropout TC, flash the DPC badge, and offer a between-takes ASIO buffer-size recommendation.
+- **1-Tap Manual `RESET DRIVER` Override:** Always available via UI/hotkey if the mixer's ears detect garbled audio.
+- **Atomic Reset & `_PART2` Resume (~300–600 ms):**
+  1. Flush and cleanly finalize the current BWF file (`fsync`) so zero prior clean audio is lost.
+  2. Tear down and re-init the ASIO/WASAPI driver cleanly (`Stop -> DisposeBuffers -> Re-Init -> Start`).
+  3. Resume seamlessly into `_PART2.WAV` stamped with exact new `TimeReference`, log the gap in the Sound Report, and show an amber `DRIVER AUTO-RESET — RESUMED` banner.
+- **Anti-Loop Circuit Breaker:** Maximum **2 auto-resets within 30 seconds**. If the interface remains dead/unplugged, halt reset retries, preserve finalized files, and fall back to a low-overhead 2-second reconnect probe with a crimson `AUDIO INTERFACE LOST` alert.
