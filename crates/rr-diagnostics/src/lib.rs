@@ -1,15 +1,37 @@
-//! rr-diagnostics — part of Resonate Recorder.
+//! `rr-diagnostics` — Zero-admin RT callback jitter/DPC monitor, active Set Mode DPC reduction,
+//! Pre-Flight cart health check, ETW kernel-DPC driver attribution, wedged-driver detector with
+//! 2-in-30s anti-loop circuit breaker, and battery/UPS power monitoring.
 
+pub mod error;
+pub mod etw_dpc;
+pub mod jitter;
+pub mod power_ups;
+pub mod preflight;
+pub mod set_mode;
+pub mod wedge_reset;
+
+pub use error::{DiagnosticsError, Result};
+pub use etw_dpc::{
+    aggregate_etw_events, remediation_for_driver, tracer_helper_args, DriverDpcOffender,
+    EtwDpcEvent, EtwDpcReport,
+};
+pub use jitter::{
+    create_jitter_monitor, DpcSeverity, JitterAnalyzer, JitterProbe, JitterSample, JitterSummary,
+    JitterThresholds, JITTER_RING_CAPACITY,
+};
+pub use power_ups::{query_power_status, PowerHealth, PowerSource, PowerStatus};
+pub use preflight::{
+    benchmark_sequential_write_mb_s, required_bitrate_mb_s, run_preflight, CheckStatus,
+    HostAuditInputs, PreflightItem, PreflightReport,
+};
+pub use set_mode::{select_non_core_zero, SetModeConfig, SetModeGuard, SetModeStatus};
+pub use wedge_reset::{
+    WedgeAction, WedgeDetector, WedgeTrigger, CIRCUIT_BREAKER_MAX_RESETS,
+    CIRCUIT_BREAKER_WINDOW_MS, HARD_STALL_MS, RECONNECT_PROBE_INTERVAL_MS,
+    STUCK_DMA_CONSECUTIVE_BLOCKS,
+};
+
+/// Return the canonical crate identifier.
 pub fn crate_name() -> &'static str {
     "rr-diagnostics"
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn smoke_test() {
-        assert_eq!(crate_name(), "rr-diagnostics");
-    }
 }

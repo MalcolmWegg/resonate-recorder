@@ -1,0 +1,197 @@
+//! Integration tests for portable `project.json` + SQLite WAL Take Log + `audit.jsonl`,
+//! Snapshots + Recall Safe + Note Banks, and Place-by-Timecode Conform + Stitch + Poly->Mono.
+
+use rr_bwf::{
+    BextChunk, BwfReader, BwfWriter, IxmlMetadata, SampleFormat, WavFormat, WriterConfig,
+};
+use rr_storage::{
+    append_audit_event, mirror_project_state, place_by_timecode_merge, recall_snapshot,
+    split_poly_to_mono, stitch_auto_split_parts, AuditEvent, NoteBank, ProjectManifest,
+    ProjectTakeDb, RecallSafeMask, SessionSnapshot, TakeRecord,
+};
+
+#[test]
+fn portable_project_db_wal_search_q55_and_mirror_swap() {
+    let base = std::env::temp_dir().join("rr-storage-projdb-test");
+    let _ = std::fs::remove_dir_all(&base);
+    let prim_proj = base.join("primary/MyFilm");
+    let back_proj = base.join("backup/MyFilm");
+
+    let manifest = ProjectManifest::default_film("MyFilm");
+    manifest.save_atomic(&prim_proj).unwrap();
+    assert_eq!(ProjectManifest::load(&prim_proj).unwrap(), manifest);
+
+    let db = ProjectTakeDb::open(&prim_proj).unwrap();
+    db.upsert_take(&TakeRecord {
+        file_uid: "uid-1".into(),
+        roll: "S001".into(),
+        scene: "12A".into(),
+        take: "T01".into(),
+        tc_start: "01:00:00:00".into(),
+        tc_end: "01:00:30:00".into(),
+        duration_frames: 48_000 * 30,
+        sample_rate: 48_000,
+        channels: 8,
+        circled: true,
+        wild_track: false,
+        false_take: false,
+        notes: "Plane overhead".into(),
+        relative_path: "S001/12A_T01.WAV".into(),
+        sha256_hex: "abc".into(),
+        verified_mirror: true,
+    })
+    .unwrap();
+    db.upsert_take(&TakeRecord {
+        file_uid: "uid-2".into(),
+        roll: "S002".into(),
+        scene: "12A".into(),
+        take: "T02".into(),
+        tc_start: "02:00:00:00".into(),
+        tc_end: "02:00:20:00".into(),
+        duration_frames: 48_000 * 20,
+        sample_rate: 48_000,
+        channels: 8,
+        circled: false,
+        wild_track: false,
+        false_take: false,
+        notes: "Clean".into(),
+        relative_path: "S002/12A_T02.WAV".into(),
+        sha256_hex: "def".into(),
+        verified_mirror: true,
+    })
+    .unwrap();
+
+    // Q55: Scoped to active roll S001 vs All Rolls
+    assert_eq!(db.search_takes("12A", Some("S001")).unwrap().len(), 1);
+    assert_eq!(db.search_takes("12A", None).unwrap().len(), 2);
+
+    append_audit_event(
+        &prim_proj,
+        &AuditEvent {
+            timestamp_utc: "2026-12-13T21:00:00Z".into(),
+            kind: "TAKE_STOP".into(),
+            detail: "12A_T01 verified".into(),
+        },
+    )
+    .unwrap();
+
+    db.checkpoint_wal().unwrap();
+    mirror_project_state(&prim_proj, &back_proj).unwrap();
+
+    // Spare laptop swap: open directly from Backup drive!
+    let back_db = ProjectTakeDb::open(&back_proj).unwrap();
+    assert_eq!(back_db.search_takes("", None).unwrap().len(), 2);
+    assert!(back_proj.join("audit.jsonl").exists());
+
+    // Snapshots + Recall Safe + Note Bank
+    let mut live = SessionSnapshot {
+        id: "live".into(),
+        name: "Live".into(),
+        track_names: vec!["Boom 1".into()],
+        input_routing: vec![Some(0)],
+        scene: "12A".into(),
+        roll: "S001".into(),
+        meter_layout_preset: "List".into(),
+    };
+    let snap = SessionSnapshot {
+        id: "cast-b".into(),
+        name: "Cast B".into(),
+        track_names: vec!["Lav Bob".into()],
+        input_routing: vec![Some(3)],
+        scene: "99".into(),
+        roll: "S009".into(),
+        meter_layout_preset: "Grid".into(),
+    };
+    recall_snapshot(
+        &mut live,
+        &snap,
+        RecallSafeMask {
+            protect_slate_metadata: true,
+            ..RecallSafeMask::default()
+        },
+    );
+    assert_eq!(live.track_names, vec!["Lav Bob"]);
+    assert_eq!(live.scene, "12A"); // Protected by Recall Safe!
+
+    let mut bank = NoteBank::default();
+    bank.add_note("Boom shadow");
+    assert!(bank.entries.contains(&"Boom shadow".to_string()));
+
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn conform_place_by_timecode_stitch_and_poly_to_mono() {
+    let base = std::env::temp_dir().join("rr-storage-conform-test");
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).unwrap();
+
+    // Create 2ch Cart Poly starting at TimeReference = 1000 (500 frames)
+    let cart_path = base.join("cart.wav");
+    {
+        let fmt = WavFormat::new(2, 48_000, SampleFormat::Float32).unwrap();
+        let bext = BextChunk {
+            time_reference: 1_000,
+            ..BextChunk::default()
+        };
+        let ixml = IxmlMetadata {
+            project: "Film".into(),
+            scene: "1".into(),
+            take: "T01".into(),
+            ..IxmlMetadata::default()
+        };
+        let mut w = BwfWriter::create(&cart_path, WriterConfig::new(fmt, bext, ixml)).unwrap();
+        w.write_interleaved_f32(&vec![0.5_f32; 500 * 2]).unwrap();
+        w.finalize().unwrap();
+    }
+
+    // Create 1ch external body-pack ISO starting 200 samples later (TimeReference = 1200, 500 frames)
+    let iso_path = base.join("track_e.wav");
+    {
+        let fmt = WavFormat::new(1, 48_000, SampleFormat::Float32).unwrap();
+        let bext = BextChunk {
+            time_reference: 1_200,
+            ..BextChunk::default()
+        };
+        let ixml = IxmlMetadata {
+            project: "Film".into(),
+            scene: "1".into(),
+            take: "T01".into(),
+            ..IxmlMetadata::default()
+        };
+        let mut w = BwfWriter::create(&iso_path, WriterConfig::new(fmt, bext, ixml)).unwrap();
+        w.write_interleaved_f32(&vec![0.25_f32; 500]).unwrap();
+        w.finalize().unwrap();
+    }
+
+    // Place-by-Timecode merge -> 3ch file spanning 700 frames (1000..1700)
+    let merged = base.join("merged.wav");
+    let rep = place_by_timecode_merge(&[cart_path.clone(), iso_path], &merged).unwrap();
+    assert_eq!(rep.total_channels, 3);
+    assert_eq!(rep.total_frames, 700);
+    assert_eq!(rep.earliest_time_reference, 1_000);
+
+    let mut r = BwfReader::open(&merged).unwrap();
+    let mut pcm = Vec::new();
+    let n = r.read_frames_f32(700, &mut pcm).unwrap();
+    assert_eq!(n, 700);
+    // Frame 0: cart=[0.5, 0.5], body-pack=0.0 (not started yet)
+    assert!((pcm[0] - 0.5).abs() < 1e-5 && (pcm[2] - 0.0).abs() < 1e-5);
+    // Frame 250: cart=[0.5, 0.5], body-pack=0.25 (aligned!)
+    assert!((pcm[250 * 3] - 0.5).abs() < 1e-5 && (pcm[250 * 3 + 2] - 0.25).abs() < 1e-5);
+    // Frame 600: cart=[0.0, 0.0], body-pack=0.25 (tail!)
+    assert!((pcm[600 * 3] - 0.0).abs() < 1e-5 && (pcm[600 * 3 + 2] - 0.25).abs() < 1e-5);
+
+    // Stitch two copies of cart_path -> 1000 frames
+    let stitched = base.join("stitched.wav");
+    let total_stitched =
+        stitch_auto_split_parts(&[cart_path.clone(), cart_path.clone()], &stitched).unwrap();
+    assert_eq!(total_stitched, 1_000);
+
+    // Poly -> Mono split
+    let mono_dir = base.join("mono_out");
+    let monos = split_poly_to_mono(&merged, &mono_dir).unwrap();
+    assert_eq!(monos.len(), 3);
+
+    let _ = std::fs::remove_dir_all(&base);
+}
