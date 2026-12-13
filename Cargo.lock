@@ -23,6 +23,10 @@ name = "rr-diagnostics"
 version = "0.1.0"
 
 [[package]]
+name = "rr-playback"
+version = "0.1.0"
+
+[[package]]
 name = "rr-reports"
 version = "0.1.0"
 

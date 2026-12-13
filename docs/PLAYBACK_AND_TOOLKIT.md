@@ -1,0 +1,56 @@
+# PLAYBACK_AND_TOOLKIT.md — On-Set Playback Engine & WildTrax-Parity Power Features
+
+This document specifies the **On-Set Production Playback Engine (`rr-playback`)** and the **WildTrax-parity workflow & toolkit extensions** for Resonate Recorder.
+
+---
+
+## 1. Dual Playback Architecture & Safety Interlock
+
+Playback is strictly split into two distinct engines with clear interlocks:
+
+1. **Take Review Player (Confidence Check):**
+   - Plays back any recorded multi-track BWF take from the Take Browser / Library with waveform scrub and per-channel Mix/ISO soloing.
+   - **Hard Interlock:** Immediately aborts/yields if Record or Auto-Roll triggers.
+2. **Show / Cue Playback Engine (`rr-playback`):**
+   - Designed for music videos, choreography, lip-sync, and live cue playback.
+   - **Simultaneous Playback + Record:** Explicitly supports playing stereo/multitrack backing tracks, click tracks, and earwig cues while simultaneously recording live dialogue/vocal ISOs.
+   - **Frame-Accurate LTC Out:** Generates real-time SMPTE LTC locked to playback position on a dedicated output channel to feed camera/smart slate.
+
+---
+
+## 2. Multi-Bus Playback Output Patchbay
+Route playback stems and utility signals independently to any ASIO/WASAPI output channels:
+- **Bus A — On-Set PA Speaker:** Clean music/cue mix (never click unless explicitly routed).
+- **Bus B — Actor Earwig / IFB:** Cue mix + optional click/count-in beeps.
+- **Bus C — LTC Timecode Out:** Frame-accurate SMPTE LTC synced to cue timeline (including varispeed rate adjustment).
+- **Bus D — Video Village / Headphone Monitor:** Reference mix for director/mixer.
+
+---
+
+## 3. Show Playback Transport Tools
+- **Named Cue Markers:** Define named markers (`Intro`, `Verse 1`, `Chorus`, etc.) with 1-tap jump buttons and keyboard/MIDI/Stream Deck hotkeys.
+- **Pre-Roll & Count-In:** Configurable jump-before-marker pre-roll (e.g., `2–4 s` or bar-aligned) + optional audible 4-beep count-in routed selectively to PA and/or Earwig.
+- **A–B Loop, Smooth Fades & Panic Cut:** Seamless A–B loop regions, configurable Fade-In / Fade-Out curves, and an instant **Panic Cut** button (`Esc` / hotkey / foot pedal) that mutes PA immediately without stopping live recording.
+- **Varispeed Playback:** High-quality varispeed (`25%`–`200%`, e.g., `50%` half-speed / `200%` double-speed for 48fps/120fps slow-mo shoots) with synchronized LTC output adjustment.
+- **Sample Pad & Sequential Playlist:**
+  - **Sample Pad:** Grid of instant one-tap WAV cue pads with per-pad fade-in/out, loop toggle, solo, and color coding.
+  - **Review Playlist:** Ordered playback queue with custom titles/colors for client/director review sessions.
+
+---
+
+## 4. WildTrax-Parity Workflow & Toolkit Extensions
+
+### 4.1 High-Channel Scaling & Routing (`rr-core`)
+- **Dynamic Track Bitsets (up to 512 Tracks):** Replace fixed 64-bit masks with dynamic bitsets (`[u64; 8]`) so the engine scales seamlessly from 2 to 256–512 tracks without architectural changes.
+- **Dante Auto-Channel-Name Discovery:** Automatically query/read channel labels from Dante network devices where available.
+- **Diagonal Quick-Patch:** `Alt+Click` in the visual I/O Patchbay patches an entire diagonal (`1→1, 2→2, ...`) in one click.
+
+### 4.2 Metadata, Snapshots & Conform (`rr-bwf` / `rr-storage`)
+- **Batch Metadata Editing + Custom Note Banks:** Edit Scene/Roll/Circled/Notes across multiple selected takes at once (in-place BWF/iXML re-tag), plus 1-tap reusable Note Banks (`"Plane overhead"`, `"HVAC hum"`, `"Clothing rustle"`, `"Generator"`).
+- **Snapshots + Recall Safe:** Save/recall partial session snapshots (Cast A / Cast B / Unit 2: track names, routing, metadata, meter layouts) while **Recall Safe** protects live settings from accidental overwrite.
+- **Timeline / Conform Utility ("Place by Timecode"):** Non-destructively align and merge external body-pack ISOs (e.g., Tentacle Track E, Zoom F2, Zaxcom) with cart poly files by BEXT `TimeReference`, stitch auto-split segments, or split poly → mono before delivery.
+
+### 4.3 Timecode, Toolkit & Cart UI (`rr-timecode` / `apps/desktop`)
+- **Bluetooth Timecode:** Receive wireless timecode over BLE from **Tentacle Sync** and **Ambient LockitBT** devices (Windows BLE backend behind a clean trait).
+- **Audio Toolkit Panels:** Real-time **Spectrum Analyzer** (live input or playback hum/RF troubleshooting), **Channel-by-Channel Clip/Peak Finder** across recorded takes, and **Signal/LTC Generator** (1 kHz `-20 dBFS` tone, sine sweeps, pink noise, SMPTE LTC).
+- **Advanced Cart UI Controls:** Track Pinning (pin Mix/Booms to top), Drag-and-Drop Track Reorder, List vs. Grid meter view, Modular Layout Presets saved per project, and **PIN-Locked Guest Mode** (lock config while allowing 2nd operator/A2 to roll transport).

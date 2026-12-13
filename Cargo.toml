@@ -9,6 +9,7 @@ members = [
     "crates/rr-control",
     "crates/rr-diagnostics",
     "crates/rr-daemon",
+    "crates/rr-playback",
 ]
 
 [workspace.package]

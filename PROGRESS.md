@@ -7,5 +7,6 @@
 | **Milestone 2** | `rr-timecode`: LTC synth + decoder (6 framerates), ToD clock, MTC parser, Auto-Roll state machine | PENDING | `cargo test -p rr-timecode` |
 | **Milestone 3** | `rr-core` & `rr-storage`: Virtual 64ch backend, WASAPI/ASIO cfg backends, `rtrb` 3–10s pre-roll, 60fps meters, monitor matrix, dual-drive mirroring | PENDING | `cargo test -p rr-core -p rr-storage` |
 | **Milestone 4** | `rr-reports` & `rr-control`: Pure-Rust PDF/CSV/ALE sound reports, HTTP/WS Stream Deck API, OSC, MIDI/Mackie, hotkeys | PENDING | `cargo test -p rr-reports -p rr-control` |
+| **Milestone 4.5** | `rr-playback` & WildTrax Toolkit: Show/Cue Playback (multi-bus, LTC out, markers, count-in, A-B loop, varispeed, Sample Pad, Playlist), Batch Metadata + Note Banks, Snapshots + Recall Safe, Place-by-Timecode Conform, BLE TC, Spectrum Analyzer | PENDING | `cargo test -p rr-playback` |
 | **Milestone 5** | `apps/desktop`: Tauri v2 + React dark-mode Boom Recorder cart UI, 60fps Canvas meters, Take Browser, in-place Metadata Editor | PENDING | `npm run build` in `apps/desktop` |
 | **Milestone 6** | Windows x64 `.msi`/`.exe` packaging, CI matrix, ASIO build guide & open-source release prep | PENDING | Full Windows + Linux CI |
