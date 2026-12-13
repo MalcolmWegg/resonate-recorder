@@ -43,3 +43,15 @@ Every decision below is authoritative and overrides any generic default.
 - **Q58 (Offline Prep Mode):** Open and prep full projects offline without audio hardware (Track Templates, Virtual I/O patch, Sides/Call Sheet import, Cast colors, Show Playback cues & BPM grid).
 - **Q59 (Portable Cart Brain):** 1-click Export/Import all global settings (Hotkeys, MIDI/Foot-Pedal maps, Note Banks, Track Templates, Color Groups, UI Scale) as a single `resonate-profile.json`.
 - **Q60 (Public `v1.0.0` Release Bar):** Hold public open-source `v1.0.0` until **every Milestone 1–7 feature** (including Sides Auto-Follow, Show Playback/Thumper, SD Safe Eject, DPC Watchdog, and RF Overlay) is complete and field-tested on real Windows hardware.
+
+## Mixing Station, Slate vs. Private Line Comms & Cloud Auto-Upload (Q61–Q63)
+- **Q61 (Mixing Station Universal Console Bridge — `rr-control`):** Connect to **Mixing Station's unified OSC + REST/WebSocket API** (unlocking 30+ consoles: X32/Wing, SQ/Avantis/dLive, Yamaha DM3/QL/CL, M32, Soundcraft, etc.) for:
+  - Syncing Channel Names & Colors (fill-empty by default or explicit sync).
+  - Controlling Console Preamp Gain / 48V Phantom / Trim / Mute directly from Resonate Recorder track strips.
+  - Bidirectional triggers: Console User Buttons trigger `REC` / `STOP` / `FALSE TAKE`, and Resonate Recorder triggers Console `SLATE` / `PL` / Mute Groups.
+- **Q62 (Separate `SLATE` vs. `PRIVATE LINE (PL)` Comms):**
+  - **`SLATE` (PTT or Latch):** Routes mixer comms mic to Mix L/R + Video Village + Headphones (printed on Mix when rolling; dims HP).
+  - **`PRIVATE LINE (PL)` (PTT or Latch):** Routes mixer comms mic **STRICTLY to Boom Op / A2 IFB bus ONLY** — **hard-blocked** at the audio routing layer from ever hitting any recorded track, Mix L/R, or Video Village. Both triggerable via hotkey, foot pedal, Stream Deck, or Mixing Station.
+- **Q63 (Cloud Auto-Upload — Dropbox / Google Drive / S3 / SFTP):** Support **BOTH**:
+  1. Zero-config local sync folder target (Dropbox / Google Drive / OneDrive desktop app).
+  2. Built-in optional **`rclone`** background post-take uploader (MIT, supports Google Drive, Dropbox, OneDrive, Backblaze B2, S3, SFTP) with configurable **bandwidth cap**, **auto-pause/throttle while rolling**, resumable chunked uploads, and live `CLOUD: N/M UPLOADED ✓` status badge.
