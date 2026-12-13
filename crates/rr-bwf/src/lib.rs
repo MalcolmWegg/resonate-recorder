@@ -1,0 +1,15 @@
+//! rr-bwf — part of Resonate Recorder.
+
+pub fn crate_name() -> &'static str {
+    "rr-bwf"
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn smoke_test() {
+        assert_eq!(crate_name(), "rr-bwf");
+    }
+}

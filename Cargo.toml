@@ -1,0 +1,16 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/rr-core",
+    "crates/rr-bwf",
+    "crates/rr-timecode",
+    "crates/rr-storage",
+    "crates/rr-reports",
+    "crates/rr-control",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+repository = "https://git.resonateproductions.ca/malcolm/resonate-recorder"
