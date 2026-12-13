@@ -54,3 +54,15 @@ Route playback stems and utility signals independently to any ASIO/WASAPI output
 - **Bluetooth Timecode:** Receive wireless timecode over BLE from **Tentacle Sync** and **Ambient LockitBT** devices (Windows BLE backend behind a clean trait).
 - **Audio Toolkit Panels:** Real-time **Spectrum Analyzer** (live input or playback hum/RF troubleshooting), **Channel-by-Channel Clip/Peak Finder** across recorded takes, and **Signal/LTC Generator** (1 kHz `-20 dBFS` tone, sine sweeps, pink noise, SMPTE LTC).
 - **Advanced Cart UI Controls:** Track Pinning (pin Mix/Booms to top), Drag-and-Drop Track Reorder, List vs. Grid meter view, Modular Layout Presets saved per project, and **PIN-Locked Guest Mode** (lock config while allowing 2nd operator/A2 to roll transport).
+
+---
+
+## 5. Advanced Show Playback Upgrades (Thumper, BPM Grid & Word-Jump Transcription)
+- **Built-In Thumper Generator (Dedicated Bus E — THUMPER):** Synthesize a clean, configurable sub-bass beat pulse (`35–60 Hz` sine/thump envelope, adjustable frequency & decay) locked sample-accurately to the song's BPM grid and routed to a dedicated **Thumper Output Bus** for silent-dialogue dance scenes (easily high-passed out of boom/lav mics in post).
+- **Auto-BPM Detection + Tap Tempo + Visible BPM Beat Grid:**
+  - Automatically detect song BPM and downbeat phase on file load.
+  - Provide a tactile **`TAP BPM`** button + beat-grid nudge/downbeat-set control.
+  - Overlay a crisp **BPM Beat & Bar Grid** directly on the Show Playback waveform (`Bar 1, 2, 3...` + beat subdivisions) so Cue Markers, A–B Loops, Pre-Roll (`2 bars` / `4 bars`), Click Track, and the **Thumper Generator** all snap and lock tightly to the grid.
+- **Auto-Section Marking & Offline Word-Level Transcription (Jump-to-Word):**
+  - Automatic song-structure/energy-change marker suggestions (`Intro`, `Verse`, `Chorus`, `Bridge`).
+  - Optional offline word-level transcription (e.g., local `whisper.cpp` / ONNX Whisper running asynchronously on a background thread—never on the RT audio thread!) indexing lyric/dialogue words with exact timestamps so the operator can search or click **any word** to jump playback directly to that lyric/line (with configurable bar/second pre-roll).

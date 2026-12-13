@@ -315,3 +315,11 @@ Resonate Recorder is a professional location sound tool. The UI must reject the 
 2. **Tactile Scene & Take Steppers + On-Screen Keypad:** Both `SCENE` and `TAKE` have large, easy-to-hit decrement/increment buttons (`SCENE`: `-`, `+A`, `+#`; `TAKE`: `-`, `+`). Clicking either the Scene or Take value directly opens `SlateKeypadModal` — a touch-friendly on-screen number pad & A–Z slate keyboard (`48x48px` keys).
 3. **Separate Headphone Monitor & Sound Report Panels:** `HeadphoneMonitorPanel` is strictly its own independent audio-monitoring strip. Sound Report (`PDF / CSV / ALE`) export lives cleanly in the Take Browser / Export toolbar — never combined into Headphone Monitoring.
 4. **Full-Width Columnar Take Browser with Separate Clickable Cells:** Display rich metadata across distinct columns (`SCENE`, `TAKE`, `ROLL`, `TC START`, `DUR`, `TRACKS`, `FLAGS`, `NOTES`, `PLAY`). Clicking `SCENE` or `TAKE` independently opens inline edit / on-screen keypad for that specific field.
+
+---
+
+## 6. Approved Refinements (Full 4-Screen Suite Review)
+1. **Take Browser Columns (`Screen 1`):** Drop `ROLL` from the default visible columns (redundant while viewing the active Roll; toggleable only when browsing "All Rolls") to maximize space for `SCENE`, `TAKE`, `TC START`, `DUR`, `TRACKS`, `FLAGS`, and `NOTES`.
+2. **Compact Headphone Monitor (`Screen 1`):** Keep `HeadphoneMonitorPanel` ultra-compact (slim single-strip / ~15% width) so the Take Browser gets maximum width.
+3. **Standard Crosspoint I/O Matrix (`Screen 2`):** Render the I/O Patchbay as a classic, dense pro-audio **crosspoint matrix** (like Dante Controller / RME TotalMix Matrix)—crisp square cells, clean solid crosspoint dots/checkmarks, row+column hover crosshair highlight, and NO connecting diagonal lines.
+4. **Real-Time Waterfall Spectrogram (`Screen 4`):** Add a **Spectrogram** (time × frequency × intensity scrolling waterfall heatmap) alongside/toggleable with the FFT Spectrum Analyzer for spotting intermittent RF hits, camera fans, and HVAC cycles on set.
