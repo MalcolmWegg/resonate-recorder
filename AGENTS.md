@@ -1,0 +1,29 @@
+# AGENTS.md — Resonate Recorder Engineering & Overnight Run Contract
+
+Every autonomous or human contributor working on **Resonate Recorder** MUST follow these non-negotiable engineering and verification rules.
+
+## 1. Source of Truth
+Before writing any code, read:
+- `SPEC.md` — Product vision, crate boundaries, Milestone 0–6 roadmap.
+- `PROGRESS.md` — Current milestone status and next task.
+- `docs/AUDIO_PIPELINE.md` — Real-time thread topology, RAM budget, zero-alloc callback contract, monitor matrix.
+- `docs/BWF_IXML_SPEC.md` — Byte-exact WAV/RF64, BEXT v2, iXML 2.10, crash-safe flushing, in-place re-tagging, False Take workflow.
+- `docs/TIMECODE_AND_ROLL.md` — SMPTE 12M LTC decoder/synth, ToD clock, MTC, Auto-Roll state machine.
+- `docs/UI_WIREFRAMES.md` — High-contrast dark-mode cart UI, -20 dBFS meter ballistics, hotkeys, 44x44px tablet tap targets.
+
+## 2. Non-Negotiable Engineering Guardrails
+1. **Zero-Alloc / Zero-Lock Audio Callback:** The real-time audio callback thread in `rr-core` MUST NEVER allocate on the heap (`Vec::push`, `String`, `Box`, `format!`), acquire a `Mutex`/`RwLock`, or perform file/network I/O. Use `rtrb` and atomics only.
+2. **External Validator Proof for Audio/Metadata:** Every `rr-bwf` integration test MUST verify generated WAV/RF64/BEXT/iXML files with external tools installed in CT 111 (`mediainfo --Output=XML` and `ffprobe`), NOT only with our own parser.
+3. **Bit-Identical In-Place Re-Tagging:** In-place BWF/iXML metadata edits MUST preserve raw `data` chunk audio bytes bit-for-bit (verified via SHA-256).
+4. **Real Signal LTC Testing:** `rr-timecode` tests MUST synthesize real `f32` LTC audio waveforms across all 6 framerates (`23.976`, `24`, `25`, `29.97 DF`, `29.97 NDF`, `30`) and decode them end-to-end (including polarity inversion and ±5% drift).
+5. **Windows Cross-Compile Safety:** Every Rust commit MUST pass BOTH Linux tests AND Windows target type-checking:
+   - `cargo fmt --check`
+   - `cargo clippy --workspace --all-targets -- -D warnings`
+   - `cargo test --workspace`
+   - `cargo check --workspace --target x86_64-pc-windows-gnu`
+6. **Cart-Grade UI (No Generic SaaS Slop):** Follow `docs/UI_WIREFRAMES.md` strictly—high-contrast dark instrument styling (Sound Devices / Boom Recorder aesthetic), 60fps Canvas meters (`-20 dBFS` ref, `2s` peak hold, `> -0.5 dBFS` red clip latch), `44x44px` minimum touch targets.
+7. **Safety & Repo Hygiene:**
+   - Never touch files outside `/home/dev/projects/resonate-recorder`.
+   - Never commit secrets, API keys, or large binary `.wav` test artifacts (write test WAVs to `std::env::temp_dir()`).
+   - Never force-push. Commit cleanly per completed milestone/sub-milestone only after all checks pass.
+   - Always update `PROGRESS.md` and append a concise summary to `REPORT.md` at the end of every run.
