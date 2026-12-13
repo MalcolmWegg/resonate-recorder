@@ -3,8 +3,8 @@
 | Milestone | Scope | Status | Verification Command |
 | :--- | :--- | :--- | :--- |
 | **Milestone 0** | Workspace scaffold, `SPEC.md`, `docs/`, `AGENTS.md`, CT 111 toolchain | **DONE** | `cargo test --workspace` |
-| **Milestone 1** | `rr-bwf`: Poly + Mono BWF/RF64, BEXT v2, iXML 2.10, crash-safe flush, in-place re-tag (`mediainfo` + `ffprobe` verified) | **NEXT** | `cargo test -p rr-bwf` |
-| **Milestone 2** | `rr-timecode`: LTC synth + decoder (6 framerates), ToD clock, MTC parser, Auto-Roll state machine | PENDING | `cargo test -p rr-timecode` |
+| **Milestone 1** | `rr-bwf`: Poly + Mono BWF/RF64, BEXT v2, iXML 2.10, crash-safe flush, in-place re-tag (`mediainfo` + `ffprobe` verified) | **DONE** | `cargo test -p rr-bwf` |
+| **Milestone 2** | `rr-timecode`: LTC synth + decoder (6 framerates), ToD clock, MTC parser, Auto-Roll state machine | **NEXT** | `cargo test -p rr-timecode` |
 | **Milestone 3** | `rr-core` & `rr-storage`: Virtual 64ch backend, WASAPI/ASIO cfg backends, `rtrb` 3–10s pre-roll, 60fps meters, monitor matrix, dual-drive mirroring | PENDING | `cargo test -p rr-core -p rr-storage` |
 | **Milestone 4** | `rr-reports` & `rr-control`: Pure-Rust PDF/CSV/ALE sound reports, HTTP/WS Stream Deck API, OSC, MIDI/Mackie, hotkeys | PENDING | `cargo test -p rr-reports -p rr-control` |
 | **Milestone 4.5** | `rr-playback` & WildTrax Toolkit: Show/Cue Playback (multi-bus, LTC out, markers, count-in, A-B loop, varispeed, Sample Pad, Playlist), Batch Metadata + Note Banks, Snapshots + Recall Safe, Place-by-Timecode Conform, BLE TC, Spectrum Analyzer | PENDING | `cargo test -p rr-playback` |
