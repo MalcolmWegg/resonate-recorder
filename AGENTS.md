@@ -36,3 +36,17 @@ Before writing any code, read:
 - `docs/RELIABILITY_AND_DPC.md` — Process isolation (`rr-daemon`), Windows DPC/ISR watchdog & ETW driver attribution (`rr-diagnostics`), dropout `_PART2` recovery, TC drift monitor, DIT `.mhl`/`.sha256` manifests, slow-drive stall absorption, and mandatory CT 111 chaos tests.
 - `docs/PLAYBACK_AND_TOOLKIT.md` — Dual playback architecture (Take Review Player vs Show/Cue Playback Engine with simultaneous record + LTC out + varispeed + Sample Pad) and WildTrax-parity extensions (Batch Metadata/Note Banks, Snapshots + Recall Safe, Place-by-Timecode Conform, 512ch bitsets, BLE TC, Spectrum Analyzer, Guest Mode). Visual reference: `docs/ui-reference.jpg`.
 - `docs/ARCHITECTURE_MODULARITY.md` — Strict anti-monolith decomposition contract (Rust `.rs` <= 350 lines, React `.tsx`/`.ts` <= 250 lines, enforced by `./scripts/check-modularity.sh`).
+
+## 3. Mandatory 4-Phase Closed-Loop Workflow (Every Milestone)
+Every overnight or interactive milestone build MUST execute all 4 phases before committing:
+1. **Build & Test:** Implement the milestone across clean, focused submodules (`<= 250` lines target for `.rs`, `<= 180` for `.tsx`/`.ts`) with thorough unit + integration tests (including external `mediainfo`/`ffprobe` checks for `rr-bwf` and synthesized signal tests for `rr-timecode`).
+2. **Auto-Refactor & Optimization Pass (Mandatory Before Push):**
+   - Split any file approaching line caps and extract duplicated logic.
+   - Audit every real-time audio/playback hot path for zero heap allocations, zero locks, and minimal branching.
+   - Audit every error path: zero `.unwrap()`, `.expect()`, `panic!()`, or `todo!()` in production `src/` code—return typed `Result`s and degrade gracefully.
+   - Inspect compiler/clippy diagnostics and eliminate all warnings and dead code.
+3. **Full 6-Stage Quality Gate:** Run `./scripts/check-quality.sh` (modularity + zero-panic + `cargo fmt` + `clippy -D warnings` + debug & release `cargo test` + `x86_64-pc-windows-gnu` cross-compile). **Zero failures allowed.**
+4. **Commit, Push & Report:** Commit cleanly to `main`, push to `origin`, update `PROGRESS.md`, and append verified metrics (tests, timings, refactor notes) to `REPORT.md`.
+
+## 4. Continuous Hardening Mode (Post-Milestone 6)
+Once Milestones 1–6 are marked `DONE`, spare-token runs automatically switch to **Continuous Hardening**: fuzz/property-testing BWF/iXML/LTC parsers, running chaos fault-injection soak tests (`docs/RELIABILITY_AND_DPC.md` §5), profiling and optimizing hot paths, and tightening UI responsiveness—always passing `./scripts/check-quality.sh` before pushing.
