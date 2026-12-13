@@ -1,0 +1,362 @@
+//! HTTP/1.1 request parser, REST route dispatcher, and RFC 6455 WebSocket upgrade loop
+//! supporting `HttpControlServer`.
+
+use std::collections::HashMap;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{SocketAddr, TcpStream};
+use std::sync::atomic::Ordering;
+use std::sync::Arc;
+use std::time::Duration;
+
+use serde::Deserialize;
+
+use crate::auth::{validate_safe_route_path, CompanionRole};
+use crate::command::{ControlAction, ControlEvent, ControlSource, MetadataPatch};
+use crate::error::{ControlError, Result};
+use crate::http_api::SharedHttpState;
+use crate::web_companion::COMPANION_HTML;
+use crate::ws::{compute_ws_accept_key, read_ws_frame, write_ws_server_frame, WsFrame};
+
+#[derive(Deserialize)]
+struct PinLoginReq {
+    pin: String,
+}
+
+#[derive(Deserialize, Default)]
+struct CommsReq {
+    active: Option<bool>,
+}
+
+/// Handle a single accepted TCP connection (either one HTTP/1.1 request or a `/ws` session).
+pub(crate) fn handle_connection(
+    mut stream: TcpStream,
+    peer: SocketAddr,
+    shared: Arc<SharedHttpState>,
+) {
+    let mut reader = BufReader::new(match stream.try_clone() {
+        Ok(s) => s,
+        Err(_) => return,
+    });
+
+    let mut request_line = String::new();
+    if reader.read_line(&mut request_line).unwrap_or(0) == 0 {
+        return;
+    }
+    let parts: Vec<&str> = request_line.split_whitespace().collect();
+    if parts.len() < 2 {
+        let _ = write_http(
+            &mut stream,
+            400,
+            "application/json",
+            r#"{"error":"bad request"}"#,
+        );
+        return;
+    }
+    let method = parts[0];
+    let raw_target = parts[1];
+
+    let mut headers = HashMap::new();
+    loop {
+        let mut line = String::new();
+        if reader.read_line(&mut line).unwrap_or(0) == 0 {
+            break;
+        }
+        let trimmed = line.trim_end_matches(['\r', '\n']);
+        if trimmed.is_empty() {
+            break;
+        }
+        if let Some((k, v)) = trimmed.split_once(':') {
+            headers.insert(k.trim().to_ascii_lowercase(), v.trim().to_owned());
+        }
+    }
+
+    let safe_path = match validate_safe_route_path(raw_target) {
+        Ok(p) => p,
+        Err(_) => {
+            let _ = write_http(
+                &mut stream,
+                400,
+                "application/json",
+                r#"{"error":"unsafe route"}"#,
+            );
+            return;
+        }
+    };
+
+    if method == "GET"
+        && safe_path == "/ws"
+        && headers
+            .get("upgrade")
+            .is_some_and(|v| v.eq_ignore_ascii_case("websocket"))
+    {
+        handle_websocket(stream, reader, peer, &headers, shared);
+        return;
+    }
+
+    let content_len: usize = headers
+        .get("content-length")
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0)
+        .min(65_536);
+    let mut body = vec![0u8; content_len];
+    if content_len > 0 && reader.read_exact(&mut body).is_err() {
+        let _ = write_http(
+            &mut stream,
+            400,
+            "application/json",
+            r#"{"error":"truncated body"}"#,
+        );
+        return;
+    }
+
+    let bearer = extract_bearer(&headers);
+    let is_loopback = peer.ip().is_loopback();
+    dispatch_http(
+        method,
+        safe_path,
+        &body,
+        bearer,
+        is_loopback,
+        &mut stream,
+        &shared,
+    );
+}
+
+fn dispatch_http(
+    method: &str,
+    path: &str,
+    body: &[u8],
+    bearer: Option<&str>,
+    is_loopback: bool,
+    stream: &mut TcpStream,
+    shared: &SharedHttpState,
+) {
+    if method == "GET" && (path == "/" || path == "/companion") {
+        let _ = write_http(stream, 200, "text/html; charset=utf-8", COMPANION_HTML);
+        return;
+    }
+
+    if method == "POST" && path == "/api/auth/login" {
+        handle_login(body, stream, shared);
+        return;
+    }
+
+    if method == "GET" && path == "/api/status" {
+        let allowed = shared
+            .auth
+            .lock()
+            .is_ok_and(|mut a| a.authorize_request(is_loopback, bearer, false).is_ok());
+        if !allowed {
+            let _ = write_http(stream, 403, "application/json", r#"{"error":"forbidden"}"#);
+            return;
+        }
+        let json = shared
+            .status
+            .lock()
+            .ok()
+            .and_then(|s| serde_json::to_string(&*s).ok())
+            .unwrap_or_else(|| "{}".to_owned());
+        let _ = write_http(stream, 200, "application/json", &json);
+        return;
+    }
+
+    let action = match (method, path) {
+        ("POST", "/api/record") => Some(ControlAction::Record),
+        ("POST", "/api/stop") => Some(ControlAction::Stop),
+        ("POST", "/api/circle") => Some(ControlAction::MarkCircle),
+        ("POST", "/api/false-take") => Some(ControlAction::MarkFalseTake),
+        ("POST", "/api/wild-track") => Some(ControlAction::MarkWildTrack),
+        ("POST", "/api/slate") => Some(parse_comms_action(body, false)),
+        ("POST", "/api/private-line") => Some(parse_comms_action(body, true)),
+        ("POST", "/api/metadata") => match serde_json::from_slice::<MetadataPatch>(body) {
+            Ok(patch) => Some(ControlAction::UpdateMetadata(patch)),
+            Err(_) => {
+                let _ = write_http(
+                    stream,
+                    400,
+                    "application/json",
+                    r#"{"error":"invalid metadata json"}"#,
+                );
+                return;
+            }
+        },
+        _ => None,
+    };
+
+    let Some(action) = action else {
+        let _ = write_http(stream, 404, "application/json", r#"{"error":"not found"}"#);
+        return;
+    };
+
+    let auth_ok = shared.auth.lock().is_ok_and(|mut a| {
+        matches!(
+            a.authorize_request(is_loopback, bearer, true),
+            Ok(CompanionRole::MixerUnlocked)
+        )
+    });
+    if !auth_ok {
+        let _ = write_http(
+            stream,
+            403,
+            "application/json",
+            r#"{"error":"mixer pin required"}"#,
+        );
+        return;
+    }
+
+    let source = if bearer.is_some() {
+        ControlSource::WebCompanion
+    } else {
+        ControlSource::HttpApi
+    };
+    let _ = shared.action_tx.send(ControlEvent::now(source, action));
+    let _ = write_http(stream, 200, "application/json", r#"{"ok":true}"#);
+}
+
+fn handle_login(body: &[u8], stream: &mut TcpStream, shared: &SharedHttpState) {
+    let Ok(req) = serde_json::from_slice::<PinLoginReq>(body) else {
+        let _ = write_http(
+            stream,
+            400,
+            "application/json",
+            r#"{"error":"invalid json"}"#,
+        );
+        return;
+    };
+    let auth_res = shared
+        .auth
+        .lock()
+        .map_err(|_| ControlError::AuthDenied("auth lock poisoned".into()))
+        .and_then(|mut a| a.login_with_pin(&req.pin));
+    match auth_res {
+        Ok(token) => {
+            let resp = format!(r#"{{"token":"{token}","role":"mixer_unlocked"}}"#);
+            let _ = write_http(stream, 200, "application/json", &resp);
+        }
+        Err(_) => {
+            let _ = write_http(
+                stream,
+                401,
+                "application/json",
+                r#"{"error":"invalid pin"}"#,
+            );
+        }
+    }
+}
+
+fn parse_comms_action(body: &[u8], is_private_line: bool) -> ControlAction {
+    let req = serde_json::from_slice::<CommsReq>(body).unwrap_or_default();
+    match (is_private_line, req.active) {
+        (false, Some(active)) => ControlAction::SlatePtt { active },
+        (false, None) => ControlAction::SlateLatchToggle,
+        (true, Some(active)) => ControlAction::PrivateLinePtt { active },
+        (true, None) => ControlAction::PrivateLineLatchToggle,
+    }
+}
+
+fn handle_websocket(
+    mut stream: TcpStream,
+    mut reader: BufReader<TcpStream>,
+    peer: SocketAddr,
+    headers: &HashMap<String, String>,
+    shared: Arc<SharedHttpState>,
+) {
+    let Some(key) = headers.get("sec-websocket-key") else {
+        let _ = write_http(&mut stream, 400, "text/plain", "missing Sec-WebSocket-Key");
+        return;
+    };
+    let bearer = extract_bearer(headers);
+    let is_loopback = peer.ip().is_loopback();
+    let Some(role) = shared
+        .auth
+        .lock()
+        .ok()
+        .and_then(|mut a| a.authorize_request(is_loopback, bearer, false).ok())
+    else {
+        let _ = write_http(&mut stream, 403, "text/plain", "forbidden");
+        return;
+    };
+
+    let accept = compute_ws_accept_key(key);
+    let handshake = format!(
+        "HTTP/1.1 101 Switching Protocols\r\n\
+         Upgrade: websocket\r\n\
+         Connection: Upgrade\r\n\
+         Sec-WebSocket-Accept: {accept}\r\n\r\n"
+    );
+    if stream.write_all(handshake.as_bytes()).is_err() || stream.flush().is_err() {
+        return;
+    }
+
+    if let Ok(json) = shared
+        .status
+        .lock()
+        .map_err(|_| ControlError::ChannelClosed)
+        .and_then(|s| serde_json::to_string(&*s).map_err(ControlError::from))
+    {
+        let _ = write_ws_server_frame(&mut stream, &WsFrame::Text(json));
+    }
+
+    if let Ok(push_clone) = stream.try_clone() {
+        if let Ok(mut clients) = shared.ws_clients.lock() {
+            clients.push(push_clone);
+        }
+    }
+
+    let _ = reader
+        .get_ref()
+        .set_read_timeout(Some(Duration::from_millis(100)));
+    while !shared.stop.load(Ordering::SeqCst) {
+        match read_ws_frame(&mut reader) {
+            Ok(WsFrame::Text(txt)) => {
+                if role == CompanionRole::MixerUnlocked {
+                    if let Ok(action) = serde_json::from_str::<ControlAction>(&txt) {
+                        let _ = shared
+                            .action_tx
+                            .send(ControlEvent::now(ControlSource::WebSocket, action));
+                    }
+                }
+            }
+            Ok(WsFrame::Ping(data)) => {
+                let _ = write_ws_server_frame(&mut stream, &WsFrame::Pong(data));
+            }
+            Ok(WsFrame::Close) => {
+                let _ = write_ws_server_frame(&mut stream, &WsFrame::Close);
+                break;
+            }
+            Ok(WsFrame::Binary(_) | WsFrame::Pong(_)) => {}
+            Err(ControlError::Io(ref e))
+                if e.kind() == std::io::ErrorKind::WouldBlock
+                    || e.kind() == std::io::ErrorKind::TimedOut => {}
+            Err(_) => break,
+        }
+    }
+}
+
+fn extract_bearer(headers: &HashMap<String, String>) -> Option<&str> {
+    headers.get("authorization").and_then(|v| {
+        v.strip_prefix("Bearer ")
+            .or_else(|| v.strip_prefix("bearer "))
+    })
+}
+
+fn write_http(stream: &mut TcpStream, status: u16, content_type: &str, body: &str) -> Result<()> {
+    let reason = match status {
+        200 => "OK",
+        400 => "Bad Request",
+        401 => "Unauthorized",
+        403 => "Forbidden",
+        404 => "Not Found",
+        _ => "Error",
+    };
+    let resp = format!(
+        "HTTP/1.1 {status} {reason}\r\n\
+         Content-Type: {content_type}\r\n\
+         Content-Length: {}\r\n\
+         Connection: close\r\n\r\n{body}",
+        body.len()
+    );
+    stream.write_all(resp.as_bytes())?;
+    stream.flush()?;
+    Ok(())
+}

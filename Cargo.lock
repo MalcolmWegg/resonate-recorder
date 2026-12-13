@@ -283,6 +283,15 @@ dependencies = [
 [[package]]
 name = "rr-control"
 version = "0.1.0"
+dependencies = [
+ "crossbeam-channel",
+ "rr-daemon",
+ "rr-timecode",
+ "serde",
+ "serde_json",
+ "sha2",
+ "uuid",
+]
 
 [[package]]
 name = "rr-core"
@@ -321,6 +330,14 @@ version = "0.1.0"
 [[package]]
 name = "rr-reports"
 version = "0.1.0"
+dependencies = [
+ "rr-bwf",
+ "rr-storage",
+ "rr-timecode",
+ "serde",
+ "serde_json",
+ "sha2",
+]
 
 [[package]]
 name = "rr-storage"

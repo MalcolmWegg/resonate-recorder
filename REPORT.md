@@ -49,3 +49,38 @@
   - `rr-bwf` (15/15, `mediainfo` + `ffprobe`), `rr-timecode` (21/21), and remaining crate smoke tests (3/3) all passed in debug & release.
   - `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, modularity check, zero-panic check, and Windows `x86_64-pc-windows-gnu` cross-compile (`0.25s`, 0 warnings) all passed.
 - **Next Up:** Milestone 4 (`rr-reports` & `rr-control`).
+
+## 2026-12-13 — Milestone 4 (`rr-reports` & `rr-control`) COMPLETE
+- **Implemented:** 23 modular, pure-Rust source files across 2 crates (zero external C/heavy deps, all `<= 433` lines, `lib.rs <= 64` lines, zero `.unwrap()`/`.expect()`/`panic!()`/`todo!()` in production `src/`):
+  - **`rr-reports` (9 files, max 418 lines):**
+    - `error`, `model` (`PageFormat` Q22 Letter/A4 Landscape/Portrait, `LogoImage` PNG/SVG, `RollReportData::from_bwf_dir` scanning real `rr-bwf` WAVs + `FalseTakes/`, `from_take_records` SQLite bridge),
+    - `pdf_writer` (pure-Rust PDF 1.4 serializer with exact byte-offset `xref`, Type1 fonts, native 8-bit PNG `/FlateDecode` Predictor-15 XObject embedding, vector SVG logo primitives),
+    - `pdf` (broadcast dark-header Sound Report with multi-page pagination, track roster strip, Q21 grayed-out + strikethrough False Takes, Q7 LTC Free-Run & Driver Auto-Reset flags, DIT mirror summary footer),
+    - `csv` (RFC 4180 CSV exporter with full `SPEC.md` columns + Q21 False Takes),
+    - `ale` (Avid Media Composer tab-delimited ALE exporter with `Trk1..TrkN` & DF/NDF timecode formatting),
+    - `rpp` (REAPER `.RPP` review session placing takes at exact BEXT `TimeReference` with muted False Takes & timeline markers),
+    - `wrap_pack` (background `spawn_roll_report_job` worker thread + 1-Click `DELIVERY_{ROLL}/` DIT Wrap Pack copying WAVs/transcripts, optional Poly→Mono split, generating PDF/CSV/ALE/RPP, writing Silverstack `.mhl`/`.sha256`, and running independent read-back verification -> `✓ 100% DIT VERIFIED`), `lib`.
+  - **`rr-control` (14 files, max 433 lines):**
+    - `error`, `command` (`ControlAction`, `ControlEvent`, `ControlStatus`, `rr-daemon` `DaemonCommand` bridge, Q62 separate `SLATE` vs `PL`),
+    - `auth` (`127.0.0.1` localhost-only default, explicit LAN opt-in, rotating 6-digit PIN + QR pairing URI, Read-Only Monitor vs PIN-Unlocked Mixer Mode, path-traversal route rejection),
+    - `ws` (pure-Rust RFC 6455 WebSocket handshake with FIPS 180-4 SHA-1 + Base64 + masked/unmasked frame codec),
+    - `web_companion` (self-contained matte-obsidian dark-mode HTML5 LAN Web Companion with Read-Only Monitor & PIN-Unlocked Mixer Mode),
+    - `http_api` + `http_routes` (multithreaded HTTP/1.1 REST API `/api/status`, `/api/record`, `/api/stop`, `/api/circle`, `/api/false-take`, `/api/wild-track`, `/api/slate`, `/api/private-line`, `/api/metadata`, `/api/auth/login` + `/ws` real-time push & command stream),
+    - `osc` (pure-Rust OSC 1.0 codec + `#bundle` support + `127.0.0.1`-default UDP `/resonate/*` server + live status/meter broadcaster),
+    - `mixing_station` (Q61 universal console bridge: Q42/Q61 Fill-Empty-Only default vs OverwriteAll name/color sync, preamp gain/48V/mute & `SLATE`/`PL` mute-group OSC encoders, inbound Console User Button triggers, REST JSON parser),
+    - `rf_telemetry` (Q41 & `SIGNATURE_FEATURES.md` §5: all 5 wireless receiver protocol plugins — Shure Axient Digital/ULX-D, Sound Devices A20-Nexus/Astral, Wisycom, Lectrosonics, Sennheiser EW-DX/Spectera — + `RfTelemetryRegistry` track binding & `< 15%` low-battery / RF dropout alerts),
+    - `midi` (MIDI 1.0 codec, MMC SysEx, Q45 bidirectional Mackie Control Universal motorized faders / REC-Solo-Mute LEDs / 7-seg TC / LCD scribble strip SysEx, live `rr-timecode::MtcParser` passthrough, serializable MIDI Learn),
+    - `gpio_serial` (Q43 debounced CTS/DSR/DCD/RI contact closures + momentary PTT + ASCII RS-232 commands & tally output),
+    - `hotkeys` (Q26 typing-focus safety suppressing bare `Space` while keeping `Ctrl+R`/`F9`–`F12`/hardware active, Q44 3-pedal USB HID foot switch default, `HotkeyBackend` trait + Windows `VK_*` mapping, Q59 `resonate-profile.json` export/import), `lib`.
+- **Auto-Refactor & Optimization Improvements:**
+  - Split `rr-control/src/http_api.rs` (482 lines) into `http_api.rs` (181 lines) + `http_routes.rs` (362 lines) and tightened `rr-reports/src/pdf.rs` (455 -> 418 lines) so every `.rs` module stays cleanly below the 450-line ceiling.
+  - Added single-allocation `encode_ws_server_frame_bytes()` fan-out in `HttpControlServer::update_status()` so broadcasting live status/TC to multiple WebSocket/Stream Deck/Companion clients encodes the RFC 6455 frame once instead of per-client.
+  - Eliminated per-row heap `Vec` allocation in PDF flag formatting (`write_flags_into` with reused buffer) and eliminated intermediate `String` allocation in `encode_osc_message()` type-tag encoding.
+  - Switched SHA-1 block iteration in `ws.rs` to `as_chunks::<64>().0` and resolved every Clippy lint (`-D warnings`).
+- **Verified (`./scripts/check-quality.sh` — ALL 6 GATES PASSED, ZERO WARNINGS):**
+  - **18/18 new Milestone 4 tests** (**84/84 total workspace tests**) passed in both **debug** and **release** profiles:
+    - `rr-reports` (7/7, `0.18s` release): `pdf_generation` (3/3: exact PDF 1.4 `xref` byte-offset validation, Q22 Letter Landscape & A4 Portrait, PNG Predictor-15 XObject & SVG vector logos, Q21 strikethrough False Takes, multi-page pagination), `csv_export` (1/1: RFC 4180 escaping & False Takes), `ale_export` (1/1: Avid Media Composer columns, `Trk1..3`, 29.97 DF TC), `report_content_accuracy` (2/2: real `rr-bwf` WAV + `mark_false_take` scan, `.RPP` `TimeReference` placement & muted False Takes, background worker job, 1-Click DIT Wrap Pack with Poly→Mono split + `.mhl`/`.sha256` read-back `✓ 100% DIT VERIFIED`, SQLite `TakeRecord` bridge).
+    - `rr-control` (11/11, `0.26s` release): `http_api` (2/2: localhost Stream Deck endpoints `< 50 ms`, LAN PIN auth/rotation, 403 Read-Only enforcement, path-traversal rejection), `websocket_stream` (2/2: RFC 6455 test vector, live status push, Ping/Pong, masked JSON command dispatch), `osc_protocol` (1/1: live UDP loopback, `#bundle`, status/meter broadcast), `midi_mapping` (1/1: MMC, bidirectional Mackie Control faders/LEDs/TC/LCD, `rr-timecode` MTC full/quarter-frame passthrough, MIDI Learn), `hotkey_registration` (2/2: Q26 typing-focus guard, Windows `VK_*` flags, Q44 3-pedal USB HID default, Q59 `resonate-profile.json`), `ecosystem_integrations` (3/3: Q61 Mixing Station bridge, Q41 all 5 wireless RF receiver plugins + alerts, Q43 debounced GPIO/RS-232 & tally).
+  - All existing crates (`rr-bwf` 15/15 incl. `mediainfo` + `ffprobe`, `rr-timecode` 21/21, `rr-core` 12/12, `rr-storage` 8/8, `rr-diagnostics` 3/3, `rr-daemon` 6/6 incl. CT-111-A..D chaos suite, `rr-playback` 1/1) passed in debug & release.
+  - `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings` (`0.19s`), modularity check, zero-panic check, and Windows `x86_64-pc-windows-gnu` cross-compile (`1.27s`, 0 warnings) all passed.
+- **Next Up:** Milestone 4.5 (`rr-playback` & WildTrax Toolkit).
