@@ -1,3 +1,6 @@
+import { useEffect, useState } from 'react';
+import { cmdListAudioDevices, cmdSelectAudioDevice } from '../../ipc/commands';
+import type { AudioDeviceList } from '../../ipc/types';
 import { useTransportStore } from '../../stores/transportStore';
 
 export function AudioEngineTab() {
@@ -14,12 +17,112 @@ export function AudioEngineTab() {
   } = useTransportStore();
   const isRec = transport === 'recording';
 
+  const [devices, setDevices] = useState<AudioDeviceList | null>(null);
+  const [selectedIn, setSelectedIn] = useState<string>('none');
+  const [selectedOut, setSelectedOut] = useState<string>('none');
+  const [busy, setBusy] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const refreshDevices = async () => {
+    setBusy(true);
+    setErrorMsg(null);
+    try {
+      const res = await cmdListAudioDevices();
+      if (res) {
+        setDevices(res);
+        setSelectedIn(res.activeInput || 'none');
+        setSelectedOut(res.activeOutput || 'none');
+      }
+    } catch (err) {
+      setErrorMsg(String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  useEffect(() => {
+    void refreshDevices();
+  }, []);
+
+  const applyDevices = async (nextIn: string, nextOut: string) => {
+    setSelectedIn(nextIn);
+    setSelectedOut(nextOut);
+    setBusy(true);
+    setErrorMsg(null);
+    try {
+      const res = await cmdSelectAudioDevice(nextIn, nextOut);
+      if (res) {
+        setDevices(res);
+      }
+    } catch (err) {
+      setErrorMsg(String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <div className="bg-bg-panel border border-border-hard p-3 flex flex-col gap-3 font-mono text-xs">
-      <div className="font-bold text-border-active uppercase">
-        AUDIO ENGINE {isRec ? '— LOCKED DURING RECORDING' : ''}
+      <div className="flex items-center justify-between gap-2">
+        <div className="font-bold text-border-active uppercase">
+          AUDIO INTERFACE &amp; ENGINE {isRec ? '— LOCKED DURING RECORDING' : ''}
+        </div>
+        <button
+          type="button"
+          disabled={isRec || busy}
+          onClick={() => void refreshDevices()}
+          className="px-2.5 py-1 bg-bg-inset border border-border-hard hover:border-border-active text-text-primary disabled:opacity-50"
+        >
+          {busy ? 'SCANNING...' : 'REFRESH DEVICES'}
+        </button>
       </div>
-      <div className="flex flex-wrap gap-4">
+
+      <div className="px-2.5 py-1.5 bg-bg-inset border border-border-soft flex items-center justify-between">
+        <span className={devices?.liveActive ? 'text-status-ok font-bold' : 'text-status-warn'}>
+          {devices?.statusMessage ?? 'Browser Preview Mode (no native Windows audio host)'}
+        </span>
+        {errorMsg && <span className="text-status-rec font-bold">{errorMsg}</span>}
+      </div>
+
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+        <label className="flex flex-col gap-1">
+          <span className="text-text-muted">INPUT AUDIO INTERFACE (WASAPI / DVS / USB)</span>
+          <select
+            disabled={isRec || busy}
+            value={selectedIn}
+            onChange={(e) => void applyDevices(e.target.value, selectedOut)}
+            className="bg-bg-inset border border-border-hard px-2 py-2 text-text-primary"
+          >
+            <option value="none">-- Select Audio Input Interface --</option>
+            {(devices?.inputs ?? []).map((dev) => (
+              <option key={dev.id} value={dev.id}>
+                {dev.name} ({dev.channels}ch · {dev.sampleRate} Hz · {dev.backend})
+                {dev.isDefault ? ' [Default]' : ''}
+              </option>
+            ))}
+          </select>
+        </label>
+
+        <label className="flex flex-col gap-1">
+          <span className="text-text-muted">HEADPHONE MONITOR OUTPUT</span>
+          <select
+            disabled={isRec || busy}
+            value={selectedOut}
+            onChange={(e) => void applyDevices(selectedIn, e.target.value)}
+            className="bg-bg-inset border border-border-hard px-2 py-2 text-text-primary"
+          >
+            <option value="none">-- System Default Output --</option>
+            {(devices?.outputs ?? []).map((dev) => (
+              <option key={dev.id} value={dev.id}>
+                {dev.name} ({dev.channels}ch · {dev.sampleRate} Hz · {dev.backend})
+                {dev.isDefault ? ' [Default]' : ''}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+
+      <div className="flex flex-wrap gap-4 pt-1 border-t border-border-soft">
         <label className="flex flex-col gap-1">
           <span className="text-text-muted">SAMPLE RATE</span>
           <select
@@ -64,6 +167,7 @@ export function AudioEngineTab() {
           </select>
         </label>
       </div>
+
       <label className="flex items-center gap-2">
         <input type="checkbox" checked={holdToneOnRec} onChange={toggleHoldToneOnRec} />
         <span>Q49: Hold 1 kHz Tone on REC Start (Head-of-Roll override)</span>

@@ -1,5 +1,6 @@
 import { invokeBridge } from './daemonClient';
 import type {
+  AudioDeviceList,
   FullStateSnapshot,
   PreflightReport,
   ReportExportResult,
@@ -51,3 +52,7 @@ export const cmdDeleteWhisperModel = (
   projectDir?: string,
   strictNda?: boolean,
 ) => invokeBridge<boolean>('delete_whisper_model', { modelId, projectDir, strictNda });
+
+export const cmdListAudioDevices = () => invokeBridge<AudioDeviceList>('list_audio_devices');
+export const cmdSelectAudioDevice = (inputId: string, outputId: string) =>
+  invokeBridge<AudioDeviceList>('select_audio_device', { inputId, outputId });

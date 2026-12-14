@@ -137,3 +137,21 @@ pub fn run_preflight_audit(engine: State<'_, SharedEngine>) -> Result<PreflightR
     let guard = lock_engine(&engine)?;
     Ok(run_cart_preflight(&guard.state))
 }
+
+#[tauri::command]
+pub fn list_audio_devices(
+    engine: State<'_, SharedEngine>,
+) -> Result<crate::audio_io::AudioDeviceListDto, String> {
+    Ok(lock_engine(&engine)?.audio.list_devices())
+}
+
+#[tauri::command]
+pub fn select_audio_device(
+    engine: State<'_, SharedEngine>,
+    input_id: String,
+    output_id: String,
+) -> Result<crate::audio_io::AudioDeviceListDto, String> {
+    lock_engine(&engine)?
+        .audio
+        .select_devices(&input_id, &output_id)
+}

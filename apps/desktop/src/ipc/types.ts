@@ -213,3 +213,21 @@ export interface UpdateStatusInfo {
   notesSummary: string | null;
   message: string;
 }
+
+export interface AudioDeviceInfo {
+  id: string;
+  name: string;
+  channels: number;
+  sampleRate: number;
+  isDefault: boolean;
+  backend: string;
+}
+
+export interface AudioDeviceList {
+  inputs: AudioDeviceInfo[];
+  outputs: AudioDeviceInfo[];
+  activeInput: string;
+  activeOutput: string;
+  liveActive: boolean;
+  statusMessage: string;
+}

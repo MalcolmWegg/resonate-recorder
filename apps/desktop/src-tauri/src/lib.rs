@@ -1,5 +1,6 @@
 //! Resonate Recorder Tauri v2 desktop backend library.
 
+pub mod audio_io;
 pub mod commands;
 pub mod engine_bridge;
 pub mod report_bridge;
@@ -59,6 +60,8 @@ pub fn run() {
             commands::request_ui_close,
             commands::export_report,
             commands::run_preflight_audit,
+            commands::list_audio_devices,
+            commands::select_audio_device,
             runtime_bridge::get_runtime_env,
             runtime_bridge::check_for_updates,
             runtime_bridge::get_whisper_models,

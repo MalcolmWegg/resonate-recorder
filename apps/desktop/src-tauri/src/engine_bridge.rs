@@ -3,6 +3,7 @@
 use rr_core::{MeterBank, ToneConfig, ToneGenerator};
 use rr_storage::{scene_step_letter, scene_step_number};
 
+use crate::audio_io::{LiveAudioSession, VIRTUAL_DEVICE_ID};
 use crate::seed::{
     build_default_drives, build_default_monitor, build_default_tracks, build_seed_takes,
     DEFAULT_TRACK_COUNT,
@@ -11,6 +12,7 @@ use crate::types::{BannerDto, FullStateDto, MeterFrameDto, TakeDto, UiTransportS
 
 pub struct DesktopEngine {
     pub state: FullStateDto,
+    pub audio: LiveAudioSession,
     meters: Option<MeterBank>,
     tone: ToneGenerator,
     phase: f64,
@@ -58,6 +60,7 @@ impl DesktopEngine {
                 dpc_p99_us: 198,
                 dpc_severity: "GREEN".into(),
             },
+            audio: LiveAudioSession::new(DEFAULT_TRACK_COUNT),
             meters: MeterBank::new(DEFAULT_TRACK_COUNT, 48_000).ok(),
             tone: ToneGenerator::new(48_000, ToneConfig::default()),
             phase: 0.0,
@@ -249,15 +252,18 @@ impl DesktopEngine {
         let block_frames = 32usize;
         self.interleaved_buf.resize(block_frames * count, 0.0);
         self.bases_buf.resize(count, 0.0);
+        let virtual_mode = self.audio.active_input_id == VIRTUAL_DEVICE_ID;
         for (i, track) in self.state.tracks.iter().enumerate() {
             let base = if self.state.tone_active && track.armed && !track.ltc_channel {
                 0.10_f32
-            } else if track.armed && !track.ltc_channel {
+            } else if self.audio.live_active {
+                self.audio.tap.take_channel_peak(i)
+            } else if virtual_mode && track.armed && !track.ltc_channel {
                 let wave = ((self.phase * (1.0 + i as f64 * 0.23)).sin() * 0.5 + 0.5) as f32;
                 let mod2 = ((self.phase * 0.37 + i as f64).cos() * 0.5 + 0.5) as f32;
                 (0.015 + wave * mod2 * 0.38).min(0.92)
             } else {
-                0.0005
+                0.0_f32
             };
             self.bases_buf[i] = base;
             for f in 0..block_frames {
@@ -293,11 +299,16 @@ impl DesktopEngine {
             }
         }
 
+        let avg_level = self.bases_buf.iter().copied().fold(0.0_f32, f32::max);
         let spectrum_bins: Vec<f32> = (0..64)
             .map(|b| {
-                let norm = b as f32 / 64.0;
-                let fundamental = ((self.phase * 1.3 + b as f64 * 0.25).sin() as f32) * 0.5 + 0.5;
-                (-68.0 + (1.0 - norm * 0.65) * 44.0 * fundamental).clamp(-84.0, -4.0)
+                if avg_level <= 0.0005 {
+                    -84.0
+                } else {
+                    let norm = b as f32 / 64.0;
+                    let shape = (1.0 - norm * 0.65).max(0.1);
+                    (20.0 * (avg_level * shape).max(1e-5).log10()).clamp(-84.0, -4.0)
+                }
             })
             .collect();
 
