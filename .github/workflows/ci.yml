@@ -1,0 +1,118 @@
+name: CI Matrix (Linux + Windows x64)
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  linux-quality:
+    name: Linux Quality Gate, Chaos Suite & Win64 Cross-Compile
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install system validators & Tauri Linux prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            mediainfo ffmpeg mingw-w64 \
+            libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+
+      - name: Setup Rust toolchain (+ x86_64-pc-windows-gnu)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+          targets: x86_64-pc-windows-gnu
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+
+      - name: Run full 6-stage quality gate
+        run: ./scripts/check-quality.sh
+
+      - name: Verify rr-core optional ASIO feature gate (Linux + Windows target)
+        run: |
+          cargo check -p rr-core --features asio
+          cargo check -p rr-core --features asio --target x86_64-pc-windows-gnu
+
+      - name: Build & test desktop React frontend
+        working-directory: apps/desktop
+        run: |
+          npm ci
+          npm test
+          npm run build
+
+      - name: Clippy & test Tauri v2 desktop backend
+        working-directory: apps/desktop/src-tauri
+        run: |
+          cargo fmt --check
+          cargo clippy --all-targets -- -D warnings
+          cargo test
+
+      - name: Verify Portable bundle packaging layout (dry-run)
+        run: ./scripts/package-portable-dryrun.sh
+
+  windows-x64-package:
+    name: Windows x64 Tests, MSI/NSIS Installers & Portable ZIP
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+
+      - name: Run Windows workspace clippy & tests
+        run: |
+          cargo clippy --workspace --all-targets -- -D warnings
+          cargo test --workspace
+          cargo check -p rr-core --features asio
+
+      - name: Build rr-daemon release binary
+        run: cargo build --release -p rr-daemon
+
+      - name: Install & test desktop React frontend
+        working-directory: apps/desktop
+        run: |
+          npm ci
+          npm test
+          npm run build
+
+      - name: Build Windows x64 Tauri v2 MSI & NSIS bundles
+        working-directory: apps/desktop
+        run: npx @tauri-apps/cli@2 build --bundles msi,nsis
+
+      - name: Assemble zero-install Portable ZIP (portable.flag) & SHA256SUMS
+        shell: pwsh
+        run: |
+          $version = (Select-String -Path Cargo.toml -Pattern 'version\s*=\s*"([^"]+)"' | Select-Object -First 1).Matches.Groups[1].Value
+          ./scripts/package-windows-portable.ps1 -Version $version -OutDir dist-release
+
+      - name: Upload Windows MSI, NSIS EXE & Portable ZIP artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: resonate-recorder-win64-artifacts
+          path: |
+            dist-release/*.msi
+            dist-release/*.exe
+            dist-release/*.zip
+            dist-release/SHA256SUMS.txt
+          if-no-files-found: error

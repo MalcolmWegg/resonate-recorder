@@ -1,6 +1,7 @@
 /target
 **/node_modules
 **/dist
+/dist-release
 .DS_Store
 *.log
 *.wav
@@ -8,3 +9,10 @@
 
 apps/desktop/src-tauri/target
 apps/desktop/src-tauri/gen
+
+# Never commit proprietary Steinberg ASIO SDK headers or local Whisper models
+asio-sdk/
+ASIOSDK*/
+ggml-*.bin
+ggml-*.bin.part
+resonate-data/

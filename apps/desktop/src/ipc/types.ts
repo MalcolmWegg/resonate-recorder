@@ -169,3 +169,47 @@ export interface ResonateProfile {
   soloMode: SoloMode;
   meterTap: MeterTap;
 }
+
+export type RuntimeMode = 'portable' | 'installed' | 'strict_nda';
+
+export interface RuntimeEnvInfo {
+  version: string;
+  mode: RuntimeMode;
+  usesAppdata: boolean;
+  dataDir: string;
+  modelsDir: string;
+  portableFlagPath: string;
+  zeroTelemetry: boolean;
+}
+
+export interface WhisperModelItem {
+  id: string;
+  filename: string;
+  displayName: string;
+  language: string;
+  approxMb: number;
+  recommendedDefault: boolean;
+  description: string;
+  downloadUrl: string;
+  installed: boolean;
+  localPath: string;
+  actualBytes: number;
+  sha256: string | null;
+}
+
+export type UpdateStatusKind =
+  | 'idle'
+  | 'checking'
+  | 'up_to_date'
+  | 'update_available'
+  | 'offline_skipped'
+  | 'disabled';
+
+export interface UpdateStatusInfo {
+  status: UpdateStatusKind;
+  currentVersion: string;
+  latestVersion: string | null;
+  releaseUrl: string | null;
+  notesSummary: string | null;
+  message: string;
+}

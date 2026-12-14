@@ -1,0 +1,97 @@
+import { useRuntimeStore } from '../../stores/runtimeStore';
+
+const MODE_LABELS: Record<string, string> = {
+  portable: 'PORTABLE USB (portable.flag)',
+  installed: 'INSTALLED (OS APPDATA)',
+  strict_nda: 'STRICT STUDIO NDA (PROJECT ONLY)',
+};
+
+export function UpdateRuntimeCard() {
+  const {
+    runtimeEnv,
+    strictNdaMode,
+    updateCheckEnabled,
+    updateStatus,
+    toggleStrictNda,
+    toggleUpdateCheck,
+    runUpdateCheck,
+  } = useRuntimeStore();
+
+  const modeLabel = MODE_LABELS[runtimeEnv.mode] ?? runtimeEnv.mode.toUpperCase();
+  const hasUpdate = updateStatus.status === 'update_available';
+
+  return (
+    <div className="bg-bg-panel border border-border-hard p-3 flex flex-col gap-2.5 font-mono text-xs">
+      <div className="flex items-center justify-between gap-2">
+        <span className="font-bold text-border-active uppercase">
+          RUNTIME MODE, PRIVACY (Q28/Q54) &amp; UPDATES (Q27)
+        </span>
+        <span className="px-2 py-0.5 border border-border-soft bg-bg-inset text-[10px]">
+          v{runtimeEnv.version} • ZERO TELEMETRY
+        </span>
+      </div>
+
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-2 bg-bg-inset border border-border-soft p-2.5">
+        <div className="flex flex-col gap-1">
+          <div className="text-[10px] text-text-secondary">ACTIVE STORAGE MODE</div>
+          <div className="font-bold text-text-primary">{modeLabel}</div>
+          <div className="text-[11px] text-text-secondary truncate" title={runtimeEnv.dataDir}>
+            Data: {runtimeEnv.dataDir}
+          </div>
+          <div className="text-[11px] text-text-secondary">
+            AppData Footprint: {runtimeEnv.usesAppdata ? 'OS Local AppData' : 'ZERO AppData Writes'}
+          </div>
+        </div>
+
+        <div className="flex flex-col gap-1.5 items-start md:items-end justify-center">
+          <button
+            type="button"
+            onClick={() => void toggleStrictNda()}
+            className={`hw-key px-3 min-h-[40px] text-[11px] ${
+              strictNdaMode ? 'border-status-amber text-status-amber' : ''
+            }`}
+          >
+            {strictNdaMode ? 'STRICT NDA MODE: ON' : 'STRICT NDA MODE: OFF'}
+          </button>
+          <span className="text-[10px] text-text-secondary">
+            Q54: Keeps Sides, transcripts &amp; models strictly inside project drive.
+          </span>
+        </div>
+      </div>
+
+      <div className="flex flex-wrap items-center justify-between gap-2 bg-bg-inset border border-border-soft p-2.5">
+        <div className="flex flex-col gap-0.5">
+          <div className="flex items-center gap-2">
+            <span className="font-bold">SILENT UPDATE CHECK (Q27)</span>
+            {hasUpdate && (
+              <span className="px-2 py-0.5 bg-status-amber text-black font-bold text-[10px]">
+                UPDATE AVAILABLE: v{updateStatus.latestVersion}
+              </span>
+            )}
+          </div>
+          <div className="text-[11px] text-text-secondary">{updateStatus.message}</div>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={toggleUpdateCheck}
+            className={`hw-key px-2.5 min-h-[38px] text-[11px] ${
+              updateCheckEnabled ? 'border-status-green text-status-green' : 'text-text-secondary'
+            }`}
+          >
+            {updateCheckEnabled ? 'STARTUP CHECK: ON' : 'AIR-GAPPED: OFF'}
+          </button>
+          <button
+            type="button"
+            onClick={() => void runUpdateCheck()}
+            disabled={updateStatus.status === 'checking'}
+            className="hw-key px-3 min-h-[38px] text-[11px]"
+          >
+            {updateStatus.status === 'checking' ? 'CHECKING...' : 'CHECK NOW'}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}

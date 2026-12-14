@@ -1,10 +1,63 @@
 # Resonate Recorder
 
-Open-source (MIT) Windows-native production sound cart recorder — a Windows alternative to Boom Recorder / Metacorder.
+**Open-source (MIT) Windows-native production sound cart recorder** — a crash-safe, zero-telemetry, hardware-instrument alternative to Boom Recorder / Metacorder built in Rust + Tauri v2 + React.
 
-See [SPEC.md](SPEC.md) for the complete architecture, crate specifications, and Milestone 0–6 roadmap.
+> **Release Status (Q60):** Milestones 0–6 are implemented and verified in CI (Linux + Windows x64). Public **`v1.0.0`** will ship after Milestone 7 (Signature Differentiators) and real Windows cart hardware sign-off ([`docs/WINDOWS_FIELD_TEST_CHECKLIST.md`](docs/WINDOWS_FIELD_TEST_CHECKLIST.md)).
 
-## Quick Verification (Linux / Windows)
+---
+
+## Key Capabilities
+
+- **Crash-Safe Broadcast WAV / RF64 (`rr-bwf`):** Poly & Mono 16/24/32f, BEXT v2, iXML 2.10 + `sTRK` dual compatibility (Resolve, Avid, Premiere, Pro Tools), WAV `cue ` pre-roll markers, 5s/1s header flushing, and SHA-256 bit-identical in-place re-tagging (externally verified with `mediainfo` & `ffprobe`).
+- **SMPTE 12M Timecode & Auto-Roll (`rr-timecode`):** Pure-Rust LTC synth & decoder across `23.976 / 24 / 25 / 29.97 DF / 29.97 NDF / 30` fps, mid-take free-run fallback, MTC, BLE TC trait, drift watchdog, and Auto-Roll with 5s pre-roll.
+- **Lock-Free 64–512ch Audio Engine (`rr-core`):** Zero-alloc / zero-lock RT callback, `rtrb` 3–10s pre-roll ring buffer, 60fps `-20 dBFS` metering, Dugan automixer, `-1.0 dBFS` Mix limiter, separate `SLATE` vs hard-blocked `PL` IFB comms, WASAPI + MIT-clean ASIO COM discovery + Dual-ASIO `rr-asio-worker`, and built-in Virtual Test Signal Generator.
+- **Triple-Drive Mirroring & SD DIT Workflow (`rr-storage`):** Primary + Backup + 3rd full mirror, Volume-GUID drive binding, 64–256 MB RAM stall-absorber queues, `_PART2` auto-split, SD live/post-take with read-back SHA-256 & 1-tap Safe Eject, Silverstack `.mhl`, Catch-Up Sync, `rclone` uploader, SQLite WAL + `project.json`, Portable USB (`portable.flag`) & Strict Studio NDA mode, and 1-click offline Whisper model manager.
+- **DPC Watchdog & Out-of-Process Daemon (`rr-diagnostics`, `rr-daemon`):** Core-0/MMCSS Set Mode, ETW DPC driver attribution, wedged-driver circuit breaker, silent zero-telemetry update check, and UI-crash-surviving recording daemon.
+- **Delivery, Control & Show Playback (`rr-reports`, `rr-control`, `rr-playback`):** Pure-Rust PDF/CSV/ALE/RPP sound reports + 1-Click DIT Wrap Pack, Mixing Station console bridge, 5 wireless RF receiver plugins, MIDI/Mackie/OSC/GPIO/3-pedal/Stream Deck HTTP+WS API, simultaneous Show Playback + 50 Hz accented Thumper + BPM Grid + Sample Pad + FFT/Waterfall Spectrogram.
+- **Precision Cart UI (`apps/desktop`):** Tauri v2 + React dark-mode & Sun/Exterior daylight UI with isolated 60fps Canvas meters, touch Slate Keypad, Crosspoint I/O Matrix, and portable `resonate-profile.json`.
+
+---
+
+## Documentation
+
+- **Cart Quick Start (30-Second First Roll):** [`docs/CART_QUICK_START.md`](docs/CART_QUICK_START.md)
+- **ASIO & Dante Virtual Soundcard Build Guide:** [`docs/ASIO_BUILD_GUIDE.md`](docs/ASIO_BUILD_GUIDE.md)
+- **Windows Hardware Field-Test Checklist:** [`docs/WINDOWS_FIELD_TEST_CHECKLIST.md`](docs/WINDOWS_FIELD_TEST_CHECKLIST.md)
+- **Contributing & Engineering Guardrails:** [`CONTRIBUTING.md`](CONTRIBUTING.md)
+- **Architecture & Specifications:** [`SPEC.md`](SPEC.md), [`docs/DESIGN_PHILOSOPHY.md`](docs/DESIGN_PHILOSOPHY.md), [`docs/BUILD_PLAN.md`](docs/BUILD_PLAN.md), [`PROGRESS.md`](PROGRESS.md)
+
+---
+
+## Quick Build & Verification
+
 ```bash
-cargo test --workspace
+# Full 6-stage quality gate (modularity, zero-panic, fmt, clippy -D warnings,
+# debug + release workspace tests with mediainfo/ffprobe, Win64 cross-compile)
+./scripts/check-quality.sh
+
+# Desktop UI tests & production bundle
+cd apps/desktop && npm ci && npm test && npm run build
+
+# Tauri v2 desktop backend tests
+cd apps/desktop/src-tauri && cargo clippy --all-targets -- -D warnings && cargo test
 ```
+
+### Windows Packaging (`.msi`, `-setup.exe`, Portable `.zip`)
+
+```powershell
+# 1. Build daemon + Tauri v2 Windows installers
+cargo build --release -p rr-daemon
+cd apps\desktop
+npm ci
+npx @tauri-apps/cli@2 build --bundles msi,nsis
+
+# 2. Assemble zero-install Portable ZIP (with portable.flag) & SHA256SUMS.txt
+cd ..\..
+.\scripts\package-windows-portable.ps1 -Version 0.1.0 -OutDir dist-release
+```
+
+---
+
+## License
+
+MIT License — see [`LICENSE`](LICENSE). Zero telemetry, zero proprietary runtime dependencies.

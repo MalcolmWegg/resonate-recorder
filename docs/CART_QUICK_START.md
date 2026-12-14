@@ -1,0 +1,62 @@
+# Resonate Recorder — 30-Second Production Cart Quick Start
+
+Designed around the **30-Second First Roll** rule: launch on a fresh Windows cart laptop, pick your audio interface and shoot drives, and roll with battle-tested film defaults (`48 kHz / 24-bit Poly BWF`, `23.976 fps`, `-20 dBFS` ref, `5 s` pre-roll, `S001` / `T01`, `{PROJECT}/{ROLL}/{SCENE}_{TAKE}.WAV`).
+
+---
+
+## 1. Choose Your Windows Distribution
+
+### Option A — Standard Windows Installer (`.msi` or `-setup.exe`)
+1. Verify checksum against `SHA256SUMS.txt`:
+   ```powershell
+   Get-FileHash .\ResonateRecorder_0.1.0_x64_en-US.msi -Algorithm SHA256
+   ```
+2. Run the `.msi` (or NSIS `-setup.exe`) installer. Settings and downloaded Whisper models are stored under `%LOCALAPPDATA%\ResonateRecorder\`.
+
+### Option B — Zero-Install Portable USB Edition (`-win64-portable.zip`)
+1. Extract `ResonateRecorder-v<ver>-win64-portable.zip` directly onto a fast USB-C SSD or cart thumb drive.
+2. **Keep `portable.flag` beside `ResonateRecorder.exe`.** All settings, profiles, cache, and offline Whisper models stay strictly inside `./resonate-data/` with **zero writes to Windows AppData or Registry**.
+3. For studio-confidential shoots, enable **Strict Studio NDA Mode (Q54)** in `Settings → System & Models` so Sides, scripts, transcripts, and models live exclusively inside the removable shoot drive (`<PROJECT>/.resonate/`).
+
+---
+
+## 2. First Roll in 30 Seconds
+
+1. **Launch:** On Day 2+, Resonate Recorder automatically re-opens your last Project, Roll (`S001`), Track Template, and runs silent Crash-Recovery + DPC Pre-Flight checks (Q29).
+2. **Select Interface & Drives:** Open `Settings → Audio Engine` (WASAPI / ASIO / Dante Virtual Soundcard) and `Drive Mirroring` (bind Primary SSD + Backup SSD/SD by Windows Volume GUID, Q24).
+3. **Arm & Name Tracks:** Click track cells to edit actor names or load a saved Track Template (`64ch` / `512ch` supported). LTC channel is automatically excluded from recording and headphones.
+4. **Roll:** Press **`Space`** (or **`Ctrl+R`** / **`F9`** / Center Foot Pedal) to start recording with `5 s` pre-roll stamped at `TC_start - 5 s` and a WAV `cue ` marker at the exact roll point (Q9).
+5. **Cut:** Press **`Space`** / **`Ctrl+R`** again to stop. Take auto-increments immediately (`T01 → T02`, Q3).
+6. **False Take:** Press **`F8`** or Left Foot Pedal to move the last take into `FalseTakes/`, mark it strikethrough on Sound Reports (Q21), and decrement the Take counter back by 1.
+
+---
+
+## 3. Essential On-Set Shortcuts & Foot Pedal Defaults
+
+| Trigger | Action | Safe While Typing Notes? (Q26) |
+| :--- | :--- | :--- |
+| `Space` | Record / Stop | Disabled when typing in text fields |
+| `Ctrl+R` / `F9` | Record / Stop (always active) | **Yes — always works** |
+| `F8` | False Take | **Yes** |
+| `F7` | Wild Track toggle | **Yes** |
+| `F6` | 1 kHz Reference Tone (`-20 dBFS`) | **Yes** (auto-offs on REC unless Hold enabled, Q49) |
+| `Alt+C` | Clear All Clip Latches | **Yes** (also auto-clears on REC, Q14) |
+| USB 3-Pedal (Q44) | Left = False Take · Center = REC/STOP · Right = PTT Slate | **Yes** |
+
+---
+
+## 4. DIT Handoff, Safe Eject & Spare-Laptop Swaps
+
+- **New Roll (`S001 → S002`, Q25):** Click `NEW ROLL` to auto-generate PDF/CSV/ALE Sound Reports + Silverstack `.mhl`/`.sha256`, verify `Primary == Backup`, and create `S002` preserving all Track Names.
+- **Safe Eject SD for DIT (Q32):** Click `SAFE EJECT FOR DIT` in `Reports & DPC` to drain pending writes, run true read-back SHA-256 verification (Q38), generate Roll reports, flush OS write caches, and safely eject.
+- **1-Click DIT Wrap Pack:** Generates `DELIVERY_{ROLL}/` with verified WAVs, Sound Reports (PDF/CSV/ALE/RPP), and `.mhl`/`.sha256` manifest.
+- **Portable Cart Brain (Q59):** Export/import your entire cart config (hotkeys, note banks, templates, UI scale, Sun Mode) via `Settings → Appearance & Profile → resonate-profile.json`.
+- **Offline Whisper Models (Q53):** Pre-download `base.en` (default) or Multilingual `base`/`small` once in `Settings → System & Models` before heading to an air-gapped set.
+
+---
+
+## 5. External Control Quick Reference
+
+- **Stream Deck / Bitfocus Companion:** Local HTTP REST + WebSocket API on `http://127.0.0.1:48080` (localhost-only by default; opt-in LAN Companion uses 6-digit PIN + QR pairing).
+- **Mixing Station Universal Console Bridge (Q61):** Syncs channel names (fill-empty default) and controls preamp gain / 48V / mute across 30+ consoles (X32/Wing, SQ/Avantis/dLive, Yamaha DM3/QL/CL).
+- **Slate vs. Private Line (`PL`, Q62):** `SLATE` routes to Mix L/R + Video Village + HP; `PL` routes strictly to Boom Op IFB and is hard-blocked from ever hitting recorded tracks or Mix L/R.

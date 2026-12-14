@@ -1,0 +1,59 @@
+# Windows Hardware & On-Set Field-Test Verification Checklist
+
+Per **Q60 (`docs/DECISIONS_Q31_Q60.md`)**, public open-source **`v1.0.0`** is held until Milestones 1–7 are complete **and** every applicable hardware check below is signed off on real Windows cart hardware.
+
+Record Date, Tester, Windows Build, Laptop/Cart CPU, and Interface Firmware for each run.
+
+---
+
+## 1. Windows Installer, Portable USB & Privacy Verification
+
+- [ ] **MSI Clean Install:** Install `ResonateRecorder_<ver>_x64_en-US.msi` on clean Windows 10/11 x64; verify Start Menu shortcut, desktop launch, and clean Add/Remove Programs uninstall.
+- [ ] **NSIS Setup:** Verify per-user and per-machine install modes on `-setup.exe`.
+- [ ] **Portable USB Zero-AppData Audit:** Extract `-win64-portable.zip` (with `portable.flag`) to a USB drive, launch, change Settings, save a `resonate-profile.json`, and download `tiny.en` Whisper model. Confirm **0 files created** in `%LOCALAPPDATA%\ResonateRecorder` or `%APPDATA%`.
+- [ ] **Strict Studio NDA Mode (Q54):** Enable Strict NDA Mode on a removable shoot SSD; verify Sides, transcripts, and models reside exclusively inside `<PROJECT>/.resonate/` and vanish cleanly when the SSD is ejected.
+- [ ] **Silent Update Check (Q27/Q28):** Verify non-blocking `Update Available` badge appears when pointed at a newer release JSON, degrades silently when Wi-Fi/Ethernet is unplugged, never auto-downloads, and sends zero telemetry headers (confirmed via Wireshark/Fiddler).
+- [ ] **SHA-256 Checksums:** Verify `SHA256SUMS.txt` matches every `.msi`, `.exe`, and `.zip` artifact.
+
+---
+
+## 2. Real Windows Audio Hardware (ASIO, Dante & WASAPI)
+
+- [ ] **Dante Virtual Soundcard (DVS) — 64ch @ 48 kHz:** Record 64 ISO channels simultaneously for 30+ minutes; verify zero XRUNs, clean BWF track names, and bit-exact Primary/Backup SHA-256 match.
+- [ ] **Dante Virtual Soundcard (DVS) — External 96 kHz Clock Mismatch (Q10):** Switch DVS to 96 kHz while project is 48 kHz; verify loud crimson `SAMPLE RATE MISMATCH` banner before rolling and clean 1-tap `Adopt Interface SR`.
+- [ ] **RME ASIO (Babyface / Digiface / Fireface):** Verify 128 & 256 sample buffer stability, `rr-diagnostics` callback jitter `p99 < 1.0 ms`, and real-time 60fps Canvas metering without UI stutter.
+- [ ] **Sound Devices USB / Scorpio / 8-Series / MixPre:** Verify multi-channel capture, pre-roll accuracy, and LTC alignment.
+- [ ] **3-Mode DVS Headphone Monitoring:** Verify independent WASAPI headphone out (laptop jack / USB DAC) while capturing ASIO, AND bidirectional DVS Ch 1–2 monitor return.
+- [ ] **Dual-ASIO (`rr-asio-worker`):** Capture simultaneously from DVS ASIO + secondary USB console ASIO; verify `AsioSharedRingHeader` lock-free transfer and zero dropped blocks.
+- [ ] **Comms Isolation (Q62):** Confirm `PRIVATE LINE (PL)` reaches Boom Op IFB ONLY and prints **digital silence (`-∞ dBFS`)** on all recorded ISOs, Mix L/R, and Video Village.
+
+---
+
+## 3. Timecode, Sync & Auto-Roll Hardware
+
+- [ ] **Hardware LTC Lock (Tentacle Sync / Ambient Lockit):** Verify continuous lock and exact `BEXT TimeReference` sample offset across `23.976`, `24`, `25`, `29.97 DF`, `29.97 NDF`, and `30` fps.
+- [ ] **Auto-Roll + 5s Pre-Roll (Q9):** Trigger recording from camera/TC generator run-start; confirm WAV starts at `TC_start - 5 s` with a valid WAV `cue ` marker at `TC_start`.
+- [ ] **Mid-Take LTC Cable Unplug (Q7):** Pull LTC cable while rolling; verify recording NEVER stops, TC badge turns amber `LTC LOST — FREE-RUN`, clock continues smoothly, and Sound Report logs the event.
+- [ ] **2-Hour Drift Watchdog:** Compare LTC vs audio clock over 2 hours; verify `±0.5` frame drift warning fires accurately if clocks are intentionally unsynced.
+
+---
+
+## 4. Windows DPC Latency, ETW & Chaos Fault-Injection
+
+- [ ] **Set Mode Verification:** Confirm `timeBeginPeriod(1)`, MMCSS `"Pro Audio"` thread elevation, and audio thread Core-0 avoidance active while armed/rolling.
+- [ ] **ETW DPC Attribution:** Trigger high DPC load (e.g. Wi-Fi toggle / GPU driver spike) and verify `rr-diagnostics` logs peak latency and identifies offending `.sys` driver.
+- [ ] **24-Hour Soak Test:** 64ch @ 48 kHz / 24-bit continuous rolling on real Windows cart hardware with zero memory growth, zero ring-buffer overflows, and zero dropped samples.
+- [ ] **Mid-Take Backup USB Pull & Catch-Up Sync:** Physically unplug Backup SSD while rolling; confirm Primary recording continues uninterrupted with zero dropped samples, and re-plugging triggers Catch-Up Sync + SHA-256 verification.
+- [ ] **SD Card Full Mid-Day & Safe Eject (Q32/Q35/Q38):** Fill SD card during rolling; verify Primary continues, `SD CARD FULL` alert fires, roll manifest finalizes, and true read-back SHA-256 completes before Safe Eject.
+- [ ] **UI Crash Survival & Q56 Close Guard:** Confirm `X` / `Alt+F4` is blocked while rolling; force-kill `ResonateRecorder.exe` via Task Manager while rolling and verify `rr-daemon.exe` keeps recording cleanly and UI re-attaches via `STATE_FULL`.
+- [ ] **Sudden Power Loss / Crash Recovery:** Hard power-cycle test machine mid-take; confirm BWF/RF64 header flushed within `<= 5 s` recovers cleanly in `rr-bwf` and opens in Pro Tools / Resolve.
+
+---
+
+## 5. NLE & Post-Production Metadata Round-Trip
+
+Verify generated Poly + Mono WAVs, RF64 (>4 GB takes), PDF, CSV, Avid ALE, and `.RPP` in all four post ecosystems (`docs/MIXER_JUDGMENT.md`):
+- [ ] **DaVinci Resolve:** Scene, Take, Roll, Track Names (`iXML` + `sTRK`), Circled/Wild/False flags, exact spot-to-TC.
+- [ ] **Avid Media Composer:** `.ALE` import + BWF auto-sync, `Trk1..TrkN` mapping, DF/NDF timecode accuracy.
+- [ ] **Adobe Premiere Pro:** Multi-channel BWF track names, `TimeReference` alignment, False Take exclusion workflow.
+- [ ] **Avid Pro Tools:** Spot to `BEXT TimeReference`, iXML track names, WAV `cue ` pre-roll marker visible on timeline, bit-identical in-place re-tag check.

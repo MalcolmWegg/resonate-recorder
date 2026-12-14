@@ -1,7 +1,5 @@
-//! `rr-storage` — Dual + 3rd full drive mirroring, non-blocking RAM write-behind queues,
-//! sample-accurate `_PART2` auto-split, SD card health/Safe Eject/exFAT guard, Volume GUID binding,
-//! XXH64 + SHA-256 read-back verification, Silverstack `.mhl`/`.sha256`, Catch-Up Sync,
-//! `rclone` cloud uploader, portable `project.json` + SQLite WAL + `audit.jsonl`, Snapshots, and Conform.
+//! `rr-storage` — Triple-drive mirroring, RAM queues, SD Safe Eject, Volume GUID, `.mhl`,
+//! `rclone`, portable runtime & Whisper model manager, SQLite WAL, Snapshots, and Conform.
 
 pub mod catchup;
 pub mod checksum;
@@ -11,11 +9,14 @@ pub mod error;
 pub mod health;
 pub mod mhl;
 pub mod mirror;
+pub mod portable;
 pub mod project_db;
 pub mod sd_card;
 pub mod snapshots;
 pub mod template;
 pub mod volume_guid;
+pub mod whisper_catalog;
+pub mod whisper_models;
 pub mod writer_thread;
 pub mod writer_types;
 
@@ -41,6 +42,11 @@ pub use mirror::{
     propagate_metadata_retag, MirrorPolicy, MirrorSession, MirrorSessionConfig, MirrorTakeSummary,
     PropagationResult,
 };
+pub use portable::{
+    init_portable_bundle_dir, load_profile_json, resolve_current_exe_paths, resolve_runtime_paths,
+    save_profile_json, AppDataPaths, RuntimeMode, PORTABLE_FLAG_FILENAME, PORTABLE_README_FILENAME,
+    PROFILE_FILENAME,
+};
 pub use project_db::{
     append_audit_event, mirror_project_state, AuditEvent, ProjectManifest, ProjectTakeDb,
     TakeRecord,
@@ -59,12 +65,18 @@ pub use template::{
 pub use volume_guid::{
     inspect_path_volume, resolve_bound_volume, verify_volume_binding, DetectedVolume, VolumeBinding,
 };
+pub use whisper_catalog::{
+    find_whisper_model, WhisperModelSpec, WhisperModelStatus, WHISPER_MODEL_CATALOG,
+};
+pub use whisper_models::{
+    download_whisper_model, install_model_from_reader, list_whisper_models, remove_whisper_model,
+    verify_installed_model, MAX_WHISPER_MODEL_BYTES,
+};
 pub use writer_thread::{
     AutoSplitMode, DriveFaultInjection, DriveTakeReport, DriveWriterConfig, DriveWriterHandle,
     WrittenPartInfo, DEFAULT_QUEUE_BYTES, MAX_QUEUE_BYTES, MIN_QUEUE_BYTES,
 };
 
-/// Return the canonical crate identifier.
 pub fn crate_name() -> &'static str {
     "rr-storage"
 }

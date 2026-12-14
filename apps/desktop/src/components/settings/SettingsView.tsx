@@ -2,11 +2,14 @@ import { useState } from 'react';
 import type { UiScale } from '../../ipc/types';
 import { useDiagnosticsStore } from '../../stores/diagnosticsStore';
 import { useLayoutStore } from '../../stores/layoutStore';
+import { useRuntimeStore } from '../../stores/runtimeStore';
 import { useTracksStore } from '../../stores/tracksStore';
 import { AudioEngineTab } from './AudioEngineTab';
 import { ProfileTransferCard } from './ProfileTransferCard';
+import { UpdateRuntimeCard } from './UpdateRuntimeCard';
+import { WhisperModelsCard } from './WhisperModelsCard';
 
-type SettingsTab = 'audio' | 'drives' | 'templates' | 'control' | 'appearance';
+type SettingsTab = 'audio' | 'drives' | 'templates' | 'control' | 'appearance' | 'system';
 
 export function SettingsView() {
   const [tab, setTab] = useState<SettingsTab>('audio');
@@ -14,6 +17,7 @@ export function SettingsView() {
   const drives = useDiagnosticsStore((s) => s.drives);
   const { templates, applyTemplate, saveCurrentAsTemplate } = useTracksStore();
   const { theme, setTheme, uiScale, setUiScale, tcFontSize, setTcFontSize } = useLayoutStore();
+  const updateAvailable = useRuntimeStore((s) => s.updateStatus.status === 'update_available');
 
   return (
     <section
@@ -28,17 +32,24 @@ export function SettingsView() {
             ['templates', 'TRACK TEMPLATES'],
             ['control', 'CONTROL & MIXING STN'],
             ['appearance', 'APPEARANCE & PROFILE'],
+            ['system', 'SYSTEM & MODELS'],
           ] as Array<[SettingsTab, string]>
         ).map(([id, label]) => (
           <button
             key={id}
             type="button"
             onClick={() => setTab(id)}
-            className={`hw-key min-h-[40px] px-2.5 text-left text-[11px] font-mono ${
+            className={`hw-key min-h-[40px] px-2.5 text-left text-[11px] font-mono flex items-center justify-between ${
               tab === id ? 'border-border-active text-border-active bg-bg-inset' : 'text-text-secondary'
             }`}
           >
-            {label}
+            <span>{label}</span>
+            {id === 'system' && updateAvailable && (
+              <span
+                aria-label="Update available indicator"
+                className="w-2 h-2 rounded-full bg-status-amber"
+              />
+            )}
           </button>
         ))}
       </aside>
@@ -124,7 +135,7 @@ export function SettingsView() {
         {tab === 'appearance' && (
           <div className="bg-bg-panel border border-border-hard p-3 flex flex-col gap-3 font-mono text-xs">
             <div className="font-bold text-border-active uppercase">
-              APPEARANCE, SUN MODE (Q30) & UI SCALE (Q57)
+              APPEARANCE, SUN MODE (Q30) &amp; UI SCALE (Q57)
             </div>
             <div className="flex flex-wrap gap-3">
               <button
@@ -172,6 +183,13 @@ export function SettingsView() {
             </div>
             <ProfileTransferCard />
           </div>
+        )}
+
+        {tab === 'system' && (
+          <>
+            <UpdateRuntimeCard />
+            <WhisperModelsCard />
+          </>
         )}
       </div>
     </section>

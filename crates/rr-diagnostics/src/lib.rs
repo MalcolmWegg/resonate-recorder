@@ -1,13 +1,15 @@
 //! `rr-diagnostics` — Zero-admin RT callback jitter/DPC monitor, active Set Mode DPC reduction,
 //! Pre-Flight cart health check, ETW kernel-DPC driver attribution, wedged-driver detector with
-//! 2-in-30s anti-loop circuit breaker, and battery/UPS power monitoring.
+//! 2-in-30s anti-loop circuit breaker, battery/UPS monitoring, and silent zero-telemetry updates.
 
 pub mod error;
 pub mod etw_dpc;
 pub mod jitter;
 pub mod power_ups;
 pub mod preflight;
+pub mod semver;
 pub mod set_mode;
+pub mod updater;
 pub mod wedge_reset;
 
 pub use error::{DiagnosticsError, Result};
@@ -24,14 +26,19 @@ pub use preflight::{
     benchmark_sequential_write_mb_s, required_bitrate_mb_s, run_preflight, CheckStatus,
     HostAuditInputs, PreflightItem, PreflightReport,
 };
+pub use semver::{parse_semver, SemVer};
 pub use set_mode::{select_non_core_zero, SetModeConfig, SetModeGuard, SetModeStatus};
+pub use updater::{
+    check_for_update, evaluate_release, parse_release_json, spawn_silent_update_check,
+    ReleaseAsset, ReleaseInfo, UpdateCheckResult, UpdateConfig, DEFAULT_UPDATE_ENDPOINT,
+    DEFAULT_UPDATE_TIMEOUT_MS,
+};
 pub use wedge_reset::{
     WedgeAction, WedgeDetector, WedgeTrigger, CIRCUIT_BREAKER_MAX_RESETS,
     CIRCUIT_BREAKER_WINDOW_MS, HARD_STALL_MS, RECONNECT_PROBE_INTERVAL_MS,
     STUCK_DMA_CONSECUTIVE_BLOCKS,
 };
 
-/// Return the canonical crate identifier.
 pub fn crate_name() -> &'static str {
     "rr-diagnostics"
 }

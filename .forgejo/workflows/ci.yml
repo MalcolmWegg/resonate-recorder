@@ -1,0 +1,39 @@
+name: Forgejo CI — Resonate Recorder Quality Gate
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  quality-gate:
+    name: Linux 6-Stage Quality Gate + Desktop + Portable Dry-Run
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run 6-Stage Rust Quality Gate & Windows Cross-Compile
+        run: ./scripts/check-quality.sh
+
+      - name: Verify rr-core optional ASIO feature
+        run: |
+          cargo check -p rr-core --features asio
+          cargo check -p rr-core --features asio --target x86_64-pc-windows-gnu
+
+      - name: Test & Build Desktop Frontend
+        working-directory: apps/desktop
+        run: |
+          npm ci
+          npm test
+          npm run build
+
+      - name: Clippy & Test Tauri v2 Backend
+        working-directory: apps/desktop/src-tauri
+        run: |
+          cargo fmt --check
+          cargo clippy --all-targets -- -D warnings
+          cargo test
+
+      - name: Verify Portable Bundle Dry-Run
+        run: ./scripts/package-portable-dryrun.sh

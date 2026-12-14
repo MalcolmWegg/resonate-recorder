@@ -3,6 +3,7 @@
 pub mod commands;
 pub mod engine_bridge;
 pub mod report_bridge;
+pub mod runtime_bridge;
 pub mod seed;
 pub mod types;
 
@@ -58,6 +59,11 @@ pub fn run() {
             commands::request_ui_close,
             commands::export_report,
             commands::run_preflight_audit,
+            runtime_bridge::get_runtime_env,
+            runtime_bridge::check_for_updates,
+            runtime_bridge::get_whisper_models,
+            runtime_bridge::install_whisper_model,
+            runtime_bridge::delete_whisper_model,
         ]);
 
     if let Err(err) = builder.run(tauri::generate_context!()) {

@@ -1,0 +1,221 @@
+//! Tauri v2 runtime environment (Portable / Installed / Strict NDA), silent update check (Q27/Q28),
+//! and offline Whisper model catalog & 1-click downloader (Q53).
+
+use std::path::PathBuf;
+
+use rr_diagnostics::{check_for_update, UpdateCheckResult, UpdateConfig};
+use rr_storage::{
+    download_whisper_model, list_whisper_models, remove_whisper_model, resolve_current_exe_paths,
+    AppDataPaths, WhisperModelStatus,
+};
+use serde::{Deserialize, Serialize};
+
+/// DTO summarizing active packaging/runtime mode for Settings UI.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RuntimeEnvDto {
+    pub version: String,
+    pub mode: String,
+    pub uses_appdata: bool,
+    pub data_dir: String,
+    pub models_dir: String,
+    pub portable_flag_path: String,
+    pub zero_telemetry: bool,
+}
+
+/// DTO mirroring `WhisperModelStatus` in camelCase for the Settings UI.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WhisperModelDto {
+    pub id: String,
+    pub filename: String,
+    pub display_name: String,
+    pub language: String,
+    pub approx_mb: u32,
+    pub recommended_default: bool,
+    pub description: String,
+    pub download_url: String,
+    pub installed: bool,
+    pub local_path: String,
+    pub actual_bytes: u64,
+    pub sha256: Option<String>,
+}
+
+/// DTO summarizing Q27 silent update status without ever auto-downloading/installing.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateStatusDto {
+    pub status: String,
+    pub current_version: String,
+    pub latest_version: Option<String>,
+    pub release_url: Option<String>,
+    pub notes_summary: Option<String>,
+    pub message: String,
+}
+
+impl From<WhisperModelStatus> for WhisperModelDto {
+    fn from(m: WhisperModelStatus) -> Self {
+        Self {
+            id: m.id,
+            filename: m.filename,
+            display_name: m.display_name,
+            language: m.language,
+            approx_mb: m.approx_mb,
+            recommended_default: m.recommended_default,
+            description: m.description,
+            download_url: m.download_url,
+            installed: m.installed,
+            local_path: m.local_path.display().to_string(),
+            actual_bytes: m.actual_bytes,
+            sha256: m.sha256,
+        }
+    }
+}
+
+pub fn build_runtime_env_dto(paths: &AppDataPaths) -> RuntimeEnvDto {
+    RuntimeEnvDto {
+        version: env!("CARGO_PKG_VERSION").to_owned(),
+        mode: paths.mode.as_str().to_owned(),
+        uses_appdata: paths.uses_appdata,
+        data_dir: paths.root_dir.display().to_string(),
+        models_dir: paths.models_dir.display().to_string(),
+        portable_flag_path: paths.portable_flag_path.display().to_string(),
+        zero_telemetry: true,
+    }
+}
+
+pub fn map_update_result(res: UpdateCheckResult) -> UpdateStatusDto {
+    match res {
+        UpdateCheckResult::UpToDate {
+            current_version,
+            latest_version,
+        } => UpdateStatusDto {
+            status: "up_to_date".to_owned(),
+            current_version,
+            latest_version: Some(latest_version.clone()),
+            release_url: None,
+            notes_summary: None,
+            message: format!("Up to date (v{latest_version})."),
+        },
+        UpdateCheckResult::UpdateAvailable {
+            current_version,
+            release,
+        } => UpdateStatusDto {
+            status: "update_available".to_owned(),
+            current_version,
+            latest_version: Some(release.version.clone()),
+            release_url: Some(release.release_url),
+            notes_summary: Some(release.notes_summary),
+            message: format!(
+                "Update v{} available (manual download only; never auto-installs).",
+                release.version
+            ),
+        },
+        UpdateCheckResult::OfflineSkipped { reason } => UpdateStatusDto {
+            status: "offline_skipped".to_owned(),
+            current_version: env!("CARGO_PKG_VERSION").to_owned(),
+            latest_version: None,
+            release_url: None,
+            notes_summary: None,
+            message: format!("Offline / skipped: {reason}"),
+        },
+        UpdateCheckResult::Disabled => UpdateStatusDto {
+            status: "disabled".to_owned(),
+            current_version: env!("CARGO_PKG_VERSION").to_owned(),
+            latest_version: None,
+            release_url: None,
+            notes_summary: None,
+            message: "Update check disabled (air-gapped cart mode).".to_owned(),
+        },
+    }
+}
+
+fn active_paths(project_dir: Option<String>, strict_nda: Option<bool>) -> AppDataPaths {
+    let proj = project_dir
+        .filter(|s| !s.trim().is_empty())
+        .map(PathBuf::from);
+    resolve_current_exe_paths(proj.as_deref(), strict_nda.unwrap_or(false))
+}
+
+#[tauri::command]
+pub fn get_runtime_env(
+    project_dir: Option<String>,
+    strict_nda: Option<bool>,
+) -> Result<RuntimeEnvDto, String> {
+    let paths = active_paths(project_dir, strict_nda);
+    Ok(build_runtime_env_dto(&paths))
+}
+
+#[tauri::command]
+pub fn check_for_updates(
+    enabled: Option<bool>,
+    endpoint_url: Option<String>,
+) -> Result<UpdateStatusDto, String> {
+    let mut cfg = UpdateConfig {
+        enabled: enabled.unwrap_or(true),
+        current_version: env!("CARGO_PKG_VERSION").to_owned(),
+        ..UpdateConfig::default()
+    };
+    if let Some(url) = endpoint_url.filter(|u| !u.trim().is_empty()) {
+        cfg.endpoint_url = url;
+    }
+    Ok(map_update_result(check_for_update(&cfg)))
+}
+
+#[tauri::command]
+pub fn get_whisper_models(
+    project_dir: Option<String>,
+    strict_nda: Option<bool>,
+) -> Result<Vec<WhisperModelDto>, String> {
+    let paths = active_paths(project_dir, strict_nda);
+    Ok(list_whisper_models(&paths.models_dir)
+        .into_iter()
+        .map(WhisperModelDto::from)
+        .collect())
+}
+
+#[tauri::command]
+pub fn install_whisper_model(
+    model_id: String,
+    custom_url: Option<String>,
+    expected_sha256: Option<String>,
+    project_dir: Option<String>,
+    strict_nda: Option<bool>,
+) -> Result<WhisperModelDto, String> {
+    let paths = active_paths(project_dir, strict_nda);
+    let status = download_whisper_model(
+        &paths.models_dir,
+        &model_id,
+        custom_url.as_deref(),
+        expected_sha256.as_deref(),
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(WhisperModelDto::from(status))
+}
+
+#[tauri::command]
+pub fn delete_whisper_model(
+    model_id: String,
+    project_dir: Option<String>,
+    strict_nda: Option<bool>,
+) -> Result<bool, String> {
+    let paths = active_paths(project_dir, strict_nda);
+    remove_whisper_model(&paths.models_dir, &model_id).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rr_storage::resolve_runtime_paths;
+
+    #[test]
+    fn runtime_env_and_update_status_mapping() {
+        let paths = resolve_runtime_paths(std::path::Path::new("/tmp"), None, false);
+        let env = build_runtime_env_dto(&paths);
+        assert!(env.zero_telemetry);
+        assert_eq!(env.version, env!("CARGO_PKG_VERSION"));
+
+        let disabled = map_update_result(UpdateCheckResult::Disabled);
+        assert_eq!(disabled.status, "disabled");
+    }
+}

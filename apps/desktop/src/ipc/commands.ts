@@ -1,5 +1,13 @@
 import { invokeBridge } from './daemonClient';
-import type { FullStateSnapshot, PreflightReport, ReportExportResult, ReportFormat } from './types';
+import type {
+  FullStateSnapshot,
+  PreflightReport,
+  ReportExportResult,
+  ReportFormat,
+  RuntimeEnvInfo,
+  UpdateStatusInfo,
+  WhisperModelItem,
+} from './types';
 
 export const cmdGetFullState = () => invokeBridge<FullStateSnapshot>('get_full_state');
 export const cmdStartRecord = () => invokeBridge<FullStateSnapshot>('start_record');
@@ -24,3 +32,22 @@ export const cmdRequestUiClose = () => invokeBridge<boolean>('request_ui_close')
 export const cmdExportReport = (format: ReportFormat) =>
   invokeBridge<ReportExportResult>('export_report', { format: format.toLowerCase() });
 export const cmdRunPreflight = () => invokeBridge<PreflightReport>('run_preflight_audit');
+
+export const cmdGetRuntimeEnv = (projectDir?: string, strictNda?: boolean) =>
+  invokeBridge<RuntimeEnvInfo>('get_runtime_env', { projectDir, strictNda });
+export const cmdCheckForUpdates = (enabled: boolean, endpointUrl?: string) =>
+  invokeBridge<UpdateStatusInfo>('check_for_updates', { enabled, endpointUrl });
+export const cmdGetWhisperModels = (projectDir?: string, strictNda?: boolean) =>
+  invokeBridge<WhisperModelItem[]>('get_whisper_models', { projectDir, strictNda });
+export const cmdInstallWhisperModel = (payload: {
+  modelId: string;
+  customUrl?: string;
+  expectedSha256?: string;
+  projectDir?: string;
+  strictNda?: boolean;
+}) => invokeBridge<WhisperModelItem>('install_whisper_model', payload);
+export const cmdDeleteWhisperModel = (
+  modelId: string,
+  projectDir?: string,
+  strictNda?: boolean,
+) => invokeBridge<boolean>('delete_whisper_model', { modelId, projectDir, strictNda });
