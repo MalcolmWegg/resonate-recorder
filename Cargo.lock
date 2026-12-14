@@ -326,6 +326,14 @@ dependencies = [
 [[package]]
 name = "rr-playback"
 version = "0.1.0"
+dependencies = [
+ "rr-bwf",
+ "rr-core",
+ "rr-storage",
+ "rr-timecode",
+ "serde",
+ "serde_json",
+]
 
 [[package]]
 name = "rr-reports"
