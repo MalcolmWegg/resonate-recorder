@@ -1,0 +1,158 @@
+import { create } from 'zustand';
+import { createInitialSnapshot } from '../ipc/virtualSim';
+import type { DuganMode, SoloMode, TrackInfo } from '../ipc/types';
+
+export interface TrackTemplate {
+  name: string;
+  trackNames: string[];
+}
+
+interface TracksStoreState {
+  tracks: TrackInfo[];
+  armedOnly: boolean;
+  templates: TrackTemplate[];
+  setTracks: (tracks: TrackInfo[]) => void;
+  toggleArmedOnly: () => void;
+  toggleArm: (index: number, isRecording: boolean) => boolean;
+  toggleSolo: (index: number, soloMode: SoloMode, additive: boolean) => void;
+  clearAllSolos: () => void;
+  togglePfl: (index: number) => void;
+  toggleMute: (index: number) => void;
+  toggleStereoLink: (index: number) => void;
+  setTrackName: (index: number, name: string) => void;
+  setTrackGain: (index: number, gainDb: number) => void;
+  cycleDuganMode: (index: number) => void;
+  setDuganWeight: (index: number, weightDb: number) => void;
+  setInputSource: (trackIndex: number, inputSource: number) => void;
+  applyTemplate: (templateName: string) => void;
+  saveCurrentAsTemplate: (name: string) => void;
+}
+
+const initial = createInitialSnapshot();
+
+export const useTracksStore = create<TracksStoreState>((set) => ({
+  tracks: initial.tracks,
+  armedOnly: false,
+  templates: [
+    {
+      name: 'Standard 8ch Narrative',
+      trackNames: ['MIX L', 'MIX R', 'BOOM 1', 'BOOM 2', 'LAV 1', 'LAV 2', 'LAV 3', 'LAV 4'],
+    },
+    {
+      name: 'Cart 16ch Full ISO',
+      trackNames: initial.tracks.map((t) => t.name),
+    },
+  ],
+  setTracks: (tracks) => set({ tracks }),
+  toggleArmedOnly: () => set((s) => ({ armedOnly: !s.armedOnly })),
+  toggleArm: (index, isRecording) => {
+    if (isRecording) return false;
+    let changed = false;
+    set((s) => {
+      const target = s.tracks[index];
+      if (!target || target.ltcChannel) return s;
+      changed = true;
+      const nextArmed = !target.armed;
+      const next = s.tracks.map((t, i) => {
+        if (i === index) return { ...t, armed: nextArmed };
+        if (target.stereoLinkedNext && i === index + 1 && !t.ltcChannel) {
+          return { ...t, armed: nextArmed };
+        }
+        return t;
+      });
+      return { tracks: next };
+    });
+    return changed;
+  },
+  toggleSolo: (index, soloMode, additive) =>
+    set((s) => {
+      const target = s.tracks[index];
+      if (!target) return s;
+      const nextSolo = !target.solo;
+      const exclusive = soloMode === 'EXCLUSIVE' && !additive;
+      const next = s.tracks.map((t, i) => {
+        if (i === index) return { ...t, solo: nextSolo };
+        if (target.stereoLinkedNext && i === index + 1) return { ...t, solo: nextSolo };
+        return exclusive ? { ...t, solo: false } : t;
+      });
+      return { tracks: next };
+    }),
+  clearAllSolos: () =>
+    set((s) => ({
+      tracks: s.tracks.map((t) => ({ ...t, solo: false, pfl: false })),
+    })),
+  togglePfl: (index) =>
+    set((s) => ({
+      tracks: s.tracks.map((t, i) => (i === index ? { ...t, pfl: !t.pfl } : t)),
+    })),
+  toggleMute: (index) =>
+    set((s) => {
+      const target = s.tracks[index];
+      if (!target || target.ltcChannel) return s;
+      const nextMute = !target.mute;
+      return {
+        tracks: s.tracks.map((t, i) => {
+          if (i === index) return { ...t, mute: nextMute };
+          if (target.stereoLinkedNext && i === index + 1) return { ...t, mute: nextMute };
+          return t;
+        }),
+      };
+    }),
+  toggleStereoLink: (index) =>
+    set((s) => ({
+      tracks: s.tracks.map((t, i) =>
+        i === index && i + 1 < s.tracks.length && !s.tracks[i + 1].ltcChannel
+          ? { ...t, stereoLinkedNext: !t.stereoLinkedNext }
+          : t,
+      ),
+    })),
+  setTrackName: (index, name) =>
+    set((s) => ({
+      tracks: s.tracks.map((t, i) => (i === index ? { ...t, name } : t)),
+    })),
+  setTrackGain: (index, gainDb) =>
+    set((s) => ({
+      tracks: s.tracks.map((t, i) =>
+        i === index ? { ...t, gainDb: Math.max(-24, Math.min(24, gainDb)) } : t,
+      ),
+    })),
+  cycleDuganMode: (index) =>
+    set((s) => {
+      const order: DuganMode[] = ['OFF', 'AUTO', 'MANUAL'];
+      return {
+        tracks: s.tracks.map((t, i) => {
+          if (i !== index) return t;
+          const next = order[(order.indexOf(t.duganMode) + 1) % order.length];
+          return { ...t, duganMode: next };
+        }),
+      };
+    }),
+  setDuganWeight: (index, weightDb) =>
+    set((s) => ({
+      tracks: s.tracks.map((t, i) =>
+        i === index ? { ...t, duganWeightDb: Math.max(-12, Math.min(12, weightDb)) } : t,
+      ),
+    })),
+  setInputSource: (trackIndex, inputSource) =>
+    set((s) => ({
+      tracks: s.tracks.map((t, i) => (i === trackIndex ? { ...t, inputSource } : t)),
+    })),
+  applyTemplate: (templateName) =>
+    set((s) => {
+      const tpl = s.templates.find((t) => t.name === templateName);
+      if (!tpl) return s;
+      return {
+        tracks: s.tracks.map((t, i) =>
+          tpl.trackNames[i] ? { ...t, name: tpl.trackNames[i] } : t,
+        ),
+      };
+    }),
+  saveCurrentAsTemplate: (name) =>
+    set((s) => {
+      const trimmed = name.trim();
+      if (!trimmed) return s;
+      const next = s.templates.filter((t) => t.name !== trimmed);
+      next.push({ name: trimmed, trackNames: s.tracks.map((t) => t.name) });
+      return { templates: next };
+    }),
+}));

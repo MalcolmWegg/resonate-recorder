@@ -1,0 +1,93 @@
+import {
+  markFalseTakeAction,
+  startRecordingAction,
+  stopRecordingAction,
+  toggleToneAction,
+} from '../../stores/actions';
+import { useSlateStore } from '../../stores/slateStore';
+import { useTransportStore } from '../../stores/transportStore';
+
+/**
+ * Primary transport & one-tap take action strip (Section 5: NO standalone Circle button;
+ * >=44x44px touch targets; >=8px gap between destructive/mutually-exclusive keys).
+ */
+export function TransportActions() {
+  const { transport, preRollEnabled, preRollSecs, togglePreRoll, toneActive } =
+    useTransportStore();
+  const { wildArmed, toggleWildArmed } = useSlateStore();
+  const isRec = transport === 'recording';
+
+  return (
+    <div className="flex items-center gap-2">
+      <button
+        type="button"
+        onClick={startRecordingAction}
+        aria-label="Record"
+        className={`hw-key min-w-[84px] min-h-[44px] px-3 text-sm font-mono font-bold ${
+          isRec
+            ? 'bg-status-rec text-white border-status-rec'
+            : 'bg-status-recDim text-white border-status-rec hover:bg-status-rec'
+        }`}
+      >
+        ● REC
+      </button>
+
+      <button
+        type="button"
+        onClick={stopRecordingAction}
+        aria-label="Stop"
+        className="hw-key min-w-[74px] min-h-[44px] px-3 text-sm font-mono"
+      >
+        ■ STOP
+      </button>
+
+      <button
+        type="button"
+        onClick={togglePreRoll}
+        className={`hw-key min-h-[44px] px-2.5 text-xs font-mono ${
+          preRollEnabled ? 'border-status-warn text-status-warn' : 'text-text-muted'
+        }`}
+        title="Toggle 5-second Pre-Roll buffer (Ctrl+P)"
+      >
+        PRE {preRollEnabled ? `${preRollSecs}s` : 'OFF'}
+      </button>
+
+      <div className="w-2" aria-hidden="true" />
+
+      <button
+        type="button"
+        onClick={markFalseTakeAction}
+        className="hw-key min-h-[44px] px-3 text-xs font-mono border-status-falseTake text-status-falseTake"
+        title="Tag False Take, move to FalseTakes/, decrement Take (Ctrl+F)"
+      >
+        FALSE TAKE
+      </button>
+
+      <button
+        type="button"
+        onClick={toggleWildArmed}
+        className={`hw-key min-h-[44px] px-3 text-xs font-mono ${
+          wildArmed
+            ? 'bg-status-wild text-white border-status-wild'
+            : 'border-status-wild text-status-wild'
+        }`}
+        title="Wild Track (does not advance Scene Take counter, Ctrl+W)"
+      >
+        WILD
+      </button>
+
+      <button
+        type="button"
+        onClick={toggleToneAction}
+        className={`hw-key min-h-[44px] px-2.5 text-xs font-mono ${
+          toneActive
+            ? 'bg-status-tone text-white border-status-tone'
+            : 'text-text-secondary'
+        }`}
+        title="1 kHz Reference Tone (-20 dBFS, Q49)"
+      >
+        1kHz TONE
+      </button>
+    </div>
+  );
+}

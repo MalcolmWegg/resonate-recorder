@@ -1,0 +1,26 @@
+import { invokeBridge } from './daemonClient';
+import type { FullStateSnapshot, PreflightReport, ReportExportResult, ReportFormat } from './types';
+
+export const cmdGetFullState = () => invokeBridge<FullStateSnapshot>('get_full_state');
+export const cmdStartRecord = () => invokeBridge<FullStateSnapshot>('start_record');
+export const cmdStopRecord = () => invokeBridge<FullStateSnapshot>('stop_record');
+export const cmdMarkFalseTake = () => invokeBridge<FullStateSnapshot>('mark_false_take');
+export const cmdStepScene = (mode: 'prev' | 'letter' | 'number') =>
+  invokeBridge<FullStateSnapshot>('step_scene', { mode });
+export const cmdSetSlate = (payload: {
+  scene?: string;
+  take?: number;
+  roll?: string;
+  notes?: string;
+  wildArmed?: boolean;
+}) => invokeBridge<FullStateSnapshot>('set_slate', payload);
+export const cmdSetTrackArm = (index: number, armed: boolean) =>
+  invokeBridge<FullStateSnapshot>('set_track_arm', { index, armed });
+export const cmdSetTrackSolo = (index: number, additive: boolean) =>
+  invokeBridge<FullStateSnapshot>('set_track_solo', { index, additive });
+export const cmdClearAllClips = () => invokeBridge<void>('clear_all_clips');
+export const cmdToggleTone = () => invokeBridge<FullStateSnapshot>('toggle_tone');
+export const cmdRequestUiClose = () => invokeBridge<boolean>('request_ui_close');
+export const cmdExportReport = (format: ReportFormat) =>
+  invokeBridge<ReportExportResult>('export_report', { format: format.toLowerCase() });
+export const cmdRunPreflight = () => invokeBridge<PreflightReport>('run_preflight_audit');

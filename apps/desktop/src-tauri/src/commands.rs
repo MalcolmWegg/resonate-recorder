@@ -1,0 +1,139 @@
+//! Tauri v2 command handlers bridging React IPC calls to `DesktopEngine`.
+
+use std::sync::{Arc, Mutex};
+
+use rr_diagnostics::PreflightReport;
+use tauri::State;
+
+use crate::engine_bridge::DesktopEngine;
+use crate::report_bridge::{export_roll_report, run_cart_preflight};
+use crate::types::{FullStateDto, ReportExportResultDto};
+
+pub struct SharedEngine(pub Arc<Mutex<DesktopEngine>>);
+
+fn lock_engine<'a>(
+    shared: &'a State<'_, SharedEngine>,
+) -> Result<std::sync::MutexGuard<'a, DesktopEngine>, String> {
+    shared
+        .0
+        .lock()
+        .map_err(|_| "engine state lock poisoned".to_owned())
+}
+
+#[tauri::command]
+pub fn get_full_state(engine: State<'_, SharedEngine>) -> Result<FullStateDto, String> {
+    Ok(lock_engine(&engine)?.state.clone())
+}
+
+#[tauri::command]
+pub fn start_record(engine: State<'_, SharedEngine>) -> Result<FullStateDto, String> {
+    let mut guard = lock_engine(&engine)?;
+    guard.start_record()?;
+    Ok(guard.state.clone())
+}
+
+#[tauri::command]
+pub fn stop_record(engine: State<'_, SharedEngine>) -> Result<FullStateDto, String> {
+    let mut guard = lock_engine(&engine)?;
+    guard.stop_record()?;
+    Ok(guard.state.clone())
+}
+
+#[tauri::command]
+pub fn mark_false_take(engine: State<'_, SharedEngine>) -> Result<FullStateDto, String> {
+    let mut guard = lock_engine(&engine)?;
+    guard.mark_false_take()?;
+    Ok(guard.state.clone())
+}
+
+#[tauri::command]
+pub fn step_scene(engine: State<'_, SharedEngine>, mode: String) -> Result<FullStateDto, String> {
+    let mut guard = lock_engine(&engine)?;
+    guard.step_scene(&mode);
+    Ok(guard.state.clone())
+}
+
+#[tauri::command]
+pub fn set_slate(
+    engine: State<'_, SharedEngine>,
+    scene: Option<String>,
+    take: Option<u32>,
+    roll: Option<String>,
+    notes: Option<String>,
+    wild_armed: Option<bool>,
+) -> Result<FullStateDto, String> {
+    let mut guard = lock_engine(&engine)?;
+    if let Some(s) = scene {
+        guard.state.scene = s;
+    }
+    if let Some(t) = take {
+        guard.state.take = t.max(1);
+    }
+    if let Some(r) = roll {
+        guard.state.roll = r;
+    }
+    if let Some(n) = notes {
+        guard.state.notes = n;
+    }
+    if let Some(w) = wild_armed {
+        guard.state.wild_armed = w;
+    }
+    Ok(guard.state.clone())
+}
+
+#[tauri::command]
+pub fn set_track_arm(
+    engine: State<'_, SharedEngine>,
+    index: usize,
+    armed: bool,
+) -> Result<FullStateDto, String> {
+    let mut guard = lock_engine(&engine)?;
+    guard.set_track_arm(index, armed)?;
+    Ok(guard.state.clone())
+}
+
+#[tauri::command]
+pub fn set_track_solo(
+    engine: State<'_, SharedEngine>,
+    index: usize,
+    additive: bool,
+) -> Result<FullStateDto, String> {
+    let mut guard = lock_engine(&engine)?;
+    guard.set_track_solo(index, additive);
+    Ok(guard.state.clone())
+}
+
+#[tauri::command]
+pub fn clear_all_clips(engine: State<'_, SharedEngine>) -> Result<(), String> {
+    lock_engine(&engine)?.clear_all_clips();
+    Ok(())
+}
+
+#[tauri::command]
+pub fn toggle_tone(engine: State<'_, SharedEngine>) -> Result<FullStateDto, String> {
+    let mut guard = lock_engine(&engine)?;
+    guard.state.tone_active = !guard.state.tone_active;
+    Ok(guard.state.clone())
+}
+
+#[tauri::command]
+pub fn request_ui_close(engine: State<'_, SharedEngine>) -> Result<bool, String> {
+    let mut guard = lock_engine(&engine)?;
+    guard.check_ui_close()?;
+    Ok(true)
+}
+
+#[tauri::command]
+pub fn export_report(
+    engine: State<'_, SharedEngine>,
+    format: String,
+) -> Result<ReportExportResultDto, String> {
+    let guard = lock_engine(&engine)?;
+    export_roll_report(&guard.state, &format)
+}
+
+#[tauri::command]
+pub fn run_preflight_audit(engine: State<'_, SharedEngine>) -> Result<PreflightReport, String> {
+    let guard = lock_engine(&engine)?;
+    Ok(run_cart_preflight(&guard.state))
+}

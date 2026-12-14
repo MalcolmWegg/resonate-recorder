@@ -1,0 +1,34 @@
+import { useEffect, useState } from 'react';
+import { getLatestMeterFrame } from '../../ipc/meterBus';
+
+export function DpcTelemetryPill() {
+  const [snap, setSnap] = useState(() => {
+    const f = getLatestMeterFrame();
+    return { peak: f.dpcPeakUs, p99: f.dpcP99Us, sev: f.dpcSeverity };
+  });
+
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      const f = getLatestMeterFrame();
+      setSnap({ peak: f.dpcPeakUs, p99: f.dpcP99Us, sev: f.dpcSeverity });
+    }, 500);
+    return () => window.clearInterval(id);
+  }, []);
+
+  const color =
+    snap.sev === 'RED'
+      ? 'border-status-rec text-status-rec'
+      : snap.sev === 'AMBER'
+        ? 'border-status-warn text-status-warn'
+        : 'border-status-ok text-status-ok';
+
+  return (
+    <div
+      className={`flex items-center gap-1.5 border px-2 py-1 bg-bg-inset font-mono text-[11px] tabular-nums ${color}`}
+      title="Real-time audio callback DPC/ISR jitter (P99 / Peak)"
+    >
+      <span className="inline-block w-2 h-2 bg-current" />
+      <span>DPC {snap.p99}µs</span>
+    </div>
+  );
+}

@@ -1,0 +1,147 @@
+//! Shared serializable DTOs exchanged between the Tauri v2 backend and React frontend.
+
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UiTransportState {
+    Idle,
+    PreRoll,
+    Recording,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TrackDto {
+    pub index: usize,
+    pub number: usize,
+    pub name: String,
+    pub role: String,
+    pub color_group: String,
+    pub armed: bool,
+    pub solo: bool,
+    pub pfl: bool,
+    pub mute: bool,
+    pub stereo_linked_next: bool,
+    pub gain_db: f32,
+    pub pan: f32,
+    pub dugan_mode: String,
+    pub dugan_weight_db: f32,
+    pub dugan_gr_db: f32,
+    pub input_source: usize,
+    pub ltc_channel: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TakeDto {
+    pub id: String,
+    pub scene: String,
+    pub take: u32,
+    pub roll: String,
+    pub tc_start: String,
+    pub duration_secs: f64,
+    pub duration_tc: String,
+    pub track_count: usize,
+    pub circled: bool,
+    pub wild_track: bool,
+    pub false_take: bool,
+    pub notes: String,
+    pub filename: String,
+    pub verified: bool,
+    pub track_names: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DriveDto {
+    pub id: String,
+    pub role: String,
+    pub label: String,
+    pub path: String,
+    pub volume_guid: String,
+    pub free_gb: f64,
+    pub remaining_hhmm: String,
+    pub status: String,
+    pub queue_pct: u8,
+    pub verified_count: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MonitorDto {
+    pub output_mode: String,
+    pub source: String,
+    pub solo_mode: String,
+    pub dim: bool,
+    pub slate_active: bool,
+    pub private_line_active: bool,
+    pub print_slate_to_isos: bool,
+    pub mix_limiter_enabled: bool,
+    pub meter_tap: String,
+    pub level_pct: u8,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MeterFrameDto {
+    pub timecode: String,
+    pub frames_recorded: u64,
+    pub peaks_dbfs: Vec<f32>,
+    pub rms_dbfs: Vec<f32>,
+    pub peak_hold_dbfs: Vec<f32>,
+    pub clipped: Vec<bool>,
+    pub dugan_gr_db: Vec<f32>,
+    pub spectrum_bins: Vec<f32>,
+    pub dpc_peak_us: u64,
+    pub dpc_p99_us: u64,
+    pub dpc_severity: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BannerDto {
+    pub id: String,
+    pub severity: String,
+    pub code: String,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FullStateDto {
+    pub project: String,
+    pub roll: String,
+    pub scene: String,
+    pub take: u32,
+    pub notes: String,
+    pub fps: String,
+    pub sample_rate: u32,
+    pub bit_depth: u16,
+    pub pre_roll_secs: u8,
+    pub transport: UiTransportState,
+    pub timecode: String,
+    pub tc_source: String,
+    pub tc_locked: bool,
+    pub tone_active: bool,
+    pub hold_tone_on_rec: bool,
+    pub wild_armed: bool,
+    pub prep_mode: bool,
+    pub drives: Vec<DriveDto>,
+    pub tracks: Vec<TrackDto>,
+    pub takes: Vec<TakeDto>,
+    pub monitor: MonitorDto,
+    pub banners: Vec<BannerDto>,
+    pub dpc_peak_us: u64,
+    pub dpc_p99_us: u64,
+    pub dpc_severity: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReportExportResultDto {
+    pub format: String,
+    pub filename: String,
+    pub byte_len: usize,
+    pub preview: String,
+}

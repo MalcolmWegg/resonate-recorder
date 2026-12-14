@@ -1,0 +1,71 @@
+import { useLayoutStore } from '../../stores/layoutStore';
+import { useMonitorStore } from '../../stores/monitorStore';
+import { useTracksStore } from '../../stores/tracksStore';
+import { useTransportStore } from '../../stores/transportStore';
+import { CanvasMeter } from './CanvasMeter';
+import { MeterScaleHeader } from './MeterScaleHeader';
+import { TrackRow } from './TrackRow';
+
+export function TrackTable() {
+  const { tracks, armedOnly, toggleArm, toggleSolo } = useTracksStore();
+  const isRecording = useTransportStore((s) => s.transport === 'recording');
+  const soloMode = useMonitorStore((s) => s.soloMode);
+  const meterOrientation = useLayoutStore((s) => s.meterOrientation);
+
+  const visible = armedOnly ? tracks.filter((t) => t.armed && !t.ltcChannel) : tracks;
+
+  return (
+    <section
+      aria-label="Track Metering Bank"
+      className="flex flex-col flex-1 min-h-0 border-b border-border-hard bg-bg-base"
+    >
+      <MeterScaleHeader />
+
+      {meterOrientation === 'horizontal' ? (
+        <div className="flex-1 overflow-y-auto">
+          {visible.map((track) => (
+            <TrackRow key={track.index} track={track} />
+          ))}
+        </div>
+      ) : (
+        <div className="flex-1 overflow-x-auto flex items-stretch gap-1.5 p-2">
+          {visible.map((track) => (
+            <div
+              key={track.index}
+              className="flex flex-col items-center gap-1 w-[62px] flex-shrink-0 bg-bg-panel border border-border-soft p-1"
+            >
+              <span className="font-mono text-[10px] font-bold text-text-secondary">
+                {String(track.number).padStart(2, '0')}
+              </span>
+              <CanvasMeter channelIndex={track.index} orientation="vertical" armed={track.armed} />
+              <span className="font-mono text-[9px] text-text-primary truncate w-full text-center">
+                {track.name}
+              </span>
+              <div className="flex gap-0.5 w-full">
+                <button
+                  type="button"
+                  disabled={isRecording || track.ltcChannel}
+                  onClick={() => toggleArm(track.index, isRecording)}
+                  className={`hw-key flex-1 py-1 text-[9px] font-mono ${
+                    track.armed ? 'bg-status-rec text-white border-status-rec' : ''
+                  }`}
+                >
+                  R
+                </button>
+                <button
+                  type="button"
+                  onClick={(e) => toggleSolo(track.index, soloMode, e.shiftKey)}
+                  className={`hw-key flex-1 py-1 text-[9px] font-mono ${
+                    track.solo ? 'bg-status-warn text-text-inverse border-status-warn' : ''
+                  }`}
+                >
+                  S
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}

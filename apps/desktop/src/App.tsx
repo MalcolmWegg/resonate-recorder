@@ -1,0 +1,76 @@
+import { RecStatusBanner } from './components/hero/RecStatusBanner';
+import { TrackTable } from './components/meters/TrackTable';
+import { HeadphoneMonitorPanel } from './components/monitor/HeadphoneMonitorPanel';
+import { CrosspointMatrix } from './components/patchbay/CrosspointMatrix';
+import { ShowPlaybackPanel } from './components/playback/ShowPlaybackPanel';
+import { ReportsDiagnosticsView } from './components/reports/ReportsDiagnosticsView';
+import { SoundReportModal } from './components/reports/SoundReportModal';
+import { SettingsView } from './components/settings/SettingsView';
+import { SlateBar } from './components/slate/SlateBar';
+import { SlateKeypadModal } from './components/slate/SlateKeypadModal';
+import { TakeBrowserTable } from './components/takes/TakeBrowserTable';
+import { TitleBar } from './components/top-bar/TitleBar';
+import { useHotkeys } from './hooks/useHotkeys';
+import { useMeterLoop } from './hooks/useMeterLoop';
+import { useLayoutStore } from './stores/layoutStore';
+
+export function App() {
+  useHotkeys();
+  useMeterLoop();
+
+  const { activeView, uiScale, guestLocked, guestPin, toggleGuestLock } = useLayoutStore();
+
+  return (
+    <div
+      style={{ fontSize: `${uiScale}%` }}
+      className="h-screen w-screen flex flex-col bg-bg-base text-text-primary overflow-hidden"
+    >
+      <TitleBar />
+      <RecStatusBanner />
+
+      <main className="flex flex-col flex-1 min-h-0 overflow-hidden">
+        {activeView === 'cart' && (
+          <>
+            <SlateBar />
+            <TrackTable />
+            <div className="flex min-h-[190px] max-h-[260px] border-t border-border-hard">
+              <HeadphoneMonitorPanel />
+              <TakeBrowserTable />
+            </div>
+          </>
+        )}
+        {activeView === 'patchbay' && <CrosspointMatrix />}
+        {activeView === 'playback' && <ShowPlaybackPanel />}
+        {activeView === 'reports' && <ReportsDiagnosticsView />}
+        {activeView === 'settings' && <SettingsView />}
+      </main>
+
+      <SlateKeypadModal />
+      <SoundReportModal />
+
+      {guestLocked && (
+        <div
+          role="dialog"
+          aria-label="Guest Mode Lock"
+          className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4"
+        >
+          <div className="bg-bg-panel border border-status-warn p-4 max-w-sm w-full flex flex-col gap-3 font-mono text-xs">
+            <div className="text-status-warn font-bold uppercase">
+              GUEST MODE ACTIVE — READ-ONLY CART LOCK
+            </div>
+            <div className="text-text-secondary">
+              Recording controls & metadata edits are locked. Session PIN: {guestPin}
+            </div>
+            <button
+              type="button"
+              onClick={toggleGuestLock}
+              className="hw-key min-h-[44px] border-status-warn text-status-warn"
+            >
+              UNLOCK MIXER ACCESS
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

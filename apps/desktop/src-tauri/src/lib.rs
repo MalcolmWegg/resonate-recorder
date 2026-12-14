@@ -1,0 +1,66 @@
+//! Resonate Recorder Tauri v2 desktop backend library.
+
+pub mod commands;
+pub mod engine_bridge;
+pub mod report_bridge;
+pub mod seed;
+pub mod types;
+
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use tauri::{Emitter, Manager};
+
+use crate::commands::SharedEngine;
+use crate::engine_bridge::DesktopEngine;
+
+/// Launch the Tauri v2 application wired to `DesktopEngine` and the 60fps meter emitter.
+pub fn run() {
+    let shared = Arc::new(Mutex::new(DesktopEngine::new()));
+    let emitter_engine = Arc::clone(&shared);
+
+    let builder = tauri::Builder::default()
+        .manage(SharedEngine(shared))
+        .setup(move |app| {
+            let handle = app.handle().clone();
+            let eng = Arc::clone(&emitter_engine);
+            std::thread::spawn(move || loop {
+                std::thread::sleep(Duration::from_millis(16));
+                if let Ok(mut guard) = eng.lock() {
+                    let frame = guard.tick_meters();
+                    let _ = handle.emit("meter-frame", frame);
+                }
+            });
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                let state = window.state::<SharedEngine>();
+                if let Ok(mut guard) = state.0.lock() {
+                    if guard.check_ui_close().is_err() {
+                        api.prevent_close();
+                        let _ = window.emit("state-sync", guard.state.clone());
+                    }
+                };
+            }
+        })
+        .invoke_handler(tauri::generate_handler![
+            commands::get_full_state,
+            commands::start_record,
+            commands::stop_record,
+            commands::mark_false_take,
+            commands::step_scene,
+            commands::set_slate,
+            commands::set_track_arm,
+            commands::set_track_solo,
+            commands::clear_all_clips,
+            commands::toggle_tone,
+            commands::request_ui_close,
+            commands::export_report,
+            commands::run_preflight_audit,
+        ]);
+
+    if let Err(err) = builder.run(tauri::generate_context!()) {
+        eprintln!("resonate-desktop runtime error: {err}");
+    }
+}
