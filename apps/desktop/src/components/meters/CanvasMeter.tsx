@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { broadcastScaleNorm, getLatestMeterFrame } from '../../ipc/meterBus';
 import { clearClipsAction } from '../../stores/actions';
+import { useLayoutStore } from '../../stores/layoutStore';
 
 interface CanvasMeterProps {
   channelIndex: number;
@@ -100,8 +101,8 @@ export function CanvasMeter({ channelIndex, orientation, armed }: CanvasMeterPro
             ctx.fillRect(sx, barY, 1, barH);
           }
 
-          // Subtle RMS indicator line
-          if (rmsN > 0.01) {
+          // Optional RMS indicator line (off by default for clean broadcast bars)
+          if (useLayoutStore.getState().showRmsOverlay && rmsN > 0.01) {
             ctx.fillStyle = armed ? 'rgba(0, 229, 255, 0.85)' : 'rgba(0, 229, 255, 0.35)';
             ctx.fillRect(0, Math.floor(h / 2) - 1, Math.round(rmsN * barW), 2);
           }

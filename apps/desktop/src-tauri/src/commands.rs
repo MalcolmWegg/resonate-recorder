@@ -155,3 +155,13 @@ pub fn select_audio_device(
         .audio
         .select_devices(&input_id, &output_id)
 }
+
+#[tauri::command]
+pub fn set_meter_ballistics(
+    engine: State<'_, SharedEngine>,
+    decay_db_per_sec: f32,
+    peak_hold_secs: f32,
+) -> Result<(), String> {
+    lock_engine(&engine)?.set_meter_ballistics(decay_db_per_sec, peak_hold_secs);
+    Ok(())
+}

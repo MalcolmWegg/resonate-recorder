@@ -7,6 +7,9 @@ interface LayoutStoreState {
   uiScale: UiScale;
   tcFontSize: 48 | 64;
   meterOrientation: 'horizontal' | 'vertical';
+  meterDecayDbPerSec: number;
+  meterPeakHoldSecs: number;
+  showRmsOverlay: boolean;
   compactRows: boolean;
   reportModalOpen: boolean;
   guestLocked: boolean;
@@ -17,6 +20,9 @@ interface LayoutStoreState {
   setUiScale: (scale: UiScale) => void;
   setTcFontSize: (size: 48 | 64) => void;
   toggleMeterOrientation: () => void;
+  setMeterDecay: (dbPerSec: number) => void;
+  setMeterPeakHold: (secs: number) => void;
+  toggleShowRmsOverlay: () => void;
   toggleCompactRows: () => void;
   setReportModalOpen: (open: boolean) => void;
   toggleGuestLock: () => void;
@@ -28,6 +34,9 @@ export const useLayoutStore = create<LayoutStoreState>((set) => ({
   uiScale: 100,
   tcFontSize: 48,
   meterOrientation: 'horizontal',
+  meterDecayDbPerSec: 24,
+  meterPeakHoldSecs: 2,
+  showRmsOverlay: false,
   compactRows: true,
   reportModalOpen: false,
   guestLocked: false,
@@ -53,6 +62,9 @@ export const useLayoutStore = create<LayoutStoreState>((set) => ({
     set((s) => ({
       meterOrientation: s.meterOrientation === 'horizontal' ? 'vertical' : 'horizontal',
     })),
+  setMeterDecay: (meterDecayDbPerSec) => set({ meterDecayDbPerSec }),
+  setMeterPeakHold: (meterPeakHoldSecs) => set({ meterPeakHoldSecs }),
+  toggleShowRmsOverlay: () => set((s) => ({ showRmsOverlay: !s.showRmsOverlay })),
   toggleCompactRows: () => set((s) => ({ compactRows: !s.compactRows })),
   setReportModalOpen: (reportModalOpen) => set({ reportModalOpen }),
   toggleGuestLock: () => set((s) => ({ guestLocked: !s.guestLocked })),

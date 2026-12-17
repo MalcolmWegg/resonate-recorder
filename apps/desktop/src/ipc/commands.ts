@@ -56,3 +56,5 @@ export const cmdDeleteWhisperModel = (
 export const cmdListAudioDevices = () => invokeBridge<AudioDeviceList>('list_audio_devices');
 export const cmdSelectAudioDevice = (inputId: string, outputId: string) =>
   invokeBridge<AudioDeviceList>('select_audio_device', { inputId, outputId });
+export const cmdSetMeterBallistics = (decayDbPerSec: number, peakHoldSecs: number) =>
+  invokeBridge<void>('set_meter_ballistics', { decayDbPerSec, peakHoldSecs });

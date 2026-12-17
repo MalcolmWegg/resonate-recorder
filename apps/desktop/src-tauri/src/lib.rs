@@ -62,6 +62,7 @@ pub fn run() {
             commands::run_preflight_audit,
             commands::list_audio_devices,
             commands::select_audio_device,
+            commands::set_meter_ballistics,
             runtime_bridge::get_runtime_env,
             runtime_bridge::check_for_updates,
             runtime_bridge::get_whisper_models,

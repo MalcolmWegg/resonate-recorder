@@ -1,6 +1,8 @@
 //! Virtual-signal-backed cart state machine bridging Tauri commands to Rust workspace crates.
 
-use rr_core::{MeterBank, ToneConfig, ToneGenerator};
+use std::time::Instant;
+
+use rr_core::{linear_to_dbfs, ToneConfig, ToneGenerator, CLIP_THRESHOLD_DBFS};
 use rr_storage::{scene_step_letter, scene_step_number};
 
 use crate::audio_io::{LiveAudioSession, VIRTUAL_DEVICE_ID};
@@ -13,7 +15,14 @@ use crate::types::{BannerDto, FullStateDto, MeterFrameDto, TakeDto, UiTransportS
 pub struct DesktopEngine {
     pub state: FullStateDto,
     pub audio: LiveAudioSession,
-    meters: Option<MeterBank>,
+    meter_peaks: Vec<f32>,
+    meter_rms: Vec<f32>,
+    meter_holds: Vec<f32>,
+    meter_hold_timers: Vec<f32>,
+    meter_clips: Vec<bool>,
+    meter_decay_db_per_sec: f32,
+    meter_hold_secs: f32,
+    last_tick: Instant,
     tone: ToneGenerator,
     phase: f64,
     frame_counter: u64,
@@ -61,7 +70,14 @@ impl DesktopEngine {
                 dpc_severity: "GREEN".into(),
             },
             audio: LiveAudioSession::new(DEFAULT_TRACK_COUNT),
-            meters: MeterBank::new(DEFAULT_TRACK_COUNT, 48_000).ok(),
+            meter_peaks: vec![-60.0; DEFAULT_TRACK_COUNT],
+            meter_rms: vec![-64.0; DEFAULT_TRACK_COUNT],
+            meter_holds: vec![-60.0; DEFAULT_TRACK_COUNT],
+            meter_hold_timers: vec![0.0; DEFAULT_TRACK_COUNT],
+            meter_clips: vec![false; DEFAULT_TRACK_COUNT],
+            meter_decay_db_per_sec: 24.0,
+            meter_hold_secs: 2.0,
+            last_tick: Instant::now(),
             tone: ToneGenerator::new(48_000, ToneConfig::default()),
             phase: 0.0,
             frame_counter: 120_600,
@@ -77,9 +93,7 @@ impl DesktopEngine {
         if self.state.transport == UiTransportState::Recording {
             return Ok(&self.state);
         }
-        if let Some(m) = &self.meters {
-            m.clear_all_clips();
-        }
+        self.meter_clips.fill(false);
         if self.state.tone_active && !self.state.hold_tone_on_rec {
             self.state.tone_active = false;
             self.tone.set_active(false);
@@ -237,9 +251,12 @@ impl DesktopEngine {
     }
 
     pub fn clear_all_clips(&mut self) {
-        if let Some(m) = &self.meters {
-            m.clear_all_clips();
-        }
+        self.meter_clips.fill(false);
+    }
+
+    pub fn set_meter_ballistics(&mut self, decay_db_per_sec: f32, peak_hold_secs: f32) {
+        self.meter_decay_db_per_sec = decay_db_per_sec.clamp(6.0, 60.0);
+        self.meter_hold_secs = peak_hold_secs.clamp(0.0, 10.0);
     }
 
     pub fn tick_meters(&mut self) -> MeterFrameDto {
@@ -277,26 +294,57 @@ impl DesktopEngine {
         let mut clips = Vec::with_capacity(count);
         let mut gr = Vec::with_capacity(count);
 
-        if let Some(meters) = &mut self.meters {
-            meters.process_interleaved(&self.interleaved_buf, block_frames);
-            for (i, track) in self.state.tracks.iter().enumerate() {
-                if let Some(snap) = meters.snapshot_channel(i) {
-                    peaks.push(snap.peak_dbfs);
-                    rms.push(snap.rms_dbfs);
-                    holds.push(snap.peak_hold_dbfs);
-                    clips.push(snap.clipped);
-                } else {
-                    peaks.push(-60.0);
-                    rms.push(-64.0);
-                    holds.push(-60.0);
-                    clips.push(false);
-                }
-                gr.push(if track.dugan_mode == "AUTO" && track.armed {
+        let now = Instant::now();
+        let dt = now
+            .saturating_duration_since(self.last_tick)
+            .as_secs_f32()
+            .clamp(0.004, 0.1);
+        self.last_tick = now;
+        let fall_db = self.meter_decay_db_per_sec * dt;
+        let rms_alpha = (dt / 0.18).clamp(0.05, 0.5);
+
+        self.meter_peaks.resize(count, -60.0);
+        self.meter_rms.resize(count, -64.0);
+        self.meter_holds.resize(count, -60.0);
+        self.meter_hold_timers.resize(count, 0.0);
+        self.meter_clips.resize(count, false);
+
+        for (i, track) in self.state.tracks.iter().enumerate() {
+            let inst_db = linear_to_dbfs(self.bases_buf[i]).max(-60.0);
+            if inst_db > CLIP_THRESHOLD_DBFS {
+                self.meter_clips[i] = true;
+            }
+            if inst_db >= self.meter_peaks[i] {
+                self.meter_peaks[i] = inst_db;
+            } else {
+                self.meter_peaks[i] = (self.meter_peaks[i] - fall_db).max(inst_db).max(-60.0);
+            }
+            let target_rms = (inst_db - 3.0).max(-64.0);
+            self.meter_rms[i] += (target_rms - self.meter_rms[i]) * rms_alpha;
+
+            if self.meter_hold_secs <= 0.01 {
+                self.meter_holds[i] = -60.0;
+                self.meter_hold_timers[i] = 0.0;
+            } else if inst_db >= self.meter_holds[i] {
+                self.meter_holds[i] = inst_db;
+                self.meter_hold_timers[i] = self.meter_hold_secs;
+            } else if self.meter_hold_timers[i] > 0.0 {
+                self.meter_hold_timers[i] = (self.meter_hold_timers[i] - dt).max(0.0);
+            } else {
+                self.meter_holds[i] = (self.meter_holds[i] - fall_db * 0.75).max(-60.0);
+            }
+
+            peaks.push(self.meter_peaks[i]);
+            rms.push(self.meter_rms[i]);
+            holds.push(self.meter_holds[i]);
+            clips.push(self.meter_clips[i]);
+            gr.push(
+                if track.dugan_mode == "AUTO" && track.armed && self.bases_buf[i] > 0.001 {
                     -((1.0 - self.bases_buf[i]) * 6.0).clamp(0.0, 12.0)
                 } else {
                     0.0
-                });
-            }
+                },
+            );
         }
 
         let avg_level = self.bases_buf.iter().copied().fold(0.0_f32, f32::max);

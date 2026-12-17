@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { cmdListAudioDevices, cmdSelectAudioDevice } from '../../ipc/commands';
+import { cmdListAudioDevices, cmdSelectAudioDevice, cmdSetMeterBallistics } from '../../ipc/commands';
+import { useLayoutStore } from '../../stores/layoutStore';
 import type { AudioDeviceList } from '../../ipc/types';
 import { useTransportStore } from '../../stores/transportStore';
 
@@ -17,6 +18,7 @@ export function AudioEngineTab() {
   } = useTransportStore();
   const isRec = transport === 'recording';
 
+  const { meterDecayDbPerSec, meterPeakHoldSecs, showRmsOverlay, setMeterDecay, setMeterPeakHold, toggleShowRmsOverlay } = useLayoutStore();
   const [devices, setDevices] = useState<AudioDeviceList | null>(null);
   const [selectedIn, setSelectedIn] = useState<string>('none');
   const [selectedOut, setSelectedOut] = useState<string>('none');
@@ -165,6 +167,47 @@ export function AudioEngineTab() {
               </option>
             ))}
           </select>
+        </label>
+      </div>
+
+      <div className="flex flex-wrap items-end gap-4 pt-2 border-t border-border-soft">
+        <label className="flex flex-col gap-1">
+          <span className="text-text-muted">METER FALL-OFF SPEED</span>
+          <select
+            value={meterDecayDbPerSec}
+            onChange={(e) => {
+              const v = Number(e.target.value);
+              setMeterDecay(v);
+              void cmdSetMeterBallistics(v, meterPeakHoldSecs);
+            }}
+            className="bg-bg-inset border border-border-hard px-2 py-1.5"
+          >
+            <option value={36}>Fast Peak (36 dB/s)</option>
+            <option value={24}>Standard Broadcast (24 dB/s)</option>
+            <option value={20}>PPM Smooth (20 dB/s)</option>
+            <option value={12}>Slow VU (12 dB/s)</option>
+          </select>
+        </label>
+        <label className="flex flex-col gap-1">
+          <span className="text-text-muted">PEAK HOLD</span>
+          <select
+            value={meterPeakHoldSecs}
+            onChange={(e) => {
+              const v = Number(e.target.value);
+              setMeterPeakHold(v);
+              void cmdSetMeterBallistics(meterDecayDbPerSec, v);
+            }}
+            className="bg-bg-inset border border-border-hard px-2 py-1.5"
+          >
+            <option value={0}>Off</option>
+            <option value={1}>1.0 s</option>
+            <option value={2}>2.0 s (Default)</option>
+            <option value={4}>4.0 s</option>
+          </select>
+        </label>
+        <label className="flex items-center gap-2 pb-1.5">
+          <input type="checkbox" checked={showRmsOverlay} onChange={toggleShowRmsOverlay} />
+          <span>Show Cyan RMS Overlay</span>
         </label>
       </div>
 
