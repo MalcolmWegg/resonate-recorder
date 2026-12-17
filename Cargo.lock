@@ -325,6 +325,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "rr-intelligence"
+version = "0.1.0"
+dependencies = [
+ "quick-xml",
+ "rr-bwf",
+ "rr-reports",
+ "rr-storage",
+ "serde",
+ "serde_json",
+ "uuid",
+]
+
+[[package]]
 name = "rr-playback"
 version = "0.1.0"
 dependencies = [

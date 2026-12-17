@@ -2606,6 +2606,7 @@ dependencies = [
  "cpal",
  "rr-core",
  "rr-diagnostics",
+ "rr-intelligence",
  "rr-reports",
  "rr-storage",
  "rr-timecode",
@@ -2641,6 +2642,18 @@ dependencies = [
  "rtrb",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "rr-intelligence"
+version = "0.1.0"
+dependencies = [
+ "quick-xml 0.37.5",
+ "rr-bwf",
+ "rr-storage",
+ "serde",
+ "serde_json",
+ "uuid",
 ]
 
 [[package]]

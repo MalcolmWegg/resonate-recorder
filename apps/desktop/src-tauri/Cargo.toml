@@ -22,6 +22,7 @@ rr-timecode = { path = "../../../crates/rr-timecode" }
 rr-storage = { path = "../../../crates/rr-storage" }
 rr-reports = { path = "../../../crates/rr-reports" }
 rr-diagnostics = { path = "../../../crates/rr-diagnostics" }
+rr-intelligence = { path = "../../../crates/rr-intelligence" }
 
 [features]
 custom-protocol = ["tauri/custom-protocol"]

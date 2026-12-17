@@ -133,3 +133,20 @@
   - **Tauri v2 Backend (`apps/desktop/src-tauri`):** `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` (`4.01s`, 0 warnings), and `cargo test` (**3/3 passed**).
   - **Portable Bundle Dry-Run (`./scripts/package-portable-dryrun.sh`):** Verified 11-entry Portable `.zip` layout (`portable.flag`, `README-PORTABLE.txt`, binaries, `LICENSE.txt`) and `SHA256SUMS.txt`.
 - **Next Up:** Milestone 7 (Signature Differentiators — `docs/SIGNATURE_FEATURES.md` & `docs/SIDES_INTEGRATION.md`: Offline Take Intelligence, PDF Sides + Boom Op Sync, Mix Guardian QC Radar, Time-Machine Rehearsal Buffer, Wireless RF/TX Battery Overlay).
+
+## 2026-12-17 18:28 EST — Milestone 7 Complete (Signature Differentiators)
+- **What Changed (Milestone 7 — `docs/SIGNATURE_FEATURES.md` & `docs/SIDES_INTEGRATION.md`):**
+  - **New `crates/rr-intelligence` Crate (12+ modular `.rs` files, 6/6 integration tests):**
+    - **PDF / Fountain Sides Auto-Follow & Call Sheet Auto-Population:** Parses screenplay scenes, headings, Q51 Dual Dialogue side-by-side columns, cue pins (Q52), and Call Sheet cast/crew/production metadata (`sides_and_callsheet.rs`).
+    - **Offline Whisper Take Intelligence & Roll-Scoped Search (Q55):** Background-safe transcript indexing, word-timestamp jump-to-audio, `.SRT` export, and strict Roll-scoped search (`take_intelligence_and_search.rs`).
+    - **Mix Guardian Live QC Radar:** Real-time phase/polarity correlation, clipping/overload, RF/TX battery warnings, and non-blocking cart alerts (`mix_guardian_qc.rs`).
+    - **Time-Machine Rehearsal Buffer:** Continuous armed ring-buffer capture with 1-click retrospective BWF/iXML save (`time_machine_bwf.rs`).
+  - **Boom Op LAN Sides Sync (`crates/rr-control/src/sides_companion.rs` + `tests/sides_companion_sync.rs`):** Extended the LAN Companion HTTP API with live Sides scene sync and Boom Op pinned cue propagation (`12/12` `rr-control` tests).
+  - **Tauri v2 Bridge & Precision Cart UI (`apps/desktop/`):**
+    - Added `src-tauri/src/m7_bridge.rs` wiring Sides/Call Sheet parsing, Whisper transcript search + `.SRT` export, Mix Guardian QC Radar, Time-Machine save, and RF telemetry into Tauri IPC (`4/4` `src-tauri` tests).
+    - Built modular UI components (`components/sides/`, `components/intelligence/`, `components/meters/RfOverlayBadge.tsx`, `components/takes/TranscriptSearchResults.tsx`, `stores/intelligenceStore.ts`) with full Vitest coverage (`m7.test.tsx`, `12/12` frontend tests).
+- **Verified (ALL GATES PASSED, ZERO WARNINGS):**
+  - **Full 6-Stage Quality Gate (`./scripts/check-quality.sh`, `23s`):** Modularity check (`.rs <= 450`, `.ts/.tsx <= 300`), Zero-Panic check, `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings` (0 warnings), Debug + Release `cargo test --workspace` (**107/107 unique workspace tests**, 214 executions), and Windows `x86_64-pc-windows-gnu` workspace cross-compile ALL PASSED.
+  - **Desktop Frontend (`apps/desktop`):** `npm test` **12/12 Vitest tests passed** (`4/4` files); `npm run build` (`tsc --noEmit && vite build`) succeeded (`81.38 kB` gzip JS, `4.63 kB` gzip CSS).
+  - **Tauri v2 Backend (`apps/desktop/src-tauri`):** `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` (0 warnings), `cargo test` (**4/4 passed**), and `cargo check --target x86_64-pc-windows-gnu --features custom-protocol` (`0.74s`) ALL PASSED.
+- **Next Up:** Continuous Hardening Mode (real-hardware Windows field testing, audio/UI polish, and edge-case hardening).

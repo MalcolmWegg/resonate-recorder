@@ -14,6 +14,7 @@ use crate::auth::{BindMode, CompanionAuth, DEFAULT_HTTP_PORT};
 use crate::command::{ControlEvent, ControlStatus};
 use crate::error::Result;
 use crate::http_routes::handle_connection;
+use crate::sides_companion::{broadcast_sides_sync, CompanionSidesSync};
 use crate::ws::{encode_ws_server_frame_bytes, write_ws_server_frame, WsFrame};
 
 /// Configuration for `HttpControlServer`.
@@ -38,6 +39,7 @@ impl Default for HttpServerConfig {
 
 pub(crate) struct SharedHttpState {
     pub(crate) status: Mutex<ControlStatus>,
+    pub(crate) sides: Mutex<CompanionSidesSync>,
     pub(crate) auth: Mutex<CompanionAuth>,
     pub(crate) ws_clients: Mutex<Vec<TcpStream>>,
     pub(crate) action_tx: Sender<ControlEvent>,
@@ -67,6 +69,7 @@ impl HttpControlServer {
 
         let shared = Arc::new(SharedHttpState {
             status: Mutex::new(ControlStatus::default()),
+            sides: Mutex::new(CompanionSidesSync::default()),
             auth: Mutex::new(auth),
             ws_clients: Mutex::new(Vec::new()),
             action_tx,
@@ -132,6 +135,24 @@ impl HttpControlServer {
             });
         }
         Ok(delivered)
+    }
+
+    /// Update live Production Sides & Auto-Follow snapshot and broadcast to Boom Op LAN clients.
+    pub fn update_sides(&self, sides: CompanionSidesSync) -> Result<usize> {
+        let delivered = broadcast_sides_sync(&self.shared, &sides)?;
+        if let Ok(mut guard) = self.shared.sides.lock() {
+            *guard = sides;
+        }
+        Ok(delivered)
+    }
+
+    /// Read back the current Sides snapshot including any Boom Op pinned cues.
+    pub fn current_sides(&self) -> CompanionSidesSync {
+        self.shared
+            .sides
+            .lock()
+            .map(|s| s.clone())
+            .unwrap_or_default()
     }
 
     /// Gracefully stop accepting new connections and join the accept thread.

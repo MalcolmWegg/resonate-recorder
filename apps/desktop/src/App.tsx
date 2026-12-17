@@ -1,4 +1,5 @@
 import { RecStatusBanner } from './components/hero/RecStatusBanner';
+import { QcRadarBar } from './components/intelligence/QcRadarBar';
 import { TrackTable } from './components/meters/TrackTable';
 import { HeadphoneMonitorPanel } from './components/monitor/HeadphoneMonitorPanel';
 import { CrosspointMatrix } from './components/patchbay/CrosspointMatrix';
@@ -6,6 +7,8 @@ import { ShowPlaybackPanel } from './components/playback/ShowPlaybackPanel';
 import { ReportsDiagnosticsView } from './components/reports/ReportsDiagnosticsView';
 import { SoundReportModal } from './components/reports/SoundReportModal';
 import { SettingsView } from './components/settings/SettingsView';
+import { SidesDrawer } from './components/sides/SidesDrawer';
+import { SidesImportModal } from './components/sides/SidesImportModal';
 import { SlateBar } from './components/slate/SlateBar';
 import { SlateKeypadModal } from './components/slate/SlateKeypadModal';
 import { TakeBrowserTable } from './components/takes/TakeBrowserTable';
@@ -28,25 +31,30 @@ export function App() {
       <TitleBar />
       <RecStatusBanner />
 
-      <main className="flex flex-col flex-1 min-h-0 overflow-hidden">
-        {activeView === 'cart' && (
-          <>
-            <SlateBar />
-            <TrackTable />
-            <div className="flex min-h-[190px] max-h-[260px] border-t border-border-hard">
-              <HeadphoneMonitorPanel />
-              <TakeBrowserTable />
-            </div>
-          </>
-        )}
-        {activeView === 'patchbay' && <CrosspointMatrix />}
-        {activeView === 'playback' && <ShowPlaybackPanel />}
-        {activeView === 'reports' && <ReportsDiagnosticsView />}
-        {activeView === 'settings' && <SettingsView />}
-      </main>
+      <div className="flex flex-1 min-h-0 overflow-hidden">
+        <main className="flex flex-col flex-1 min-w-0 min-h-0 overflow-hidden">
+          {activeView === 'cart' && (
+            <>
+              <SlateBar />
+              <QcRadarBar />
+              <TrackTable />
+              <div className="flex min-h-[190px] max-h-[260px] border-t border-border-hard">
+                <HeadphoneMonitorPanel />
+                <TakeBrowserTable />
+              </div>
+            </>
+          )}
+          {activeView === 'patchbay' && <CrosspointMatrix />}
+          {activeView === 'playback' && <ShowPlaybackPanel />}
+          {activeView === 'reports' && <ReportsDiagnosticsView />}
+          {activeView === 'settings' && <SettingsView />}
+        </main>
+        <SidesDrawer />
+      </div>
 
       <SlateKeypadModal />
       <SoundReportModal />
+      <SidesImportModal />
 
       {guestLocked && (
         <div

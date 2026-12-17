@@ -1,4 +1,5 @@
 import type { ActiveView, UiScale } from '../../ipc/types';
+import { useIntelligenceStore } from '../../stores/intelligenceStore';
 import { useLayoutStore } from '../../stores/layoutStore';
 import { useSlateStore } from '../../stores/slateStore';
 import { useTransportStore } from '../../stores/transportStore';
@@ -20,6 +21,7 @@ export function TitleBar() {
   const { sampleRate, bitDepth, prepMode, togglePrepMode } = useTransportStore();
   const { activeView, setActiveView, theme, toggleTheme, uiScale, setUiScale, guestLocked, toggleGuestLock } =
     useLayoutStore();
+  const { sidesDrawerOpen, toggleSidesDrawer } = useIntelligenceStore();
 
   const cycleScale = () => {
     const next = SCALES[(SCALES.indexOf(uiScale) + 1) % SCALES.length];
@@ -55,6 +57,18 @@ export function TitleBar() {
               </button>
             );
           })}
+          <button
+            type="button"
+            onClick={toggleSidesDrawer}
+            className={`hw-key px-2.5 min-h-[34px] text-[11px] ${
+              sidesDrawerOpen
+                ? 'border-status-accent text-status-accent bg-bg-inset'
+                : 'text-text-secondary'
+            }`}
+            title="Toggle Production Sides Auto-Follow Drawer (Milestone 7)"
+          >
+            SIDES
+          </button>
         </nav>
       </div>
 

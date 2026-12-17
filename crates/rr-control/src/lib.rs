@@ -16,6 +16,7 @@ pub mod midi;
 pub mod mixing_station;
 pub mod osc;
 pub mod rf_telemetry;
+pub mod sides_companion;
 pub mod web_companion;
 pub mod ws;
 
@@ -52,6 +53,9 @@ pub use rf_telemetry::{
     LectrosonicsPlugin, RfBrand, RfChannelTelemetry, RfReceiverPlugin, RfTelemetryRegistry,
     SennheiserEwDxPlugin, ShureAxientPlugin, SoundDevicesA20Plugin, WisycomPlugin,
     LOW_BATTERY_THRESHOLD_PCT, RF_DROPOUT_THRESHOLD_DBM,
+};
+pub use sides_companion::{
+    CompanionPinnedCue, CompanionSidesLine, CompanionSidesSync, PinCueRequest,
 };
 pub use web_companion::COMPANION_HTML;
 pub use ws::{

@@ -1,8 +1,10 @@
 import type { TrackInfo } from '../../ipc/types';
+import { useIntelligenceStore } from '../../stores/intelligenceStore';
 import { useMonitorStore } from '../../stores/monitorStore';
 import { useTracksStore } from '../../stores/tracksStore';
 import { useTransportStore } from '../../stores/transportStore';
 import { CanvasMeter } from './CanvasMeter';
+import { RfOverlayBadge } from './RfOverlayBadge';
 
 const GROUP_COLORS: Record<string, string> = {
   mix: '#FF6D00',
@@ -25,13 +27,19 @@ export function TrackRow({ track }: TrackRowProps) {
   const { toggleArm, toggleSolo, toggleMute, toggleStereoLink, setTrackName, cycleDuganMode } =
     useTracksStore();
 
+  const isNextSpeaker = useIntelligenceStore((s) => s.nextSpeakerTracks.includes(track.index));
+  const isActiveSpeaker = useIntelligenceStore((s) => s.activeSpeakerTracks.includes(track.index));
   const accent = GROUP_COLORS[track.colorGroup] ?? '#666666';
 
   return (
     <div
-      className={`grid grid-cols-[6px_28px_46px_46px_44px_34px_150px_1fr_54px_46px] items-center gap-1 px-1.5 py-0.5 border-b border-border-soft ${
-        track.armed ? 'bg-bg-panel' : 'bg-bg-base opacity-75'
-      }`}
+      className={`grid grid-cols-[6px_28px_46px_46px_44px_34px_144px_1fr_92px_54px_44px] items-center gap-1 px-1.5 py-0.5 border-b ${
+        isActiveSpeaker
+          ? 'border-status-ok bg-bg-raised'
+          : isNextSpeaker
+            ? 'border-status-accent bg-bg-panel'
+            : 'border-border-soft'
+      } ${track.armed ? 'bg-bg-panel' : 'bg-bg-base opacity-75'}`}
     >
       <div className="h-full min-h-[26px]" style={{ backgroundColor: accent }} />
 
@@ -108,6 +116,8 @@ export function TrackRow({ track }: TrackRowProps) {
       />
 
       <CanvasMeter channelIndex={track.index} orientation="horizontal" armed={track.armed} />
+
+      <RfOverlayBadge trackIndex={track.index} />
 
       <button
         type="button"

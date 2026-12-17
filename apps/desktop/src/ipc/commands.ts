@@ -1,4 +1,5 @@
 import { invokeBridge } from './daemonClient';
+import type { RustCallSheetResultDto, RustSidesDocDto } from './intelligenceAdapters';
 import type {
   AudioDeviceList,
   FullStateSnapshot,
@@ -58,3 +59,48 @@ export const cmdSelectAudioDevice = (inputId: string, outputId: string) =>
   invokeBridge<AudioDeviceList>('select_audio_device', { inputId, outputId });
 export const cmdSetMeterBallistics = (decayDbPerSec: number, peakHoldSecs: number) =>
   invokeBridge<void>('set_meter_ballistics', { decayDbPerSec, peakHoldSecs });
+
+export interface ExportTranscriptResultDto {
+  srtPath: string;
+  txtPath: string;
+}
+
+export interface SavedRehearsalDto {
+  wavPath: string;
+  framesWritten: number;
+  durationMs: number;
+  startTimeReference: number;
+}
+
+export const cmdImportSidesDocument = (
+  title: string,
+  content: string,
+  format?: 'text' | 'fdx',
+) => invokeBridge<RustSidesDocDto>('import_sides_document', { title, content, format });
+
+export const cmdImportCallSheetCsv = (csvText: string, firstLavChannel = 5) =>
+  invokeBridge<RustCallSheetResultDto>('import_callsheet_csv', { csvText, firstLavChannel });
+
+export const cmdExportTakeTranscriptSrt = (req: {
+  takeId: string;
+  roll: string;
+  scene: string;
+  take: number;
+  outputDir?: string;
+  segments: Array<{
+    start_sec: number;
+    end_sec: number;
+    timecode: string;
+    text: string;
+    confidence: number;
+  }>;
+}) => invokeBridge<ExportTranscriptResultDto>('export_take_transcript_srt', { req });
+
+export const cmdSaveTimeMachineRehearsal = (payload: {
+  projectName: string;
+  roll: string;
+  scene: string;
+  take: number;
+  durationSecs: number;
+  trackNames: string[];
+}) => invokeBridge<SavedRehearsalDto>('save_time_machine_rehearsal', payload);

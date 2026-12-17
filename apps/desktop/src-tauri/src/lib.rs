@@ -3,6 +3,7 @@
 pub mod audio_io;
 pub mod commands;
 pub mod engine_bridge;
+pub mod m7_bridge;
 pub mod report_bridge;
 pub mod runtime_bridge;
 pub mod seed;
@@ -68,6 +69,10 @@ pub fn run() {
             runtime_bridge::get_whisper_models,
             runtime_bridge::install_whisper_model,
             runtime_bridge::delete_whisper_model,
+            m7_bridge::import_sides_document,
+            m7_bridge::import_callsheet_csv,
+            m7_bridge::export_take_transcript_srt,
+            m7_bridge::save_time_machine_rehearsal,
         ]);
 
     if let Err(err) = builder.run(tauri::generate_context!()) {

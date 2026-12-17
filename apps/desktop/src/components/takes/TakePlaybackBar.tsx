@@ -1,3 +1,4 @@
+import { useIntelligenceStore } from '../../stores/intelligenceStore';
 import { useLayoutStore } from '../../stores/layoutStore';
 import { useTakesStore } from '../../stores/takesStore';
 import { useTransportStore } from '../../stores/transportStore';
@@ -5,6 +6,7 @@ import { useTransportStore } from '../../stores/transportStore';
 export function TakePlaybackBar() {
   const isRecording = useTransportStore((s) => s.transport === 'recording');
   const setReportModalOpen = useLayoutStore((s) => s.setReportModalOpen);
+  const { transcripts, lastSrtExportMessage, exportTakeSrtLocal } = useIntelligenceStore();
   const {
     takes,
     playingTakeId,
@@ -19,6 +21,7 @@ export function TakePlaybackBar() {
 
   const active =
     takes.find((t) => t.id === (playingTakeId ?? selectedTakeId)) ?? takes[0] ?? null;
+  const hasTranscript = active ? transcripts.some((t) => t.takeId === active.id) : false;
 
   return (
     <div className="flex flex-wrap items-center justify-between gap-2 px-2 py-1 bg-bg-inset border-t border-border-hard">
@@ -76,13 +79,29 @@ export function TakePlaybackBar() {
         )}
       </div>
 
-      <button
-        type="button"
-        onClick={() => setReportModalOpen(true)}
-        className="hw-key min-h-[30px] px-3 text-[11px] font-mono border-status-accent text-status-accent"
-      >
-        EXPORT SOUND REPORT (PDF / CSV / ALE)
-      </button>
+      <div className="flex items-center gap-1.5">
+        {lastSrtExportMessage && (
+          <span className="font-mono text-[10px] text-status-ok">{lastSrtExportMessage}</span>
+        )}
+        <button
+          type="button"
+          disabled={!active || !hasTranscript}
+          onClick={() => {
+            if (active) exportTakeSrtLocal(active.id);
+          }}
+          className="hw-key min-h-[30px] px-2 text-[10px] font-mono text-text-secondary"
+          title="Export offline Whisper transcript (.srt + .txt)"
+        >
+          EXPORT .SRT
+        </button>
+        <button
+          type="button"
+          onClick={() => setReportModalOpen(true)}
+          className="hw-key min-h-[30px] px-3 text-[11px] font-mono border-status-accent text-status-accent"
+        >
+          EXPORT SOUND REPORT (PDF / CSV / ALE)
+        </button>
+      </div>
     </div>
   );
 }

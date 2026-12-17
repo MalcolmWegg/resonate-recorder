@@ -53,9 +53,21 @@ fn silent_update_check_detects_update_with_zero_telemetry_and_offline_grace() {
 
     let server = thread::spawn(move || {
         if let Ok((mut stream, _)) = listener.accept() {
-            let mut buf = [0u8; 1024];
-            let n = stream.read(&mut buf).unwrap_or(0);
-            let req_text = String::from_utf8_lossy(&buf[..n]).into_owned();
+            let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(2)));
+            let mut req_buf = Vec::with_capacity(512);
+            let mut chunk = [0u8; 512];
+            while req_buf.len() < 4096 {
+                match stream.read(&mut chunk) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => {
+                        req_buf.extend_from_slice(&chunk[..n]);
+                        if req_buf.windows(4).any(|w| w == b"\r\n\r\n") {
+                            break;
+                        }
+                    }
+                }
+            }
+            let req_text = String::from_utf8_lossy(&req_buf).into_owned();
             let _ = req_tx.send(req_text);
             let body = r#"{"tag_name":"v0.2.0","html_url":"https://example.invalid/r","published_at":"2026-12-20","body":"Release notes","assets":[]}"#;
             let resp = format!(

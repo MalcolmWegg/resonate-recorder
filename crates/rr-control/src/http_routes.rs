@@ -14,6 +14,7 @@ use crate::auth::{validate_safe_route_path, CompanionRole};
 use crate::command::{ControlAction, ControlEvent, ControlSource, MetadataPatch};
 use crate::error::{ControlError, Result};
 use crate::http_api::SharedHttpState;
+use crate::sides_companion::{handle_get_sides, handle_post_sides_cue};
 use crate::web_companion::COMPANION_HTML;
 use crate::ws::{compute_ws_accept_key, read_ws_frame, write_ws_server_frame, WsFrame};
 
@@ -138,6 +139,16 @@ fn dispatch_http(
 
     if method == "POST" && path == "/api/auth/login" {
         handle_login(body, stream, shared);
+        return;
+    }
+
+    if method == "GET" && path == "/api/sides" {
+        handle_get_sides(bearer, is_loopback, stream, shared);
+        return;
+    }
+
+    if method == "POST" && path == "/api/sides/cues" {
+        handle_post_sides_cue(body, bearer, is_loopback, stream, shared);
         return;
     }
 

@@ -10,6 +10,7 @@ members = [
     "crates/rr-diagnostics",
     "crates/rr-daemon",
     "crates/rr-playback",
+    "crates/rr-intelligence",
 ]
 exclude = ["apps/desktop/src-tauri"]
 

@@ -1,4 +1,5 @@
 import { clearClipsAction } from '../../stores/actions';
+import { TimeMachineControl } from '../intelligence/TimeMachineControl';
 import { useLayoutStore } from '../../stores/layoutStore';
 import { useMonitorStore } from '../../stores/monitorStore';
 import { useTracksStore } from '../../stores/tracksStore';
@@ -57,6 +58,7 @@ export function MeterScaleHeader() {
       </div>
 
       <div className="flex items-center gap-1.5">
+        <TimeMachineControl />
         <button
           type="button"
           onClick={clearAllSolos}

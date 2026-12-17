@@ -3,6 +3,7 @@ import { isTauriRuntime, subscribeTauriMeters } from '../ipc/daemonClient';
 import { publishMeterFrame } from '../ipc/meterBus';
 import { stepVirtualMeters } from '../ipc/virtualSim';
 import { useDiagnosticsStore } from '../stores/diagnosticsStore';
+import { useIntelligenceStore } from '../stores/intelligenceStore';
 import { useTakesStore } from '../stores/takesStore';
 import { useTracksStore } from '../stores/tracksStore';
 import { useTransportStore } from '../stores/transportStore';
@@ -43,6 +44,7 @@ export function useMeterLoop(): void {
         }
       }
       const diag = useDiagnosticsStore.getState();
+      useIntelligenceStore.getState().setAutoFollowDpcPaused(diag.dpcPeakUs > 1000);
       if (diag.showPlaying) {
         const cue = diag.showCues.find((c) => c.id === diag.activeCueId);
         if (cue) {

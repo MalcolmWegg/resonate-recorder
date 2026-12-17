@@ -1,7 +1,9 @@
+import { useIntelligenceStore } from '../../stores/intelligenceStore';
 import { useSlateStore } from '../../stores/slateStore';
 import { useTakesStore } from '../../stores/takesStore';
 import { TakePlaybackBar } from './TakePlaybackBar';
 import { TakeRow } from './TakeRow';
+import { TranscriptSearchResults } from './TranscriptSearchResults';
 
 /**
  * Full-width columnar Take Browser (Section 6: ROLL hidden by default while viewing active roll,
@@ -12,6 +14,10 @@ export function TakeBrowserTable() {
   const { takes, searchQuery, allRollsScope, setSearchQuery, toggleAllRollsScope } =
     useTakesStore();
 
+  const searchTranscripts = useIntelligenceStore((s) => s.searchTranscripts);
+  const transcriptHits = searchTranscripts(searchQuery, activeRoll, allRollsScope);
+  const transcriptTakeIds = new Set(transcriptHits.map((h) => h.takeId));
+
   const q = searchQuery.trim().toLowerCase();
   const filtered = takes.filter((t) => {
     if (!allRollsScope && t.roll !== activeRoll) return false;
@@ -20,7 +26,8 @@ export function TakeBrowserTable() {
       t.scene.toLowerCase().includes(q) ||
       String(t.take).includes(q) ||
       t.notes.toLowerCase().includes(q) ||
-      t.filename.toLowerCase().includes(q)
+      t.filename.toLowerCase().includes(q) ||
+      transcriptTakeIds.has(t.id)
     );
   });
 
@@ -47,11 +54,13 @@ export function TakeBrowserTable() {
           type="text"
           value={searchQuery}
           onChange={(e) => setSearchQuery(e.target.value)}
-          placeholder="Search scene, take, notes..."
+          placeholder="Search scene, notes, spoken dialogue..."
           aria-label="Search Takes"
           className="w-[220px] px-2 py-0.5 bg-bg-inset border border-border-soft focus:border-border-active focus:outline-none text-xs text-text-primary placeholder:text-text-muted"
         />
       </div>
+
+      <TranscriptSearchResults query={searchQuery} hits={transcriptHits} />
 
       <div className="flex-1 overflow-y-auto min-h-[120px] max-h-[210px]">
         <table className="w-full border-collapse text-left">
