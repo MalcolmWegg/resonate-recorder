@@ -118,6 +118,7 @@ pub fn build_seed_takes() -> Vec<TakeDto> {
             false_take: false,
             notes: "Clean boom; slight AC hum at tail".into(),
             filename: "12A_T03.WAV".into(),
+            file_path: None,
             verified: true,
             track_names: vec![
                 "MIX L".into(),
@@ -140,6 +141,7 @@ pub fn build_seed_takes() -> Vec<TakeDto> {
             false_take: true,
             notes: "Plane overhead — False start".into(),
             filename: "12A_T02.WAV".into(),
+            file_path: None,
             verified: true,
             track_names: vec![
                 "MIX L".into(),
@@ -162,6 +164,7 @@ pub fn build_seed_takes() -> Vec<TakeDto> {
             false_take: false,
             notes: "Room tone — Stage A quiet".into(),
             filename: "12A_WILD_T01.WAV".into(),
+            file_path: None,
             verified: true,
             track_names: vec![
                 "MIX L".into(),

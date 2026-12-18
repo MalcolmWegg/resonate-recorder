@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useIntelligenceStore } from '../../stores/intelligenceStore';
 import { useTransportStore } from '../../stores/transportStore';
 
@@ -17,7 +17,7 @@ SARAH
 Copy that, rolling to the catwalk now.`;
 
 /**
- * Import modal for Production Sides (text / `.fdx`) and Call Sheet CSV (`SIDES_INTEGRATION.md`).
+ * Import modal for Production Sides (`.pdf`, `.fdx`, `.fountain`, `.txt`) and Call Sheet CSV.
  * Never opens while recording (`DESIGN_PHILOSOPHY.md` §3 Quiet-on-Set).
  */
 export function SidesImportModal() {
@@ -27,6 +27,7 @@ export function SidesImportModal() {
     callSheet,
     setSidesImportOpen,
     importSidesContent,
+    importSidesPdfFile,
     importCallSheet,
   } = useIntelligenceStore();
 
@@ -35,8 +36,35 @@ export function SidesImportModal() {
   const [sidesText, setSidesText] = useState(SAMPLE_SIDES);
   const [csvText, setCsvText] = useState(SAMPLE_CALLSHEET);
   const [status, setStatus] = useState<string | null>(null);
+  const [dragActive, setDragActive] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   if (!sidesImportOpen || isRecording) return null;
+
+  const handleSelectedFile = async (file: File | undefined) => {
+    if (!file) return;
+    setBusy(true);
+    setStatus(`Loading ${file.name}...`);
+    try {
+      const lower = file.name.toLowerCase();
+      if (lower.endsWith('.pdf') || file.type === 'application/pdf') {
+        const res = await importSidesPdfFile(file);
+        setStatus(res.message);
+      } else {
+        const text = await file.text();
+        setTitle(file.name);
+        setSidesText(text);
+        const fmt = lower.endsWith('.fdx') || text.trimStart().startsWith('<?xml') ? 'fdx' : 'text';
+        await importSidesContent(file.name, text, fmt);
+        setStatus(`Imported ${file.name}.`);
+      }
+    } catch (err) {
+      setStatus(`Import error: ${String(err)}`);
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const handleImportSides = async () => {
     const fmt = sidesText.trimStart().startsWith('<?xml') ? 'fdx' : 'text';
@@ -79,7 +107,7 @@ export function SidesImportModal() {
               tab === 'sides' ? 'border-border-active text-border-active' : 'text-text-secondary'
             }`}
           >
-            SIDES / .FDX
+            SIDES / .PDF / .FDX
           </button>
           <button
             type="button"
@@ -94,6 +122,44 @@ export function SidesImportModal() {
 
         {tab === 'sides' ? (
           <>
+            <div
+              onDragOver={(e) => {
+                e.preventDefault();
+                setDragActive(true);
+              }}
+              onDragLeave={() => setDragActive(false)}
+              onDrop={(e) => {
+                e.preventDefault();
+                setDragActive(false);
+                void handleSelectedFile(e.dataTransfer.files?.[0]);
+              }}
+              className={`border-2 border-dashed p-3 text-center transition-colors ${
+                dragActive
+                  ? 'border-status-ok bg-bg-raised text-status-ok'
+                  : 'border-border-hard bg-bg-inset text-text-secondary'
+              }`}
+            >
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept=".pdf,.fdx,.fountain,.txt"
+                aria-label="Choose Sides File"
+                onChange={(e) => void handleSelectedFile(e.target.files?.[0])}
+                className="hidden"
+              />
+              <div className="text-[11px] font-bold text-text-primary mb-1.5">
+                DROP SIDES FILE HERE (.PDF, .FDX, .FOUNTAIN, .TXT)
+              </div>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => fileInputRef.current?.click()}
+                className="hw-key px-3 py-1.5 text-[11px] border-border-active text-border-active font-bold"
+              >
+                {busy ? 'PARSING FILE...' : 'BROWSE PDF / FDX / TXT FILE'}
+              </button>
+            </div>
+
             <input
               type="text"
               value={title}
@@ -102,7 +168,7 @@ export function SidesImportModal() {
               className="px-2 py-1 bg-bg-inset border border-border-soft text-xs text-text-primary"
             />
             <textarea
-              rows={7}
+              rows={5}
               value={sidesText}
               onChange={(e) => setSidesText(e.target.value)}
               aria-label="Sides Content"
@@ -110,8 +176,9 @@ export function SidesImportModal() {
             />
             <button
               type="button"
+              disabled={busy}
               onClick={() => void handleImportSides()}
-              className="hw-key min-h-[44px] border-status-ok text-status-ok font-bold"
+              className="hw-key min-h-[40px] border-status-ok text-status-ok font-bold"
             >
               PARSE & LOAD SIDES
             </button>
@@ -130,14 +197,11 @@ export function SidesImportModal() {
               onClick={() => void handleImportCallSheet()}
               className="hw-key min-h-[44px] border-status-ok text-status-ok font-bold"
             >
-              IMPORT CALL SHEET & SUGGEST LAV TRACKS
+              IMPORT CALL SHEET & FILL EMPTY TRACKS
             </button>
-            {callSheet && (
+            {callSheet && callSheet.shootOrder.length > 0 && (
               <div className="p-2 bg-bg-inset border border-border-soft text-[11px] text-text-secondary">
-                <div>SHOOT ORDER: {callSheet.shootOrder.join(' → ') || '—'}</div>
-                <div>
-                  CAST: {callSheet.suggestions.map((s) => `CH${s.channel} ${s.trackName}`).join(' · ')}
-                </div>
+                SHOOT ORDER: {callSheet.shootOrder.join(' → ')}
               </div>
             )}
           </>

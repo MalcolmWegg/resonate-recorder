@@ -3,22 +3,12 @@ import {
   cmdExportTakeTranscriptSrt,
   cmdImportCallSheetCsv,
   cmdImportSidesDocument,
+  cmdImportSidesPdfBytes,
   cmdSaveTimeMachineRehearsal,
 } from '../ipc/commands';
 import { adaptRustCallSheet, adaptRustSidesDoc } from '../ipc/intelligenceAdapters';
-import {
-  formatDurationTc,
-  parseCallSheetFallback,
-  parseSidesFallback,
-  type ParsedCallSheet,
-} from '../ipc/intelligenceParsers';
-import {
-  SEED_PINNED_CUES,
-  SEED_QC_MARKERS,
-  SEED_RF_OVERLAY,
-  SEED_SIDES_DOC,
-  SEED_TRANSCRIPTS,
-} from '../ipc/intelligenceSeed';
+import { formatDurationTc, parseCallSheetFallback, parseSidesFallback, type ParsedCallSheet } from '../ipc/intelligenceParsers';
+import { SEED_PINNED_CUES, SEED_QC_MARKERS, SEED_RF_OVERLAY, SEED_SIDES_DOC, SEED_TRANSCRIPTS } from '../ipc/intelligenceSeed';
 import type {
   PinnedCueItem,
   QcMarkerItem,
@@ -36,6 +26,7 @@ interface IntelligenceStoreState {
   sidesDrawerOpen: boolean;
   sidesPopOut: boolean;
   rawPdfFallback: boolean;
+  rawPdfUrl: string | null;
   sidesImportOpen: boolean;
   sidesDoc: SidesDocumentItem;
   callSheet: ParsedCallSheet | null;
@@ -70,6 +61,7 @@ interface IntelligenceStoreState {
   removeScriptCue: (cueId: string) => void;
   setSidesDocument: (doc: SidesDocumentItem) => void;
   importSidesContent: (title: string, content: string, format?: 'text' | 'fdx') => Promise<void>;
+  importSidesPdfFile: (file: File) => Promise<{ ok: boolean; message: string }>;
   importCallSheet: (csvText: string, applyToTracks?: boolean) => Promise<ParsedCallSheet>;
   dismissQcMarker: (id: string) => void;
   setTimeMachineWindow: (secs: 30 | 120 | 300) => void;
@@ -82,6 +74,7 @@ export const useIntelligenceStore = create<IntelligenceStoreState>((set, get) =>
   sidesDrawerOpen: false,
   sidesPopOut: false,
   rawPdfFallback: false,
+  rawPdfUrl: null,
   sidesImportOpen: false,
   sidesDoc: SEED_SIDES_DOC,
   callSheet: null,
@@ -147,6 +140,38 @@ export const useIntelligenceStore = create<IntelligenceStoreState>((set, get) =>
     const parsed = ipcDoc ? adaptRustSidesDoc(ipcDoc) : parseSidesFallback(title, content);
     const firstEl = parsed.scenes[0]?.elements[0]?.id ?? null;
     set({ sidesDoc: parsed, activeElementId: firstEl, sidesImportOpen: false });
+  },
+
+
+  importSidesPdfFile: async (file) => {
+    const prevUrl = get().rawPdfUrl;
+    if (prevUrl && typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
+      URL.revokeObjectURL(prevUrl);
+    }
+    const nextUrl =
+      typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function'
+        ? URL.createObjectURL(file)
+        : null;
+    const bytes = Array.from(new Uint8Array(await file.arrayBuffer()));
+    const ipcDoc = await cmdImportSidesPdfBytes(file.name, bytes).catch(() => null);
+    if (ipcDoc && ipcDoc.scenes.length > 0) {
+      const parsed = adaptRustSidesDoc(ipcDoc);
+      set({
+        sidesDoc: parsed,
+        rawPdfUrl: nextUrl,
+        rawPdfFallback: false,
+        activeElementId: parsed.scenes[0]?.elements[0]?.id ?? null,
+        sidesImportOpen: false,
+      });
+      return { ok: true, message: `Extracted ${parsed.scenes.length} scene(s) from ${file.name}.` };
+    }
+    set((st) => ({
+      rawPdfUrl: nextUrl,
+      rawPdfFallback: true,
+      sidesDoc: { ...st.sidesDoc, title: file.name },
+      sidesImportOpen: false,
+    }));
+    return { ok: true, message: `Loaded ${file.name} in RAW PDF viewer.` };
   },
 
   importCallSheet: async (csvText, applyToTracks = true) => {

@@ -46,6 +46,8 @@ pub use sanitize::{
     format_take, is_windows_reserved, resolve_collision, sanitize_component, TakePathParams,
 };
 pub use writer::{BwfWriter, WriterConfig};
+/// Alias for the polyphonic streaming BWF/RF64 WAV writer.
+pub type PolyBwfWriter = BwfWriter;
 
 /// Return the canonical crate identifier.
 pub fn crate_name() -> &'static str {

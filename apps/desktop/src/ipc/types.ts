@@ -41,6 +41,7 @@ export interface TakeEntry {
   falseTake: boolean;
   notes: string;
   filename: string;
+  filePath?: string | null;
   verified: boolean;
   trackNames: string[];
 }
@@ -123,6 +124,7 @@ export interface FullStateSnapshot {
 export interface ReportExportResult {
   format: ReportFormat;
   filename: string;
+  filePath?: string | null;
   byteLen: number;
   preview: string;
 }
@@ -185,6 +187,7 @@ export interface RuntimeEnvInfo {
 export interface WhisperModelItem {
   id: string;
   filename: string;
+  filePath?: string | null;
   displayName: string;
   language: string;
   approxMb: number;
@@ -230,4 +233,30 @@ export interface AudioDeviceList {
   activeOutput: string;
   liveActive: boolean;
   statusMessage: string;
+}
+
+export interface StoragePaths {
+  primaryDir: string;
+  backupDir: string | null;
+}
+
+export interface PlaybackStatus {
+  playing: boolean;
+  filePath: string | null;
+  offsetSecs: number;
+  durationSecs: number;
+  message: string;
+}
+
+export interface StoragePathsInfo {
+  primaryDir: string;
+  backupDir: string | null;
+}
+
+export interface PlaybackStatusInfo {
+  playing: boolean;
+  filePath: string | null;
+  offsetSecs: number;
+  durationSecs: number;
+  message: string;
 }

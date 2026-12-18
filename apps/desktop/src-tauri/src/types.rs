@@ -48,6 +48,8 @@ pub struct TakeDto {
     pub false_take: bool,
     pub notes: String,
     pub filename: String,
+    #[serde(default)]
+    pub file_path: Option<String>,
     pub verified: bool,
     pub track_names: Vec<String>,
 }

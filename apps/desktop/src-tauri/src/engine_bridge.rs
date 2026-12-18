@@ -1,36 +1,29 @@
-//! Virtual-signal-backed cart state machine bridging Tauri commands to Rust workspace crates.
+//! Cart state machine bridging Tauri commands to live `cpal` I/O, Poly BWF disk recording,
+//! real WAV/tone playback, and Rust workspace crates.
 
-use std::time::Instant;
-
-use rr_core::{linear_to_dbfs, ToneConfig, ToneGenerator, CLIP_THRESHOLD_DBFS};
+use rr_core::{ToneConfig, ToneGenerator};
 use rr_storage::{scene_step_letter, scene_step_number};
 
-use crate::audio_io::{LiveAudioSession, VIRTUAL_DEVICE_ID};
+use crate::audio_io::LiveAudioSession;
+use crate::meter_engine::MeterProcessor;
+use crate::playback_bridge::{AudioPlaybackEngine, PlaybackStatusDto};
+use crate::recorder_bridge::{build_start_params, DiskRecorder, StoragePathsDto};
 use crate::seed::{
-    build_default_drives, build_default_monitor, build_default_tracks, build_seed_takes,
-    DEFAULT_TRACK_COUNT,
+    build_default_monitor, build_default_tracks, build_seed_takes, DEFAULT_TRACK_COUNT,
 };
 use crate::types::{BannerDto, FullStateDto, MeterFrameDto, TakeDto, UiTransportState};
 
 pub struct DesktopEngine {
     pub state: FullStateDto,
     pub audio: LiveAudioSession,
-    meter_peaks: Vec<f32>,
-    meter_rms: Vec<f32>,
-    meter_holds: Vec<f32>,
-    meter_hold_timers: Vec<f32>,
-    meter_clips: Vec<bool>,
-    meter_decay_db_per_sec: f32,
-    meter_hold_secs: f32,
-    last_tick: Instant,
+    pub recorder: DiskRecorder,
+    pub playback: AudioPlaybackEngine,
+    meters: MeterProcessor,
     tone: ToneGenerator,
-    phase: f64,
     frame_counter: u64,
     rec_start_frame: u64,
     rec_start_tc: String,
     next_take_seq: u64,
-    interleaved_buf: Vec<f32>,
-    bases_buf: Vec<f32>,
 }
 
 impl Default for DesktopEngine {
@@ -41,6 +34,9 @@ impl Default for DesktopEngine {
 
 impl DesktopEngine {
     pub fn new() -> Self {
+        let recorder = DiskRecorder::new();
+        let takes = build_seed_takes();
+        let drives = recorder.build_drive_dtos(takes.len());
         Self {
             state: FullStateDto {
                 project: "NORTH_STAR".into(),
@@ -60,9 +56,9 @@ impl DesktopEngine {
                 hold_tone_on_rec: false,
                 wild_armed: false,
                 prep_mode: false,
-                drives: build_default_drives(),
+                drives,
                 tracks: build_default_tracks(DEFAULT_TRACK_COUNT),
-                takes: build_seed_takes(),
+                takes,
                 monitor: build_default_monitor(),
                 banners: Vec::new(),
                 dpc_peak_us: 142,
@@ -70,33 +66,80 @@ impl DesktopEngine {
                 dpc_severity: "GREEN".into(),
             },
             audio: LiveAudioSession::new(DEFAULT_TRACK_COUNT),
-            meter_peaks: vec![-60.0; DEFAULT_TRACK_COUNT],
-            meter_rms: vec![-64.0; DEFAULT_TRACK_COUNT],
-            meter_holds: vec![-60.0; DEFAULT_TRACK_COUNT],
-            meter_hold_timers: vec![0.0; DEFAULT_TRACK_COUNT],
-            meter_clips: vec![false; DEFAULT_TRACK_COUNT],
-            meter_decay_db_per_sec: 24.0,
-            meter_hold_secs: 2.0,
-            last_tick: Instant::now(),
+            recorder,
+            playback: AudioPlaybackEngine::new(),
+            meters: MeterProcessor::new(DEFAULT_TRACK_COUNT),
             tone: ToneGenerator::new(48_000, ToneConfig::default()),
-            phase: 0.0,
             frame_counter: 120_600,
             rec_start_frame: 0,
             rec_start_tc: "01:23:45:00".into(),
             next_take_seq: 4,
-            interleaved_buf: vec![0.0_f32; 32 * DEFAULT_TRACK_COUNT],
-            bases_buf: vec![0.0_f32; DEFAULT_TRACK_COUNT],
         }
+    }
+
+    pub fn get_storage_paths(&self) -> StoragePathsDto {
+        self.recorder.storage_paths()
+    }
+
+    pub fn set_storage_paths(
+        &mut self,
+        primary_dir: String,
+        backup_dir: Option<String>,
+    ) -> Result<StoragePathsDto, String> {
+        let updated = self.recorder.set_storage_paths(primary_dir, backup_dir)?;
+        self.state.drives = self.recorder.build_drive_dtos(self.state.takes.len());
+        Ok(updated)
+    }
+
+    pub fn toggle_tone(&mut self) -> &FullStateDto {
+        self.state.tone_active = !self.state.tone_active;
+        self.tone.set_active(self.state.tone_active);
+        self.playback
+            .set_tone_active(self.state.tone_active, &self.audio.active_output_id);
+        &self.state
+    }
+
+    pub fn play_take(
+        &mut self,
+        file_path: &str,
+        offset_secs: f64,
+        solo_track: Option<usize>,
+    ) -> Result<PlaybackStatusDto, String> {
+        if self.state.transport == UiTransportState::Recording {
+            return Err("Capture Always Wins: playback is blocked while recording".into());
+        }
+        self.playback.play_take(
+            file_path,
+            offset_secs,
+            &self.audio.active_output_id,
+            solo_track,
+        )
+    }
+
+    pub fn stop_playback(&mut self) {
+        self.playback.stop_playback();
     }
 
     pub fn start_record(&mut self) -> Result<&FullStateDto, String> {
         if self.state.transport == UiTransportState::Recording {
             return Ok(&self.state);
         }
-        self.meter_clips.fill(false);
+        self.playback.stop_playback();
+        self.meters.clear_clips();
         if self.state.tone_active && !self.state.hold_tone_on_rec {
             self.state.tone_active = false;
             self.tone.set_active(false);
+            self.playback.stop_tone();
+        }
+        let params = build_start_params(
+            &self.state,
+            self.audio.live_active,
+            self.audio.active_channels,
+            self.audio.active_sample_rate,
+        );
+        let sink_tx = self.recorder.start(params)?;
+        if self.audio.live_active {
+            self.audio.set_record_sink(Some(sink_tx));
         }
         self.state.transport = UiTransportState::Recording;
         self.rec_start_frame = self.frame_counter;
@@ -109,11 +152,13 @@ impl DesktopEngine {
         if self.state.transport != UiTransportState::Recording {
             return Ok(&self.state);
         }
-        let elapsed_frames = self
+        self.audio.set_record_sink(None);
+        let disk_summary = self.recorder.stop()?;
+        let fallback_dur = self
             .frame_counter
             .saturating_sub(self.rec_start_frame)
-            .max(24);
-        let dur_secs = elapsed_frames as f64 / 24.0;
+            .max(24) as f64
+            / 24.0;
         let armed_names: Vec<String> = self
             .state
             .tracks
@@ -124,7 +169,22 @@ impl DesktopEngine {
         let wild = self.state.wild_armed;
         let take_num = self.state.take;
         let suffix = if wild { "_WILD" } else { "" };
-        let filename = format!("{}{}_T{:02}.WAV", self.state.scene, suffix, take_num);
+        let default_fname = format!("{}{}_T{:02}.WAV", self.state.scene, suffix, take_num);
+
+        let (filename, file_path, dur_secs, track_count, verified) = match disk_summary {
+            Some(s) => (
+                s.filename,
+                Some(s.file_path),
+                if s.duration_secs > 0.01 {
+                    s.duration_secs
+                } else {
+                    fallback_dur
+                },
+                s.track_count,
+                s.verified,
+            ),
+            None => (default_fname, None, fallback_dur, armed_names.len(), false),
+        };
 
         let entry = TakeDto {
             id: format!("tk-{:04}", self.next_take_seq),
@@ -134,17 +194,19 @@ impl DesktopEngine {
             tc_start: self.rec_start_tc.clone(),
             duration_secs: dur_secs,
             duration_tc: format_secs_tc(dur_secs),
-            track_count: armed_names.len(),
+            track_count,
             circled: false,
             wild_track: wild,
             false_take: false,
             notes: self.state.notes.clone(),
             filename,
-            verified: true,
+            file_path,
+            verified,
             track_names: armed_names,
         };
         self.next_take_seq += 1;
         self.state.takes.insert(0, entry);
+        self.state.drives = self.recorder.build_drive_dtos(self.state.takes.len());
         self.state.transport = UiTransportState::Idle;
         self.state.notes.clear();
         if !wild {
@@ -251,132 +313,31 @@ impl DesktopEngine {
     }
 
     pub fn clear_all_clips(&mut self) {
-        self.meter_clips.fill(false);
+        self.meters.clear_clips();
     }
 
     pub fn set_meter_ballistics(&mut self, decay_db_per_sec: f32, peak_hold_secs: f32) {
-        self.meter_decay_db_per_sec = decay_db_per_sec.clamp(6.0, 60.0);
-        self.meter_hold_secs = peak_hold_secs.clamp(0.0, 10.0);
+        self.meters.set_ballistics(decay_db_per_sec, peak_hold_secs);
     }
 
     pub fn tick_meters(&mut self) -> MeterFrameDto {
-        self.phase += 0.14;
         self.frame_counter += 1;
         let tc = format_frames_tc(self.frame_counter / 2);
         self.state.timecode = tc.clone();
-
-        let count = self.state.tracks.len();
-        let block_frames = 32usize;
-        self.interleaved_buf.resize(block_frames * count, 0.0);
-        self.bases_buf.resize(count, 0.0);
-        let virtual_mode = self.audio.active_input_id == VIRTUAL_DEVICE_ID;
-        for (i, track) in self.state.tracks.iter().enumerate() {
-            let base = if self.state.tone_active && track.armed && !track.ltc_channel {
-                0.10_f32
-            } else if self.audio.live_active {
-                self.audio.tap.take_channel_peak(i)
-            } else if virtual_mode && track.armed && !track.ltc_channel {
-                let wave = ((self.phase * (1.0 + i as f64 * 0.23)).sin() * 0.5 + 0.5) as f32;
-                let mod2 = ((self.phase * 0.37 + i as f64).cos() * 0.5 + 0.5) as f32;
-                (0.015 + wave * mod2 * 0.38).min(0.92)
-            } else {
-                0.0_f32
-            };
-            self.bases_buf[i] = base;
-            for f in 0..block_frames {
-                self.interleaved_buf[f * count + i] = base;
-            }
+        let (frame, virtual_chunk) = self.meters.tick(
+            &self.state.tracks,
+            &self.audio,
+            self.state.transport,
+            self.state.tone_active,
+            self.state.sample_rate,
+            self.frame_counter,
+            self.rec_start_frame,
+            tc,
+        );
+        if let Some(buf) = virtual_chunk {
+            self.recorder.try_push_frames(buf);
         }
-
-        let mut peaks = Vec::with_capacity(count);
-        let mut rms = Vec::with_capacity(count);
-        let mut holds = Vec::with_capacity(count);
-        let mut clips = Vec::with_capacity(count);
-        let mut gr = Vec::with_capacity(count);
-
-        let now = Instant::now();
-        let dt = now
-            .saturating_duration_since(self.last_tick)
-            .as_secs_f32()
-            .clamp(0.004, 0.1);
-        self.last_tick = now;
-        let fall_db = self.meter_decay_db_per_sec * dt;
-        let rms_alpha = (dt / 0.18).clamp(0.05, 0.5);
-
-        self.meter_peaks.resize(count, -60.0);
-        self.meter_rms.resize(count, -64.0);
-        self.meter_holds.resize(count, -60.0);
-        self.meter_hold_timers.resize(count, 0.0);
-        self.meter_clips.resize(count, false);
-
-        for (i, track) in self.state.tracks.iter().enumerate() {
-            let inst_db = linear_to_dbfs(self.bases_buf[i]).max(-60.0);
-            if inst_db > CLIP_THRESHOLD_DBFS {
-                self.meter_clips[i] = true;
-            }
-            if inst_db >= self.meter_peaks[i] {
-                self.meter_peaks[i] = inst_db;
-            } else {
-                self.meter_peaks[i] = (self.meter_peaks[i] - fall_db).max(inst_db).max(-60.0);
-            }
-            let target_rms = (inst_db - 3.0).max(-64.0);
-            self.meter_rms[i] += (target_rms - self.meter_rms[i]) * rms_alpha;
-
-            if self.meter_hold_secs <= 0.01 {
-                self.meter_holds[i] = -60.0;
-                self.meter_hold_timers[i] = 0.0;
-            } else if inst_db >= self.meter_holds[i] {
-                self.meter_holds[i] = inst_db;
-                self.meter_hold_timers[i] = self.meter_hold_secs;
-            } else if self.meter_hold_timers[i] > 0.0 {
-                self.meter_hold_timers[i] = (self.meter_hold_timers[i] - dt).max(0.0);
-            } else {
-                self.meter_holds[i] = (self.meter_holds[i] - fall_db * 0.75).max(-60.0);
-            }
-
-            peaks.push(self.meter_peaks[i]);
-            rms.push(self.meter_rms[i]);
-            holds.push(self.meter_holds[i]);
-            clips.push(self.meter_clips[i]);
-            gr.push(
-                if track.dugan_mode == "AUTO" && track.armed && self.bases_buf[i] > 0.001 {
-                    -((1.0 - self.bases_buf[i]) * 6.0).clamp(0.0, 12.0)
-                } else {
-                    0.0
-                },
-            );
-        }
-
-        let avg_level = self.bases_buf.iter().copied().fold(0.0_f32, f32::max);
-        let spectrum_bins: Vec<f32> = (0..64)
-            .map(|b| {
-                if avg_level <= 0.0005 {
-                    -84.0
-                } else {
-                    let norm = b as f32 / 64.0;
-                    let shape = (1.0 - norm * 0.65).max(0.1);
-                    (20.0 * (avg_level * shape).max(1e-5).log10()).clamp(-84.0, -4.0)
-                }
-            })
-            .collect();
-
-        MeterFrameDto {
-            timecode: tc,
-            frames_recorded: if self.state.transport == UiTransportState::Recording {
-                self.frame_counter.saturating_sub(self.rec_start_frame) * 1000
-            } else {
-                0
-            },
-            peaks_dbfs: peaks,
-            rms_dbfs: rms,
-            peak_hold_dbfs: holds,
-            clipped: clips,
-            dugan_gr_db: gr,
-            spectrum_bins,
-            dpc_peak_us: 120 + ((self.frame_counter * 17) % 140),
-            dpc_p99_us: 185 + ((self.frame_counter * 7) % 60),
-            dpc_severity: "GREEN".into(),
-        }
+        frame
     }
 
     pub fn push_banner(&mut self, severity: &str, code: &str, message: &str) {
@@ -397,10 +358,12 @@ impl DesktopEngine {
 fn format_frames_tc(total_frames: u64) -> String {
     let ff = total_frames % 24;
     let total_secs = total_frames / 24;
-    let ss = total_secs % 60;
-    let mm = (total_secs / 60) % 60;
-    let hh = (total_secs / 3600) % 24;
-    format!("{hh:02}:{mm:02}:{ss:02}:{ff:02}")
+    format!(
+        "{:02}:{:02}:{:02}:{ff:02}",
+        (total_secs / 3600) % 24,
+        (total_secs / 60) % 60,
+        total_secs % 60
+    )
 }
 
 fn format_secs_tc(secs: f64) -> String {
@@ -414,19 +377,42 @@ mod tests {
     use crate::report_bridge::{export_roll_report, run_cart_preflight};
 
     #[test]
-    fn record_stop_increments_and_false_take_decrements() {
+    fn record_stop_writes_real_bwf_wav_and_false_take_decrements() {
         let mut eng = DesktopEngine::new();
+        assert!((eng.meters.decay_db_per_sec() - 54.0).abs() < 0.01);
+        assert!((eng.meters.hold_secs() - 1.5).abs() < 0.01);
+        eng.set_meter_ballistics(150.0, 2.0);
+        assert!((eng.meters.decay_db_per_sec() - 120.0).abs() < 0.01);
+
+        let tmp = std::env::temp_dir().join(format!("rr-desk-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        assert!(eng
+            .set_storage_paths(tmp.display().to_string(), None)
+            .is_ok());
         assert_eq!(eng.state.take, 4);
         assert!(eng.start_record().is_ok());
         assert!(eng.set_track_arm(0, false).is_err());
         assert!(eng.check_ui_close().is_err());
-        let frame = eng.tick_meters();
-        assert_eq!(frame.peaks_dbfs.len(), DEFAULT_TRACK_COUNT);
+        for _ in 0..3 {
+            let frame = eng.tick_meters();
+            assert_eq!(frame.peaks_dbfs.len(), DEFAULT_TRACK_COUNT);
+        }
         assert!(eng.stop_record().is_ok());
         assert_eq!(eng.state.take, 5);
+        let fp = eng.state.takes[0].file_path.clone().unwrap_or_default();
+        assert!(
+            std::path::Path::new(&fp).exists(),
+            "WAV file should exist: {fp}"
+        );
+        let meta = rr_bwf::read_metadata(&fp);
+        assert!(
+            meta.is_ok(),
+            "Recorded file must parse as valid BWF: {meta:?}"
+        );
         assert!(eng.mark_false_take().is_ok());
         assert_eq!(eng.state.take, 4);
         assert!(eng.state.takes[0].false_take);
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 
     #[test]
@@ -437,7 +423,6 @@ mod tests {
             assert!(res.is_ok(), "format {fmt} failed: {res:?}");
             assert!(res.map(|r| r.byte_len > 20).unwrap_or(false));
         }
-        let pre = run_cart_preflight(&eng.state);
-        assert!(!pre.items.is_empty());
+        assert!(!run_cart_preflight(&eng.state).items.is_empty());
     }
 }

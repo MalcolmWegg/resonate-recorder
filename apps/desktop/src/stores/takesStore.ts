@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { cmdPlayTake, cmdStopPlayback } from '../ipc/commands';
 import { createInitialSnapshot } from '../ipc/virtualSim';
 import type { TakeEntry } from '../ipc/types';
 
@@ -10,6 +11,7 @@ interface TakesStoreState {
   playingTakeId: string | null;
   playheadSec: number;
   playbackSoloTrack: number | null;
+  playbackStatus: string | null;
   setTakes: (takes: TakeEntry[]) => void;
   prependTake: (take: TakeEntry) => void;
   updateTakeField: (id: string, patch: Partial<TakeEntry>) => void;
@@ -21,12 +23,28 @@ interface TakesStoreState {
   jumpToTakeAtOffset: (id: string, offsetSec: number, isRecording: boolean) => boolean;
   stopTakePlayback: () => void;
   setPlayheadSec: (sec: number) => void;
+  seekTakePlayback: (sec: number) => void;
   setPlaybackSoloTrack: (trackIdx: number | null) => void;
 }
 
 const initial = createInitialSnapshot();
 
-export const useTakesStore = create<TakesStoreState>((set) => ({
+function dispatchNativePlay(
+  take: TakeEntry | undefined,
+  offsetSec: number,
+  soloTrack: number | null,
+  onStatus: (msg: string | null) => void,
+) {
+  if (!take?.filePath) {
+    onStatus(null);
+    return;
+  }
+  void cmdPlayTake(take.filePath, offsetSec, soloTrack)
+    .then((res) => onStatus(res ? res.message : null))
+    .catch((err) => onStatus(`Playback error: ${String(err)}`));
+}
+
+export const useTakesStore = create<TakesStoreState>((set, get) => ({
   takes: initial.takes,
   searchQuery: '',
   allRollsScope: false,
@@ -34,6 +52,7 @@ export const useTakesStore = create<TakesStoreState>((set) => ({
   playingTakeId: null,
   playheadSec: 0,
   playbackSoloTrack: null,
+  playbackStatus: null,
   setTakes: (takes) => set({ takes }),
   prependTake: (take) =>
     set((s) => ({
@@ -56,20 +75,47 @@ export const useTakesStore = create<TakesStoreState>((set) => ({
   startTakePlayback: (id, isRecording) => {
     // Hard-yield: Take Review Player NEVER runs while recording
     if (isRecording) return false;
+    const take = get().takes.find((t) => t.id === id);
     set({ playingTakeId: id, selectedTakeId: id, playheadSec: 0 });
+    dispatchNativePlay(take, 0, get().playbackSoloTrack, (playbackStatus) =>
+      set({ playbackStatus }),
+    );
     return true;
   },
   jumpToTakeAtOffset: (id, offsetSec, isRecording) => {
     if (isRecording) return false;
-    set((s) => {
-      const target = s.takes.find((t) => t.id === id);
-      const maxSec = target ? Math.max(0, target.durationSecs) : Math.max(0, offsetSec);
-      const clamped = Math.max(0, Math.min(offsetSec, maxSec));
-      return { playingTakeId: id, selectedTakeId: id, playheadSec: clamped };
-    });
+    const target = get().takes.find((t) => t.id === id);
+    const maxSec = target ? Math.max(0, target.durationSecs) : Math.max(0, offsetSec);
+    const clamped = Math.max(0, Math.min(offsetSec, maxSec));
+    set({ playingTakeId: id, selectedTakeId: id, playheadSec: clamped });
+    dispatchNativePlay(target, clamped, get().playbackSoloTrack, (playbackStatus) =>
+      set({ playbackStatus }),
+    );
     return true;
   },
-  stopTakePlayback: () => set({ playingTakeId: null, playheadSec: 0 }),
+  stopTakePlayback: () => {
+    set({ playingTakeId: null, playheadSec: 0, playbackStatus: null });
+    void cmdStopPlayback();
+  },
   setPlayheadSec: (playheadSec) => set({ playheadSec }),
-  setPlaybackSoloTrack: (playbackSoloTrack) => set({ playbackSoloTrack }),
+  seekTakePlayback: (sec) => {
+    const s = get();
+    set({ playheadSec: sec });
+    if (s.playingTakeId) {
+      const target = s.takes.find((t) => t.id === s.playingTakeId);
+      dispatchNativePlay(target, sec, s.playbackSoloTrack, (playbackStatus) =>
+        set({ playbackStatus }),
+      );
+    }
+  },
+  setPlaybackSoloTrack: (playbackSoloTrack) => {
+    const s = get();
+    set({ playbackSoloTrack });
+    if (s.playingTakeId) {
+      const target = s.takes.find((t) => t.id === s.playingTakeId);
+      dispatchNativePlay(target, s.playheadSec, playbackSoloTrack, (playbackStatus) =>
+        set({ playbackStatus }),
+      );
+    }
+  },
 }));

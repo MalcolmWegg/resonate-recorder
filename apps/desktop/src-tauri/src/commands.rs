@@ -6,6 +6,8 @@ use rr_diagnostics::PreflightReport;
 use tauri::State;
 
 use crate::engine_bridge::DesktopEngine;
+use crate::playback_bridge::PlaybackStatusDto;
+use crate::recorder_bridge::StoragePathsDto;
 use crate::report_bridge::{export_roll_report, run_cart_preflight};
 use crate::types::{FullStateDto, ReportExportResultDto};
 
@@ -112,7 +114,7 @@ pub fn clear_all_clips(engine: State<'_, SharedEngine>) -> Result<(), String> {
 #[tauri::command]
 pub fn toggle_tone(engine: State<'_, SharedEngine>) -> Result<FullStateDto, String> {
     let mut guard = lock_engine(&engine)?;
-    guard.state.tone_active = !guard.state.tone_active;
+    guard.toggle_tone();
     Ok(guard.state.clone())
 }
 
@@ -163,5 +165,35 @@ pub fn set_meter_ballistics(
     peak_hold_secs: f32,
 ) -> Result<(), String> {
     lock_engine(&engine)?.set_meter_ballistics(decay_db_per_sec, peak_hold_secs);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn get_storage_paths(engine: State<'_, SharedEngine>) -> Result<StoragePathsDto, String> {
+    Ok(lock_engine(&engine)?.get_storage_paths())
+}
+
+#[tauri::command]
+pub fn set_storage_paths(
+    engine: State<'_, SharedEngine>,
+    primary_dir: String,
+    backup_dir: Option<String>,
+) -> Result<StoragePathsDto, String> {
+    lock_engine(&engine)?.set_storage_paths(primary_dir, backup_dir)
+}
+
+#[tauri::command]
+pub fn play_take(
+    engine: State<'_, SharedEngine>,
+    file_path: String,
+    offset_secs: Option<f64>,
+    solo_track: Option<usize>,
+) -> Result<PlaybackStatusDto, String> {
+    lock_engine(&engine)?.play_take(&file_path, offset_secs.unwrap_or(0.0), solo_track)
+}
+
+#[tauri::command]
+pub fn stop_playback(engine: State<'_, SharedEngine>) -> Result<(), String> {
+    lock_engine(&engine)?.stop_playback();
     Ok(())
 }

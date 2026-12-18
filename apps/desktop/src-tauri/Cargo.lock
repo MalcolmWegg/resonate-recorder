@@ -2604,6 +2604,7 @@ name = "resonate-desktop"
 version = "0.1.0"
 dependencies = [
  "cpal",
+ "rr-bwf",
  "rr-core",
  "rr-diagnostics",
  "rr-intelligence",
@@ -2648,6 +2649,7 @@ dependencies = [
 name = "rr-intelligence"
 version = "0.1.0"
 dependencies = [
+ "flate2",
  "quick-xml 0.37.5",
  "rr-bwf",
  "rr-storage",

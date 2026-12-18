@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import type { SidesDialogueBlock, PinnedCueItem, SidesElementItem } from '../../ipc/intelligenceTypes';
+import type { PinnedCueItem, SidesDialogueBlock, SidesElementItem } from '../../ipc/intelligenceTypes';
 import type { TrackInfo } from '../../ipc/types';
 
 const TRACK_PALETTE = ['#00E5FF', '#00C853', '#FFB000', '#00B0FF', '#AA00FF', '#FF6D00'];
@@ -11,6 +11,8 @@ interface SidesElementViewProps {
   cues: PinnedCueItem[];
   isActive: boolean;
   isRecording: boolean;
+  latestSceneTakeId?: string | null;
+  latestSceneTakeLabel?: string | null;
   onPinCue: (sceneNumber: string, elementId: string, text: string) => void;
   onRemoveCue: (cueId: string) => void;
   onJumpToTake: (takeId: string, offsetSec: number) => void;
@@ -34,6 +36,8 @@ export function SidesElementView({
   cues,
   isActive,
   isRecording,
+  latestSceneTakeId,
+  latestSceneTakeLabel,
   onPinCue,
   onRemoveCue,
   onJumpToTake,
@@ -51,29 +55,57 @@ export function SidesElementView({
   const renderDialogueBlock = (block: SidesDialogueBlock, compact = false) => {
     const mapped = findTrackForCharacter(block.character, tracks);
     const color = colorForTrack(mapped);
+    const latestLink = block.takeLinks[0] ?? null;
+    const canPlayLast = Boolean(latestLink || latestSceneTakeId);
+
+    const handlePlayLast = () => {
+      if (latestLink) {
+        onJumpToTake(latestLink.takeId, latestLink.offsetSec);
+      } else if (latestSceneTakeId) {
+        onJumpToTake(latestSceneTakeId, 0);
+      }
+    };
+
     return (
       <div
         className={`border-l-2 pl-2 py-1 ${compact ? 'bg-bg-inset px-1.5' : ''}`}
         style={{ borderColor: color }}
       >
-        <div className="flex flex-wrap items-center gap-1.5 font-mono text-[11px]">
-          {/* Safety Rule (SIDES_INTEGRATION §3): Character badge is strictly read-only, never arms/mutes */}
-          <span className="font-bold uppercase tracking-wide" style={{ color }}>
-            {block.character}
-          </span>
-          {mapped && (
-            <span
-              className="px-1 py-0.5 text-[9px] font-bold border bg-bg-panel"
-              style={{ borderColor: color, color }}
-            >
-              [CH {String(mapped.number).padStart(2, '0')}]
+        <div className="flex flex-wrap items-center justify-between gap-1 font-mono text-[11px]">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {/* Safety Rule (SIDES_INTEGRATION §3): Character badge is strictly read-only, never arms/mutes */}
+            <span className="font-bold uppercase tracking-wide" style={{ color }}>
+              {block.character}
             </span>
-          )}
-          {block.revised && (
-            <span className="text-[10px] font-bold text-status-warn" title="Overnight revision">
-              *
-            </span>
-          )}
+            {mapped && (
+              <span
+                className="px-1 py-0.5 text-[9px] font-bold border bg-bg-panel"
+                style={{ borderColor: color, color }}
+              >
+                [CH {String(mapped.number).padStart(2, '0')}]
+              </span>
+            )}
+            {block.revised && (
+              <span className="text-[10px] font-bold text-status-warn" title="Overnight revision">
+                *
+              </span>
+            )}
+          </div>
+          <button
+            type="button"
+            disabled={isRecording || !canPlayLast}
+            onClick={handlePlayLast}
+            className="hw-key px-1.5 py-0.5 text-[9px] font-mono border-status-ok text-status-ok disabled:opacity-40"
+            title={
+              latestLink
+                ? `Play matched line in ${latestLink.takeLabel} @ ${latestLink.timecode}`
+                : latestSceneTakeLabel
+                  ? `Play latest scene take (${latestSceneTakeLabel}) from 0s`
+                  : 'No recorded takes yet'
+            }
+          >
+            ▶ LAST
+          </button>
         </div>
         {block.parenthetical && (
           <div className="font-mono text-[10px] italic text-text-muted">{block.parenthetical}</div>

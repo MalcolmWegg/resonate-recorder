@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { useIntelligenceStore } from '../../stores/intelligenceStore';
 import { useLayoutStore } from '../../stores/layoutStore';
 import { useTakesStore } from '../../stores/takesStore';
@@ -13,15 +14,33 @@ export function TakePlaybackBar() {
     selectedTakeId,
     playheadSec,
     playbackSoloTrack,
+    playbackStatus,
     startTakePlayback,
     stopTakePlayback,
     setPlayheadSec,
+    seekTakePlayback,
     setPlaybackSoloTrack,
   } = useTakesStore();
 
   const active =
     takes.find((t) => t.id === (playingTakeId ?? selectedTakeId)) ?? takes[0] ?? null;
   const hasTranscript = active ? transcripts.some((t) => t.takeId === active.id) : false;
+
+  useEffect(() => {
+    if (!playingTakeId || isRecording) return;
+    const playingTake = takes.find((t) => t.id === playingTakeId);
+    const maxDur = playingTake ? Math.max(0.5, playingTake.durationSecs) : 60;
+    const timer = window.setInterval(() => {
+      const cur = useTakesStore.getState().playheadSec;
+      const next = cur + 0.1;
+      if (next >= maxDur) {
+        stopTakePlayback();
+      } else {
+        setPlayheadSec(next);
+      }
+    }, 100);
+    return () => window.clearInterval(timer);
+  }, [playingTakeId, isRecording, takes, setPlayheadSec, stopTakePlayback]);
 
   return (
     <div className="flex flex-wrap items-center justify-between gap-2 px-2 py-1 bg-bg-inset border-t border-border-hard">
@@ -53,7 +72,7 @@ export function TakePlaybackBar() {
               step={0.1}
               value={playheadSec}
               disabled={isRecording}
-              onChange={(e) => setPlayheadSec(Number(e.target.value))}
+              onChange={(e) => seekTakePlayback(Number(e.target.value))}
               aria-label="Take Review Scrub"
               className="flex-1 max-w-[220px] accent-status-ok"
             />
@@ -75,6 +94,11 @@ export function TakePlaybackBar() {
                 </option>
               ))}
             </select>
+            {playbackStatus && (
+              <span className="font-mono text-[10px] text-status-ok truncate max-w-[180px]">
+                {playbackStatus}
+              </span>
+            )}
           </>
         )}
       </div>

@@ -4,9 +4,9 @@
 use std::path::PathBuf;
 
 use rr_intelligence::{
-    export_transcript_files, parse_callsheet_csv, parse_fdx, parse_sides_text, suggest_lav_tracks,
-    CallSheetData, RehearsalSaveRequest, SavedRehearsalTake, SidesDocument, TakeTranscript,
-    TimeMachineBuffer, TimeMachineConfig, TrackNameSuggestion, TranscriptSegment,
+    export_transcript_files, parse_callsheet_csv, parse_fdx, parse_sides_bytes, parse_sides_text,
+    suggest_lav_tracks, CallSheetData, RehearsalSaveRequest, SavedRehearsalTake, SidesDocument,
+    TakeTranscript, TimeMachineBuffer, TimeMachineConfig, TrackNameSuggestion, TranscriptSegment,
 };
 use serde::{Deserialize, Serialize};
 
@@ -55,6 +55,12 @@ pub fn import_sides_document(
     } else {
         Ok(parse_sides_text(title, &content))
     }
+}
+
+/// Import raw Production Sides PDF (or plain screenplay) bytes into a structured `SidesDocument`.
+#[tauri::command]
+pub fn import_sides_pdf_bytes(title: String, pdf_bytes: Vec<u8>) -> Result<SidesDocument, String> {
+    parse_sides_bytes(title, &pdf_bytes).map_err(|e| e.to_string())
 }
 
 /// Import a daily Call Sheet CSV and compute suggested Lav track names starting at CH 05.

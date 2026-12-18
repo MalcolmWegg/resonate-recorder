@@ -1,3 +1,4 @@
+import { useDiagnosticsStore } from './diagnosticsStore';
 import {
   cmdClearAllClips,
   cmdMarkFalseTake,
@@ -84,7 +85,11 @@ export function stopRecordingAction(): void {
     slate.incTake();
   }
   slate.setWildArmed(false);
-  void cmdStopRecord();
+  void cmdStopRecord().then((snap) => {
+    if (!snap) return;
+    useTakesStore.getState().setTakes(snap.takes);
+    useDiagnosticsStore.getState().setDrives(snap.drives);
+  });
 }
 
 export function toggleRecordAction(): void {

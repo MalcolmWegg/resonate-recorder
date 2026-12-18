@@ -1,13 +1,16 @@
 //! Live OS audio interface enumeration & lock-free capture via `cpal` (Windows WASAPI / Linux).
 
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::Arc;
+use std::sync::mpsc::SyncSender;
+use std::sync::{Arc, Mutex};
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use serde::{Deserialize, Serialize};
 
 pub const VIRTUAL_DEVICE_ID: &str = "virtual";
 pub const NONE_DEVICE_ID: &str = "none";
+
+const DC_BLOCK_R: f32 = 0.995;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -31,30 +34,68 @@ pub struct AudioDeviceListDto {
     pub status_message: String,
 }
 
-/// Lock-free per-channel live peak accumulator written by the `cpal` audio callback
-/// and read+cleared at 60fps by the UI meter emitter.
+/// Shared non-blocking recording sink slot populated while recording is active.
+pub type RecordSinkSlot = Arc<Mutex<Option<SyncSender<Vec<f32>>>>>;
+
+/// Lock-free per-channel live peak accumulator with 1-pole DC blocker written by the `cpal`
+/// audio callback and read+cleared at 60fps by the UI meter emitter.
 pub struct LiveMeterTap {
     peaks: Vec<AtomicU32>,
+    dc_prev_x: Vec<AtomicU32>,
+    dc_prev_y: Vec<AtomicU32>,
 }
 
 impl LiveMeterTap {
     pub fn new(max_channels: usize) -> Self {
         let mut peaks = Vec::with_capacity(max_channels);
+        let mut dc_prev_x = Vec::with_capacity(max_channels);
+        let mut dc_prev_y = Vec::with_capacity(max_channels);
+        let zero = 0.0_f32.to_bits();
         for _ in 0..max_channels {
-            peaks.push(AtomicU32::new(0.0_f32.to_bits()));
+            peaks.push(AtomicU32::new(zero));
+            dc_prev_x.push(AtomicU32::new(zero));
+            dc_prev_y.push(AtomicU32::new(zero));
         }
-        Self { peaks }
+        Self {
+            peaks,
+            dc_prev_x,
+            dc_prev_y,
+        }
+    }
+
+    /// Reset DC blocker state and stored peaks when opening or closing a stream.
+    pub fn reset(&self) {
+        let zero = 0.0_f32.to_bits();
+        for ch in 0..self.peaks.len() {
+            self.peaks[ch].store(zero, Ordering::Relaxed);
+            self.dc_prev_x[ch].store(zero, Ordering::Relaxed);
+            self.dc_prev_y[ch].store(zero, Ordering::Relaxed);
+        }
     }
 
     /// Called on the real-time `cpal` callback thread — zero allocations, zero locks.
+    /// Applies a per-channel 1-pole DC blocker (`y = x - prev_x + 0.995 * prev_y`) before
+    /// taking `y.abs()` so USB/WASAPI DC offset never pins meters.
     pub fn push_interleaved_f32(&self, data: &[f32], channels: usize) {
         if channels == 0 {
             return;
         }
         let limit = channels.min(self.peaks.len());
         for frame in data.chunks_exact(channels) {
-            for (ch, &sample) in frame.iter().take(limit).enumerate() {
-                let mag = sample.abs();
+            for (ch, &raw_sample) in frame.iter().take(limit).enumerate() {
+                let x = if raw_sample.is_finite() {
+                    raw_sample
+                } else {
+                    0.0
+                };
+                let prev_x = f32::from_bits(self.dc_prev_x[ch].load(Ordering::Relaxed));
+                let prev_y = f32::from_bits(self.dc_prev_y[ch].load(Ordering::Relaxed));
+                let y_raw = x - prev_x + DC_BLOCK_R * prev_y;
+                let y = if y_raw.is_finite() { y_raw } else { 0.0 };
+                self.dc_prev_x[ch].store(x.to_bits(), Ordering::Relaxed);
+                self.dc_prev_y[ch].store(y.to_bits(), Ordering::Relaxed);
+
+                let mag = y.abs();
                 let slot = &self.peaks[ch];
                 let mut cur = slot.load(Ordering::Relaxed);
                 while mag > f32::from_bits(cur) {
@@ -81,6 +122,17 @@ impl LiveMeterTap {
     }
 }
 
+fn forward_to_record_sink(sink: &RecordSinkSlot, samples: &[f32]) {
+    if samples.is_empty() {
+        return;
+    }
+    if let Ok(guard) = sink.try_lock() {
+        if let Some(tx) = guard.as_ref() {
+            let _ = tx.try_send(samples.to_vec());
+        }
+    }
+}
+
 /// Holds an active `cpal` input stream on a dedicated worker thread so `DesktopEngine` stays `Send`.
 pub struct LiveAudioSession {
     pub active_input_id: String,
@@ -90,6 +142,7 @@ pub struct LiveAudioSession {
     pub live_active: bool,
     pub status_message: String,
     pub tap: Arc<LiveMeterTap>,
+    record_sink: RecordSinkSlot,
     stop_tx: Option<std::sync::mpsc::Sender<()>>,
 }
 
@@ -103,7 +156,15 @@ impl LiveAudioSession {
             live_active: false,
             status_message: "No audio interface selected — open Settings -> Audio Engine".into(),
             tap: Arc::new(LiveMeterTap::new(max_channels)),
+            record_sink: Arc::new(Mutex::new(None)),
             stop_tx: None,
+        }
+    }
+
+    /// Attach or detach the bounded disk-writer channel fed by the real-time capture callback.
+    pub fn set_record_sink(&self, tx: Option<SyncSender<Vec<f32>>>) {
+        if let Ok(mut guard) = self.record_sink.lock() {
+            *guard = tx;
         }
     }
 
@@ -113,6 +174,7 @@ impl LiveAudioSession {
         }
         self.live_active = false;
         self.active_channels = 0;
+        self.tap.reset();
     }
 
     /// Select an input & output device. `"virtual"` enables Virtual Test Signal mode;
@@ -140,6 +202,7 @@ impl LiveAudioSession {
 
         let target_name = input_id.to_owned();
         let tap = Arc::clone(&self.tap);
+        let sink = Arc::clone(&self.record_sink);
         let (ready_tx, ready_rx) = std::sync::mpsc::channel::<Result<(usize, u32), String>>();
         let (stop_tx, stop_rx) = std::sync::mpsc::channel::<()>();
 
@@ -167,20 +230,22 @@ impl LiveAudioSession {
             let stream_res = match cfg.sample_format() {
                 cpal::SampleFormat::F32 => dev.build_input_stream(
                     &stream_cfg,
-                    move |data: &[f32], _| tap.push_interleaved_f32(data, ch),
+                    move |data: &[f32], _| {
+                        tap.push_interleaved_f32(data, ch);
+                        forward_to_record_sink(&sink, data);
+                    },
                     err_fn,
                     None,
                 ),
                 cpal::SampleFormat::I16 => dev.build_input_stream(
                     &stream_cfg,
                     move |data: &[i16], _| {
-                        let mut tmp = [0.0_f32; 256];
-                        for chunk in data.chunks(256) {
-                            for (dst, &src) in tmp.iter_mut().zip(chunk.iter()) {
-                                *dst = src as f32 / 32768.0;
-                            }
-                            tap.push_interleaved_f32(&tmp[..chunk.len()], ch);
+                        let mut converted = Vec::with_capacity(data.len());
+                        for &src in data {
+                            converted.push(src as f32 / 32768.0);
                         }
+                        tap.push_interleaved_f32(&converted, ch);
+                        forward_to_record_sink(&sink, &converted);
                     },
                     err_fn,
                     None,
@@ -188,13 +253,12 @@ impl LiveAudioSession {
                 cpal::SampleFormat::U16 => dev.build_input_stream(
                     &stream_cfg,
                     move |data: &[u16], _| {
-                        let mut tmp = [0.0_f32; 256];
-                        for chunk in data.chunks(256) {
-                            for (dst, &src) in tmp.iter_mut().zip(chunk.iter()) {
-                                *dst = (src as f32 - 32768.0) / 32768.0;
-                            }
-                            tap.push_interleaved_f32(&tmp[..chunk.len()], ch);
+                        let mut converted = Vec::with_capacity(data.len());
+                        for &src in data {
+                            converted.push((src as f32 - 32768.0) / 32768.0);
                         }
+                        tap.push_interleaved_f32(&converted, ch);
+                        forward_to_record_sink(&sink, &converted);
                     },
                     err_fn,
                     None,
@@ -307,5 +371,38 @@ impl LiveAudioSession {
             live_active: self.live_active,
             status_message: self.status_message.clone(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dc_blocker_rejects_constant_offset_and_passes_ac_signal() {
+        let tap = LiveMeterTap::new(2);
+        // Feed sustained +0.6 DC offset for 4000 frames so the 1-pole HPF settles.
+        let dc_block = vec![0.6_f32; 4000 * 2];
+        tap.push_interleaved_f32(&dc_block, 2);
+        let _ = tap.take_channel_peak(0);
+        // Next DC block should measure virtually zero.
+        let dc_tail = vec![0.6_f32; 256 * 2];
+        tap.push_interleaved_f32(&dc_tail, 2);
+        let dc_peak = tap.take_channel_peak(0);
+        assert!(dc_peak < 0.005, "DC offset leaked through: {dc_peak}");
+
+        // Now inject 1 kHz sine @ 0.5 amplitude riding on the same +0.6 DC offset.
+        let mut ac_buf = Vec::with_capacity(512 * 2);
+        for n in 0..512 {
+            let s = 0.6 + 0.5 * (2.0 * std::f32::consts::PI * 1000.0 * n as f32 / 48_000.0).sin();
+            ac_buf.push(s);
+            ac_buf.push(s);
+        }
+        tap.push_interleaved_f32(&ac_buf, 2);
+        let ac_peak = tap.take_channel_peak(0);
+        assert!(
+            ac_peak > 0.45 && ac_peak < 0.55,
+            "AC signal peak should pass near 0.5, got {ac_peak}"
+        );
     }
 }

@@ -182,9 +182,10 @@ export function AudioEngineTab() {
             }}
             className="bg-bg-inset border border-border-hard px-2 py-1.5"
           >
-            <option value={36}>Fast Peak (36 dB/s)</option>
-            <option value={24}>Standard Broadcast (24 dB/s)</option>
-            <option value={20}>PPM Smooth (20 dB/s)</option>
+            <option value={80}>Ultra Fast (80 dB/s)</option>
+            <option value={54}>Fast DAW (54 dB/s - Default)</option>
+            <option value={36}>Medium (36 dB/s)</option>
+            <option value={24}>Broadcast PPM (24 dB/s)</option>
             <option value={12}>Slow VU (12 dB/s)</option>
           </select>
         </label>
@@ -201,7 +202,8 @@ export function AudioEngineTab() {
           >
             <option value={0}>Off</option>
             <option value={1}>1.0 s</option>
-            <option value={2}>2.0 s (Default)</option>
+            <option value={1.5}>1.5 s (Default)</option>
+            <option value={2}>2.0 s</option>
             <option value={4}>4.0 s</option>
           </select>
         </label>

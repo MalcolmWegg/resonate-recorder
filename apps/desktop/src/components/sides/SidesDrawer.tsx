@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useIntelligenceStore } from '../../stores/intelligenceStore';
 import { useSlateStore } from '../../stores/slateStore';
 import { useTakesStore } from '../../stores/takesStore';
@@ -17,17 +17,18 @@ const REV_COLORS: Record<string, string> = {
 
 /**
  * Collapsible right-side Production Sides drawer or detached Pop-Out monitor view
- * (`SIDES_INTEGRATION.md`, Q51–Q54). Auto-follows active Scene from `slateStore`.
+ * (`SIDES_INTEGRATION.md`, Q51–Q54). Auto-follows active Scene and active dialogue line.
  */
 export function SidesDrawer() {
   const slateScene = useSlateStore((s) => s.scene);
   const isRecording = useTransportStore((s) => s.transport === 'recording');
   const tracks = useTracksStore((s) => s.tracks);
-  const jumpToTakeAtOffset = useTakesStore((s) => s.jumpToTakeAtOffset);
+  const { takes, startTakePlayback, jumpToTakeAtOffset } = useTakesStore();
   const {
     sidesDrawerOpen,
     sidesPopOut,
     rawPdfFallback,
+    rawPdfUrl,
     sidesDoc,
     pinnedCues,
     autoFollowEnabled,
@@ -47,8 +48,8 @@ export function SidesDrawer() {
   } = useIntelligenceStore();
 
   const [manualScene, setManualScene] = useState<string | null>(null);
-
-  if (!sidesDrawerOpen) return null;
+  const elementRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  const programmaticScrollUntilRef = useRef<number>(0);
 
   const autoMatched = sidesDoc.scenes.find(
     (sc) => sc.sceneNumber.toUpperCase() === slateScene.toUpperCase(),
@@ -59,10 +60,39 @@ export function SidesDrawer() {
     sidesDoc.scenes[0] ??
     null;
 
+  const latestSceneTake = useMemo(() => {
+    const sceneKey = activeScene?.sceneNumber.toUpperCase();
+    const matching = sceneKey
+      ? takes.find((t) => !t.falseTake && t.scene.toUpperCase() === sceneKey)
+      : undefined;
+    return matching ?? takes.find((t) => !t.falseTake) ?? takes[0] ?? null;
+  }, [activeScene, takes]);
+
+  const latestTakeLabel = latestSceneTake
+    ? `${latestSceneTake.scene}_T${String(latestSceneTake.take).padStart(2, '0')}`
+    : null;
+
+  useEffect(() => {
+    const active = sidesDrawerOpen && !rawPdfFallback && autoFollowEnabled && !autoFollowManualPaused && !autoFollowDpcPaused;
+    if (!active || !activeElementId) return;
+    const target = elementRefs.current[activeElementId];
+    if (target && typeof target.scrollIntoView === 'function') {
+      programmaticScrollUntilRef.current = Date.now() + 600;
+      target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+  }, [sidesDrawerOpen, rawPdfFallback, autoFollowEnabled, autoFollowManualPaused, autoFollowDpcPaused, activeElementId]);
+
+  if (!sidesDrawerOpen) return null;
+
   const revClass = REV_COLORS[sidesDoc.revisionColor] ?? REV_COLORS.white;
   const shellClass = sidesPopOut
     ? 'fixed inset-4 z-40 flex flex-col bg-bg-base border-2 border-border-active shadow-2xl'
     : 'w-[360px] shrink-0 flex flex-col bg-bg-base border-l border-border-hard min-h-0';
+
+  const handleListScroll = () => {
+    if (Date.now() < programmaticScrollUntilRef.current) return;
+    pauseAutoFollowFromScroll();
+  };
 
   return (
     <aside aria-label="Production Sides Panel" className={shellClass}>
@@ -81,6 +111,17 @@ export function SidesDrawer() {
           )}
         </div>
         <div className="flex items-center gap-1">
+          <button
+            type="button"
+            disabled={isRecording || !latestSceneTake}
+            onClick={() => {
+              if (latestSceneTake) startTakePlayback(latestSceneTake.id, isRecording);
+            }}
+            className="hw-key px-1.5 py-0.5 text-[10px] font-mono border-status-ok text-status-ok font-bold disabled:opacity-40"
+            title={latestTakeLabel ? `Play latest take (${latestTakeLabel})` : 'No recorded takes yet'}
+          >
+            ▶ LISTEN LAST
+          </button>
           <button
             type="button"
             disabled={isRecording}
@@ -110,7 +151,7 @@ export function SidesDrawer() {
         </div>
       </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-1 px-2 py-1 bg-bg-inset border-b border-border-hard font-mono text-[10px]">
+      <div className="flex flex-wrap items-center justify-between gap-1 px-2 py-1.5 bg-bg-inset border-b border-border-hard font-mono text-[10px]">
         <div className="flex items-center gap-1">
           <select
             value={activeScene?.sceneNumber ?? ''}
@@ -138,22 +179,22 @@ export function SidesDrawer() {
           <button
             type="button"
             onClick={autoFollowManualPaused ? resumeAutoFollow : toggleAutoFollow}
-            className={`hw-key px-1.5 py-0.5 text-[9px] ${
+            className={`hw-key px-2 py-0.5 text-[10px] font-bold ${
               autoFollowDpcPaused
-                ? 'border-status-warn text-status-warn'
+                ? 'border-status-warn text-status-warn bg-bg-panel'
                 : autoFollowEnabled && !autoFollowManualPaused
-                  ? 'border-status-ok text-status-ok'
-                  : 'text-text-muted'
+                  ? 'border-status-ok text-status-ok bg-bg-panel'
+                  : 'border-border-active text-border-active'
             }`}
-            title="Live Whisper auto-follow (pauses on manual scroll or DPC > 1ms)"
+            title="Live auto-follow scroll (pauses on manual scroll or DPC > 1ms)"
           >
             {autoFollowDpcPaused
               ? 'AUTO: DPC PAUSED'
               : autoFollowManualPaused
-                ? 'RESUME FOLLOW'
+                ? 'RESUME AUTO-FOLLOW'
                 : autoFollowEnabled
-                  ? 'FOLLOW ON'
-                  : 'FOLLOW OFF'}
+                  ? 'AUTO-FOLLOW ON'
+                  : 'AUTO-FOLLOW'}
           </button>
           <span className="text-[9px] text-status-ok" title="Boom Op LAN Companion synced">
             LAN SYNC
@@ -168,27 +209,41 @@ export function SidesDrawer() {
       )}
 
       {rawPdfFallback ? (
-        <div className="flex-1 p-3 overflow-y-auto font-mono text-xs text-text-secondary bg-bg-inset">
-          <div className="border border-border-hard bg-bg-panel p-3 space-y-2">
-            <div className="text-[10px] uppercase text-status-warn font-bold">
-              RAW PDF FALLBACK VIEW — {sidesDoc.title}
+        rawPdfUrl ? (
+          <div className="flex-1 flex flex-col min-h-0 bg-bg-inset">
+            <div className="px-2 py-1 bg-bg-panel border-b border-border-soft font-mono text-[10px] text-status-warn font-bold">
+              RAW PDF VIEW — {sidesDoc.title}
             </div>
-            <p className="text-[11px] text-text-muted">
-              Original unmodified page preview ({sidesDoc.watermarksStripped} watermarks detected in
-              clean mode). Toggle CLEAN TEXT to return to color-coded interactive sides.
-            </p>
-            {activeScene && (
-              <div className="border-t border-border-soft pt-2 text-[11px] text-text-primary">
-                <div className="font-bold">
-                  {activeScene.sceneNumber} {activeScene.heading}
-                </div>
-              </div>
-            )}
+            <iframe
+              src={rawPdfUrl}
+              title={`Raw PDF Sides - ${sidesDoc.title}`}
+              className="flex-1 w-full border-0 bg-white"
+            />
           </div>
-        </div>
+        ) : (
+          <div className="flex-1 p-3 overflow-y-auto font-mono text-xs text-text-secondary bg-bg-inset">
+            <div className="border border-border-hard bg-bg-panel p-3 space-y-2">
+              <div className="text-[10px] uppercase text-status-warn font-bold">
+                RAW PDF FALLBACK VIEW — {sidesDoc.title}
+              </div>
+              <p className="text-[11px] text-text-muted">
+                Original unmodified page preview ({sidesDoc.watermarksStripped} watermarks detected
+                in clean mode). Click IMPORT to load a .PDF file for live embedded viewing, or
+                toggle CLEAN TEXT to return to color-coded interactive sides.
+              </p>
+              {activeScene && (
+                <div className="border-t border-border-soft pt-2 text-[11px] text-text-primary">
+                  <div className="font-bold">
+                    {activeScene.sceneNumber} {activeScene.heading}
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        )
       ) : (
         <div
-          onScroll={pauseAutoFollowFromScroll}
+          onScroll={handleListScroll}
           className="flex-1 overflow-y-auto p-2 flex flex-col gap-1.5 min-h-0"
         >
           {activeScene ? (
@@ -197,18 +252,26 @@ export function SidesDrawer() {
                 SCENE {activeScene.sceneNumber} — {activeScene.heading}
               </div>
               {activeScene.elements.map((el) => (
-                <SidesElementView
+                <div
                   key={el.id}
-                  sceneNumber={activeScene.sceneNumber}
-                  element={el}
-                  tracks={tracks}
-                  cues={pinnedCues.filter((c) => c.elementId === el.id)}
-                  isActive={activeElementId === el.id}
-                  isRecording={isRecording}
-                  onPinCue={(sc, elId, txt) => pinScriptCue(sc, elId, txt)}
-                  onRemoveCue={removeScriptCue}
-                  onJumpToTake={(takeId, sec) => jumpToTakeAtOffset(takeId, sec, isRecording)}
-                />
+                  ref={(node) => {
+                    elementRefs.current[el.id] = node;
+                  }}
+                >
+                  <SidesElementView
+                    sceneNumber={activeScene.sceneNumber}
+                    element={el}
+                    tracks={tracks}
+                    cues={pinnedCues.filter((c) => c.elementId === el.id)}
+                    isActive={activeElementId === el.id}
+                    isRecording={isRecording}
+                    latestSceneTakeId={latestSceneTake?.id ?? null}
+                    latestSceneTakeLabel={latestTakeLabel}
+                    onPinCue={(sc, elId, txt) => pinScriptCue(sc, elId, txt)}
+                    onRemoveCue={removeScriptCue}
+                    onJumpToTake={(takeId, sec) => jumpToTakeAtOffset(takeId, sec, isRecording)}
+                  />
+                </div>
               ))}
             </>
           ) : (

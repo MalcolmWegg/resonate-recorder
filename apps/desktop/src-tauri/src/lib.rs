@@ -4,6 +4,10 @@ pub mod audio_io;
 pub mod commands;
 pub mod engine_bridge;
 pub mod m7_bridge;
+pub mod meter_engine;
+pub mod playback_bridge;
+pub mod recorder_bridge;
+pub mod recorder_meta;
 pub mod report_bridge;
 pub mod runtime_bridge;
 pub mod seed;
@@ -64,12 +68,17 @@ pub fn run() {
             commands::list_audio_devices,
             commands::select_audio_device,
             commands::set_meter_ballistics,
+            commands::get_storage_paths,
+            commands::set_storage_paths,
+            commands::play_take,
+            commands::stop_playback,
             runtime_bridge::get_runtime_env,
             runtime_bridge::check_for_updates,
             runtime_bridge::get_whisper_models,
             runtime_bridge::install_whisper_model,
             runtime_bridge::delete_whisper_model,
             m7_bridge::import_sides_document,
+            m7_bridge::import_sides_pdf_bytes,
             m7_bridge::import_callsheet_csv,
             m7_bridge::export_take_transcript_srt,
             m7_bridge::save_time_machine_rehearsal,

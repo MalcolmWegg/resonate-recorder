@@ -1,10 +1,10 @@
 import { useState } from 'react';
 import type { UiScale } from '../../ipc/types';
-import { useDiagnosticsStore } from '../../stores/diagnosticsStore';
 import { useLayoutStore } from '../../stores/layoutStore';
 import { useRuntimeStore } from '../../stores/runtimeStore';
 import { useTracksStore } from '../../stores/tracksStore';
 import { AudioEngineTab } from './AudioEngineTab';
+import { StorageTab } from './StorageTab';
 import { ProfileTransferCard } from './ProfileTransferCard';
 import { UpdateRuntimeCard } from './UpdateRuntimeCard';
 import { WhisperModelsCard } from './WhisperModelsCard';
@@ -14,7 +14,6 @@ type SettingsTab = 'audio' | 'drives' | 'templates' | 'control' | 'appearance' |
 export function SettingsView() {
   const [tab, setTab] = useState<SettingsTab>('audio');
   const [tplName, setTplName] = useState('');
-  const drives = useDiagnosticsStore((s) => s.drives);
   const { templates, applyTemplate, saveCurrentAsTemplate } = useTracksStore();
   const { theme, setTheme, uiScale, setUiScale, tcFontSize, setTcFontSize } = useLayoutStore();
   const updateAvailable = useRuntimeStore((s) => s.updateStatus.status === 'update_available');
@@ -57,23 +56,7 @@ export function SettingsView() {
       <div className="p-3 overflow-y-auto flex flex-col gap-3">
         {tab === 'audio' && <AudioEngineTab />}
 
-        {tab === 'drives' && (
-          <div className="bg-bg-panel border border-border-hard p-3 flex flex-col gap-2 font-mono text-xs">
-            <div className="font-bold text-border-active uppercase">
-              VOLUME-GUID DRIVE MIRRORING (Q24)
-            </div>
-            {drives.map((d) => (
-              <div key={d.id} className="bg-bg-inset border border-border-soft p-2">
-                <div className="font-bold">
-                  {d.role}: {d.label} — {d.path}
-                </div>
-                <div className="text-[11px] text-text-secondary">
-                  GUID: {d.volumeGuid} • {d.freeGb} GB free ({d.remainingHhmm}) • Status: {d.status}
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
+        {tab === 'drives' && <StorageTab />}
 
         {tab === 'templates' && (
           <div className="bg-bg-panel border border-border-hard p-3 flex flex-col gap-2.5 font-mono text-xs">

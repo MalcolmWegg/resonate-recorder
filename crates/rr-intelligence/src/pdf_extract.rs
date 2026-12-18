@@ -1,10 +1,17 @@
-//! Pure-Rust PDF text extraction with 2-up half-page coordinate splitting (`SIDES_INTEGRATION.md` §1).
+//! Pure-Rust PDF text extraction with FlateDecode decompression and 2-up half-page
+//! coordinate splitting (`SIDES_INTEGRATION.md` §1).
 //!
 //! Parses standard PDF `BT ... ET` text objects (`Tj`, `TJ`, `Td`, `TD`, `Tm`, `'`) from
-//! uncompressed content streams (and falls back gracefully on plain UTF-8 screenplay text),
-//! keeping zero C/native dependencies so Windows x64 cross-compile stays instant.
+//! both uncompressed and zlib/FlateDecode compressed content streams using pure-Rust `flate2`
+//! (`miniz_oxide`), keeping zero C/native dependencies for instant Windows x64 cross-compiles.
+
+use std::io::Read;
+
+use flate2::read::{DeflateDecoder, ZlibDecoder};
 
 use crate::error::{IntelligenceError, Result};
+
+const MAX_DECOMPRESSED_STREAM_BYTES: u64 = 16 * 1024 * 1024;
 
 /// Extracted raw pages and layout metadata from a PDF byte buffer.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -46,8 +53,7 @@ pub fn extract_pdf_text(pdf_bytes: &[u8]) -> Result<ExtractedPdfText> {
 
     if pages.is_empty() {
         return Err(IntelligenceError::Parser(
-            "no readable uncompressed PDF text streams found (use Raw PDF toggle or FDX/text)"
-                .into(),
+            "no readable PDF text streams found (use Raw PDF toggle or FDX/text)".into(),
         ));
     }
 
@@ -62,7 +68,8 @@ fn collect_content_streams(data: &[u8]) -> Vec<Vec<u8>> {
     let mut pos = 0usize;
     while let Some(rel) = find_bytes(&data[pos..], b"stream") {
         let start_kw = pos + rel;
-        // Skip dictionary check: ignore FlateDecode binary streams that lack BT/ET markers.
+        let dict_start = start_kw.saturating_sub(512);
+        let dict_slice = &data[dict_start..start_kw];
         let mut s = start_kw + 6;
         if s < data.len() && data[s] == b'\r' {
             s += 1;
@@ -73,13 +80,55 @@ fn collect_content_streams(data: &[u8]) -> Vec<Vec<u8>> {
         let Some(end_rel) = find_bytes(&data[s..], b"endstream") else {
             break;
         };
-        let slice = &data[s..s + end_rel];
-        if find_bytes(slice, b"BT").is_some() && find_bytes(slice, b"ET").is_some() {
-            out.push(slice.to_vec());
+        let raw_slice = trim_trailing_eol(&data[s..s + end_rel]);
+        let is_flate = find_bytes(dict_slice, b"FlateDecode").is_some();
+
+        if !is_flate && looks_like_text_stream(raw_slice) {
+            out.push(raw_slice.to_vec());
+        } else if let Some(decompressed) = try_flate_decompress(raw_slice) {
+            if looks_like_text_stream(&decompressed) {
+                out.push(decompressed);
+            }
+        } else if looks_like_text_stream(raw_slice) {
+            out.push(raw_slice.to_vec());
         }
         pos = s + end_rel + 9;
     }
     out
+}
+
+fn trim_trailing_eol(mut slice: &[u8]) -> &[u8] {
+    while let Some(&last) = slice.last() {
+        if last == b'\r' || last == b'\n' {
+            slice = &slice[..slice.len() - 1];
+        } else {
+            break;
+        }
+    }
+    slice
+}
+
+fn looks_like_text_stream(bytes: &[u8]) -> bool {
+    (find_bytes(bytes, b"BT").is_some() && find_bytes(bytes, b"ET").is_some())
+        || find_bytes(bytes, b"Tj").is_some()
+        || find_bytes(bytes, b"TJ").is_some()
+}
+
+fn try_flate_decompress(raw: &[u8]) -> Option<Vec<u8>> {
+    if raw.len() < 2 {
+        return None;
+    }
+    let mut out = Vec::new();
+    let mut zlib = ZlibDecoder::new(raw).take(MAX_DECOMPRESSED_STREAM_BYTES);
+    if zlib.read_to_end(&mut out).is_ok() && !out.is_empty() {
+        return Some(out);
+    }
+    out.clear();
+    let mut deflate = DeflateDecoder::new(raw).take(MAX_DECOMPRESSED_STREAM_BYTES);
+    if deflate.read_to_end(&mut out).is_ok() && !out.is_empty() {
+        return Some(out);
+    }
+    None
 }
 
 fn find_bytes(haystack: &[u8], needle: &[u8]) -> Option<usize> {
@@ -87,6 +136,74 @@ fn find_bytes(haystack: &[u8], needle: &[u8]) -> Option<usize> {
         return None;
     }
     haystack.windows(needle.len()).position(|w| w == needle)
+}
+
+/// Split inline PDF content streams into operator-aligned lines so single-line streams parse cleanly.
+fn normalize_stream_lines(text: &str) -> Vec<String> {
+    let mut lines = Vec::new();
+    let mut current = String::new();
+    let bytes = text.as_bytes();
+    let mut i = 0usize;
+    let mut paren_depth = 0usize;
+
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b == b'\\' && paren_depth > 0 && i + 1 < bytes.len() {
+            current.push(b as char);
+            current.push(bytes[i + 1] as char);
+            i += 2;
+            continue;
+        }
+        if b == b'(' {
+            paren_depth += 1;
+            current.push('(');
+            i += 1;
+            continue;
+        }
+        if b == b')' && paren_depth > 0 {
+            paren_depth -= 1;
+            current.push(')');
+            i += 1;
+            continue;
+        }
+        if paren_depth == 0 && (b == b'\n' || b == b'\r') {
+            if !current.trim().is_empty() {
+                lines.push(current.trim().to_owned());
+            }
+            current.clear();
+            i += 1;
+            continue;
+        }
+        current.push(b as char);
+        i += 1;
+        if paren_depth == 0 && is_operator_boundary(&current, bytes.get(i).copied()) {
+            lines.push(current.trim().to_owned());
+            current.clear();
+        }
+    }
+    if !current.trim().is_empty() {
+        lines.push(current.trim().to_owned());
+    }
+    lines
+}
+
+fn is_operator_boundary(buf: &str, next: Option<u8>) -> bool {
+    let next_is_sep =
+        next.is_none_or(|c| c.is_ascii_whitespace() || c == b'[' || c == b'(' || c == b'/');
+    if !next_is_sep {
+        return false;
+    }
+    let trimmed = buf.trim_end();
+    for op in ["BT", "ET", "Tm", "Td", "TD", "TL", "T*", "TJ", "Tj"] {
+        if let Some(prefix) = trimmed.strip_suffix(op) {
+            if prefix.is_empty()
+                || prefix.ends_with(|c: char| c.is_ascii_whitespace() || c == ']' || c == ')')
+            {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 fn parse_text_spans(stream: &[u8]) -> Vec<PositionedSpan> {
@@ -97,9 +214,8 @@ fn parse_text_spans(stream: &[u8]) -> Vec<PositionedSpan> {
     let mut leading = 12.0f32;
     let mut in_bt = false;
 
-    for raw_line in text.lines() {
-        let line = raw_line.trim();
-        if line == "BT" || line.starts_with("BT ") {
+    for line in normalize_stream_lines(&text) {
+        if line == "BT" || line.ends_with(" BT") || line.starts_with("BT ") {
             in_bt = true;
             cur_x = 0.0;
             cur_y = 700.0;
@@ -107,13 +223,13 @@ fn parse_text_spans(stream: &[u8]) -> Vec<PositionedSpan> {
         if !in_bt {
             continue;
         }
-        if line.contains("Tm") {
-            if let Some((tx, ty)) = parse_tm_coords(line) {
+        if line.ends_with("Tm") {
+            if let Some((tx, ty)) = parse_tm_coords(&line) {
                 cur_x = tx;
                 cur_y = ty;
             }
-        } else if line.contains("Td") || line.contains("TD") {
-            if let Some((dx, dy)) = parse_td_coords(line) {
+        } else if line.ends_with("Td") || line.ends_with("TD") {
+            if let Some((dx, dy)) = parse_td_coords(&line) {
                 cur_x += dx;
                 cur_y += dy;
             }
@@ -129,11 +245,11 @@ fn parse_text_spans(stream: &[u8]) -> Vec<PositionedSpan> {
             cur_y -= leading;
         }
 
-        if line.contains("TJ") || line.contains("Tj") || line.ends_with('\'') {
+        if line.ends_with("TJ") || line.ends_with("Tj") || line.ends_with('\'') {
             if line.ends_with('\'') {
                 cur_y -= leading;
             }
-            let extracted = extract_pdf_literals(line);
+            let extracted = extract_pdf_literals(&line);
             if !extracted.trim().is_empty() {
                 spans.push(PositionedSpan {
                     x: cur_x,
@@ -151,7 +267,7 @@ fn parse_text_spans(stream: &[u8]) -> Vec<PositionedSpan> {
 }
 
 fn parse_tm_coords(line: &str) -> Option<(f32, f32)> {
-    let idx = line.find("Tm")?;
+    let idx = line.rfind("Tm")?;
     let nums: Vec<f32> = line[..idx]
         .split_whitespace()
         .filter_map(|t| t.parse::<f32>().ok())
@@ -164,7 +280,7 @@ fn parse_tm_coords(line: &str) -> Option<(f32, f32)> {
 }
 
 fn parse_td_coords(line: &str) -> Option<(f32, f32)> {
-    let idx = line.find("Td").or_else(|| line.find("TD"))?;
+    let idx = line.rfind("Td").or_else(|| line.rfind("TD"))?;
     let nums: Vec<f32> = line[..idx]
         .split_whitespace()
         .filter_map(|t| t.parse::<f32>().ok())
@@ -180,6 +296,8 @@ fn extract_pdf_literals(line: &str) -> String {
     let mut out = String::new();
     let bytes = line.as_bytes();
     let mut i = 0usize;
+    let in_array = line.contains('[') && line.contains(']');
+
     while i < bytes.len() {
         if bytes[i] == b'(' {
             i += 1;
@@ -209,6 +327,17 @@ fn extract_pdf_literals(line: &str) -> String {
                     other => out.push(other as char),
                 }
                 i += 1;
+            }
+        } else if in_array && bytes[i] == b'-' {
+            let start = i;
+            i += 1;
+            while i < bytes.len() && (bytes[i].is_ascii_digit() || bytes[i] == b'.') {
+                i += 1;
+            }
+            if let Ok(kern) = line[start..i].parse::<f32>() {
+                if kern <= -180.0 && !out.is_empty() && !out.ends_with(' ') {
+                    out.push(' ');
+                }
             }
         } else {
             i += 1;
@@ -260,4 +389,39 @@ fn spans_to_text(spans: &[PositionedSpan]) -> String {
         }
     }
     lines.join("\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::Write;
+
+    use flate2::write::ZlibEncoder;
+    use flate2::Compression;
+
+    use super::*;
+
+    #[test]
+    fn extracts_flatedecode_compressed_tj_and_tj_array_streams() {
+        let content = concat!(
+            "BT /F1 12 Tf 72 720 Td (12A INT. WAREHOUSE - NIGHT) Tj ",
+            "0 -24 Td (ALEX) Tj ",
+            "0 -14 Td [(Keep) -240 (the) -240 (generator) -240 (quiet.)] TJ ET"
+        );
+        let mut enc = ZlibEncoder::new(Vec::new(), Compression::default());
+        enc.write_all(content.as_bytes()).expect("zlib write");
+        let compressed = enc.finish().expect("zlib finish");
+
+        let mut pdf = Vec::new();
+        pdf.extend_from_slice(b"%PDF-1.4\n1 0 obj\n<< /Filter /FlateDecode /Length ");
+        pdf.extend_from_slice(compressed.len().to_string().as_bytes());
+        pdf.extend_from_slice(b" >>\nstream\n");
+        pdf.extend_from_slice(&compressed);
+        pdf.extend_from_slice(b"\nendstream\nendobj\n%%EOF\n");
+
+        let extracted = extract_pdf_text(&pdf).expect("flate pdf extract");
+        assert_eq!(extracted.pages.len(), 1);
+        assert!(extracted.pages[0].contains("12A INT. WAREHOUSE - NIGHT"));
+        assert!(extracted.pages[0].contains("ALEX"));
+        assert!(extracted.pages[0].contains("Keep the generator quiet."));
+    }
 }

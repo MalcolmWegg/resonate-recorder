@@ -2,6 +2,8 @@ import { invokeBridge } from './daemonClient';
 import type { RustCallSheetResultDto, RustSidesDocDto } from './intelligenceAdapters';
 import type {
   AudioDeviceList,
+  PlaybackStatus,
+  StoragePaths,
   FullStateSnapshot,
   PreflightReport,
   ReportExportResult,
@@ -104,3 +106,15 @@ export const cmdSaveTimeMachineRehearsal = (payload: {
   durationSecs: number;
   trackNames: string[];
 }) => invokeBridge<SavedRehearsalDto>('save_time_machine_rehearsal', payload);
+
+export const cmdGetStoragePaths = () => invokeBridge<StoragePaths>('get_storage_paths');
+export const cmdSetStoragePaths = (primaryDir: string, backupDir: string | null) =>
+  invokeBridge<StoragePaths>('set_storage_paths', { primaryDir, backupDir });
+export const cmdPlayTake = (
+  filePath: string,
+  offsetSecs = 0,
+  soloTrack: number | null = null,
+) => invokeBridge<PlaybackStatus>('play_take', { filePath, offsetSecs, soloTrack });
+export const cmdStopPlayback = () => invokeBridge<void>('stop_playback');
+export const cmdImportSidesPdfBytes = (title: string, pdfBytes: number[]) =>
+  invokeBridge<RustSidesDocDto>('import_sides_pdf_bytes', { title, pdfBytes });
