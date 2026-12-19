@@ -118,3 +118,20 @@ export const cmdPlayTake = (
 export const cmdStopPlayback = () => invokeBridge<void>('stop_playback');
 export const cmdImportSidesPdfBytes = (title: string, pdfBytes: number[]) =>
   invokeBridge<RustSidesDocDto>('import_sides_pdf_bytes', { title, pdfBytes });
+export const cmdSetTrackName = (index: number, name: string) =>
+  invokeBridge<void>('set_track_name', { index, name });
+export const cmdSetTrackInputSource = (index: number, inputSource: number) =>
+  invokeBridge<void>('set_track_input_source', { index, inputSource });
+export const cmdRetagTakeMetadata = (req: {
+  takeId: string;
+  scene?: string;
+  take?: number;
+  circled?: boolean;
+  wildTrack?: boolean;
+  falseTake?: boolean;
+  notes?: string;
+}) => invokeBridge<string>('retag_take_metadata', { req });
+export const cmdTrashTake = (takeId: string) =>
+  invokeBridge<string>('trash_take', { takeId });
+export const cmdPickFolder = (title?: string) =>
+  invokeBridge<string | null>('pick_folder', { title });

@@ -1,5 +1,6 @@
 import { create } from 'zustand';
-import { cmdPlayTake, cmdStopPlayback } from '../ipc/commands';
+import { cmdPlayTake, cmdRetagTakeMetadata, cmdStopPlayback, cmdTrashTake } from '../ipc/commands';
+import { useLayoutStore } from './layoutStore';
 import { createInitialSnapshot } from '../ipc/virtualSim';
 import type { TakeEntry } from '../ipc/types';
 
@@ -60,22 +61,50 @@ export const useTakesStore = create<TakesStoreState>((set, get) => ({
       takes: [take, ...s.takes],
       selectedTakeId: take.id,
     })),
-  updateTakeField: (id, patch) =>
+  updateTakeField: (id, patch) => {
     set((s) => ({
       takes: s.takes.map((t) => (t.id === id ? { ...t, ...patch } : t)),
-    })),
-  deleteTake: (id) =>
+    }));
+    void cmdRetagTakeMetadata({
+      takeId: id,
+      scene: patch.scene,
+      take: patch.take,
+      circled: patch.circled,
+      wildTrack: patch.wildTrack,
+      falseTake: patch.falseTake,
+      notes: patch.notes,
+    })
+      .then((msg) => {
+        if (msg) useLayoutStore.getState().setStatusMessage(msg);
+      })
+      .catch(() => null);
+  },
+  deleteTake: (id) => {
     set((s) => ({
       takes: s.takes.filter((t) => t.id !== id),
       selectedTakeId: s.selectedTakeId === id ? null : s.selectedTakeId,
       playingTakeId: s.playingTakeId === id ? null : s.playingTakeId,
-    })),
-  toggleCircle: (id) =>
+    }));
+    void cmdTrashTake(id)
+      .then((msg) => {
+        if (msg) useLayoutStore.getState().setStatusMessage(msg);
+      })
+      .catch(() => null);
+  },
+  toggleCircle: (id) => {
+    const before = get().takes.find((t) => t.id === id);
+    const nextCircled = !(before?.circled ?? false);
     set((s) => ({
       takes: s.takes.map((t) =>
-        t.id === id ? { ...t, circled: !t.circled, falseTake: !t.circled ? false : t.falseTake } : t,
+        t.id === id ? { ...t, circled: nextCircled, falseTake: nextCircled ? false : t.falseTake } : t,
       ),
-    })),
+    }));
+    void cmdRetagTakeMetadata({ takeId: id, circled: nextCircled })
+      .then((msg) => {
+        if (msg) useLayoutStore.getState().setStatusMessage(msg);
+      })
+      .catch(() => null);
+  },
   setSearchQuery: (searchQuery) => set({ searchQuery }),
   toggleAllRollsScope: () => set((s) => ({ allRollsScope: !s.allRollsScope })),
   selectTake: (selectedTakeId) => set({ selectedTakeId }),

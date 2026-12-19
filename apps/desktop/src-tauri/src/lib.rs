@@ -11,6 +11,7 @@ pub mod recorder_meta;
 pub mod report_bridge;
 pub mod runtime_bridge;
 pub mod seed;
+pub mod take_ops_bridge;
 pub mod types;
 
 use std::sync::{Arc, Mutex};
@@ -60,6 +61,11 @@ pub fn run() {
             commands::set_slate,
             commands::set_track_arm,
             commands::set_track_solo,
+            commands::set_track_name,
+            commands::set_track_input_source,
+            commands::retag_take_metadata,
+            commands::trash_take,
+            commands::pick_folder,
             commands::clear_all_clips,
             commands::toggle_tone,
             commands::request_ui_close,

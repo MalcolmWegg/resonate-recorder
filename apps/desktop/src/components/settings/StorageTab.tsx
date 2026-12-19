@@ -1,3 +1,4 @@
+import { cmdPickFolder } from '../../ipc/commands';
 import { useEffect, useState } from 'react';
 import {
   cmdGetFullState,
@@ -75,22 +76,16 @@ export function StorageTab() {
 
   const browseFolder = async (target: 'primary' | 'backup') => {
     try {
-      const tauriDialog = (window as unknown as {
-        __TAURI__?: { dialog?: { open?: (opts: { directory: boolean; title: string }) => Promise<string | null> } };
-      }).__TAURI__?.dialog?.open;
-      if (tauriDialog) {
-        const picked = await tauriDialog({
-          directory: true,
-          title: target === 'primary' ? 'Select Primary Recording Folder' : 'Select Backup Mirror Folder',
-        });
-        if (picked) {
-          if (target === 'primary') setPrimaryDir(picked);
-          else setBackupDir(picked);
-          setStatusMsg(`Selected ${target} folder: ${picked}`);
-        }
-        return;
+      const title =
+        target === 'primary' ? 'Select Primary Recording Folder' : 'Select Backup Mirror Folder';
+      const picked = await cmdPickFolder(title);
+      if (picked) {
+        if (target === 'primary') setPrimaryDir(picked);
+        else setBackupDir(picked);
+        setStatusMsg(`Selected ${target} folder: ${picked}`);
+      } else {
+        setStatusMsg('No folder selected (native Windows Explorer picker opens in desktop app).');
       }
-      setStatusMsg('Native folder picker ready in Windows Tauri desktop build (type path in web preview).');
     } catch (err) {
       setErrorMsg(String(err));
     }

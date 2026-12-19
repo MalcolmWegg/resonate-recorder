@@ -1,3 +1,4 @@
+import { cmdSetTrackInputSource, cmdSetTrackName } from '../ipc/commands';
 import { create } from 'zustand';
 import { createInitialSnapshot } from '../ipc/virtualSim';
 import type { DuganMode, SoloMode, TrackInfo } from '../ipc/types';
@@ -153,10 +154,12 @@ export const useTracksStore = create<TracksStoreState>((set) => ({
           : t,
       ),
     })),
-  setTrackName: (index, name) =>
+  setTrackName: (index, name) => {
     set((s) => ({
       tracks: s.tracks.map((t, i) => (i === index ? { ...t, name } : t)),
-    })),
+    }));
+    void cmdSetTrackName(index, name).catch(() => null);
+  },
   setTrackGain: (index, gainDb) =>
     set((s) => ({
       tracks: s.tracks.map((t, i) =>
@@ -180,10 +183,12 @@ export const useTracksStore = create<TracksStoreState>((set) => ({
         i === index ? { ...t, duganWeightDb: Math.max(-12, Math.min(12, weightDb)) } : t,
       ),
     })),
-  setInputSource: (trackIndex, inputSource) =>
+  setInputSource: (trackIndex, inputSource) => {
     set((s) => ({
       tracks: s.tracks.map((t, i) => (i === trackIndex ? { ...t, inputSource } : t)),
-    })),
+    }));
+    void cmdSetTrackInputSource(trackIndex, inputSource).catch(() => null);
+  },
   applyTemplate: (templateName) =>
     set((s) => {
       const tpl = s.templates.find((t) => t.name === templateName);

@@ -197,3 +197,43 @@ pub fn stop_playback(engine: State<'_, SharedEngine>) -> Result<(), String> {
     lock_engine(&engine)?.stop_playback();
     Ok(())
 }
+
+#[tauri::command]
+pub fn set_track_name(
+    engine: State<'_, SharedEngine>,
+    index: usize,
+    name: String,
+) -> Result<(), String> {
+    let mut guard = lock_engine(&engine)?;
+    crate::take_ops_bridge::set_track_name_state(&mut guard.state, index, name)
+}
+
+#[tauri::command]
+pub fn set_track_input_source(
+    engine: State<'_, SharedEngine>,
+    index: usize,
+    input_source: usize,
+) -> Result<(), String> {
+    let mut guard = lock_engine(&engine)?;
+    crate::take_ops_bridge::set_track_input_state(&mut guard.state, index, input_source)
+}
+
+#[tauri::command]
+pub fn retag_take_metadata(
+    engine: State<'_, SharedEngine>,
+    req: crate::take_ops_bridge::RetagTakeReq,
+) -> Result<String, String> {
+    let mut guard = lock_engine(&engine)?;
+    crate::take_ops_bridge::retag_take_on_disk(&mut guard.state, req)
+}
+
+#[tauri::command]
+pub fn trash_take(engine: State<'_, SharedEngine>, take_id: String) -> Result<String, String> {
+    let mut guard = lock_engine(&engine)?;
+    crate::take_ops_bridge::trash_take_on_disk(&mut guard.state, &take_id)
+}
+
+#[tauri::command]
+pub fn pick_folder(title: Option<String>) -> Result<Option<String>, String> {
+    crate::take_ops_bridge::pick_folder_native(title.as_deref().unwrap_or("Select Folder"))
+}
