@@ -33,7 +33,7 @@ export function TrackTable() {
     setTrackArmed(index, swipeArmValueRef.current, isRecording);
   };
 
-  const visible = armedOnly ? tracks.filter((t) => t.armed && !t.ltcChannel) : tracks;
+  const visible = tracks.filter((t) => !t.hidden && (!armedOnly || (t.armed && !t.ltcChannel)));
 
   return (
     <section

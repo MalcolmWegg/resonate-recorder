@@ -155,4 +155,32 @@ describe('Locked UI/UX Decisions (Q64-Q112 Phase 1)', () => {
     fireEvent.click(screen.getByRole('button', { name: /DRIVE MIRRORING/i }));
     expect(screen.getByRole('button', { name: 'Browse Primary Folder' })).toBeInTheDocument();
   });
+
+  it('Q65, Q110, Q111 Full SCRIPT tab, Track right-click Hide/Restore, and Take Delete confirmation', () => {
+    useIntelligenceStore.setState({ sidesDrawerOpen: false });
+    render(<App />);
+
+    // Q111: Right-click Track 1 -> Hide Track -> SHOW HIDDEN (1) -> restore
+    const t1Input = screen.getByLabelText('Track 1 Name');
+    fireEvent.contextMenu(t1Input);
+    expect(screen.getByRole('menu', { name: 'Track 1 Context Menu' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Hide Track' }));
+    expect(screen.getByRole('button', { name: 'SHOW HIDDEN (1)' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'SHOW HIDDEN (1)' }));
+    expect(screen.queryByRole('button', { name: /SHOW HIDDEN/i })).not.toBeInTheDocument();
+
+    // Q110 + Q111: Right-click Take -> Delete Take -> Confirm Dialog -> deleted
+    fireEvent.click(screen.getByRole('button', { name: /TAKES/i }));
+    const initialCount = useTakesStore.getState().takes.length;
+    const firstTake = useTakesStore.getState().takes[0];
+    fireEvent.contextMenu(screen.getByText(firstTake.tcStart));
+    fireEvent.click(screen.getByRole('menuitem', { name: /Delete Take/i }));
+    expect(screen.getByRole('dialog', { name: 'Confirm Delete Take' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'DELETE TAKE' }));
+    expect(useTakesStore.getState().takes.length).toBe(initialCount - 1);
+
+    // Q65: Primary SCRIPT tab renders full Digital Script Page
+    fireEvent.click(screen.getByRole('button', { name: 'SCRIPT' }));
+    expect(screen.getByTestId('digital-script-page')).toBeInTheDocument();
+  });
 });

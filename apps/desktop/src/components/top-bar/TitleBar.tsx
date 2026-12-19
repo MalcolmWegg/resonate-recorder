@@ -9,6 +9,7 @@ import { DriveStatusPills } from './DriveStatusPills';
 
 const VIEWS: Array<{ id: ActiveView; label: string }> = [
   { id: 'cart', label: 'CART' },
+  { id: 'sides', label: 'SCRIPT' },
   { id: 'patchbay', label: 'I/O MATRIX' },
   { id: 'playback', label: 'PLAYBACK' },
   { id: 'reports', label: 'REPORTS & DPC' },

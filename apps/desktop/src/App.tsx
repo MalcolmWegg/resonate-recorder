@@ -1,3 +1,4 @@
+import { FirstRunSetupCard } from './components/common/FirstRunSetupCard';
 import { ShortcutsOverlayModal } from './components/common/ShortcutsOverlayModal';
 import { StatusFooterBar } from './components/common/StatusFooterBar';
 import { RecStatusBanner } from './components/hero/RecStatusBanner';
@@ -38,6 +39,7 @@ export function App() {
         <main className="flex flex-col flex-1 min-w-0 min-h-0 overflow-hidden">
           {activeView === 'cart' && (
             <>
+              <FirstRunSetupCard />
               <QcRadarBar />
               <TrackTable />
               {takeBrowserOpen && (
@@ -49,12 +51,13 @@ export function App() {
               <SlateBar />
             </>
           )}
+          {activeView === 'sides' && <SidesDrawer mode="full" />}
           {activeView === 'patchbay' && <CrosspointMatrix />}
           {activeView === 'playback' && <ShowPlaybackPanel />}
           {activeView === 'reports' && <ReportsDiagnosticsView />}
           {activeView === 'settings' && <SettingsView />}
         </main>
-        <SidesDrawer />
+        {activeView !== 'sides' && <SidesDrawer />}
       </div>
 
       <StatusFooterBar />

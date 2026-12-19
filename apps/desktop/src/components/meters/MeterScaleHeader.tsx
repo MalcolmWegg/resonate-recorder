@@ -8,7 +8,7 @@ import { useTransportStore } from '../../stores/transportStore';
 const SCALE_MARKS = ['-60', '-48', '-36', '-24', '-20', '-12', '-6', '-3', '0'];
 
 export function MeterScaleHeader() {
-  const { tracks, armedOnly, toggleArmedOnly, clearAllSolos, setAllArmed } = useTracksStore();
+  const { tracks, armedOnly, toggleArmedOnly, clearAllSolos, setAllArmed, showAllTracks } = useTracksStore();
   const isRecording = useTransportStore((s) => s.transport === 'recording');
   const { meterTap, setMeterTap } = useMonitorStore();
   const { meterOrientation, toggleMeterOrientation, rowDensity, cycleRowDensity } = useLayoutStore();
@@ -17,6 +17,7 @@ export function MeterScaleHeader() {
   const armedCount = armable.filter((t) => t.armed).length;
   const allArmed = armable.length > 0 && armedCount === armable.length;
   const soloCount = tracks.filter((t) => t.solo || t.pfl).length;
+  const hiddenCount = tracks.filter((t) => t.hidden).length;
 
   return (
     <div className="flex flex-wrap items-center justify-between gap-2 px-2 py-1 bg-bg-panel border-b border-border-hard">
@@ -79,6 +80,15 @@ export function MeterScaleHeader() {
       </div>
 
       <div className="flex items-center gap-1.5">
+        {hiddenCount > 0 && (
+          <button
+            type="button"
+            onClick={showAllTracks}
+            className="hw-key px-2 py-1 text-[10px] font-mono border-border-active text-border-active"
+          >
+            SHOW HIDDEN ({hiddenCount})
+          </button>
+        )}
         <TimeMachineControl />
         <button
           type="button"

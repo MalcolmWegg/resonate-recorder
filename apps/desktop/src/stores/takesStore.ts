@@ -16,6 +16,7 @@ interface TakesStoreState {
   prependTake: (take: TakeEntry) => void;
   updateTakeField: (id: string, patch: Partial<TakeEntry>) => void;
   toggleCircle: (id: string) => void;
+  deleteTake: (id: string) => void;
   setSearchQuery: (query: string) => void;
   toggleAllRollsScope: () => void;
   selectTake: (id: string | null) => void;
@@ -62,6 +63,12 @@ export const useTakesStore = create<TakesStoreState>((set, get) => ({
   updateTakeField: (id, patch) =>
     set((s) => ({
       takes: s.takes.map((t) => (t.id === id ? { ...t, ...patch } : t)),
+    })),
+  deleteTake: (id) =>
+    set((s) => ({
+      takes: s.takes.filter((t) => t.id !== id),
+      selectedTakeId: s.selectedTakeId === id ? null : s.selectedTakeId,
+      playingTakeId: s.playingTakeId === id ? null : s.playingTakeId,
     })),
   toggleCircle: (id) =>
     set((s) => ({

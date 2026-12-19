@@ -18,6 +18,8 @@ interface TracksStoreState {
   setTrackArmed: (index: number, armed: boolean, isRecording: boolean) => void;
   setAllArmed: (armed: boolean, isRecording: boolean) => void;
   setTrackColor: (index: number, color: string | undefined) => void;
+  toggleHideTrack: (index: number) => void;
+  showAllTracks: () => void;
   toggleSolo: (index: number, soloMode: SoloMode, additive: boolean) => void;
   clearAllSolos: () => void;
   togglePfl: (index: number) => void;
@@ -97,6 +99,14 @@ export const useTracksStore = create<TracksStoreState>((set) => ({
       tracks: s.tracks.map((t) => (t.ltcChannel ? t : { ...t, armed })),
     }));
   },
+  toggleHideTrack: (index) =>
+    set((s) => ({
+      tracks: s.tracks.map((t, i) => (i === index ? { ...t, hidden: !t.hidden } : t)),
+    })),
+  showAllTracks: () =>
+    set((s) => ({
+      tracks: s.tracks.map((t) => ({ ...t, hidden: false })),
+    })),
   setTrackColor: (index, customColor) =>
     set((s) => ({
       tracks: s.tracks.map((t, i) => (i === index ? { ...t, customColor } : t)),

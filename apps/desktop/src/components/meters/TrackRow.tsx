@@ -1,4 +1,5 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { ContextMenu } from '../common/ContextMenu';
 import { getLatestMeterFrame, subscribeMeterFrames } from '../../ipc/meterBus';
 import type { RowDensity, TrackInfo } from '../../ipc/types';
 import { useIntelligenceStore } from '../../stores/intelligenceStore';
@@ -46,6 +47,7 @@ export function TrackRow({ track, onArmSwipeStart, onArmSwipeEnter }: TrackRowPr
     toggleStereoLink,
     setTrackName,
     setTrackColor,
+    toggleHideTrack,
     cycleDuganMode,
   } = useTracksStore();
 
@@ -55,6 +57,8 @@ export function TrackRow({ track, onArmSwipeStart, onArmSwipeEnter }: TrackRowPr
   const dc = DENSITY_CLASSES[rowDensity];
 
   // Q77: Numeric peak dBFS readout throttled to ~4 Hz (250ms) without React re-renders
+  const [menuPos, setMenuPos] = useState<{ x: number; y: number } | null>(null);
+  const nameInputRef = useRef<HTMLInputElement | null>(null);
   const peakReadoutRef = useRef<HTMLSpanElement | null>(null);
   useEffect(() => {
     let lastUpdate = 0;
@@ -98,6 +102,10 @@ export function TrackRow({ track, onArmSwipeStart, onArmSwipeEnter }: TrackRowPr
 
   return (
     <div
+      onContextMenu={(e) => {
+        e.preventDefault();
+        setMenuPos({ x: e.clientX, y: e.clientY });
+      }}
       className={`grid grid-cols-[8px_28px_46px_44px_42px_36px_144px_1fr_44px_86px_52px_42px] items-center gap-1 px-1.5 ${dc.row} border-b ${
         isActiveSpeaker
           ? 'border-status-ok bg-bg-raised'
@@ -184,6 +192,7 @@ export function TrackRow({ track, onArmSwipeStart, onArmSwipeEnter }: TrackRowPr
       </button>
 
       <input
+        ref={nameInputRef}
         type="text"
         value={track.name}
         data-track-name-index={track.index}
@@ -225,6 +234,23 @@ export function TrackRow({ track, onArmSwipeStart, onArmSwipeEnter }: TrackRowPr
       <span className="font-mono text-[11px] text-text-secondary tabular-nums text-right">
         {track.gainDb >= 0 ? `+${track.gainDb}` : track.gainDb}dB
       </span>
+
+      {menuPos && (
+        <ContextMenu
+          x={menuPos.x}
+          y={menuPos.y}
+          ariaLabel={`Track ${track.number} Context Menu`}
+          onClose={() => setMenuPos(null)}
+          items={[
+            { label: 'Rename Track', onSelect: () => { nameInputRef.current?.focus(); nameInputRef.current?.select(); } },
+            { label: 'Cycle Track Color', onSelect: cycleSwatch },
+            { label: track.stereoLinkedNext ? 'Unlink Stereo Pair' : 'Link Stereo Pair', disabled: track.ltcChannel || track.number % 2 === 0, onSelect: () => toggleStereoLink(track.index) },
+            { label: track.armed ? 'Disarm Track' : 'Arm Track', disabled: isRecording || track.ltcChannel, onSelect: () => toggleArm(track.index, isRecording) },
+            { label: track.solo ? 'Clear Solo' : 'Solo Track', onSelect: () => toggleSolo(track.index, soloMode, false) },
+            { label: 'Hide Track', onSelect: () => toggleHideTrack(track.index) },
+          ]}
+        />
+      )}
     </div>
   );
 }

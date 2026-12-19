@@ -1,3 +1,7 @@
+import { useState } from 'react';
+import { useIntelligenceStore } from '../../stores/intelligenceStore';
+import { ConfirmDialog } from '../common/ConfirmDialog';
+import { ContextMenu } from '../common/ContextMenu';
 import type { TakeEntry } from '../../ipc/types';
 import { useSlateStore } from '../../stores/slateStore';
 import { useTakesStore } from '../../stores/takesStore';
@@ -17,18 +21,28 @@ export function TakeRow({ take, showRoll }: TakeRowProps) {
     playingTakeId,
     selectTake,
     toggleCircle,
+    deleteTake,
     updateTakeField,
     startTakePlayback,
     stopTakePlayback,
   } = useTakesStore();
 
+  const [menuPos, setMenuPos] = useState<{ x: number; y: number } | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const exportTakeSrtLocal = useIntelligenceStore((s) => s.exportTakeSrtLocal);
   const isSelected = selectedTakeId === take.id;
   const isPlaying = playingTakeId === take.id;
   const strike = take.falseTake ? 'line-through text-text-muted' : '';
 
   return (
+    <>
     <tr
       onClick={() => selectTake(take.id)}
+      onContextMenu={(e) => {
+        e.preventDefault();
+        selectTake(take.id);
+        setMenuPos({ x: e.clientX, y: e.clientY });
+      }}
       onDoubleClick={() => {
         if (!isRecording) startTakePlayback(take.id, isRecording);
       }}
@@ -147,5 +161,33 @@ export function TakeRow({ take, showRoll }: TakeRowProps) {
         </button>
       </td>
     </tr>
+    {menuPos && (
+      <ContextMenu
+        x={menuPos.x}
+        y={menuPos.y}
+        ariaLabel={`Take ${take.scene}-${take.take} Context Menu`}
+        onClose={() => setMenuPos(null)}
+        items={[
+          { label: isPlaying ? 'Stop Playback' : 'Play Take', disabled: isRecording, onSelect: () => (isPlaying ? stopTakePlayback() : startTakePlayback(take.id, isRecording)) },
+          { label: take.circled ? 'Unmark ★ Circle' : 'Mark ★ Circle', onSelect: () => toggleCircle(take.id) },
+          { label: take.falseTake ? 'Clear False Take' : 'Mark False Take', onSelect: () => updateTakeField(take.id, { falseTake: !take.falseTake }) },
+          { label: 'Export Transcript (.SRT)', onSelect: () => { exportTakeSrtLocal(take.id); } },
+          { label: 'Delete Take…', danger: true, disabled: isRecording, onSelect: () => setConfirmDelete(true) },
+        ]}
+      />
+    )}
+    {confirmDelete && (
+      <ConfirmDialog
+        title="Confirm Delete Take"
+        message={`Remove ${take.scene}_T${String(take.take).padStart(2, '0')} (${take.filename}) from the take log?`}
+        confirmLabel="DELETE TAKE"
+        onCancel={() => setConfirmDelete(false)}
+        onConfirm={() => {
+          setConfirmDelete(false);
+          deleteTake(take.id);
+        }}
+      />
+    )}
+    </>
   );
 }

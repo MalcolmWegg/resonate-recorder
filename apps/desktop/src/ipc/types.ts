@@ -1,5 +1,5 @@
 export type TransportState = 'idle' | 'pre_roll' | 'recording';
-export type ActiveView = 'cart' | 'patchbay' | 'playback' | 'reports' | 'settings';
+export type ActiveView = 'cart' | 'sides' | 'patchbay' | 'playback' | 'reports' | 'settings';
 export type ThemeMode = 'dark' | 'sun';
 export type UiScale = 85 | 100 | 115 | 130;
 export type RowDensity = 'compact' | 'normal' | 'large';
@@ -15,6 +15,7 @@ export interface TrackInfo {
   role: 'MIX' | 'ISO' | 'AUX';
   colorGroup: string;
   customColor?: string;
+  hidden?: boolean;
   armed: boolean;
   solo: boolean;
   pfl: boolean;

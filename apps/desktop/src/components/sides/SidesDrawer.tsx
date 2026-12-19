@@ -17,7 +17,7 @@ const REV_COLORS: Record<string, string> = {
   goldenrod: 'border-status-warn text-status-warn',
 };
 
-export function SidesDrawer() {
+export function SidesDrawer({ mode = 'drawer' }: { mode?: 'drawer' | 'full' }) {
   const slateScene = useSlateStore((s) => s.scene);
   const isRecording = useTransportStore((s) => s.transport === 'recording');
   const tracks = useTracksStore((s) => s.tracks);
@@ -71,12 +71,15 @@ export function SidesDrawer() {
     }
   }, [sidesDrawerOpen, rawPdfFallback, autoFollowEnabled, autoFollowManualPaused, autoFollowDpcPaused, activeElementId]);
 
-  if (!sidesDrawerOpen) return null;
+  if (mode === 'drawer' && !sidesDrawerOpen) return null;
 
   const revClass = REV_COLORS[sidesDoc.revisionColor] ?? REV_COLORS.white;
-  const shellClass = sidesPopOut
-    ? 'fixed inset-4 z-40 flex flex-col bg-bg-base border-2 border-border-active shadow-2xl'
-    : 'w-[390px] shrink-0 flex flex-col bg-bg-base border-l border-border-hard min-h-0';
+  const shellClass =
+    mode === 'full'
+      ? 'flex-1 flex flex-col bg-bg-base min-h-0'
+      : sidesPopOut
+        ? 'fixed inset-4 z-40 flex flex-col bg-bg-base border-2 border-border-active shadow-2xl'
+        : 'w-[390px] shrink-0 flex flex-col bg-bg-base border-l border-border-hard min-h-0';
 
   const handleListScroll = () => {
     if (Date.now() < programmaticScrollUntilRef.current) return;
