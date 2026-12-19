@@ -37,6 +37,9 @@ interface DiagnosticsStoreState {
   toggleCountInEarwig: () => void;
   toggleAbLoop: () => void;
   tapTempo: () => void;
+  setCueBpm: (bpm: number) => void;
+  addCueFromFile: (filename: string) => void;
+  loadSamplePadFile: (id: number, filename: string) => void;
   triggerSamplePad: (id: number) => void;
 }
 
@@ -141,6 +144,32 @@ export const useDiagnosticsStore = create<DiagnosticsStoreState>((set) => ({
         showCues: s.showCues.map((c) => (c.id === s.activeCueId ? { ...c, bpm } : c)),
       };
     }),
+  setCueBpm: (bpm) =>
+    set((s) => ({
+      showCues: s.showCues.map((c) =>
+        c.id === s.activeCueId ? { ...c, bpm: Math.max(40, Math.min(240, Math.round(bpm))) } : c,
+      ),
+    })),
+  addCueFromFile: (filename) =>
+    set((s) => {
+      const clean = filename.replace(/\.[^.]+$/, '').toUpperCase();
+      const id = `cue-${Date.now()}`;
+      const nextCue = {
+        id,
+        title: `${String(s.showCues.length + 1).padStart(2, '0')} — ${clean}`,
+        bpm: 120,
+        ltcOffset: '01:00:00:00',
+        durationSec: 180,
+        markers: [{ id: `m-${Date.now()}`, label: 'START', sec: 0 }],
+      };
+      return { showCues: [...s.showCues, nextCue], activeCueId: id };
+    }),
+  loadSamplePadFile: (id, filename) =>
+    set((s) => ({
+      samplePads: s.samplePads.map((p) =>
+        p.id === id ? { ...p, label: filename.replace(/\.[^.]+$/, '').toUpperCase().slice(0, 18) } : p,
+      ),
+    })),
   triggerSamplePad: (id) =>
     set((s) => ({
       samplePads: s.samplePads.map((p) =>

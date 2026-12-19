@@ -122,4 +122,37 @@ describe('Locked UI/UX Decisions (Q64-Q112 Phase 1)', () => {
     const saved = JSON.parse(window.localStorage.getItem('resonate.sides.v1') ?? '{}');
     expect(saved.sidesZoomPct).toBe(110);
   });
+
+  it('Q94-Q98 Patchbay 64ch bank tabs, live signal LEDs, and dedicated HP OUT bar', () => {
+    render(<App />);
+    fireEvent.click(screen.getByRole('button', { name: 'I/O MATRIX' }));
+
+    expect(screen.getByTestId('hw-input-led-1')).toBeInTheDocument();
+    expect(screen.getByLabelText('Patchbay Headphone Output Bar')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('tab', { name: '17–32' }));
+    expect(screen.getByTestId('hw-input-led-17')).toBeInTheDocument();
+  });
+
+  it('Q99-Q106 Playback BPM/Beat LED/Pad Options, Audio Test button, Browse Folder & Drive Pills', () => {
+    render(<App />);
+
+    // Q106: Drive pill shows free GB + estimated hours
+    expect(screen.getByTestId('drive-pill-primary').textContent).toMatch(/GB/);
+
+    // Q99-Q103: Show Playback controls
+    fireEvent.click(screen.getByRole('button', { name: 'PLAYBACK' }));
+    expect(screen.getByTestId('beat-pulse-led')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /PANIC CUT/i })).not.toBeInTheDocument();
+    const bpmInput = screen.getByLabelText('Direct BPM Input');
+    fireEvent.change(bpmInput, { target: { value: '128' } });
+    expect((bpmInput as HTMLInputElement).value).toBe('128');
+    fireEvent.click(screen.getByRole('button', { name: 'PAD OPTIONS' }));
+    expect(screen.getByRole('button', { name: 'HIDE BADGES' })).toBeInTheDocument();
+
+    // Q104-Q105: Settings Audio Test + Storage Browse Folder
+    fireEvent.click(screen.getByRole('button', { name: 'SETTINGS' }));
+    expect(screen.getByRole('button', { name: /TEST HEADPHONES/i })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /DRIVE MIRRORING/i }));
+    expect(screen.getByRole('button', { name: 'Browse Primary Folder' })).toBeInTheDocument();
+  });
 });

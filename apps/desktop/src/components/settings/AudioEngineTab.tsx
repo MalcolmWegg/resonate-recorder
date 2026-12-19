@@ -1,3 +1,4 @@
+import { CanvasMeter } from '../meters/CanvasMeter';
 import { useEffect, useState } from 'react';
 import { cmdListAudioDevices, cmdSelectAudioDevice, cmdSetMeterBallistics } from '../../ipc/commands';
 import { useLayoutStore } from '../../stores/layoutStore';
@@ -23,6 +24,7 @@ export function AudioEngineTab() {
   const [selectedIn, setSelectedIn] = useState<string>('none');
   const [selectedOut, setSelectedOut] = useState<string>('none');
   const [busy, setBusy] = useState(false);
+  const [testingHp, setTestingHp] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const refreshDevices = async () => {
@@ -211,6 +213,47 @@ export function AudioEngineTab() {
           <input type="checkbox" checked={showRmsOverlay} onChange={toggleShowRmsOverlay} />
           <span>Show Cyan RMS Overlay</span>
         </label>
+      </div>
+
+
+      {/* Q105: Live mini input meter + 1 kHz 1s Headphone Test */}
+      <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-border-soft">
+        <div className="flex items-center gap-2 flex-1 min-w-[220px]">
+          <span className="text-text-muted text-[10px] shrink-0">LIVE INPUT CH 1</span>
+          <div className="flex-1 max-w-[240px]">
+            <CanvasMeter channelIndex={0} orientation="horizontal" armed />
+          </div>
+        </div>
+        <button
+          type="button"
+          disabled={testingHp}
+          onClick={() => {
+            setTestingHp(true);
+            try {
+              const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+              if (AudioCtx) {
+                const ctx = new AudioCtx();
+                const osc = ctx.createOscillator();
+                const gain = ctx.createGain();
+                osc.frequency.value = 1000;
+                gain.gain.value = 0.08;
+                osc.connect(gain);
+                gain.connect(ctx.destination);
+                osc.start();
+                osc.stop(ctx.currentTime + 1.0);
+                window.setTimeout(() => void ctx.close(), 1100);
+              }
+            } catch {
+              // ignore headless audio context errors
+            }
+            window.setTimeout(() => setTestingHp(false), 1000);
+          }}
+          className={`hw-key px-3 py-1.5 text-[11px] font-mono ${
+            testingHp ? 'border-status-ok text-status-ok' : 'border-border-active text-border-active'
+          }`}
+        >
+          {testingHp ? 'PLAYING 1 kHz TONE...' : 'TEST HEADPHONES (1 kHz 1s)'}
+        </button>
       </div>
 
       <label className="flex items-center gap-2">

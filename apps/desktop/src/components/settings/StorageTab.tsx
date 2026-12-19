@@ -73,6 +73,29 @@ export function StorageTab() {
     }
   };
 
+  const browseFolder = async (target: 'primary' | 'backup') => {
+    try {
+      const tauriDialog = (window as unknown as {
+        __TAURI__?: { dialog?: { open?: (opts: { directory: boolean; title: string }) => Promise<string | null> } };
+      }).__TAURI__?.dialog?.open;
+      if (tauriDialog) {
+        const picked = await tauriDialog({
+          directory: true,
+          title: target === 'primary' ? 'Select Primary Recording Folder' : 'Select Backup Mirror Folder',
+        });
+        if (picked) {
+          if (target === 'primary') setPrimaryDir(picked);
+          else setBackupDir(picked);
+          setStatusMsg(`Selected ${target} folder: ${picked}`);
+        }
+        return;
+      }
+      setStatusMsg('Native folder picker ready in Windows Tauri desktop build (type path in web preview).');
+    } catch (err) {
+      setErrorMsg(String(err));
+    }
+  };
+
   return (
     <div className="bg-bg-panel border border-border-hard p-3 flex flex-col gap-3 font-mono text-xs">
       <div className="flex items-center justify-between gap-2">
@@ -92,27 +115,49 @@ export function StorageTab() {
       <div className="grid grid-cols-1 gap-2.5">
         <label className="flex flex-col gap-1">
           <span className="text-text-muted">PRIMARY RECORDING DIRECTORY (e.g. D:\Shoots\NorthStar)</span>
-          <input
-            type="text"
-            disabled={isRec || busy}
-            value={primaryDir}
-            onChange={(e) => setPrimaryDir(e.target.value)}
-            aria-label="Primary Recording Directory"
-            className="bg-bg-inset border border-border-hard px-2 py-1.5 text-text-primary"
-          />
+          <div className="flex items-center gap-1.5">
+            <input
+              type="text"
+              disabled={isRec || busy}
+              value={primaryDir}
+              onChange={(e) => setPrimaryDir(e.target.value)}
+              aria-label="Primary Recording Directory"
+              className="flex-1 bg-bg-inset border border-border-hard px-2 py-1.5 text-text-primary"
+            />
+            <button
+              type="button"
+              disabled={isRec || busy}
+              onClick={() => void browseFolder('primary')}
+              aria-label="Browse Primary Folder"
+              className="hw-key px-2.5 py-1.5 text-[11px] shrink-0"
+            >
+              BROWSE FOLDER
+            </button>
+          </div>
         </label>
 
         <label className="flex flex-col gap-1">
           <span className="text-text-muted">BACKUP MIRROR DIRECTORY (Optional — live dual-write BWF)</span>
-          <input
-            type="text"
-            disabled={isRec || busy}
-            value={backupDir}
-            onChange={(e) => setBackupDir(e.target.value)}
-            placeholder="Leave empty to disable live mirror"
-            aria-label="Backup Mirror Directory"
-            className="bg-bg-inset border border-border-hard px-2 py-1.5 text-text-primary"
-          />
+          <div className="flex items-center gap-1.5">
+            <input
+              type="text"
+              disabled={isRec || busy}
+              value={backupDir}
+              onChange={(e) => setBackupDir(e.target.value)}
+              placeholder="Leave empty to disable live mirror"
+              aria-label="Backup Mirror Directory"
+              className="flex-1 bg-bg-inset border border-border-hard px-2 py-1.5 text-text-primary"
+            />
+            <button
+              type="button"
+              disabled={isRec || busy}
+              onClick={() => void browseFolder('backup')}
+              aria-label="Browse Backup Folder"
+              className="hw-key px-2.5 py-1.5 text-[11px] shrink-0"
+            >
+              BROWSE FOLDER
+            </button>
+          </div>
         </label>
 
         <div className="flex flex-wrap items-center gap-2">
