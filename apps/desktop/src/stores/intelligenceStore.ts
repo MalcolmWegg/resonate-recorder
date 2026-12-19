@@ -1,3 +1,4 @@
+import { loadSidesPrefs, saveSidesPrefs } from './sidesPrefs';
 import { create } from 'zustand';
 import {
   cmdExportTakeTranscriptSrt,
@@ -22,8 +23,11 @@ import { useSlateStore } from './slateStore';
 import { useTakesStore } from './takesStore';
 import { useTracksStore } from './tracksStore';
 
+const initialSidesPrefs = loadSidesPrefs();
+
 interface IntelligenceStoreState {
   sidesDrawerOpen: boolean;
+  sidesZoomPct: number;
   sidesPopOut: boolean;
   rawPdfFallback: boolean;
   rawPdfUrl: string | null;
@@ -44,6 +48,9 @@ interface IntelligenceStoreState {
   timeMachine: TimeMachineState;
   lastSrtExportMessage: string | null;
   toggleSidesDrawer: () => void;
+  zoomSidesIn: () => void;
+  zoomSidesOut: () => void;
+  resetSidesZoom: () => void;
   toggleSidesPopOut: () => void;
   toggleRawPdfFallback: () => void;
   setSidesImportOpen: (open: boolean) => void;
@@ -71,7 +78,8 @@ interface IntelligenceStoreState {
 }
 
 export const useIntelligenceStore = create<IntelligenceStoreState>((set, get) => ({
-  sidesDrawerOpen: false,
+  sidesDrawerOpen: initialSidesPrefs.sidesDrawerOpen ?? false,
+  sidesZoomPct: initialSidesPrefs.sidesZoomPct ?? 100,
   sidesPopOut: false,
   rawPdfFallback: false,
   rawPdfUrl: null,
@@ -98,7 +106,10 @@ export const useIntelligenceStore = create<IntelligenceStoreState>((set, get) =>
   },
   lastSrtExportMessage: null,
 
-  toggleSidesDrawer: () => set((s) => ({ sidesDrawerOpen: !s.sidesDrawerOpen })),
+  toggleSidesDrawer: () => set((s) => { const next = !s.sidesDrawerOpen; saveSidesPrefs(next, s.sidesZoomPct); return { sidesDrawerOpen: next }; }),
+  zoomSidesIn: () => set((s) => { const next = Math.min(160, s.sidesZoomPct + 10); saveSidesPrefs(s.sidesDrawerOpen, next); return { sidesZoomPct: next }; }),
+  zoomSidesOut: () => set((s) => { const next = Math.max(80, s.sidesZoomPct - 10); saveSidesPrefs(s.sidesDrawerOpen, next); return { sidesZoomPct: next }; }),
+  resetSidesZoom: () => set((s) => { saveSidesPrefs(s.sidesDrawerOpen, 100); return { sidesZoomPct: 100 }; }),
   toggleSidesPopOut: () => set((s) => ({ sidesPopOut: !s.sidesPopOut })),
   toggleRawPdfFallback: () => set((s) => ({ rawPdfFallback: !s.rawPdfFallback })),
   setSidesImportOpen: (sidesImportOpen) => set({ sidesImportOpen }),
@@ -142,7 +153,6 @@ export const useIntelligenceStore = create<IntelligenceStoreState>((set, get) =>
     set({ sidesDoc: parsed, activeElementId: firstEl, sidesImportOpen: false });
   },
 
-
   importSidesPdfFile: async (file) => {
     const prevUrl = get().rawPdfUrl;
     if (prevUrl && typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
@@ -173,7 +183,6 @@ export const useIntelligenceStore = create<IntelligenceStoreState>((set, get) =>
     }));
     return { ok: true, message: `Loaded ${file.name} in RAW PDF viewer.` };
   },
-
   importCallSheet: async (csvText, applyToTracks = true) => {
     const ipcRes = await cmdImportCallSheetCsv(csvText, 5).catch(() => null);
     const parsed: ParsedCallSheet = ipcRes ? adaptRustCallSheet(ipcRes) : parseCallSheetFallback(csvText, 5);
@@ -191,13 +200,10 @@ export const useIntelligenceStore = create<IntelligenceStoreState>((set, get) =>
     }
     return parsed;
   },
-
   dismissQcMarker: (id) =>
     set((s) => ({ qcMarkers: s.qcMarkers.filter((m) => m.id !== id) })),
-
   setTimeMachineWindow: (captureWindowSecs) =>
     set((s) => ({ timeMachine: { ...s.timeMachine, captureWindowSecs } })),
-
   saveTimeMachineRehearsal: (isRecording) => {
     if (isRecording) return false;
     const slate = useSlateStore.getState();
@@ -245,7 +251,6 @@ export const useIntelligenceStore = create<IntelligenceStoreState>((set, get) =>
 
     return true;
   },
-
   searchTranscripts: (query, activeRoll, allRolls) => {
     const needle = query.trim().toLowerCase();
     if (!needle) return [];
@@ -268,7 +273,6 @@ export const useIntelligenceStore = create<IntelligenceStoreState>((set, get) =>
     }
     return hits;
   },
-
   exportTakeSrtLocal: (takeId) => {
     const tr = get().transcripts.find((t) => t.takeId === takeId);
     if (!tr) return null;

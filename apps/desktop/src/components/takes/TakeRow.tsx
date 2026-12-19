@@ -29,7 +29,11 @@ export function TakeRow({ take, showRoll }: TakeRowProps) {
   return (
     <tr
       onClick={() => selectTake(take.id)}
-      className={`border-b border-border-soft font-mono text-xs ${
+      onDoubleClick={() => {
+        if (!isRecording) startTakePlayback(take.id, isRecording);
+      }}
+      title="Q85: Single-click selects take; double-click plays immediately"
+      className={`border-b border-border-soft font-mono text-xs cursor-pointer ${
         isSelected ? 'bg-bg-raised' : 'bg-bg-panel hover:bg-bg-inset'
       }`}
     >
@@ -79,19 +83,42 @@ export function TakeRow({ take, showRoll }: TakeRowProps) {
                 ? 'border-status-circle bg-status-circle text-text-inverse'
                 : 'border-border-soft text-text-muted hover:border-status-circle'
             }`}
+            title="Q86: Toggle Circle Take (re-tags BWF iXML)"
           >
             ★
           </button>
-          {take.wildTrack && (
-            <span className="px-1 py-0.5 border border-status-wild text-status-wild text-[10px]">
-              WILD
-            </span>
-          )}
-          {take.falseTake && (
-            <span className="px-1 py-0.5 border border-status-falseTake text-status-falseTake text-[10px]">
-              FALSE
-            </span>
-          )}
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              updateTakeField(take.id, { wildTrack: !take.wildTrack });
+            }}
+            aria-label={`Wild Take ${take.scene}-${take.take}`}
+            className={`px-1 py-0.5 border text-[10px] ${
+              take.wildTrack
+                ? 'border-status-wild bg-status-wild/20 text-status-wild font-bold'
+                : 'border-border-soft text-text-muted hover:border-status-wild'
+            }`}
+            title="Q86: Toggle Wild Track flag (re-tags BWF iXML)"
+          >
+            WILD
+          </button>
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              updateTakeField(take.id, { falseTake: !take.falseTake });
+            }}
+            aria-label={`False Take ${take.scene}-${take.take}`}
+            className={`px-1 py-0.5 border text-[10px] ${
+              take.falseTake
+                ? 'border-status-falseTake bg-status-falseTake/20 text-status-falseTake font-bold'
+                : 'border-border-soft text-text-muted hover:border-status-falseTake'
+            }`}
+            title="Q86: Toggle False Take flag (re-tags BWF iXML)"
+          >
+            FALSE
+          </button>
         </div>
       </td>
 

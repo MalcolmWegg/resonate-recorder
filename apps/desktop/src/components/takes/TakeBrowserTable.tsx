@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { useIntelligenceStore } from '../../stores/intelligenceStore';
 import { useSlateStore } from '../../stores/slateStore';
 import { useTakesStore } from '../../stores/takesStore';
@@ -5,12 +6,22 @@ import { TakePlaybackBar } from './TakePlaybackBar';
 import { TakeRow } from './TakeRow';
 import { TranscriptSearchResults } from './TranscriptSearchResults';
 
+type TakeFilterChip = 'all' | 'circled' | 'this_scene' | 'todays_roll';
+
+const FILTER_CHIPS: Array<{ id: TakeFilterChip; label: string }> = [
+  { id: 'all', label: 'ALL' },
+  { id: 'circled', label: '★ CIRCLED' },
+  { id: 'this_scene', label: 'THIS SCENE' },
+  { id: 'todays_roll', label: "TODAY'S ROLL" },
+];
+
 /**
- * Full-width columnar Take Browser (Section 6: ROLL hidden by default while viewing active roll,
- * shown when All Rolls toggle is active; Q55 search scope).
+ * Full-width columnar Take Browser (Section 6 + Q88 filter chips + Q55 search scope).
  */
 export function TakeBrowserTable() {
   const activeRoll = useSlateStore((s) => s.roll);
+  const activeScene = useSlateStore((s) => s.scene);
+  const [chip, setChip] = useState<TakeFilterChip>('all');
   const { takes, searchQuery, allRollsScope, setSearchQuery, toggleAllRollsScope } =
     useTakesStore();
 
@@ -20,7 +31,10 @@ export function TakeBrowserTable() {
 
   const q = searchQuery.trim().toLowerCase();
   const filtered = takes.filter((t) => {
-    if (!allRollsScope && t.roll !== activeRoll) return false;
+    const scopeRoll = chip === 'todays_roll' || !allRollsScope;
+    if (scopeRoll && t.roll !== activeRoll) return false;
+    if (chip === 'circled' && !t.circled) return false;
+    if (chip === 'this_scene' && t.scene.toUpperCase() !== activeScene.toUpperCase()) return false;
     if (!q) return true;
     return (
       t.scene.toLowerCase().includes(q) ||
@@ -33,11 +47,30 @@ export function TakeBrowserTable() {
 
   return (
     <section aria-label="Take Browser" className="flex flex-col flex-1 min-w-0 bg-bg-panel">
-      <div className="flex items-center justify-between gap-2 px-2 py-1 border-b border-border-hard">
-        <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2 px-2 py-1 border-b border-border-hard">
+        <div className="flex flex-wrap items-center gap-1.5">
           <span className="font-mono text-[11px] font-bold uppercase text-text-secondary">
             TAKE LOG ({filtered.length}) — {allRollsScope ? 'ALL ROLLS' : `ROLL ${activeRoll}`}
           </span>
+
+          {/* Q88: Quick filter chips */}
+          <div className="flex items-center gap-1" role="group" aria-label="Take Filter Chips">
+            {FILTER_CHIPS.map((fc) => (
+              <button
+                key={fc.id}
+                type="button"
+                onClick={() => setChip(fc.id)}
+                className={`hw-key px-1.5 py-0.5 text-[10px] font-mono ${
+                  chip === fc.id
+                    ? 'border-border-active text-border-active bg-bg-inset'
+                    : 'text-text-muted'
+                }`}
+              >
+                {fc.label}
+              </button>
+            ))}
+          </div>
+
           <button
             type="button"
             onClick={toggleAllRollsScope}

@@ -1,3 +1,4 @@
+import { TakeWaveformScrubber } from './TakeWaveformScrubber';
 import { useEffect } from 'react';
 import { useIntelligenceStore } from '../../stores/intelligenceStore';
 import { useLayoutStore } from '../../stores/layoutStore';
@@ -65,16 +66,12 @@ export function TakePlaybackBar() {
             <span className="font-mono text-[11px] text-text-primary tabular-nums">
               {active.scene}_T{String(active.take).padStart(2, '0')}
             </span>
-            <input
-              type="range"
-              min={0}
-              max={Math.max(1, active.durationSecs)}
-              step={0.1}
-              value={playheadSec}
+            <TakeWaveformScrubber
+              takeId={active.id}
+              durationSecs={active.durationSecs}
+              playheadSec={playheadSec}
               disabled={isRecording}
-              onChange={(e) => seekTakePlayback(Number(e.target.value))}
-              aria-label="Take Review Scrub"
-              className="flex-1 max-w-[220px] accent-status-ok"
+              onSeek={seekTakePlayback}
             />
             <span className="font-mono text-[10px] text-text-secondary tabular-nums">
               {playheadSec.toFixed(1)}s / {active.durationSecs.toFixed(0)}s

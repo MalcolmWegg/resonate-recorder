@@ -2,6 +2,7 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { App } from '../App';
 import { createInitialSnapshot } from '../ipc/seedData';
+import { useIntelligenceStore } from '../stores/intelligenceStore';
 import { useLayoutStore } from '../stores/layoutStore';
 import { useSlateStore } from '../stores/slateStore';
 import { useTakesStore } from '../stores/takesStore';
@@ -77,5 +78,48 @@ describe('Locked UI/UX Decisions (Q64-Q112 Phase 1)', () => {
 
     // Q109: Static status footer present
     expect(screen.getByTestId('status-footer-text')).toBeInTheDocument();
+  });
+
+  it('Q85-Q88 Take Browser double-click play, inline WILD/FALSE flags, filter chips & waveform scrubber', () => {
+    render(<App />);
+    fireEvent.click(screen.getByRole('button', { name: /TAKES/i }));
+
+    // Q88: Filter chips render & filter to circled takes
+    expect(screen.getByRole('group', { name: 'Take Filter Chips' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '★ CIRCLED' }));
+    fireEvent.click(screen.getByRole('button', { name: 'ALL' }));
+
+    // Q87: Waveform scrubber renders in TakePlaybackBar
+    expect(screen.getByRole('slider', { name: 'Take Waveform Scrubber' })).toBeInTheDocument();
+
+    // Q85: Double-click take row starts playback immediately
+    const firstTake = useTakesStore.getState().takes[0];
+    const row = screen.getByText(firstTake.tcStart).closest('tr')!;
+    fireEvent.doubleClick(row);
+    expect(useTakesStore.getState().playingTakeId).toBe(firstTake.id);
+
+    // Q86: Inline WILD flag toggle updates store
+    const beforeWild = firstTake.wildTrack;
+    fireEvent.click(screen.getByRole('button', { name: `Wild Take ${firstTake.scene}-${firstTake.take}` }));
+    expect(useTakesStore.getState().takes[0].wildTrack).toBe(!beforeWild);
+  });
+
+  it('Q89-Q93 Digital Script Page, Pen Markup layer, and independent A-/A+ Sides Zoom', () => {
+    useIntelligenceStore.setState({ sidesDrawerOpen: false, sidesZoomPct: 100 });
+    render(<App />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'SIDES' }));
+    expect(screen.getByTestId('digital-script-page')).toBeInTheDocument();
+    expect(screen.getByLabelText('Sides Pen Markup Layer')).toBeInTheDocument();
+
+    // Q90: Switch to Pen markup mode
+    fireEvent.click(screen.getByRole('button', { name: /PEN/i }));
+    expect(screen.getByLabelText('Sides Pen Markup Layer').className).toContain('pointer-events-auto');
+
+    // Q93: A+ / A- zoom updates sidesZoomPct and persists to localStorage
+    fireEvent.click(screen.getByRole('button', { name: 'Zoom Sides In' }));
+    expect(screen.getByTestId('sides-zoom-pct')).toHaveTextContent('110%');
+    const saved = JSON.parse(window.localStorage.getItem('resonate.sides.v1') ?? '{}');
+    expect(saved.sidesZoomPct).toBe(110);
   });
 });
