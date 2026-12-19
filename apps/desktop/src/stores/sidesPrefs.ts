@@ -23,3 +23,24 @@ export function saveSidesPrefs(sidesDrawerOpen: boolean, sidesZoomPct: number): 
     // ignore storage quota errors
   }
 }
+
+const SIDES_MARKUP_KEY = 'resonate.sides.markup.v1';
+
+export function loadSidesMarkup<T>(): Record<string, T[]> {
+  if (typeof window === 'undefined' || !window.localStorage) return {};
+  try {
+    const raw = window.localStorage.getItem(SIDES_MARKUP_KEY);
+    return raw ? (JSON.parse(raw) as Record<string, T[]>) : {};
+  } catch {
+    return {};
+  }
+}
+
+export function saveSidesMarkup<T>(data: Record<string, T[]>): void {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  try {
+    window.localStorage.setItem(SIDES_MARKUP_KEY, JSON.stringify(data));
+  } catch {
+    // ignore storage quota errors
+  }
+}

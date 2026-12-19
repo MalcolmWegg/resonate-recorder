@@ -1,3 +1,5 @@
+import { cmdOpenPopoutWindow } from '../../ipc/commands';
+import { loadSidesMarkup, saveSidesMarkup } from '../../stores/sidesPrefs';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useIntelligenceStore } from '../../stores/intelligenceStore';
 import { useSlateStore } from '../../stores/slateStore';
@@ -32,7 +34,7 @@ export function SidesDrawer({ mode = 'drawer' }: { mode?: 'drawer' | 'full' }) {
 
   const [manualScene, setManualScene] = useState<string | null>(null);
   const [markupTool, setMarkupTool] = useState<MarkupTool>('read');
-  const [strokesByScene, setStrokesByScene] = useState<Record<string, MarkupStroke[]>>({});
+  const [strokesByScene, setStrokesByScene] = useState<Record<string, MarkupStroke[]>>(() => loadSidesMarkup<MarkupStroke>());
   const elementRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const programmaticScrollUntilRef = useRef<number>(0);
 
@@ -45,6 +47,7 @@ export function SidesDrawer({ mode = 'drawer' }: { mode?: 'drawer' | 'full' }) {
     sidesDoc.scenes[0] ??
     null;
 
+  useEffect(() => { saveSidesMarkup(strokesByScene); }, [strokesByScene]);
   const sceneKey = activeScene?.sceneNumber ?? 'default';
   const sceneStrokes = strokesByScene[sceneKey] ?? [];
 
@@ -118,7 +121,15 @@ export function SidesDrawer({ mode = 'drawer' }: { mode?: 'drawer' | 'full' }) {
           </button>
           <button
             type="button"
-            onClick={toggleSidesPopOut}
+            onClick={() => {
+              if (typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window) {
+                void cmdOpenPopoutWindow('popout-sides', 'Resonate Recorder — Production Sides', 'sides')
+                  .then((opened) => { if (!opened) toggleSidesPopOut(); })
+                  .catch(() => toggleSidesPopOut());
+              } else {
+                toggleSidesPopOut();
+              }
+            }}
             className={`hw-key px-1.5 py-0.5 text-[10px] font-mono ${
               sidesPopOut ? 'border-border-active text-border-active' : 'text-text-secondary'
             }`}

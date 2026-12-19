@@ -1,3 +1,4 @@
+import { registerSamplePadFile, triggerSamplePadAudio } from '../../ipc/playbackAudioEngine';
 import { useState } from 'react';
 import { useDiagnosticsStore } from '../../stores/diagnosticsStore';
 
@@ -9,6 +10,7 @@ export function SamplePadGrid() {
     e.preventDefault();
     const file = e.dataTransfer?.files?.[0];
     if (file && /\.(wav|mp3|flac)$/i.test(file.name)) {
+      registerSamplePadFile(padId, file);
       loadSamplePadFile(padId, file.name);
     }
   };
@@ -37,7 +39,7 @@ export function SamplePadGrid() {
           <button
             key={pad.id}
             type="button"
-            onClick={() => triggerSamplePad(pad.id)}
+            onClick={() => { triggerSamplePad(pad.id); triggerSamplePadAudio(pad.id, pad.loop); }}
             onDragOver={(e) => e.preventDefault()}
             onDrop={(e) => handleDrop(pad.id, e)}
             style={{ borderColor: pad.active ? pad.color : undefined }}

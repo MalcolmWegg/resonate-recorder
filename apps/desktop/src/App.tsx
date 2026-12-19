@@ -26,6 +26,17 @@ export function App() {
 
   const { activeView, uiScale, takeBrowserOpen, guestLocked, guestPin, toggleGuestLock } =
     useLayoutStore();
+  const isPopoutSides =
+    typeof window !== 'undefined' && window.location.search.includes('popout=sides');
+
+  if (isPopoutSides) {
+    return (
+      <div style={{ fontSize: `${uiScale}%` }} className="h-screen w-screen flex flex-col bg-bg-base text-text-primary overflow-hidden">
+        <SidesDrawer mode="full" />
+        <SidesImportModal />
+      </div>
+    );
+  }
 
   return (
     <div

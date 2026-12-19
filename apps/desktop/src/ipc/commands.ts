@@ -135,3 +135,11 @@ export const cmdTrashTake = (takeId: string) =>
   invokeBridge<string>('trash_take', { takeId });
 export const cmdPickFolder = (title?: string) =>
   invokeBridge<string | null>('pick_folder', { title });
+export interface WaveformBinDto {
+  amp: number;
+  clipped: boolean;
+}
+export const cmdReadTakeWaveform = (filePath: string, bins = 48) =>
+  invokeBridge<WaveformBinDto[]>('read_take_waveform', { filePath, bins });
+export const cmdOpenPopoutWindow = (label: string, title: string, view: string) =>
+  invokeBridge<boolean>('open_popout_window', { label, title, view });

@@ -1,7 +1,9 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { cmdReadTakeWaveform, type WaveformBinDto } from '../../ipc/commands';
 
 interface TakeWaveformScrubberProps {
   takeId: string;
+  filePath?: string | null;
   durationSecs: number;
   playheadSec: number;
   disabled: boolean;
@@ -10,13 +12,13 @@ interface TakeWaveformScrubberProps {
 
 const BAR_COUNT = 48;
 
-function buildEnvelope(seedStr: string): Array<{ amp: number; clipped: boolean }> {
+function buildFallbackEnvelope(seedStr: string): WaveformBinDto[] {
   let h = 2166136261;
   for (let i = 0; i < seedStr.length; i += 1) {
     h ^= seedStr.charCodeAt(i);
     h = Math.imul(h, 16777619);
   }
-  const bars: Array<{ amp: number; clipped: boolean }> = [];
+  const bars: WaveformBinDto[] = [];
   for (let i = 0; i < BAR_COUNT; i += 1) {
     h = Math.imul(h ^ (i + 17), 1664525) + 1013904223;
     const raw = ((h >>> 0) % 1000) / 1000;
@@ -26,15 +28,35 @@ function buildEnvelope(seedStr: string): Array<{ amp: number; clipped: boolean }
   return bars;
 }
 
-/** Q87: Mini scrubber waveform bar in TakePlaybackBar (click anywhere to seek, shows clip markers). */
+/** Q87: Mini scrubber waveform bar — decodes real BWF WAV peaks via Rust when on disk. */
 export function TakeWaveformScrubber({
   takeId,
+  filePath,
   durationSecs,
   playheadSec,
   disabled,
   onSeek,
 }: TakeWaveformScrubberProps) {
-  const bars = useMemo(() => buildEnvelope(takeId), [takeId]);
+  const fallback = useMemo(() => buildFallbackEnvelope(takeId), [takeId]);
+  const [realBins, setRealBins] = useState<WaveformBinDto[] | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    setRealBins(null);
+    if (!filePath) return undefined;
+    void cmdReadTakeWaveform(filePath, BAR_COUNT)
+      .then((bins) => {
+        if (!cancelled && Array.isArray(bins) && bins.length > 0) {
+          setRealBins(bins);
+        }
+      })
+      .catch(() => null);
+    return () => {
+      cancelled = true;
+    };
+  }, [filePath]);
+
+  const bars = realBins ?? fallback;
   const safeDur = Math.max(0.5, durationSecs);
   const pct = Math.max(0, Math.min(1, playheadSec / safeDur));
 
@@ -57,10 +79,14 @@ export function TakeWaveformScrubber({
       className={`relative flex items-center gap-[1px] h-[24px] flex-1 max-w-[260px] min-w-[140px] px-1 bg-bg-base border border-border-soft select-none ${
         disabled ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer hover:border-border-active'
       }`}
-      title="Q87: Click anywhere on waveform to seek (red ticks = peak clip markers)"
+      title={
+        realBins
+          ? 'Q87: Real BWF WAV peak waveform (click anywhere to seek; red = clip)'
+          : 'Q87: Click anywhere on waveform to seek (red ticks = peak clip markers)'
+      }
     >
       {bars.map((b, i) => {
-        const barPct = (i + 0.5) / BAR_COUNT;
+        const barPct = (i + 0.5) / bars.length;
         const played = barPct <= pct;
         const color = b.clipped
           ? 'bg-status-rec'
@@ -71,7 +97,7 @@ export function TakeWaveformScrubber({
           <span
             key={i}
             className={`flex-1 ${color}`}
-            style={{ height: `${Math.round(b.amp * 100)}%` }}
+            style={{ height: `${Math.max(8, Math.round(b.amp * 100))}%` }}
           />
         );
       })}

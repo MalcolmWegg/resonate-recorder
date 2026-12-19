@@ -1,3 +1,4 @@
+import { playClickPulse, playThumperPulse } from '../../ipc/playbackAudioEngine';
 import { useEffect, useRef, useState } from 'react';
 import { useDiagnosticsStore } from '../../stores/diagnosticsStore';
 import { CueMarkerBar } from './CueMarkerBar';
@@ -37,16 +38,24 @@ export function ShowPlaybackPanel() {
   const [dragActive, setDragActive] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  // Q101: Visual pulsing beat LED synced to activeCue.bpm when playing or Thumper enabled
+  // Q101: Visual pulsing beat LED + real 50 Hz accented Thumper & Earwig Click audio
   useEffect(() => {
     if (!showPlaying && !thumperEnabled) {
       setBeatPulse(false);
       return;
     }
+    let beatIndex = 0;
     const intervalMs = Math.max(200, Math.round(60000 / Math.max(40, activeCue.bpm)));
-    const id = window.setInterval(() => setBeatPulse((v) => !v), Math.round(intervalMs / 2));
+    const id = window.setInterval(() => {
+      const isBeatOne = beatIndex % 4 === 0;
+      beatIndex += 1;
+      setBeatPulse(true);
+      if (thumperEnabled) playThumperPulse(thumperHz, isBeatOne);
+      if (countInEarwig || countInPa) playClickPulse(isBeatOne);
+      window.setTimeout(() => setBeatPulse(false), Math.min(120, Math.round(intervalMs * 0.35)));
+    }, intervalMs);
     return () => window.clearInterval(id);
-  }, [showPlaying, thumperEnabled, activeCue.bpm]);
+  }, [showPlaying, thumperEnabled, thumperHz, countInEarwig, countInPa, activeCue.bpm]);
 
   const handleAutoBpm = () => {
     // Deterministic local onset-estimate fallback for cue title

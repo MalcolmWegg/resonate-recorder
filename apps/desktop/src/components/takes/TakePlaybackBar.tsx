@@ -68,6 +68,7 @@ export function TakePlaybackBar() {
             </span>
             <TakeWaveformScrubber
               takeId={active.id}
+              filePath={active.filePath}
               durationSecs={active.durationSecs}
               playheadSec={playheadSec}
               disabled={isRecording}
