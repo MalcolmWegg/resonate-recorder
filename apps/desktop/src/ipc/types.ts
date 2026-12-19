@@ -2,6 +2,7 @@ export type TransportState = 'idle' | 'pre_roll' | 'recording';
 export type ActiveView = 'cart' | 'patchbay' | 'playback' | 'reports' | 'settings';
 export type ThemeMode = 'dark' | 'sun';
 export type UiScale = 85 | 100 | 115 | 130;
+export type RowDensity = 'compact' | 'normal' | 'large';
 export type DuganMode = 'AUTO' | 'MANUAL' | 'OFF';
 export type MeterTap = 'PRE_FADER' | 'POST_FADER';
 export type SoloMode = 'EXCLUSIVE' | 'ADDITIVE';
@@ -13,6 +14,7 @@ export interface TrackInfo {
   name: string;
   role: 'MIX' | 'ISO' | 'AUX';
   colorGroup: string;
+  customColor?: string;
   armed: boolean;
   solo: boolean;
   pfl: boolean;

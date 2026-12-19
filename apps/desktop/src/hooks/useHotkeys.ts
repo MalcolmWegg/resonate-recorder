@@ -24,6 +24,18 @@ export function useHotkeys(): void {
       const typing = isTypingElement(e.target);
       const ctrl = e.ctrlKey || e.metaKey;
 
+      if (e.key === 'Escape' && useLayoutStore.getState().shortcutsOpen) {
+        e.preventDefault();
+        useLayoutStore.getState().setShortcutsOpen(false);
+        return;
+      }
+
+      if (e.key === 'F1' || (e.key === '?' && !typing && !ctrl && !e.altKey)) {
+        e.preventDefault();
+        useLayoutStore.getState().toggleShortcutsOpen();
+        return;
+      }
+
       if (e.code === 'Space' && !ctrl && !e.altKey && !e.shiftKey) {
         if (typing) return;
         e.preventDefault();

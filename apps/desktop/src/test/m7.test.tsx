@@ -123,6 +123,7 @@ describe('Milestone 7 Signature Differentiators UI', () => {
   it('supports Q55 roll-scoped Whisper transcript search, jump playback, and .SRT export', () => {
     render(<App />);
 
+    fireEvent.click(screen.getByRole('button', { name: /TAKES/i }));
     const searchInput = screen.getByLabelText('Search Takes');
     fireEvent.change(searchInput, { target: { value: 'generator' } });
     expect(screen.getByLabelText('Transcript Search Hits')).toBeInTheDocument();

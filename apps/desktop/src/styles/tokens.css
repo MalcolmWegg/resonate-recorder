@@ -34,20 +34,20 @@
   --color-tone: #9C27B0;
 }
 
-/* Q30: Sun / Exterior High-Contrast Daylight Mode */
+/* Q107: Sun / Exterior High-Contrast Daylight Mode — pure white + jet black + bold black borders */
 [data-theme='sun'] {
-  --color-bg-base: #F2F2F0;
+  --color-bg-base: #FFFFFF;
   --color-bg-panel: #FFFFFF;
-  --color-bg-inset: #E6E6E2;
-  --color-bg-raised: #D8D8D2;
+  --color-bg-inset: #F4F4F4;
+  --color-bg-raised: #EAEAEA;
 
-  --color-border-hard: #1A1A1A;
-  --color-border-soft: #666666;
-  --color-border-active: #0055CC;
+  --color-border-hard: #000000;
+  --color-border-soft: #222222;
+  --color-border-active: #0044CC;
 
-  --color-text-primary: #0A0A0A;
-  --color-text-secondary: #222222;
-  --color-text-muted: #555555;
+  --color-text-primary: #000000;
+  --color-text-secondary: #111111;
+  --color-text-muted: #333333;
   --color-text-inverse: #FFFFFF;
 
   --color-rec: #CC0000;
@@ -132,4 +132,10 @@ body,
 
 .tone-pulse {
   animation: pulse-tone 1s steps(2, end) infinite;
+}
+
+[data-theme='sun'] .hw-key {
+  border-width: 2px;
+  border-color: #000000;
+  font-weight: 700;
 }

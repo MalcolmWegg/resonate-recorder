@@ -1,3 +1,5 @@
+import { ShortcutsOverlayModal } from './components/common/ShortcutsOverlayModal';
+import { StatusFooterBar } from './components/common/StatusFooterBar';
 import { RecStatusBanner } from './components/hero/RecStatusBanner';
 import { QcRadarBar } from './components/intelligence/QcRadarBar';
 import { TrackTable } from './components/meters/TrackTable';
@@ -21,7 +23,8 @@ export function App() {
   useHotkeys();
   useMeterLoop();
 
-  const { activeView, uiScale, guestLocked, guestPin, toggleGuestLock } = useLayoutStore();
+  const { activeView, uiScale, takeBrowserOpen, guestLocked, guestPin, toggleGuestLock } =
+    useLayoutStore();
 
   return (
     <div
@@ -35,13 +38,15 @@ export function App() {
         <main className="flex flex-col flex-1 min-w-0 min-h-0 overflow-hidden">
           {activeView === 'cart' && (
             <>
-              <SlateBar />
               <QcRadarBar />
               <TrackTable />
-              <div className="flex min-h-[190px] max-h-[260px] border-t border-border-hard">
-                <HeadphoneMonitorPanel />
-                <TakeBrowserTable />
-              </div>
+              {takeBrowserOpen && (
+                <div className="flex min-h-[190px] max-h-[260px] border-t border-border-hard">
+                  <HeadphoneMonitorPanel />
+                  <TakeBrowserTable />
+                </div>
+              )}
+              <SlateBar />
             </>
           )}
           {activeView === 'patchbay' && <CrosspointMatrix />}
@@ -52,9 +57,12 @@ export function App() {
         <SidesDrawer />
       </div>
 
+      <StatusFooterBar />
+
       <SlateKeypadModal />
       <SoundReportModal />
       <SidesImportModal />
+      <ShortcutsOverlayModal />
 
       {guestLocked && (
         <div

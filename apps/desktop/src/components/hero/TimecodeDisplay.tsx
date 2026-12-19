@@ -3,41 +3,64 @@ import { getLatestMeterFrame, subscribeMeterFrames } from '../../ipc/meterBus';
 import { useLayoutStore } from '../../stores/layoutStore';
 import { useTransportStore } from '../../stores/transportStore';
 
+function formatElapsed(frames: number, sampleRate: number): string {
+  const totalSec = Math.max(0, Math.floor(frames / Math.max(1, sampleRate)));
+  const mins = Math.floor(totalSec / 60);
+  const secs = totalSec % 60;
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+}
+
 export function TimecodeDisplay() {
   const tcRef = useRef<HTMLDivElement | null>(null);
+  const elapsedRef = useRef<HTMLSpanElement | null>(null);
   const transport = useTransportStore((s) => s.transport);
   const fps = useTransportStore((s) => s.fps);
+  const sampleRate = useTransportStore((s) => s.sampleRate);
   const tcSource = useTransportStore((s) => s.tcSource);
   const tcLocked = useTransportStore((s) => s.tcLocked);
   const tcFontSize = useLayoutStore((s) => s.tcFontSize);
 
   useEffect(() => {
-    if (tcRef.current) {
-      tcRef.current.textContent = getLatestMeterFrame().timecode;
-    }
-    return subscribeMeterFrames((frame) => {
-      if (tcRef.current) {
-        tcRef.current.textContent = frame.timecode;
+    const apply = (tc: string, frames: number) => {
+      if (tcRef.current) tcRef.current.textContent = tc;
+      if (elapsedRef.current) {
+        elapsedRef.current.textContent = formatElapsed(frames, sampleRate);
       }
-    });
-  }, []);
+    };
+    const latest = getLatestMeterFrame();
+    apply(latest.timecode, latest.framesRecorded);
+    return subscribeMeterFrames((frame) => apply(frame.timecode, frame.framesRecorded));
+  }, [sampleRate]);
 
+  // Q70: Red rolling, Green locked, Amber free-run/unlocked
   const tcColor =
     transport === 'recording'
       ? 'text-status-rec'
-      : transport === 'pre_roll'
+      : transport === 'pre_roll' || !tcLocked
         ? 'text-status-warn'
-        : 'text-text-primary';
+        : 'text-status-ok';
 
   return (
-    <div className="flex items-center gap-3 px-3 py-1.5 bg-bg-inset border border-border-hard">
-      <div
-        ref={tcRef}
-        data-testid="hero-timecode"
-        style={{ fontSize: `${tcFontSize}px`, lineHeight: 1 }}
-        className={`font-mono font-bold tracking-tight tabular-nums ${tcColor}`}
-      >
-        01:23:45:00
+    <div className="flex items-center gap-3 px-3 py-1 bg-bg-inset border border-border-hard">
+      <div className="flex flex-col">
+        <div
+          ref={tcRef}
+          data-testid="hero-timecode"
+          style={{ fontSize: `${Math.min(48, Math.max(40, tcFontSize))}px`, lineHeight: 1 }}
+          className={`font-mono font-bold tracking-tight tabular-nums ${tcColor}`}
+        >
+          01:23:45:00
+        </div>
+        <div className="flex items-center justify-between gap-2 mt-0.5 font-mono text-[11px] tabular-nums">
+          <span className="text-text-muted uppercase">TAKE ELAPSED</span>
+          <span
+            ref={elapsedRef}
+            data-testid="take-elapsed-timer"
+            className={transport === 'recording' ? 'text-status-rec font-bold' : 'text-text-secondary'}
+          >
+            00:00
+          </span>
+        </div>
       </div>
       <div className="flex flex-col gap-1 border-l border-border-soft pl-2.5">
         <span

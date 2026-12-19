@@ -24,7 +24,7 @@ describe('Resonate Recorder Precision Cart UI', () => {
     });
     useTracksStore.setState({ tracks: seed.tracks, armedOnly: false });
     useTakesStore.setState({ takes: seed.takes, allRollsScope: false, playingTakeId: null });
-    useLayoutStore.setState({ activeView: 'cart', theme: 'dark', uiScale: 100, reportModalOpen: false, guestLocked: false });
+    useLayoutStore.setState({ activeView: 'cart', theme: 'dark', uiScale: 100, rowDensity: 'normal', takeBrowserOpen: false, shortcutsOpen: false, reportModalOpen: false, guestLocked: false });
   });
 
   it('omits standalone Circle button from Transport Bar and supports Slate Steppers + Touch Keypad', () => {
@@ -51,6 +51,10 @@ describe('Resonate Recorder Precision Cart UI', () => {
 
   it('honors Q26 hotkey safety while typing Notes and Section 6 Take Browser ROLL column default', () => {
     render(<App />);
+
+    // Q84: Take Browser drawer hidden by default; open via TAKES toggle
+    expect(screen.queryByRole('button', { name: 'ALL ROLLS' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /TAKES/i }));
 
     // Section 6: ROLL column hidden by default, shown on ALL ROLLS toggle
     expect(screen.queryByRole('columnheader', { name: 'ROLL' })).not.toBeInTheDocument();

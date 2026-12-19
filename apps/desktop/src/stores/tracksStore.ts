@@ -10,10 +10,14 @@ export interface TrackTemplate {
 interface TracksStoreState {
   tracks: TrackInfo[];
   armedOnly: boolean;
+  lastArmedIndex: number | null;
   templates: TrackTemplate[];
   setTracks: (tracks: TrackInfo[]) => void;
   toggleArmedOnly: () => void;
-  toggleArm: (index: number, isRecording: boolean) => boolean;
+  toggleArm: (index: number, isRecording: boolean, shiftKey?: boolean) => boolean;
+  setTrackArmed: (index: number, armed: boolean, isRecording: boolean) => void;
+  setAllArmed: (armed: boolean, isRecording: boolean) => void;
+  setTrackColor: (index: number, color: string | undefined) => void;
   toggleSolo: (index: number, soloMode: SoloMode, additive: boolean) => void;
   clearAllSolos: () => void;
   togglePfl: (index: number) => void;
@@ -33,6 +37,7 @@ const initial = createInitialSnapshot();
 export const useTracksStore = create<TracksStoreState>((set) => ({
   tracks: initial.tracks,
   armedOnly: false,
+  lastArmedIndex: null,
   templates: [
     {
       name: 'Standard 8ch Narrative',
@@ -45,7 +50,7 @@ export const useTracksStore = create<TracksStoreState>((set) => ({
   ],
   setTracks: (tracks) => set({ tracks }),
   toggleArmedOnly: () => set((s) => ({ armedOnly: !s.armedOnly })),
-  toggleArm: (index, isRecording) => {
+  toggleArm: (index, isRecording, shiftKey = false) => {
     if (isRecording) return false;
     let changed = false;
     set((s) => {
@@ -53,17 +58,49 @@ export const useTracksStore = create<TracksStoreState>((set) => ({
       if (!target || target.ltcChannel) return s;
       changed = true;
       const nextArmed = !target.armed;
+      const lo = shiftKey && s.lastArmedIndex !== null ? Math.min(s.lastArmedIndex, index) : index;
+      const hi = shiftKey && s.lastArmedIndex !== null ? Math.max(s.lastArmedIndex, index) : index;
       const next = s.tracks.map((t, i) => {
+        if (t.ltcChannel) return t;
+        if (shiftKey && s.lastArmedIndex !== null && i >= lo && i <= hi) {
+          return { ...t, armed: nextArmed };
+        }
         if (i === index) return { ...t, armed: nextArmed };
-        if (target.stereoLinkedNext && i === index + 1 && !t.ltcChannel) {
+        if (target.stereoLinkedNext && i === index + 1) {
           return { ...t, armed: nextArmed };
         }
         return t;
       });
-      return { tracks: next };
+      return { tracks: next, lastArmedIndex: index };
     });
     return changed;
   },
+  setTrackArmed: (index, armed, isRecording) => {
+    if (isRecording) return;
+    set((s) => {
+      const target = s.tracks[index];
+      if (!target || target.ltcChannel) return s;
+      return {
+        tracks: s.tracks.map((t, i) => {
+          if (t.ltcChannel) return t;
+          if (i === index) return { ...t, armed };
+          if (target.stereoLinkedNext && i === index + 1) return { ...t, armed };
+          return t;
+        }),
+        lastArmedIndex: index,
+      };
+    });
+  },
+  setAllArmed: (armed, isRecording) => {
+    if (isRecording) return;
+    set((s) => ({
+      tracks: s.tracks.map((t) => (t.ltcChannel ? t : { ...t, armed })),
+    }));
+  },
+  setTrackColor: (index, customColor) =>
+    set((s) => ({
+      tracks: s.tracks.map((t, i) => (i === index ? { ...t, customColor } : t)),
+    })),
   toggleSolo: (index, soloMode, additive) =>
     set((s) => {
       const target = s.tracks[index];

@@ -1,33 +1,51 @@
 import { useState } from 'react';
 import { useSlateStore } from '../../stores/slateStore';
 
+const QUICK_CHIPS = ['Plane', 'Genny', 'Rustle', 'Overlap', 'Great Alt'];
+
 export function QuickNotesInput() {
   const { notes, setNotes, noteBank, appendNotePhrase } = useSlateStore();
   const [bankOpen, setBankOpen] = useState(false);
 
   return (
-    <div className="relative flex items-center gap-1.5 flex-1 min-w-[200px]">
+    <div className="relative flex flex-wrap items-center gap-1.5 flex-1 min-w-[260px]">
       <input
         type="text"
         value={notes}
         onChange={(e) => setNotes(e.target.value)}
         placeholder="Take notes (Space safe while typing)..."
         aria-label="Take Notes"
-        className="flex-1 min-h-[44px] px-2.5 bg-bg-inset border border-border-soft focus:border-border-active focus:outline-none text-sm text-text-primary placeholder:text-text-muted"
+        className="flex-1 min-w-[160px] min-h-[38px] px-2.5 bg-bg-inset border border-border-soft focus:border-border-active focus:outline-none text-xs text-text-primary placeholder:text-text-muted"
       />
+
+      {/* Q73: 1-tap preset chips right next to Notes input */}
+      <div className="flex items-center gap-1 flex-wrap" aria-label="Quick Note Chips">
+        {QUICK_CHIPS.map((chip) => (
+          <button
+            key={chip}
+            type="button"
+            onClick={() => appendNotePhrase(chip)}
+            className="hw-key min-h-[30px] px-2 text-[10px] font-mono normal-case text-text-secondary hover:text-text-primary"
+            title={`Append "${chip}" to take notes`}
+          >
+            +{chip}
+          </button>
+        ))}
+      </div>
+
       <button
         type="button"
         onClick={() => setBankOpen((v) => !v)}
-        className={`hw-key min-h-[44px] px-2.5 text-[11px] font-mono ${
-          bankOpen ? 'border-border-active text-border-active' : ''
+        className={`hw-key min-h-[38px] px-2 text-[10px] font-mono ${
+          bankOpen ? 'border-border-active text-border-active' : 'text-text-secondary'
         }`}
-        title="1-Tap Note Bank phrases"
+        title="Full 1-Tap Note Bank phrases"
       >
         BANK
       </button>
 
       {bankOpen && (
-        <div className="absolute right-0 top-[48px] z-40 w-[280px] bg-bg-panel border border-border-hard p-2 flex flex-wrap gap-1.5">
+        <div className="absolute right-0 bottom-[44px] z-40 w-[280px] bg-bg-panel border border-border-hard p-2 flex flex-wrap gap-1.5">
           {noteBank.map((phrase) => (
             <button
               key={phrase}

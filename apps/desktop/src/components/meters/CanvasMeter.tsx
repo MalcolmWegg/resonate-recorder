@@ -78,7 +78,7 @@ export function CanvasMeter({ channelIndex, orientation, armed }: CanvasMeterPro
           const barH = Math.max(6, h - 6);
 
           // Subtle trough background
-          ctx.fillStyle = '#1A1F27';
+          ctx.fillStyle = '#11151B';
           ctx.fillRect(0, barY, barW, barH);
 
           const drawSeg = (from: number, to: number, color: string) => {
@@ -95,11 +95,7 @@ export function CanvasMeter({ channelIndex, orientation, armed }: CanvasMeterPro
           drawSeg(warnStart, Math.min(peakN, hotStart), `#FFB000${alpha}`);
           drawSeg(hotStart, peakN, `#FF2A2A${alpha}`);
 
-          // Crisp 1px segmented dividers every 4px for hardware LED feel
-          ctx.fillStyle = 'rgba(13, 15, 18, 0.45)';
-          for (let sx = 4; sx < barW; sx += 4) {
-            ctx.fillRect(sx, barY, 1, barH);
-          }
+          // Q76: Smooth crisp Reaper/Pro Tools digital peak bar (no chunky LED block dividers)
 
           // Optional RMS indicator line (off by default for clean broadcast bars)
           if (useLayoutStore.getState().showRmsOverlay && rmsN > 0.01) {

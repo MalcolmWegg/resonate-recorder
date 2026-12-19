@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react';
 import { useLayoutStore } from '../../stores/layoutStore';
 import { useMonitorStore } from '../../stores/monitorStore';
 import { useTracksStore } from '../../stores/tracksStore';
@@ -7,24 +8,49 @@ import { MeterScaleHeader } from './MeterScaleHeader';
 import { TrackRow } from './TrackRow';
 
 export function TrackTable() {
-  const { tracks, armedOnly, toggleArm, toggleSolo } = useTracksStore();
+  const { tracks, armedOnly, toggleArm, setTrackArmed, toggleSolo } = useTracksStore();
   const isRecording = useTransportStore((s) => s.transport === 'recording');
   const soloMode = useMonitorStore((s) => s.soloMode);
   const meterOrientation = useLayoutStore((s) => s.meterOrientation);
+
+  // Q80: Click-and-drag swipe state across the ARM column
+  const swipeArmValueRef = useRef<boolean | null>(null);
+  useEffect(() => {
+    const endSwipe = () => {
+      swipeArmValueRef.current = null;
+    };
+    window.addEventListener('mouseup', endSwipe);
+    return () => window.removeEventListener('mouseup', endSwipe);
+  }, []);
+
+  const handleArmSwipeStart = (index: number, nextArmed: boolean) => {
+    swipeArmValueRef.current = nextArmed;
+    setTrackArmed(index, nextArmed, isRecording);
+  };
+
+  const handleArmSwipeEnter = (index: number) => {
+    if (swipeArmValueRef.current === null) return;
+    setTrackArmed(index, swipeArmValueRef.current, isRecording);
+  };
 
   const visible = armedOnly ? tracks.filter((t) => t.armed && !t.ltcChannel) : tracks;
 
   return (
     <section
       aria-label="Track Metering Bank"
-      className="flex flex-col flex-1 min-h-0 border-b border-border-hard bg-bg-base"
+      className="flex flex-col flex-1 min-h-0 bg-bg-base"
     >
       <MeterScaleHeader />
 
       {meterOrientation === 'horizontal' ? (
         <div className="flex-1 overflow-y-auto">
           {visible.map((track) => (
-            <TrackRow key={track.index} track={track} />
+            <TrackRow
+              key={track.index}
+              track={track}
+              onArmSwipeStart={handleArmSwipeStart}
+              onArmSwipeEnter={handleArmSwipeEnter}
+            />
           ))}
         </div>
       ) : (
@@ -32,7 +58,9 @@ export function TrackTable() {
           {visible.map((track) => (
             <div
               key={track.index}
-              className="flex flex-col items-center gap-1 w-[62px] flex-shrink-0 bg-bg-panel border border-border-soft p-1"
+              className={`flex flex-col items-center gap-1 w-[62px] flex-shrink-0 bg-bg-panel border border-border-soft p-1 ${
+                track.armed ? '' : 'opacity-55'
+              }`}
             >
               <span className="font-mono text-[10px] font-bold text-text-secondary">
                 {String(track.number).padStart(2, '0')}
@@ -45,7 +73,7 @@ export function TrackTable() {
                 <button
                   type="button"
                   disabled={isRecording || track.ltcChannel}
-                  onClick={() => toggleArm(track.index, isRecording)}
+                  onClick={(e) => toggleArm(track.index, isRecording, e.shiftKey)}
                   className={`hw-key flex-1 py-1 text-[9px] font-mono ${
                     track.armed ? 'bg-status-rec text-white border-status-rec' : ''
                   }`}
