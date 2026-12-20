@@ -14,7 +14,7 @@ describe('Locked UI/UX Decisions (Q64-Q112 Phase 1)', () => {
     window.localStorage.clear();
     const seed = createInitialSnapshot();
     useTransportStore.setState({ transport: 'idle', tcLocked: true, toneActive: false, banners: [] });
-    useSlateStore.setState({ project: 'NORTH_STAR', roll: 'S001', scene: '12A', take: 4, notes: '' });
+    useSlateStore.setState({ project: 'UNTITLED_SHOW', roll: 'S001', scene: '12A', take: 4, notes: '' });
     useTracksStore.setState({ tracks: seed.tracks, armedOnly: false, lastArmedIndex: null });
     useTakesStore.setState({ takes: seed.takes, allRollsScope: false, playingTakeId: null });
     useLayoutStore.setState({

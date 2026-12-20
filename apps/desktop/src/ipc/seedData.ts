@@ -47,7 +47,7 @@ export function createInitialSnapshot(): FullStateSnapshot {
   }));
 
   return {
-    project: 'NORTH_STAR',
+    project: 'UNTITLED_SHOW',
     roll: 'S001',
     scene: '12A',
     take: 4,

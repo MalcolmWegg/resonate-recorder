@@ -75,7 +75,7 @@ interface SlateStoreState {
 }
 
 export const useSlateStore = create<SlateStoreState>((set) => ({
-  project: 'NORTH_STAR',
+  project: 'UNTITLED_SHOW',
   roll: 'S001',
   scene: '12A',
   take: 4,

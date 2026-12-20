@@ -46,7 +46,7 @@ impl DesktopEngine {
         let drives = recorder.build_drive_dtos(takes.len());
         let mut engine = Self {
             state: FullStateDto {
-                project: "NORTH_STAR".into(),
+                project: "UNTITLED_SHOW".into(),
                 roll: "S001".into(),
                 scene: "12A".into(),
                 take: 4,

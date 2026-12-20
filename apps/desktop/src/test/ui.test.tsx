@@ -13,7 +13,7 @@ describe('Resonate Recorder Precision Cart UI', () => {
     const seed = createInitialSnapshot();
     useTransportStore.setState({ transport: 'idle', toneActive: false, banners: [] });
     useSlateStore.setState({
-      project: 'NORTH_STAR',
+      project: 'UNTITLED_SHOW',
       roll: 'S001',
       scene: '12A',
       take: 4,
@@ -94,7 +94,7 @@ describe('Resonate Recorder Precision Cart UI', () => {
     expect(screen.getByRole('dialog', { name: 'Sound Report Generator' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'CSV' }));
     fireEvent.click(screen.getByRole('button', { name: /GENERATE & SAVE CSV/i }));
-    expect(await screen.findByText(/NORTH_STAR_S001_SoundReport\.csv/i)).toBeInTheDocument();
+    expect(await screen.findByText(/UNTITLED_SHOW_S001_SoundReport\.csv/i)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'CLOSE' }));
 
     // Settings + Q30 Sun Mode toggle
