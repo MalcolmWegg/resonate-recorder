@@ -109,9 +109,9 @@ export function TrackRow({ track, onArmSwipeStart, onArmSwipeEnter }: TrackRowPr
       }}
       className={`grid grid-cols-[6px_26px_44px_42px_40px_34px_156px_1fr_44px_82px_34px_26px_50px_48px] items-center gap-1 px-1.5 ${dc.row} border-b ${
         isActiveSpeaker
-          ? 'border-status-ok bg-bg-raised'
+          ? 'border-white/5 bg-status-ok/5'
           : isNextSpeaker
-            ? 'border-status-accent bg-bg-panel'
+            ? 'border-white/5 bg-status-accent/5'
             : 'border-white/5'
       } ${track.armed ? 'bg-[#101216]' : 'bg-bg-base opacity-50'}`}
     >

@@ -156,21 +156,53 @@ pub fn run_preflight_audit(engine: State<'_, SharedEngine>) -> Result<PreflightR
 }
 
 #[tauri::command]
-pub fn list_audio_devices(
+pub async fn list_audio_devices(
     engine: State<'_, SharedEngine>,
 ) -> Result<crate::audio_io::AudioDeviceListDto, String> {
-    Ok(lock_engine(&engine)?.audio.list_devices())
+    let (a_in, a_out, live, msg) = {
+        let guard = lock_engine(&engine)?;
+        guard.audio.device_status_tuple()
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::audio_io::enumerate_cpal_devices(a_in, a_out, live, msg)
+    })
+    .await
+    .map_err(|e| format!("audio device scan failed: {e}"))
 }
 
 #[tauri::command]
-pub fn select_audio_device(
+pub async fn select_audio_device(
     engine: State<'_, SharedEngine>,
     input_id: String,
     output_id: String,
 ) -> Result<crate::audio_io::AudioDeviceListDto, String> {
-    lock_engine(&engine)?
-        .audio
-        .select_devices(&input_id, &output_id)
+    let eng = std::sync::Arc::clone(&engine.0);
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut guard = eng.lock().map_err(|_| "DesktopEngine mutex poisoned".to_owned())?;
+        guard.audio.select_devices(&input_id, &output_id)
+    })
+    .await
+    .map_err(|e| format!("select audio device join error: {e}"))?
+}
+
+#[tauri::command]
+pub fn set_audio_format(
+    engine: State<'_, SharedEngine>,
+    sample_rate: u32,
+    bit_depth: u16,
+    fps: String,
+) -> Result<(), String> {
+    let mut guard = lock_engine(&engine)?;
+    if matches!(sample_rate, 44100 | 48000 | 96000 | 192000) {
+        guard.state.sample_rate = sample_rate;
+    }
+    if matches!(bit_depth, 16 | 24 | 32) {
+        guard.state.bit_depth = bit_depth;
+    }
+    if !fps.trim().is_empty() {
+        guard.state.fps = fps;
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -249,8 +281,11 @@ pub fn trash_take(engine: State<'_, SharedEngine>, take_id: String) -> Result<St
 }
 
 #[tauri::command]
-pub fn pick_folder(title: Option<String>) -> Result<Option<String>, String> {
-    crate::take_ops_bridge::pick_folder_native(title.as_deref().unwrap_or("Select Folder"))
+pub async fn pick_folder(title: Option<String>) -> Result<Option<String>, String> {
+    let heading = title.unwrap_or_else(|| "Select Folder".to_owned());
+    tauri::async_runtime::spawn_blocking(move || crate::take_ops_bridge::pick_folder_native(&heading))
+        .await
+        .map_err(|e| format!("folder picker join error: {e}"))?
 }
 
 #[tauri::command]

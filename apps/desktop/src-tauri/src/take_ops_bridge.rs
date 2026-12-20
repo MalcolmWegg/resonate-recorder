@@ -151,7 +151,7 @@ pub fn trash_take_on_disk(state: &mut FullStateDto, take_id: &str) -> Result<Str
 pub fn pick_folder_native(title: &str) -> Result<Option<String>, String> {
     let safe_title = title.replace("'", "''");
     let script = format!(
-        "Add-Type -AssemblyName System.Windows.Forms;          $d = New-Object System.Windows.Forms.FolderBrowserDialog;          $d.Description = '{safe_title}';          $d.UseDescriptionForTitle = $true;          if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {{ [Console]::Out.Write($d.SelectedPath) }}"
+        "Add-Type -AssemblyName System.Windows.Forms;          $d = New-Object System.Windows.Forms.FolderBrowserDialog;          $d.Description = '{safe_title}';          $d.UseDescriptionForTitle = $true;          $f = New-Object System.Windows.Forms.Form; $f.TopMost = $true; if ($d.ShowDialog($f) -eq [System.Windows.Forms.DialogResult]::OK) {{ [Console]::Out.Write($d.SelectedPath) }}"
     );
     let output = Command::new("powershell")
         .args(["-NoProfile", "-STA", "-Command", &script])

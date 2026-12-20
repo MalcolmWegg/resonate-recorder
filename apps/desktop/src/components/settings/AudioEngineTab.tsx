@@ -1,6 +1,6 @@
 import { CanvasMeter } from '../meters/CanvasMeter';
 import { useEffect, useState } from 'react';
-import { cmdListAudioDevices, cmdSelectAudioDevice, cmdSetMeterBallistics } from '../../ipc/commands';
+import { cmdListAudioDevices, cmdSelectAudioDevice, cmdSetAudioFormat, cmdSetMeterBallistics } from '../../ipc/commands';
 import { useLayoutStore } from '../../stores/layoutStore';
 import type { AudioDeviceList } from '../../ipc/types';
 import { useTransportStore } from '../../stores/transportStore';
@@ -132,7 +132,7 @@ export function AudioEngineTab() {
           <select
             disabled={isRec}
             value={sampleRate}
-            onChange={(e) => setSampleRate(Number(e.target.value))}
+            onChange={(e) => { const sr = Number(e.target.value); setSampleRate(sr); void cmdSetAudioFormat(sr, bitDepth, fps); }}
             className="bg-bg-inset border border-border-hard px-2 py-1.5"
           >
             {[44100, 48000, 96000, 192000].map((r) => (
@@ -147,7 +147,7 @@ export function AudioEngineTab() {
           <select
             disabled={isRec}
             value={bitDepth}
-            onChange={(e) => setBitDepth(Number(e.target.value))}
+            onChange={(e) => { const bd = Number(e.target.value); setBitDepth(bd); void cmdSetAudioFormat(sampleRate, bd, fps); }}
             className="bg-bg-inset border border-border-hard px-2 py-1.5"
           >
             <option value={16}>16-bit PCM</option>
@@ -160,7 +160,7 @@ export function AudioEngineTab() {
           <select
             disabled={isRec}
             value={fps}
-            onChange={(e) => setFps(e.target.value)}
+            onChange={(e) => { const f = e.target.value; setFps(f); void cmdSetAudioFormat(sampleRate, bitDepth, f); }}
             className="bg-bg-inset border border-border-hard px-2 py-1.5"
           >
             {['23.976', '24', '25', '29.97 DF', '29.97 NDF', '30'].map((f) => (

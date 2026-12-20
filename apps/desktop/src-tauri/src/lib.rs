@@ -103,6 +103,7 @@ pub fn run() {
             commands::run_preflight_audit,
             commands::list_audio_devices,
             commands::select_audio_device,
+            commands::set_audio_format,
             commands::set_meter_ballistics,
             commands::get_storage_paths,
             commands::set_storage_paths,

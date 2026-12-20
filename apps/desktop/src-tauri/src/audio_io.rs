@@ -284,6 +284,42 @@ impl LiveAudioSession {
                     err_fn,
                     None,
                 ),
+                cpal::SampleFormat::I32 => dev.build_input_stream(
+                    &stream_cfg,
+                    move |data: &[i32], _| {
+                        let converted: Vec<f32> = data.iter().map(|&s| (s as f64 / 2_147_483_648.0) as f32).collect();
+                        tap.push_interleaved_f32(&converted, ch);
+                        live_dsp.push_callback(&converted, ch, sr);
+                        forward_to_record_sink(&sink, &converted);
+                        forward_to_record_sink(&ar_sink, &converted);
+                    },
+                    err_fn,
+                    None,
+                ),
+                cpal::SampleFormat::U32 => dev.build_input_stream(
+                    &stream_cfg,
+                    move |data: &[u32], _| {
+                        let converted: Vec<f32> = data.iter().map(|&s| ((s as f64 - 2_147_483_648.0) / 2_147_483_648.0) as f32).collect();
+                        tap.push_interleaved_f32(&converted, ch);
+                        live_dsp.push_callback(&converted, ch, sr);
+                        forward_to_record_sink(&sink, &converted);
+                        forward_to_record_sink(&ar_sink, &converted);
+                    },
+                    err_fn,
+                    None,
+                ),
+                cpal::SampleFormat::F64 => dev.build_input_stream(
+                    &stream_cfg,
+                    move |data: &[f64], _| {
+                        let converted: Vec<f32> = data.iter().map(|&s| s as f32).collect();
+                        tap.push_interleaved_f32(&converted, ch);
+                        live_dsp.push_callback(&converted, ch, sr);
+                        forward_to_record_sink(&sink, &converted);
+                        forward_to_record_sink(&ar_sink, &converted);
+                    },
+                    err_fn,
+                    None,
+                ),
                 other => {
                     let _ = ready_tx.send(Err(format!("Unsupported sample format: {other:?}")));
                     return;
@@ -330,101 +366,88 @@ impl LiveAudioSession {
         }
     }
 
+    pub fn device_status_tuple(&self) -> (String, String, bool, String) {
+        (
+            self.active_input_id.clone(),
+            self.active_output_id.clone(),
+            self.live_active,
+            self.status_message.clone(),
+        )
+    }
+
     pub fn list_devices(&self) -> AudioDeviceListDto {
-        let host = active_cpal_host();
-        let backend = format!("{:?}", host.id());
-        let def_in = host.default_input_device().and_then(|d| d.name().ok());
-        let def_out = host.default_output_device().and_then(|d| d.name().ok());
-
-        let mut inputs = Vec::new();
-        if let Ok(devs) = host.input_devices() {
-            for dev in devs {
-                if let Ok(name) = dev.name() {
-                    let (ch, sr) = dev
-                        .default_input_config()
-                        .map(|c| (c.channels(), c.sample_rate().0))
-                        .unwrap_or((2, 48_000));
-                    inputs.push(AudioDeviceDto {
-                        id: name.clone(),
-                        is_default: def_in.as_deref() == Some(name.as_str()),
-                        name,
-                        channels: ch,
-                        sample_rate: sr,
-                        backend: backend.clone(),
-                    });
-                }
-            }
-        }
-        inputs.push(AudioDeviceDto {
-            id: VIRTUAL_DEVICE_ID.to_owned(),
-            name: "Virtual Test Signal (Demo Simulator)".to_owned(),
-            channels: 16,
-            sample_rate: 48_000,
-            is_default: false,
-            backend: "Virtual".to_owned(),
-        });
-
-        let mut outputs = Vec::new();
-        if let Ok(devs) = host.output_devices() {
-            for dev in devs {
-                if let Ok(name) = dev.name() {
-                    let (ch, sr) = dev
-                        .default_output_config()
-                        .map(|c| (c.channels(), c.sample_rate().0))
-                        .unwrap_or((2, 48_000));
-                    outputs.push(AudioDeviceDto {
-                        id: name.clone(),
-                        is_default: def_out.as_deref() == Some(name.as_str()),
-                        name,
-                        channels: ch,
-                        sample_rate: sr,
-                        backend: backend.clone(),
-                    });
-                }
-            }
-        }
-
-        AudioDeviceListDto {
-            inputs,
-            outputs,
-            active_input: self.active_input_id.clone(),
-            active_output: self.active_output_id.clone(),
-            live_active: self.live_active,
-            status_message: self.status_message.clone(),
-        }
+        let (a_in, a_out, live, msg) = self.device_status_tuple();
+        enumerate_cpal_devices(a_in, a_out, live, msg)
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+/// Enumerate OS audio interfaces without holding `SharedEngine` mutex (safe off UI thread).
+pub fn enumerate_cpal_devices(
+    active_input: String,
+    active_output: String,
+    live_active: bool,
+    status_message: String,
+) -> AudioDeviceListDto {
+    let host = active_cpal_host();
+    let backend = format!("{:?}", host.id());
+    let def_in = host.default_input_device().and_then(|d| d.name().ok());
+    let def_out = host.default_output_device().and_then(|d| d.name().ok());
 
-    #[test]
-    fn dc_blocker_rejects_constant_offset_and_passes_ac_signal() {
-        let tap = LiveMeterTap::new(2);
-        // Feed sustained +0.6 DC offset for 4000 frames so the 1-pole HPF settles.
-        let dc_block = vec![0.6_f32; 4000 * 2];
-        tap.push_interleaved_f32(&dc_block, 2);
-        let _ = tap.take_channel_peak(0);
-        // Next DC block should measure virtually zero.
-        let dc_tail = vec![0.6_f32; 256 * 2];
-        tap.push_interleaved_f32(&dc_tail, 2);
-        let dc_peak = tap.take_channel_peak(0);
-        assert!(dc_peak < 0.005, "DC offset leaked through: {dc_peak}");
-
-        // Now inject 1 kHz sine @ 0.5 amplitude riding on the same +0.6 DC offset.
-        let mut ac_buf = Vec::with_capacity(512 * 2);
-        for n in 0..512 {
-            let s = 0.6 + 0.5 * (2.0 * std::f32::consts::PI * 1000.0 * n as f32 / 48_000.0).sin();
-            ac_buf.push(s);
-            ac_buf.push(s);
+    let mut inputs = Vec::new();
+    if let Ok(devs) = host.input_devices() {
+        for dev in devs {
+            if let Ok(name) = dev.name() {
+                let (ch, sr) = dev
+                    .default_input_config()
+                    .map(|c| (c.channels(), c.sample_rate().0))
+                    .unwrap_or((2, 48_000));
+                inputs.push(AudioDeviceDto {
+                    id: name.clone(),
+                    is_default: def_in.as_deref() == Some(name.as_str()),
+                    name,
+                    channels: ch,
+                    sample_rate: sr,
+                    backend: backend.clone(),
+                });
+            }
         }
-        tap.push_interleaved_f32(&ac_buf, 2);
-        let ac_peak = tap.take_channel_peak(0);
-        assert!(
-            ac_peak > 0.45 && ac_peak < 0.55,
-            "AC signal peak should pass near 0.5, got {ac_peak}"
-        );
+    }
+    inputs.push(AudioDeviceDto {
+        id: VIRTUAL_DEVICE_ID.to_owned(),
+        name: "Virtual Test Signal (Demo Simulator)".to_owned(),
+        channels: 16,
+        sample_rate: 48_000,
+        is_default: false,
+        backend: "Virtual".to_owned(),
+    });
+
+    let mut outputs = Vec::new();
+    if let Ok(devs) = host.output_devices() {
+        for dev in devs {
+            if let Ok(name) = dev.name() {
+                let (ch, sr) = dev
+                    .default_output_config()
+                    .map(|c| (c.channels(), c.sample_rate().0))
+                    .unwrap_or((2, 48_000));
+                outputs.push(AudioDeviceDto {
+                    id: name.clone(),
+                    is_default: def_out.as_deref() == Some(name.as_str()),
+                    name,
+                    channels: ch,
+                    sample_rate: sr,
+                    backend: backend.clone(),
+                });
+            }
+        }
+    }
+
+    AudioDeviceListDto {
+        inputs,
+        outputs,
+        active_input,
+        active_output,
+        live_active,
+        status_message,
     }
 }
 

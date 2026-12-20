@@ -8,7 +8,7 @@ export function QuickNotesInput() {
   const [bankOpen, setBankOpen] = useState(false);
 
   return (
-    <div className="relative flex flex-wrap items-center gap-1 flex-1 min-w-0">
+    <div className="relative flex flex-nowrap items-center gap-1 overflow-x-auto flex-1 min-w-0">
       <input
         type="text"
         value={notes}
@@ -19,7 +19,7 @@ export function QuickNotesInput() {
       />
 
       {/* Q73: 1-tap preset chips right next to Notes input */}
-      <div className="flex flex-wrap items-center gap-1" aria-label="Quick Note Chips">
+      <div className="flex flex-nowrap items-center gap-1 overflow-x-auto" aria-label="Quick Note Chips">
         {QUICK_CHIPS.map((chip) => (
           <button
             key={chip}

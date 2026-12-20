@@ -11,10 +11,10 @@ const PRESET_TRACKS: Array<[string, 'MIX' | 'ISO' | 'AUX', string, boolean, bool
   ['MIX R', 'MIX', 'mix', true, false, false],
   ['BOOM 1', 'ISO', 'boom', true, false, false],
   ['BOOM 2', 'ISO', 'boom', true, false, false],
-  ['LAV 1 — MAYA', 'ISO', 'lav', true, false, false],
-  ['LAV 2 — COLE', 'ISO', 'lav', true, false, false],
-  ['LAV 3 — DR. LIN', 'ISO', 'lav', true, false, false],
-  ['LAV 4 — AGENT', 'ISO', 'lav', true, false, false],
+  ['LAV 1', 'ISO', 'lav', true, false, false],
+  ['LAV 2', 'ISO', 'lav', true, false, false],
+  ['LAV 3', 'ISO', 'lav', true, false, false],
+  ['LAV 4', 'ISO', 'lav', true, false, false],
   ['PLANT CAR L', 'ISO', 'plant', false, true, false],
   ['PLANT CAR R', 'ISO', 'plant', false, false, false],
   ['AMB ST L', 'ISO', 'amb', false, true, false],
@@ -46,25 +46,26 @@ export function createInitialSnapshot(): FullStateSnapshot {
     ltcChannel: ltc,
   }));
 
+  const isDesktop = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
   return {
     project: 'UNTITLED_SHOW',
     roll: 'S001',
-    scene: '12A',
-    take: 4,
+    scene: isDesktop ? '1' : '12A',
+    take: isDesktop ? 1 : 4,
     notes: '',
     fps: '23.976',
     sampleRate: 48000,
     bitDepth: 24,
     preRollSecs: 5,
     transport: 'idle',
-    timecode: '01:23:45:00',
-    tcSource: 'LTC CH16',
-    tcLocked: true,
+    timecode: isDesktop ? '00:00:00:00' : '01:23:45:00',
+    tcSource: isDesktop ? 'INT FREE-RUN' : 'LTC CH16',
+    tcLocked: !isDesktop,
     toneActive: false,
     holdToneOnRec: false,
     wildArmed: false,
     prepMode: false,
-    drives: [
+    drives: isDesktop ? [] : [
       {
         id: 'primary',
         role: 'PRIMARY',
@@ -91,7 +92,7 @@ export function createInitialSnapshot(): FullStateSnapshot {
       },
     ],
     tracks,
-    takes: [
+    takes: isDesktop ? [] : [
       {
         id: 'tk-0003',
         scene: '12A',

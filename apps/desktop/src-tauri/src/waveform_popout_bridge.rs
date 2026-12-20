@@ -69,7 +69,7 @@ pub fn read_take_waveform(
 }
 
 #[tauri::command]
-pub fn open_popout_window(
+pub async fn open_popout_window(
     app: AppHandle,
     label: String,
     title: String,

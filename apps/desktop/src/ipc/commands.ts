@@ -203,3 +203,11 @@ export const cmdSetMonitorState = (patch: {
   privateLineActive?: boolean;
   mixLimiterEnabled?: boolean;
 }) => invokeBridge<void>('set_monitor_state', { patch });
+
+export async function cmdSetAudioFormat(
+  sampleRate: number,
+  bitDepth: number,
+  fps: string,
+): Promise<void> {
+  await invokeBridge('set_audio_format', { sampleRate, bitDepth, fps });
+}
