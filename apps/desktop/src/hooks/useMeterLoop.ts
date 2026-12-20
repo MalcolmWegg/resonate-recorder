@@ -1,9 +1,11 @@
+import { listen } from '@tauri-apps/api/event';
 import { useEffect } from 'react';
 import { isTauriRuntime, subscribeTauriMeters } from '../ipc/daemonClient';
 import { publishMeterFrame } from '../ipc/meterBus';
 import { stepVirtualMeters } from '../ipc/virtualSim';
 import { useDiagnosticsStore } from '../stores/diagnosticsStore';
 import { useIntelligenceStore } from '../stores/intelligenceStore';
+import { useLayoutStore } from '../stores/layoutStore';
 import { useTakesStore } from '../stores/takesStore';
 import { useTracksStore } from '../stores/tracksStore';
 import { useTransportStore } from '../stores/transportStore';
@@ -14,10 +16,21 @@ export function useMeterLoop(): void {
     let cancelled = false;
     let unlisten: (() => void) | null = null;
 
+    let unlistenTranscript: (() => void) | null = null;
     if (isTauriRuntime()) {
       void subscribeTauriMeters().then((fn) => {
         if (cancelled) fn();
         else unlisten = fn;
+      });
+      void listen<{ takeId: string; roll: string; scene: string; take: number; text: string; modelId: string }>(
+        'transcript-ready',
+        (ev) => {
+          useIntelligenceStore.getState().upsertWorkerTranscript(ev.payload);
+          useLayoutStore.getState().setStatusMessage(`Whisper transcript ready: ${ev.payload.scene}_T${String(ev.payload.take).padStart(2, '0')}`);
+        },
+      ).then((fn) => {
+        if (cancelled) fn();
+        else unlistenTranscript = fn;
       });
     } else {
       const interval = window.setInterval(() => {
@@ -63,6 +76,7 @@ export function useMeterLoop(): void {
     return () => {
       cancelled = true;
       unlisten?.();
+      unlistenTranscript?.();
       window.clearInterval(playbackTimer);
     };
   }, []);

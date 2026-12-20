@@ -5,6 +5,7 @@ import {
   cmdImportCallSheetCsv,
   cmdImportSidesDocument,
   cmdImportSidesPdfBytes,
+  cmdSaveLiveTimeMachine,
   cmdSaveTimeMachineRehearsal,
 } from '../ipc/commands';
 import { adaptRustCallSheet, adaptRustSidesDoc } from '../ipc/intelligenceAdapters';
@@ -75,8 +76,8 @@ interface IntelligenceStoreState {
   saveTimeMachineRehearsal: (isRecording: boolean) => boolean;
   searchTranscripts: (query: string, activeRoll: string, allRolls: boolean) => TranscriptHitItem[];
   exportTakeSrtLocal: (takeId: string) => string | null;
+  upsertWorkerTranscript: (ev: { takeId: string; roll: string; scene: string; take: number; text: string; modelId: string }) => void;
 }
-
 export const useIntelligenceStore = create<IntelligenceStoreState>((set, get) => ({
   sidesDrawerOpen: initialSidesPrefs.sidesDrawerOpen ?? false,
   sidesZoomPct: initialSidesPrefs.sidesZoomPct ?? 100,
@@ -105,7 +106,6 @@ export const useIntelligenceStore = create<IntelligenceStoreState>((set, get) =>
     lastSavedMessage: null,
   },
   lastSrtExportMessage: null,
-
   toggleSidesDrawer: () => set((s) => { const next = !s.sidesDrawerOpen; saveSidesPrefs(next, s.sidesZoomPct); return { sidesDrawerOpen: next }; }),
   zoomSidesIn: () => set((s) => { const next = Math.min(160, s.sidesZoomPct + 10); saveSidesPrefs(s.sidesDrawerOpen, next); return { sidesZoomPct: next }; }),
   zoomSidesOut: () => set((s) => { const next = Math.max(80, s.sidesZoomPct - 10); saveSidesPrefs(s.sidesDrawerOpen, next); return { sidesZoomPct: next }; }),
@@ -123,10 +123,8 @@ export const useIntelligenceStore = create<IntelligenceStoreState>((set, get) =>
   resumeAutoFollow: () => set({ autoFollowEnabled: true, autoFollowManualPaused: false }),
   setAutoFollowDpcPaused: (autoFollowDpcPaused) =>
     set((s) => (s.autoFollowDpcPaused === autoFollowDpcPaused ? s : { autoFollowDpcPaused })),
-
   setActiveElement: (activeElementId, activeSpeakerTracks, nextSpeakerTracks, nextSpeakerLabel) =>
     set({ activeElementId, activeSpeakerTracks, nextSpeakerTracks, nextSpeakerLabel }),
-
   pinScriptCue: (sceneNumber, elementId, text, author = 'Mixer') => {
     const clean = text.trim();
     if (!clean) return;
@@ -140,19 +138,15 @@ export const useIntelligenceStore = create<IntelligenceStoreState>((set, get) =>
     };
     set((s) => ({ pinnedCues: [...s.pinnedCues, cue] }));
   },
-
   removeScriptCue: (cueId) =>
     set((s) => ({ pinnedCues: s.pinnedCues.filter((c) => c.id !== cueId) })),
-
   setSidesDocument: (sidesDoc) => set({ sidesDoc }),
-
   importSidesContent: async (title, content, format) => {
     const ipcDoc = await cmdImportSidesDocument(title, content, format).catch(() => null);
     const parsed = ipcDoc ? adaptRustSidesDoc(ipcDoc) : parseSidesFallback(title, content);
     const firstEl = parsed.scenes[0]?.elements[0]?.id ?? null;
     set({ sidesDoc: parsed, activeElementId: firstEl, sidesImportOpen: false });
   },
-
   importSidesPdfFile: async (file) => {
     const prevUrl = get().rawPdfUrl;
     if (prevUrl && typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
@@ -214,7 +208,6 @@ export const useIntelligenceStore = create<IntelligenceStoreState>((set, get) =>
     const pad = String(nextTake).padStart(2, '0');
     const filename = `${slate.scene}_T${pad}_REHEARSAL.WAV`;
     const trackNames = armedTracks.map((t) => t.name);
-
     useTakesStore.getState().prependTake({
       id: `tm-${Date.now()}`,
       scene: slate.scene,
@@ -239,15 +232,13 @@ export const useIntelligenceStore = create<IntelligenceStoreState>((set, get) =>
         lastSavedMessage: `SAVED ${filename} (${win}s BWF/iXML)`,
       },
     }));
-
-    void cmdSaveTimeMachineRehearsal({
-      projectName: slate.project,
-      roll: slate.roll,
-      scene: slate.scene,
-      take: nextTake,
-      durationSecs: win,
-      trackNames,
-    }).catch(() => null);
+    void cmdSaveLiveTimeMachine(win)
+      .then((res) => {
+        if (!res) {
+          void cmdSaveTimeMachineRehearsal({ projectName: slate.project, roll: slate.roll, scene: slate.scene, take: nextTake, durationSecs: win, trackNames }).catch(() => null);
+        }
+      })
+      .catch(() => null);
 
     return true;
   },
@@ -273,6 +264,13 @@ export const useIntelligenceStore = create<IntelligenceStoreState>((set, get) =>
     }
     return hits;
   },
+  upsertWorkerTranscript: (ev) =>
+    set((s) => ({
+      transcripts: [
+        { takeId: ev.takeId, roll: ev.roll, scene: ev.scene, take: ev.take, modelId: ev.modelId, language: 'en', segments: [{ startSec: 0, endSec: 5, timecode: '00:00:00:00', text: ev.text, confidence: 0.95 }] },
+        ...s.transcripts.filter((t) => t.takeId !== ev.takeId),
+      ],
+    })),
   exportTakeSrtLocal: (takeId) => {
     const tr = get().transcripts.find((t) => t.takeId === takeId);
     if (!tr) return null;

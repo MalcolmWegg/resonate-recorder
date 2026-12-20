@@ -4,6 +4,7 @@ import { useLayoutStore } from '../../stores/layoutStore';
 import { useRuntimeStore } from '../../stores/runtimeStore';
 import { useTracksStore } from '../../stores/tracksStore';
 import { AudioEngineTab } from './AudioEngineTab';
+import { CompanionControlCard } from './CompanionControlCard';
 import { StorageTab } from './StorageTab';
 import { ProfileTransferCard } from './ProfileTransferCard';
 import { UpdateRuntimeCard } from './UpdateRuntimeCard';
@@ -95,25 +96,7 @@ export function SettingsView() {
           </div>
         )}
 
-        {tab === 'control' && (
-          <div className="bg-bg-panel border border-border-hard p-3 flex flex-col gap-2 font-mono text-xs">
-            <div className="font-bold text-border-active uppercase">
-              EXTERNAL CONTROL ECOSYSTEM (RR-CONTROL)
-            </div>
-            <div className="text-text-secondary">
-              • Stream Deck HTTP/WS API: <code>127.0.0.1:48080</code> (localhost default)
-            </div>
-            <div className="text-text-secondary">
-              • Mixing Station OSC/REST Bridge (Q61): Enabled — Fill-Empty Name Sync
-            </div>
-            <div className="text-text-secondary">
-              • USB 3-Pedal Default (Q44): Left = False Take | Center = REC/STOP | Right = PTT Slate
-            </div>
-            <div className="text-text-secondary">
-              • Privacy (Q28): 100% Zero Telemetry — strictly offline-first
-            </div>
-          </div>
-        )}
+        {tab === 'control' && <CompanionControlCard />}
 
         {tab === 'appearance' && (
           <div className="bg-bg-panel border border-border-hard p-3 flex flex-col gap-3 font-mono text-xs">
