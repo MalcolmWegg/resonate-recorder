@@ -135,9 +135,9 @@ export function CrosspointMatrix() {
               {inputCols.map((inIdx) => (
                 <th
                   key={inIdx}
-                  className={`sticky top-0 z-10 border border-border-hard w-[34px] py-1 text-center tabular-nums ${
+                  className={`sticky top-0 z-10 border border-border-hard w-[38px] py-1 text-center tabular-nums ${
                     hoverCol === inIdx
-                      ? 'bg-bg-raised text-border-active'
+                      ? 'bg-border-active/25 text-border-active font-bold'
                       : 'bg-bg-inset text-text-secondary'
                   }`}
                 >
@@ -164,7 +164,7 @@ export function CrosspointMatrix() {
                   onClick={() => setSelectedTrackIdx(track.index)}
                   className={`sticky left-0 z-10 border border-border-hard px-2 py-1 whitespace-nowrap cursor-pointer ${
                     hoverRow === rowIdx
-                      ? 'bg-bg-raised text-border-active'
+                      ? 'bg-border-active/25 text-border-active font-bold'
                       : 'bg-bg-inset text-text-primary'
                   }`}
                 >
@@ -175,6 +175,7 @@ export function CrosspointMatrix() {
                 </td>
                 {inputCols.map((colIdx) => {
                   const patched = track.inputSource === colIdx;
+                  const isTarget = hoverRow === rowIdx && hoverCol === colIdx;
                   const crosshair = hoverRow === rowIdx || hoverCol === colIdx;
                   return (
                     <td
@@ -187,24 +188,25 @@ export function CrosspointMatrix() {
                         setHoverRow(null);
                         setHoverCol(null);
                       }}
-                      className={`border border-border-soft p-0 text-center ${
-                        crosshair ? 'bg-bg-raised' : 'bg-bg-base'
-                      }`}
+                      className="border border-border-soft p-0 text-center"
                     >
                       <button
                         type="button"
                         disabled={isRecording}
                         aria-label={`Route Input ${colIdx + 1} to Track ${track.number}`}
+                        aria-pressed={patched}
                         onClick={() => setInputSource(track.index, colIdx)}
-                        className="w-[34px] h-[28px] flex items-center justify-center focus:outline-none"
+                        className={`w-[38px] h-[30px] flex items-center justify-center text-[11px] font-bold focus:outline-none cursor-pointer ${
+                          patched
+                            ? 'bg-border-active text-text-inverse'
+                            : isTarget
+                              ? 'bg-border-active/30 ring-2 ring-inset ring-border-active text-border-active'
+                              : crosshair
+                                ? 'bg-border-active/12 text-transparent'
+                                : 'bg-bg-base text-transparent'
+                        }`}
                       >
-                        <span
-                          className={`inline-block w-3 h-3 border ${
-                            patched
-                              ? 'bg-border-active border-border-active'
-                              : 'border-border-soft'
-                          }`}
-                        />
+                        {patched ? '●' : isTarget ? '+' : ''}
                       </button>
                     </td>
                   );

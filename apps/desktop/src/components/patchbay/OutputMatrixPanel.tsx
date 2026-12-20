@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { useOutputMatrixStore } from '../../stores/outputMatrixStore';
 
 const OUT_CHANNELS = Array.from({ length: 16 }, (_, i) => i + 1);
@@ -8,6 +8,8 @@ const OUT_CHANNELS = Array.from({ length: 16 }, (_, i) => i + 1);
  * Boots OFF for cart safety; provides a prominent 1-tap HW OUT enable button.
  */
 export function OutputMatrixPanel() {
+  const [hoverRow, setHoverRow] = useState<number | null>(null);
+  const [hoverCol, setHoverCol] = useState<number | null>(null);
   const { matrix, devices, refresh, setEnabled, setBusRoute, patchOptions } =
     useOutputMatrixStore();
 
@@ -116,7 +118,7 @@ export function OutputMatrixPanel() {
               {OUT_CHANNELS.map((ch) => (
                 <th
                   key={ch}
-                  className="px-1 py-2 text-center text-text-secondary border-r border-border-hard/40 min-w-[44px]"
+                  className={`px-1 py-2 text-center border-r border-border-hard/40 min-w-[44px] ${hoverCol === ch ? "bg-status-accent/25 text-status-accent font-bold" : "text-text-secondary"}`}
                 >
                   OUT {ch}
                 </th>
@@ -131,7 +133,7 @@ export function OutputMatrixPanel() {
               return (
                 <tr
                   key={route.busId}
-                  className="border-b border-border-hard/50 hover:bg-bg-surface/40"
+                  className={`border-b border-border-hard/50 ${hoverRow === route.busIndex ? "bg-status-accent/10" : ""}`}
                 >
                   <td className="px-3 py-2 border-r border-border-hard">
                     <div className="flex items-center justify-between gap-2">
@@ -164,20 +166,31 @@ export function OutputMatrixPanel() {
                   </td>
                   {OUT_CHANNELS.map((ch) => {
                     const active = route.physicalChannel === ch;
+                    const isTarget = hoverRow === route.busIndex && hoverCol === ch;
+                    const crosshair = hoverRow === route.busIndex || hoverCol === ch;
                     return (
-                      <td key={ch} className="p-1 text-center border-r border-border-hard/30">
+                      <td
+                        key={ch}
+                        onMouseEnter={() => { setHoverRow(route.busIndex); setHoverCol(ch); }}
+                        onMouseLeave={() => { setHoverRow(null); setHoverCol(null); }}
+                        className="p-0 text-center border-r border-border-hard/30"
+                      >
                         <button
                           type="button"
                           aria-label={`Route ${route.busLabel} to Physical Output ${ch}`}
                           aria-pressed={active}
                           onClick={() => void setBusRoute(route.busIndex, ch)}
-                          className={`w-8 h-8 font-bold text-xs border transition-colors ${
+                          className={`w-full h-[42px] font-bold text-xs flex items-center justify-center cursor-pointer ${
                             active
-                              ? 'bg-status-accent text-bg-base border-status-accent'
-                              : 'bg-bg-inset/40 border-border-hard/30 text-text-muted hover:border-border-active'
+                              ? 'bg-status-accent text-text-inverse'
+                              : isTarget
+                                ? 'bg-status-accent/30 ring-2 ring-inset ring-status-accent text-status-accent'
+                                : crosshair
+                                  ? 'bg-status-accent/12 text-transparent'
+                                  : 'bg-bg-base text-transparent'
                           }`}
                         >
-                          {active ? '●' : ''}
+                          {active ? '●' : isTarget ? '+' : ''}
                         </button>
                       </td>
                     );

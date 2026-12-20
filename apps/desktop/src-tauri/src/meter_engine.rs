@@ -80,11 +80,16 @@ impl MeterProcessor {
         let count = tracks.len();
         self.bases_buf.resize(count, 0.0);
         let virtual_mode = audio.active_input_id == VIRTUAL_DEVICE_ID;
+        let hw_peaks: [f32; 64] = if audio.live_active {
+            core::array::from_fn(|ch| audio.tap.take_channel_peak(ch))
+        } else {
+            [0.0; 64]
+        };
         for (i, track) in tracks.iter().enumerate() {
             let base = if tone_active && track.armed && !track.ltc_channel {
                 0.10_f32
             } else if audio.live_active {
-                audio.tap.take_channel_peak(i)
+                hw_peaks.get(track.input_source).copied().unwrap_or(0.0)
             } else if virtual_mode && track.armed && !track.ltc_channel {
                 let wave = ((self.phase * (1.0 + i as f64 * 0.23)).sin() * 0.5 + 0.5) as f32;
                 let mod2 = ((self.phase * 0.37 + i as f64).cos() * 0.5 + 0.5) as f32;
