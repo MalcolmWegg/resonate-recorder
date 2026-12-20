@@ -71,3 +71,11 @@ Resonate Recorder is dual-licensed under the **GNU Affero General Public License
 - **Free for Sound Mixers:** Working production sound mixers and freelancers can download and use Resonate Recorder 100% free — including on paid commercial sets.
 - **Anti-Theft Copyleft (AGPLv3):** Competitors and vendors cannot absorb this codebase into closed-source subscription products or hosted services without open-sourcing their entire product under AGPLv3.
 - **Commercial Licensing:** Corporations, studios, rental houses, and OEMs seeking proprietary integration, private forks, or enterprise support can purchase a commercial license (see [`COMMERCIAL-LICENSE.md`](COMMERCIAL-LICENSE.md)).
+
+---
+
+## Built by a Working Sound Mixer
+
+Built by **Malcolm** at **[Resonate Productions](https://resonateproductions.ca)** because working sound mixers shouldn't have to pay recurring monthly subscriptions just to run a reliable, crash-safe recorder on their own cart.
+
+If this saves you money or stress on set, check out **[TrueKeep Invoice](https://truekeepinvoice.com)** — invoicing, running client tabs, gear kit rentals, day-rates/OT timecards, and **real-time tax set-asides per invoice** built specifically for freelance sound mixers, A1s, and film/AV crew.
