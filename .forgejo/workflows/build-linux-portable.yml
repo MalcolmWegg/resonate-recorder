@@ -1,0 +1,41 @@
+name: Build & Publish Linux x64 Portable
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Optional Forgejo release tag (e.g. v0.2.0-linux; leave empty for portable build only)"
+        required: false
+        default: ""
+
+jobs:
+  build-linux-x64:
+    runs-on: ct111-win64
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build desktop frontend (Vite)
+        working-directory: apps/desktop
+        run: |
+          npm ci
+          npm test
+          npm run build
+
+      - name: Build Linux x64 Tauri binary (embedded dist)
+        working-directory: apps/desktop/src-tauri
+        run: |
+          cargo build --release --features custom-protocol
+
+      - name: Package Linux x64 Portable tarball
+        run: |
+          VERSION=$(grep -m1 '^version' apps/desktop/src-tauri/Cargo.toml | cut -d'"' -f2)
+          OUT_DIR="dist/ResonateRecorder-${VERSION}-linux-x64-portable"
+          rm -rf "$OUT_DIR"
+          mkdir -p "$OUT_DIR"
+          cp apps/desktop/src-tauri/target/release/resonate-desktop "$OUT_DIR/resonate-recorder"
+          chmod +x "$OUT_DIR/resonate-recorder"
+          touch "$OUT_DIR/portable.flag"
+          cp LICENSE README.md "$OUT_DIR/"
+          tar -C dist -czf "dist/ResonateRecorder-${VERSION}-linux-x64-portable.tar.gz" "ResonateRecorder-${VERSION}-linux-x64-portable"
+          ls -lh "dist/ResonateRecorder-${VERSION}-linux-x64-portable.tar.gz"

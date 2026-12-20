@@ -84,7 +84,7 @@ export function StorageTab() {
         else setBackupDir(picked);
         setStatusMsg(`Selected ${target} folder: ${picked}`);
       } else {
-        setStatusMsg('No folder selected (native Windows Explorer picker opens in desktop app).');
+        setStatusMsg('No folder selected (native OS folder picker opens in desktop app).');
       }
     } catch (err) {
       setErrorMsg(String(err));
@@ -109,7 +109,7 @@ export function StorageTab() {
 
       <div className="grid grid-cols-1 gap-2.5">
         <label className="flex flex-col gap-1">
-          <span className="text-text-muted">PRIMARY RECORDING DIRECTORY (e.g. D:\Shoots\NorthStar)</span>
+          <span className="text-text-muted">PRIMARY RECORDING DIRECTORY (e.g. D:\Shoots or /Volumes/NVMe/Shoots)</span>
           <div className="flex items-center gap-1.5">
             <input
               type="text"

@@ -83,14 +83,14 @@ export function AudioEngineTab() {
 
       <div className="px-2.5 py-1.5 bg-bg-inset border border-border-soft flex items-center justify-between">
         <span className={devices?.liveActive ? 'text-status-ok font-bold' : 'text-status-warn'}>
-          {devices?.statusMessage ?? 'Browser Preview Mode (no native Windows audio host)'}
+          {devices?.statusMessage ?? 'Browser Preview Mode (no native OS audio host)'}
         </span>
         {errorMsg && <span className="text-status-rec font-bold">{errorMsg}</span>}
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
         <label className="flex flex-col gap-1">
-          <span className="text-text-muted">INPUT AUDIO INTERFACE (WASAPI / DVS / USB)</span>
+          <span className="text-text-muted">INPUT AUDIO INTERFACE (WASAPI / ASIO / COREAUDIO / ALSA)</span>
           <select
             disabled={isRec || busy}
             value={selectedIn}

@@ -165,18 +165,42 @@ pub fn pick_folder_native(title: &str) -> Result<Option<String>, String> {
     }
 }
 
-#[cfg(not(target_os = "windows"))]
+#[cfg(target_os = "macos")]
 pub fn pick_folder_native(title: &str) -> Result<Option<String>, String> {
-    let output = Command::new("zenity")
-        .args(["--file-selection", "--directory", "--title", title])
-        .output();
-    match output {
-        Ok(out) if out.status.success() => {
-            let picked = String::from_utf8_lossy(&out.stdout).trim().to_owned();
-            Ok((!picked.is_empty()).then_some(picked))
-        }
-        _ => Ok(None),
+    let safe = title.replace('\"', "\\\"");
+    let script = format!("POSIX path of (choose folder with prompt \"{safe}\")");
+    let output = Command::new("osascript")
+        .args(["-e", &script])
+        .output()
+        .map_err(|e| format!("launch macOS folder dialog: {e}"))?;
+    if !output.status.success() {
+        return Ok(None);
     }
+    let picked = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+    Ok((!picked.is_empty()).then_some(picked))
+}
+
+#[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
+pub fn pick_folder_native(title: &str) -> Result<Option<String>, String> {
+    if let Ok(out) = Command::new("zenity")
+        .args(["--file-selection", "--directory", "--title", title])
+        .output()
+    {
+        if out.status.success() {
+            let picked = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+            return Ok((!picked.is_empty()).then_some(picked));
+        }
+    }
+    if let Ok(out) = Command::new("kdialog")
+        .args(["--getexistingdirectory", ".", "--title", title])
+        .output()
+    {
+        if out.status.success() {
+            let picked = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+            return Ok((!picked.is_empty()).then_some(picked));
+        }
+    }
+    Ok(None)
 }
 
 #[cfg(test)]

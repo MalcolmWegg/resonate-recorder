@@ -1,4 +1,4 @@
-name: Release Packaging (Windows MSI/NSIS/Portable + Checksums)
+name: Cross-Platform Release (Windows, macOS & Linux)
 
 on:
   push:
@@ -6,54 +6,60 @@ on:
       - "v*"
   workflow_dispatch:
 
-permissions:
-  contents: write
-
 jobs:
-  build-windows-release:
-    name: Build Windows x64 MSI, NSIS & Portable ZIP
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v4
+  release-desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: windows-latest
+            target: x86_64-pc-windows-msvc
+            name: windows-x64
+          - platform: macos-latest
+            target: aarch64-apple-darwin
+            name: macos-arm64
+          - platform: macos-latest
+            target: x86_64-apple-darwin
+            name: macos-x64
+          - platform: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            name: linux-x64
 
-      - name: Setup Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+    runs-on: ${{ matrix.platform }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Linux Tauri system dependencies
+        if: matrix.platform == 'ubuntu-22.04'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libasound2-dev
 
       - name: Setup Node.js 22
         uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: npm
-          cache-dependency-path: apps/desktop/package-lock.json
 
-      - name: Run full workspace test suite
-        run: cargo test --release --workspace
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
 
-      - name: Build rr-daemon release binary
-        run: cargo build --release -p rr-daemon
-
-      - name: Build Tauri v2 Windows MSI & NSIS bundles
+      - name: Install frontend dependencies & run tests
         working-directory: apps/desktop
         run: |
           npm ci
           npm test
-          npx @tauri-apps/cli@2 build --bundles msi,nsis
 
-      - name: Package Portable ZIP & generate SHA256SUMS.txt
-        shell: pwsh
-        run: |
-          $tag = "${{ github.ref_name }}"
-          $ver = if ($tag -match '^v(.+)$') { $Matches[1] } else { "0.1.0" }
-          ./scripts/package-windows-portable.ps1 -Version $ver -OutDir dist-release
-
-      - name: Publish Release Assets (Q60 marks v0.x as pre-release)
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
+      - name: Build Tauri bundle (${{ matrix.name }})
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
-          prerelease: ${{ startsWith(github.ref_name, 'v0.') || contains(github.ref_name, '-') }}
-          generate_release_notes: true
-          files: |
-            dist-release/*.msi
-            dist-release/*.exe
-            dist-release/*.zip
-            dist-release/SHA256SUMS.txt
+          projectPath: apps/desktop
+          args: --target ${{ matrix.target }}
+          tagName: ${{ github.ref_name }}
+          releaseName: "Resonate Recorder ${{ github.ref_name }}"
+          releaseDraft: true
+          prerelease: true

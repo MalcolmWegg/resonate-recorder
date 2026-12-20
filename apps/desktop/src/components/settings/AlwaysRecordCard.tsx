@@ -92,7 +92,7 @@ export function AlwaysRecordCard() {
     if (picked) {
       void applyConfig({ ...cfg, targetDir: picked });
     } else {
-      setFeedback('Native Windows folder picker opens in desktop app (or type any drive path).');
+      setFeedback('Native OS folder picker opens in desktop app (or type any drive/folder path).');
     }
   };
 
@@ -197,7 +197,7 @@ export function AlwaysRecordCard() {
             value={cfg.targetDir}
             onChange={(e) => setCfg({ ...cfg, targetDir: e.target.value })}
             onBlur={() => void applyConfig(cfg)}
-            placeholder="e.g. F:\Resonate_Scratch"
+            placeholder="e.g. F:\Scratch or /Volumes/Scratch"
             aria-label="Always-Record Target Folder"
             className="flex-1 bg-bg-inset border border-border-hard px-2 py-1.5 text-text-primary"
           />

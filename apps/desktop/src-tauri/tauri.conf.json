@@ -28,18 +28,19 @@
   },
   "bundle": {
     "active": true,
-    "targets": ["msi", "nsis"],
+    "targets": "all",
     "publisher": "Resonate Productions",
     "copyright": "Copyright (c) 2026 Resonate Productions (MIT License)",
     "category": "AudioVideo",
-    "shortDescription": "Open-source Windows production sound cart recorder",
+    "shortDescription": "Open-source Windows, macOS & Linux production sound cart recorder",
     "longDescription": "Crash-safe multi-track BWF/RF64 production sound cart recorder with SMPTE LTC timecode, dual/triple-drive mirroring, DPC watchdog, and offline Whisper transcription.",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
       "icons/128x128@2x.png",
       "icons/icon.ico",
-      "icons/icon.png"
+      "icons/icon.png",
+      "icons/icon.icns"
     ],
     "windows": {
       "digestAlgorithm": "sha256",
@@ -49,9 +50,15 @@
       },
       "nsis": {
         "installMode": "both",
-        "languages": ["English"],
+        "languages": [
+          "English"
+        ],
         "displayLanguageSelector": false
       }
+    },
+    "macOS": {
+      "minimumSystemVersion": "12.0",
+      "entitlements": null
     }
   }
 }
