@@ -4,6 +4,7 @@
 use rr_core::{ToneConfig, ToneGenerator};
 use rr_storage::{scene_step_letter, scene_step_number};
 
+use crate::always_record_bridge::AlwaysRecordEngine;
 use crate::audio_io::LiveAudioSession;
 use crate::meter_engine::MeterProcessor;
 use crate::persistence_bridge::{load_session_from_disk, persist_take_and_manifest, save_manifest_to_disk};
@@ -19,6 +20,7 @@ pub struct DesktopEngine {
     pub audio: LiveAudioSession,
     pub recorder: DiskRecorder,
     pub playback: AudioPlaybackEngine,
+    pub always_record: AlwaysRecordEngine,
     meters: MeterProcessor,
     tone: ToneGenerator,
     frame_counter: u64,
@@ -69,6 +71,7 @@ impl DesktopEngine {
             audio: LiveAudioSession::new(DEFAULT_TRACK_COUNT),
             recorder,
             playback: AudioPlaybackEngine::new(),
+            always_record: AlwaysRecordEngine::new(),
             meters: MeterProcessor::new(DEFAULT_TRACK_COUNT),
             tone: ToneGenerator::new(48_000, ToneConfig::default()),
             frame_counter: 120_600,

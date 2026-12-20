@@ -1,5 +1,6 @@
 //! Resonate Recorder Tauri v2 desktop backend library.
 
+pub mod always_record_bridge;
 pub mod audio_io;
 pub mod commands;
 pub mod control_playback_bridge;
@@ -72,6 +73,11 @@ pub fn run() {
             commands::retag_take_metadata,
             commands::trash_take,
             commands::pick_folder,
+            commands::set_pre_roll_secs,
+            commands::get_always_record_config,
+            commands::set_always_record_config,
+            commands::get_always_record_status,
+            commands::rescue_missed_take,
             waveform_popout_bridge::read_take_waveform,
             waveform_popout_bridge::open_popout_window,
             control_playback_bridge::get_companion_info,

@@ -146,6 +146,7 @@ pub struct LiveAudioSession {
     pub tap: Arc<LiveMeterTap>,
     pub live_dsp: Arc<LiveDspTap>,
     record_sink: RecordSinkSlot,
+    always_rec_sink: RecordSinkSlot,
     stop_tx: Option<std::sync::mpsc::Sender<()>>,
 }
 
@@ -161,6 +162,7 @@ impl LiveAudioSession {
             tap: Arc::new(LiveMeterTap::new(max_channels)),
             live_dsp: Arc::new(LiveDspTap::new(15)),
             record_sink: Arc::new(Mutex::new(None)),
+            always_rec_sink: Arc::new(Mutex::new(None)),
             stop_tx: None,
         }
     }
@@ -169,6 +171,12 @@ impl LiveAudioSession {
     pub fn set_record_sink(&self, tx: Option<SyncSender<Vec<f32>>>) {
         if let Ok(mut guard) = self.record_sink.lock() {
             *guard = tx;
+        }
+    }
+
+    pub fn set_always_rec_sink(&self, sink: Option<SyncSender<Vec<f32>>>) {
+        if let Ok(mut guard) = self.always_rec_sink.lock() {
+            *guard = sink;
         }
     }
 
@@ -208,6 +216,7 @@ impl LiveAudioSession {
         let tap = Arc::clone(&self.tap);
         let live_dsp = Arc::clone(&self.live_dsp);
         let sink = Arc::clone(&self.record_sink);
+        let ar_sink = Arc::clone(&self.always_rec_sink);
         let (ready_tx, ready_rx) = std::sync::mpsc::channel::<Result<(usize, u32), String>>();
         let (stop_tx, stop_rx) = std::sync::mpsc::channel::<()>();
 
@@ -240,6 +249,7 @@ impl LiveAudioSession {
                         tap.push_interleaved_f32(data, ch);
                         live_dsp.push_callback(data, ch, sr);
                         forward_to_record_sink(&sink, data);
+                        forward_to_record_sink(&ar_sink, data);
                     },
                     err_fn,
                     None,
@@ -254,6 +264,7 @@ impl LiveAudioSession {
                         tap.push_interleaved_f32(&converted, ch);
                         live_dsp.push_callback(&converted, ch, sr);
                         forward_to_record_sink(&sink, &converted);
+                        forward_to_record_sink(&ar_sink, &converted);
                     },
                     err_fn,
                     None,
@@ -268,6 +279,7 @@ impl LiveAudioSession {
                         tap.push_interleaved_f32(&converted, ch);
                         live_dsp.push_callback(&converted, ch, sr);
                         forward_to_record_sink(&sink, &converted);
+                        forward_to_record_sink(&ar_sink, &converted);
                     },
                     err_fn,
                     None,

@@ -12,7 +12,7 @@ import { useTransportStore } from '../../stores/transportStore';
  * >=44x44px touch targets; >=8px gap between destructive/mutually-exclusive keys).
  */
 export function TransportActions() {
-  const { transport, preRollEnabled, preRollSecs, togglePreRoll, toneActive } =
+  const { transport, preRollEnabled, preRollSecs, cyclePreRollSecs, toneActive } =
     useTransportStore();
   const { wildArmed, toggleWildArmed } = useSlateStore();
   const isRec = transport === 'recording';
@@ -43,11 +43,11 @@ export function TransportActions() {
 
       <button
         type="button"
-        onClick={togglePreRoll}
+        onClick={cyclePreRollSecs}
         className={`hw-key min-h-[44px] px-2.5 text-xs font-mono ${
           preRollEnabled ? 'border-status-warn text-status-warn' : 'text-text-muted'
         }`}
-        title="Toggle 5-second Pre-Roll buffer (Ctrl+P)"
+        title="Cycle RAM Pre-Roll buffer: 5s / 10s / 15s / OFF (zero drive wear)"
       >
         PRE {preRollEnabled ? `${preRollSecs}s` : 'OFF'}
       </button>

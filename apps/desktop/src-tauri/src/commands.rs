@@ -252,3 +252,65 @@ pub fn trash_take(engine: State<'_, SharedEngine>, take_id: String) -> Result<St
 pub fn pick_folder(title: Option<String>) -> Result<Option<String>, String> {
     crate::take_ops_bridge::pick_folder_native(title.as_deref().unwrap_or("Select Folder"))
 }
+
+#[tauri::command]
+pub fn set_pre_roll_secs(engine: State<'_, SharedEngine>, secs: u8) -> Result<u8, String> {
+    let mut guard = lock_engine(&engine)?;
+    let clamped = secs.min(15);
+    guard.state.pre_roll_secs = clamped;
+    Ok(clamped)
+}
+
+#[tauri::command]
+pub fn get_always_record_config(
+    engine: State<'_, SharedEngine>,
+) -> Result<crate::always_record_bridge::AlwaysRecordConfigDto, String> {
+    Ok(lock_engine(&engine)?.always_record.config.clone())
+}
+
+#[tauri::command]
+pub fn set_always_record_config(
+    engine: State<'_, SharedEngine>,
+    config: crate::always_record_bridge::AlwaysRecordConfigDto,
+) -> Result<crate::always_record_bridge::AlwaysRecordStatusDto, String> {
+    let mut guard = lock_engine(&engine)?;
+    let src_ch = guard.audio.active_channels.max(2);
+    let sr = guard.audio.active_sample_rate.max(48_000);
+    let state_snap = guard.state.clone();
+    let sink = guard
+        .always_record
+        .configure_and_start(config, &state_snap, src_ch, sr)?;
+    guard.audio.set_always_rec_sink(sink);
+    Ok(guard.always_record.status())
+}
+
+#[tauri::command]
+pub fn get_always_record_status(
+    engine: State<'_, SharedEngine>,
+) -> Result<crate::always_record_bridge::AlwaysRecordStatusDto, String> {
+    Ok(lock_engine(&engine)?.always_record.status())
+}
+
+#[tauri::command]
+pub fn rescue_missed_take(
+    engine: State<'_, SharedEngine>,
+    duration_secs: Option<u32>,
+) -> Result<crate::types::TakeDto, String> {
+    let mut guard = lock_engine(&engine)?;
+    let want = duration_secs.unwrap_or(180).clamp(10, 600);
+    let (ram_buf, ram_ch, ram_sr) = guard.audio.live_dsp.snapshot_last_secs(want.min(60));
+    let pdir = std::path::PathBuf::from(guard.recorder.storage_paths().primary_dir);
+    let target_dir = guard.always_record.config.target_dir.clone();
+    let take = crate::always_record_bridge::rescue_missed_take_to_roll(
+        &target_dir,
+        &ram_buf,
+        ram_ch,
+        ram_sr,
+        want,
+        &guard.state,
+        &pdir,
+    )?;
+    crate::persistence_bridge::persist_take_and_manifest(&take, &guard.state, &pdir);
+    guard.state.takes.insert(0, take.clone());
+    Ok(take)
+}

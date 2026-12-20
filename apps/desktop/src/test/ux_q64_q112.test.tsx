@@ -183,4 +183,30 @@ describe('Locked UI/UX Decisions (Q64-Q112 Phase 1)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'SCRIPT' }));
     expect(screen.getByTestId('digital-script-page')).toBeInTheDocument();
   });
+
+  it('RAM Pre-Roll cycles 5s/10s/15s/OFF and Always-Record configures drive, GB cap, custom tracks & rescue', async () => {
+    render(<App />);
+
+    // Cycle RAM Pre-Roll: 5s -> 10s -> 15s -> OFF
+    fireEvent.click(screen.getByRole('button', { name: /PRE 5s/i }));
+    expect(screen.getByRole('button', { name: /PRE 10s/i })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /PRE 10s/i }));
+    expect(screen.getByRole('button', { name: /PRE 15s/i })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /PRE 15s/i }));
+    expect(screen.getByRole('button', { name: /PRE OFF/i })).toBeInTheDocument();
+
+    // Settings -> Drive Mirroring -> Always-Record Safety Tape
+    fireEvent.click(screen.getByRole('button', { name: 'SETTINGS' }));
+    fireEvent.click(screen.getByRole('button', { name: /DRIVE MIRRORING/i }));
+    expect(screen.getByLabelText('Always-Record Safety Tape')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '50 GB' }));
+    expect((screen.getByLabelText('Always-Record Space Cap GB') as HTMLInputElement).value).toBe('50');
+    fireEvent.click(screen.getByRole('button', { name: 'CUSTOM TRACKS' }));
+    expect(screen.getByLabelText('Custom Always-Record Tracks')).toBeInTheDocument();
+
+    const beforeTakes = useTakesStore.getState().takes.length;
+    fireEvent.click(screen.getByRole('button', { name: 'RESCUE 3M' }));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(useTakesStore.getState().takes.length).toBe(beforeTakes + 1);
+  });
 });

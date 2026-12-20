@@ -5,6 +5,7 @@ import { useRuntimeStore } from '../../stores/runtimeStore';
 import { useTracksStore } from '../../stores/tracksStore';
 import { AudioEngineTab } from './AudioEngineTab';
 import { CompanionControlCard } from './CompanionControlCard';
+import { AlwaysRecordCard } from './AlwaysRecordCard';
 import { StorageTab } from './StorageTab';
 import { ProfileTransferCard } from './ProfileTransferCard';
 import { UpdateRuntimeCard } from './UpdateRuntimeCard';
@@ -57,7 +58,7 @@ export function SettingsView() {
       <div className="p-3 overflow-y-auto flex flex-col gap-3">
         {tab === 'audio' && <AudioEngineTab />}
 
-        {tab === 'drives' && <StorageTab />}
+        {tab === 'drives' && (<div className="flex flex-col gap-3"><StorageTab /><AlwaysRecordCard /></div>)}
 
         {tab === 'templates' && (
           <div className="bg-bg-panel border border-border-hard p-3 flex flex-col gap-2.5 font-mono text-xs">

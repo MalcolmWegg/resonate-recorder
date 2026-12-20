@@ -158,3 +158,30 @@ export const cmdSaveLiveTimeMachine = (durationSecs = 30) =>
     'save_live_time_machine',
     { durationSecs },
   );
+export type AlwaysRecordTrackMode = 'mix_only' | 'armed_tracks' | 'custom';
+export interface AlwaysRecordConfig {
+  enabled: boolean;
+  targetDir: string;
+  maxGb: number;
+  trackMode: AlwaysRecordTrackMode;
+  customTrackIndices: number[];
+}
+export interface AlwaysRecordStatus {
+  active: boolean;
+  targetDir: string;
+  usedGb: number;
+  maxGb: number;
+  segmentCount: number;
+  pausedLowSpace: boolean;
+  statusMessage: string;
+}
+export const cmdSetPreRollSecs = (secs: number) =>
+  invokeBridge<number>('set_pre_roll_secs', { secs });
+export const cmdGetAlwaysRecordConfig = () =>
+  invokeBridge<AlwaysRecordConfig>('get_always_record_config');
+export const cmdSetAlwaysRecordConfig = (config: AlwaysRecordConfig) =>
+  invokeBridge<AlwaysRecordStatus>('set_always_record_config', { config });
+export const cmdGetAlwaysRecordStatus = () =>
+  invokeBridge<AlwaysRecordStatus>('get_always_record_status');
+export const cmdRescueMissedTake = (durationSecs = 180) =>
+  invokeBridge<import('./types').TakeEntry>('rescue_missed_take', { durationSecs });

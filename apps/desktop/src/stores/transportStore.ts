@@ -1,3 +1,4 @@
+import { cmdSetPreRollSecs } from '../ipc/commands';
 import { create } from 'zustand';
 import type { StatusBanner, TransportState } from '../ipc/types';
 
@@ -23,6 +24,7 @@ interface TransportStoreState {
   setSampleRate: (rate: number) => boolean;
   setBitDepth: (depth: number) => boolean;
   togglePreRoll: () => void;
+  cyclePreRollSecs: () => void;
   setPreRollSecs: (secs: number) => void;
   toggleTone: () => void;
   toggleHoldToneOnRec: () => void;
@@ -64,7 +66,21 @@ export const useTransportStore = create<TransportStoreState>((set, get) => ({
     set({ bitDepth });
     return true;
   },
-  togglePreRoll: () => set((s) => ({ preRollEnabled: !s.preRollEnabled })),
+  togglePreRoll: () =>
+    set((s) => {
+      const nextEnabled = !s.preRollEnabled;
+      void cmdSetPreRollSecs(nextEnabled ? s.preRollSecs : 0).catch(() => null);
+      return { preRollEnabled: nextEnabled };
+    }),
+  cyclePreRollSecs: () =>
+    set((s) => {
+      const order = [5, 10, 15, 0];
+      const cur = s.preRollEnabled ? s.preRollSecs : 0;
+      const idx = order.indexOf(cur);
+      const next = order[(idx + 1) % order.length];
+      void cmdSetPreRollSecs(next).catch(() => null);
+      return { preRollEnabled: next > 0, preRollSecs: next > 0 ? next : s.preRollSecs };
+    }),
   setPreRollSecs: (preRollSecs) => set({ preRollSecs: Math.max(0, Math.min(10, preRollSecs)) }),
   toggleTone: () => set((s) => ({ toneActive: !s.toneActive })),
   toggleHoldToneOnRec: () => set((s) => ({ holdToneOnRec: !s.holdToneOnRec })),
