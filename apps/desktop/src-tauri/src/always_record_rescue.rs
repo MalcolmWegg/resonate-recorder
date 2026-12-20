@@ -4,36 +4,17 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use rr_bwf::{BextChunk, BwfReader, BwfWriter, IxmlMetadata, SampleFormat, WavFormat, WriterConfig};
+use rr_bwf::{
+    BextChunk, BwfReader, BwfWriter, IxmlMetadata, SampleFormat, WavFormat, WriterConfig,
+};
 
 use crate::always_record_bridge::list_ar_segments_sorted;
 use crate::types::{FullStateDto, TakeDto};
 
-/// Parse `HH:MM:SS:FF` (or `HH:MM:SS;FF`) into samples since midnight at `sample_rate` & `fps`.
-pub fn parse_tc_to_samples(tc: &str, sample_rate: u32, fps: f64) -> Result<u64, String> {
-    let parts: Vec<&str> = tc.trim().split([':', ';']).collect();
-    if parts.len() != 4 {
-        return Err(format!("Invalid timecode '{tc}' (expected HH:MM:SS:FF)"));
-    }
-    let hh: u64 = parts[0].parse().map_err(|_| format!("Invalid hours in '{tc}'"))?;
-    let mm: u64 = parts[1].parse().map_err(|_| format!("Invalid minutes in '{tc}'"))?;
-    let ss: u64 = parts[2].parse().map_err(|_| format!("Invalid seconds in '{tc}'"))?;
-    let ff: u64 = parts[3].parse().map_err(|_| format!("Invalid frames in '{tc}'"))?;
-    if mm >= 60 || ss >= 60 || ff >= 60 {
-        return Err(format!("Out-of-range timecode '{tc}'"));
-    }
-    let total_secs = (hh * 3600 + mm * 60 + ss) as f64 + (ff as f64 / fps.max(1.0));
-    Ok((total_secs * f64::from(sample_rate.max(1))).round() as u64)
-}
-
-pub fn parse_fps_number(fps_str: &str) -> f64 {
-    match fps_str.trim() {
-        "24" => 24.0,
-        "25" => 25.0,
-        "29.97 DF" | "29.97 NDF" => 30000.0 / 1001.0,
-        "30" => 30.0,
-        _ => 24000.0 / 1001.0,
-    }
+/// Parse `HH:MM:SS:FF` (or `HH:MM:SS;FF`) into samples since midnight for the project
+/// frame-rate label (exact NTSC / drop-frame math via `rr-timecode`).
+pub fn parse_tc_to_samples(tc: &str, sample_rate: u32, fps: &str) -> Result<u64, String> {
+    crate::tc_clock::tc_str_to_samples(tc, fps, sample_rate)
 }
 
 /// Recover an exact `[tc_in, tc_out]` window from `_AlwaysRecord/` BWF segments (stitching across
@@ -45,7 +26,7 @@ pub fn rescue_timecode_range_to_roll(
     state: &FullStateDto,
     primary_dir: &Path,
 ) -> Result<TakeDto, String> {
-    let fps = parse_fps_number(&state.fps);
+    let fps = state.fps.as_str();
     let ar_dir = PathBuf::from(ar_target_dir.trim()).join("_AlwaysRecord");
     let segs = list_ar_segments_sorted(&ar_dir);
     if segs.is_empty() {
@@ -190,16 +171,23 @@ mod tests {
         // Segment 1: 01:00:00:00..01:00:01:00 (1s @ 48kHz, 24fps)
         // Segment 2: 01:00:01:00..01:00:02:00 (1s @ 48kHz, 24fps)
         let sr = 48_000_u32;
-        for (name, tc_start) in [("AR_1000.WAV", "01:00:00:00"), ("AR_2000.WAV", "01:00:01:00")] {
-            let tref = parse_tc_to_samples(tc_start, sr, 24.0).expect("tc");
+        for (name, tc_start) in [
+            ("AR_1000.WAV", "01:00:00:00"),
+            ("AR_2000.WAV", "01:00:01:00"),
+        ] {
+            let tref = parse_tc_to_samples(tc_start, sr, "24").expect("tc");
             let fmt = WavFormat::new(2, sr, SampleFormat::Pcm24).expect("fmt");
-            let bext = BextChunk { time_reference: tref, ..BextChunk::default() };
+            let bext = BextChunk {
+                time_reference: tref,
+                ..BextChunk::default()
+            };
             let mut w = BwfWriter::create(
                 ar_dir.join(name),
                 WriterConfig::new(fmt, bext, IxmlMetadata::default()),
             )
             .expect("create");
-            w.write_interleaved_f32(&vec![0.15_f32; sr as usize * 2]).expect("write");
+            w.write_interleaved_f32(&vec![0.15_f32; sr as usize * 2])
+                .expect("write");
             w.finalize().expect("finalize");
         }
 
@@ -219,7 +207,7 @@ mod tests {
         assert_eq!(meta.frame_count, 48_000);
         assert_eq!(
             meta.bext.expect("bext").time_reference,
-            parse_tc_to_samples("01:00:00:12", sr, 24.0).expect("tref")
+            parse_tc_to_samples("01:00:00:12", sr, "24").expect("tref")
         );
 
         let _ = fs::remove_dir_all(&dir);

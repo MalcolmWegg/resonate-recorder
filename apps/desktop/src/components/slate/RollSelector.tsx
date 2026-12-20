@@ -17,7 +17,7 @@ export function RollSelector() {
         disabled={isRecording}
         onClick={triggerNewRollAction}
         className="hw-key min-h-[44px] px-2.5 text-[11px]"
-        title="Q25: Wrap roll (PDF+CSV+ALE+MHL), verify mirror, advance to next roll"
+        title="Advance to the next roll (export the closed roll's reports from Reports)"
       >
         NEW ROLL
       </button>

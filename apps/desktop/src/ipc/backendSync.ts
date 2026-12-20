@@ -1,0 +1,236 @@
+/**
+ * Keeps the React stores and the Rust `DesktopEngine` in lock-step in the desktop app.
+ *
+ * The backend is the single source of truth for transport, slate, track arm and the take
+ * log: the UI hydrates from `get_full_state`, pushes every slate / arm / solo edit to the
+ * backend, and re-reads backend state whenever the meter stream reports that it changed
+ * outside a UI command (remote control). In the browser demo (no Tauri) this is a no-op.
+ */
+import { cmdGetFullState, cmdSetSlate, cmdSyncTracks } from './commands';
+import { isTauriRuntime } from './daemonClient';
+import type { FullStateSnapshot, MeterFrame, StatusBanner } from './types';
+import { useDiagnosticsStore } from '../stores/diagnosticsStore';
+import { useSlateStore } from '../stores/slateStore';
+import { useTakesStore } from '../stores/takesStore';
+import { useTracksStore } from '../stores/tracksStore';
+import { useTransportStore } from '../stores/transportStore';
+
+/** Banner codes raised/cleared by the backend health monitor. */
+export const BACKEND_BANNER_CODES = [
+  'AUDIO_DEVICE',
+  'DROPOUT',
+  'REC_FAIL',
+  'BACKUP_FAIL',
+  'UNPATCHED',
+  'REMOTE',
+  'ALWAYS_RECORD',
+] as const;
+
+const SYNC_ERROR_CODE = 'BACKEND_SYNC';
+
+let applying = false;
+let started = false;
+let lastStateRev = 0;
+let pending: Promise<unknown> = Promise.resolve();
+let unsubscribers: Array<() => void> = [];
+
+interface SlateFields {
+  scene: string;
+  take: number;
+  roll: string;
+  notes: string;
+  wildArmed: boolean;
+}
+let lastSlate: SlateFields | null = null;
+let lastArmed: boolean[] = [];
+let lastSolo: boolean[] = [];
+
+function pickSlate(): SlateFields {
+  const s = useSlateStore.getState();
+  return { scene: s.scene, take: s.take, roll: s.roll, notes: s.notes, wildArmed: s.wildArmed };
+}
+
+function trackFlags(): { armed: boolean[]; solo: boolean[] } {
+  const tracks = [...useTracksStore.getState().tracks].sort((a, b) => a.index - b.index);
+  return { armed: tracks.map((t) => t.armed), solo: tracks.map((t) => t.solo) };
+}
+
+function sameFlags(a: boolean[], b: boolean[]): boolean {
+  return a.length === b.length && a.every((v, i) => v === b[i]);
+}
+
+/** Report a backend refusal/failure as a visible banner. */
+export function reportBackendError(message: string, code = SYNC_ERROR_CODE): void {
+  useTransportStore.getState().pushBanner({
+    id: `b-${code}`,
+    severity: 'CRITICAL',
+    code,
+    message,
+  });
+}
+
+/** Apply a backend snapshot to every store (without echoing changes back). */
+export function applySnapshot(snap: FullStateSnapshot): void {
+  applying = true;
+  try {
+    useSlateStore.setState({
+      project: snap.project,
+      roll: snap.roll,
+      scene: snap.scene,
+      take: snap.take,
+      notes: snap.notes,
+      wildArmed: snap.wildArmed,
+    });
+    useTransportStore.setState({
+      transport: snap.transport,
+      fps: snap.fps,
+      sampleRate: snap.sampleRate,
+      bitDepth: snap.bitDepth,
+      preRollSecs: snap.preRollSecs > 0 ? snap.preRollSecs : useTransportStore.getState().preRollSecs,
+      preRollEnabled: snap.preRollSecs > 0,
+      timecode: snap.timecode,
+      tcSource: snap.tcSource,
+      tcLocked: snap.tcLocked,
+      toneActive: snap.toneActive,
+    });
+    useTracksStore.setState((s) => ({
+      tracks: s.tracks.map((t) => {
+        const b = snap.tracks.find((bt) => bt.index === t.index);
+        return b
+          ? { ...t, armed: b.armed, solo: b.solo, name: b.name, inputSource: b.inputSource, ltcChannel: b.ltcChannel }
+          : t;
+      }),
+    }));
+    useTakesStore.getState().setTakes(snap.takes);
+    useDiagnosticsStore.getState().setDrives(snap.drives);
+    applyBackendBanners(snap.banners);
+    lastSlate = pickSlate();
+    const flags = trackFlags();
+    lastArmed = flags.armed;
+    lastSolo = flags.solo;
+  } finally {
+    applying = false;
+  }
+}
+
+/** Replace backend-owned banners with the backend's current set. */
+export function applyBackendBanners(banners: StatusBanner[]): void {
+  const transport = useTransportStore.getState();
+  const owned = new Set<string>(BACKEND_BANNER_CODES);
+  const incoming = new Set(banners.map((b) => b.code));
+  for (const b of transport.banners) {
+    if (owned.has(b.code) && !incoming.has(b.code)) transport.dismissBanner(b.code);
+  }
+  for (const b of banners) {
+    const cur = useTransportStore.getState().banners.find((x) => x.code === b.code);
+    if (!cur || cur.message !== b.message || cur.severity !== b.severity) transport.pushBanner(b);
+  }
+}
+
+/** Re-read the full backend state and apply it. */
+export async function refreshFromBackend(): Promise<void> {
+  const snap = await cmdGetFullState();
+  if (snap) applySnapshot(snap);
+}
+
+function enqueue<T>(job: () => Promise<T>): Promise<T> {
+  const next = pending.then(job, job);
+  pending = next.catch(() => undefined);
+  return next;
+}
+
+async function pushSlate(): Promise<void> {
+  const cur = pickSlate();
+  const prev = lastSlate;
+  if (!prev) return;
+  const diff: Partial<SlateFields> = {};
+  (Object.keys(cur) as Array<keyof SlateFields>).forEach((k) => {
+    if (cur[k] !== prev[k]) (diff as Record<string, unknown>)[k] = cur[k];
+  });
+  if (Object.keys(diff).length === 0) return;
+  lastSlate = cur;
+  try {
+    await cmdSetSlate(diff);
+    useTransportStore.getState().dismissBanner(SYNC_ERROR_CODE);
+  } catch (err) {
+    reportBackendError(String(err));
+    await refreshFromBackend().catch(() => undefined);
+  }
+}
+
+async function pushTracks(): Promise<void> {
+  const { armed, solo } = trackFlags();
+  if (sameFlags(armed, lastArmed) && sameFlags(solo, lastSolo)) return;
+  lastArmed = armed;
+  lastSolo = solo;
+  try {
+    await cmdSyncTracks(armed, solo);
+    useTransportStore.getState().dismissBanner(SYNC_ERROR_CODE);
+  } catch (err) {
+    reportBackendError(String(err));
+    await refreshFromBackend().catch(() => undefined);
+  }
+}
+
+/** Resolve once every queued slate/track push has reached the backend. */
+export async function flushBackendSync(): Promise<void> {
+  if (!started) return;
+  await enqueue(async () => {
+    await pushSlate();
+    await pushTracks();
+  });
+}
+
+/** Apply backend-only fields carried on every meter frame. */
+export function handleMeterFrame(frame: MeterFrame): void {
+  if (!started) return;
+  const t = useTransportStore.getState();
+  if (frame.tcSource !== undefined && (t.tcSource !== frame.tcSource || t.tcLocked !== frame.tcLocked)) {
+    useTransportStore.setState({ tcSource: frame.tcSource, tcLocked: !!frame.tcLocked });
+  }
+  if (frame.banners) applyBackendBanners(frame.banners);
+  const d = useDiagnosticsStore.getState();
+  if (d.dpcPeakUs !== frame.dpcPeakUs || d.dpcSeverity !== frame.dpcSeverity) {
+    useDiagnosticsStore.setState({
+      dpcPeakUs: frame.dpcPeakUs,
+      dpcP99Us: frame.dpcP99Us,
+      dpcSeverity: frame.dpcSeverity,
+    });
+  }
+  if (frame.stateRev !== undefined && frame.stateRev !== lastStateRev) {
+    lastStateRev = frame.stateRev;
+    void enqueue(refreshFromBackend);
+  }
+}
+
+/** Hydrate from the backend and start pushing UI edits to it (desktop app only). */
+export async function initBackendSync(): Promise<void> {
+  if (started || !isTauriRuntime()) return;
+  started = true;
+  try {
+    await refreshFromBackend();
+  } catch (err) {
+    reportBackendError(`Could not load recorder state: ${String(err)}`);
+  }
+  unsubscribers.push(
+    useSlateStore.subscribe(() => {
+      if (!applying) void enqueue(pushSlate);
+    }),
+    useTracksStore.subscribe(() => {
+      if (!applying) void enqueue(pushTracks);
+    }),
+  );
+}
+
+/** Test helper: reset module state. */
+export function resetBackendSyncForTests(): void {
+  unsubscribers.forEach((u) => u());
+  unsubscribers = [];
+  started = false;
+  applying = false;
+  lastStateRev = 0;
+  lastSlate = null;
+  lastArmed = [];
+  lastSolo = [];
+  pending = Promise.resolve();
+}

@@ -21,7 +21,7 @@ export function TransportActions() {
     <div className="flex flex-nowrap items-center gap-1.5" aria-label="Transport Keys">
       <button
         type="button"
-        onClick={startRecordingAction}
+        onClick={() => void startRecordingAction()}
         aria-label="Record"
         className={`hw-key min-w-[84px] min-h-[44px] px-3 text-sm font-mono font-bold whitespace-nowrap ${
           isRec
@@ -34,7 +34,7 @@ export function TransportActions() {
 
       <button
         type="button"
-        onClick={stopRecordingAction}
+        onClick={() => void stopRecordingAction()}
         aria-label="Stop"
         className="hw-key min-w-[76px] min-h-[44px] px-3 text-sm font-mono whitespace-nowrap"
       >
@@ -57,7 +57,7 @@ export function TransportActions() {
 
       <button
         type="button"
-        onClick={markFalseTakeAction}
+        onClick={() => void markFalseTakeAction()}
         className="hw-key min-h-[44px] px-3 text-xs font-mono whitespace-nowrap border-status-falseTake text-status-falseTake"
         title="Tag False Take, move to FalseTakes/, decrement Take (Ctrl+F)"
       >

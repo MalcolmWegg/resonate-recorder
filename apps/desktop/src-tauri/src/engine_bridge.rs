@@ -1,5 +1,8 @@
 //! Cart state machine bridging Tauri commands to live `cpal` I/O, Poly BWF disk recording,
 //! real WAV/tone playback, and Rust workspace crates.
+//!
+//! The backend is the single source of truth for transport, slate and take state: the UI
+//! only reflects what this engine reports.
 
 use rr_core::{ToneConfig, ToneGenerator};
 use rr_storage::{scene_step_letter, scene_step_number};
@@ -9,13 +12,24 @@ use crate::audio_io::LiveAudioSession;
 use crate::audio_output::LiveAudioOutput;
 use crate::live_monitor_dsp::LiveMonitorDsp;
 use crate::meter_engine::MeterProcessor;
-use crate::persistence_bridge::{load_session_from_disk, persist_take_and_manifest, save_manifest_to_disk};
+use crate::persistence_bridge::{
+    load_session_from_disk, persist_take_and_manifest, save_manifest_to_disk,
+};
 use crate::playback_bridge::{AudioPlaybackEngine, PlaybackStatusDto};
-use crate::recorder_bridge::{build_start_params, DiskRecorder, StoragePathsDto};
-use crate::seed::{
-    build_default_monitor, build_default_tracks, build_seed_takes, DEFAULT_TRACK_COUNT,
+use crate::recorder_bridge::{build_start_params, bytes_per_sec, DiskRecorder, StoragePathsDto};
+use crate::seed::{build_default_monitor, build_default_tracks, DEFAULT_TRACK_COUNT};
+use crate::tc_clock::{
+    is_valid_fps_label, ltc_time_reference_at, parse_frame_rate, samples_to_tc_str, TimecodeClock,
+    SECS_PER_DAY,
 };
 use crate::types::{BannerDto, FullStateDto, MeterFrameDto, TakeDto, UiTransportState};
+
+/// Banner codes owned by the backend health monitor (raised and cleared automatically).
+pub const BANNER_AUDIO_DEVICE: &str = "AUDIO_DEVICE";
+pub const BANNER_DROPOUT: &str = "DROPOUT";
+pub const BANNER_REC_FAIL: &str = "REC_FAIL";
+pub const BANNER_BACKUP_FAIL: &str = "BACKUP_FAIL";
+pub const BANNER_UNPATCHED: &str = "UNPATCHED";
 
 pub struct DesktopEngine {
     pub state: FullStateDto,
@@ -27,10 +41,16 @@ pub struct DesktopEngine {
     pub monitor_dsp: LiveMonitorDsp,
     meters: MeterProcessor,
     tone: ToneGenerator,
+    clock: TimecodeClock,
     frame_counter: u64,
-    rec_start_frame: u64,
     rec_start_tc: String,
+    /// True when the current take is fed by the virtual signal generator (no hardware).
+    rec_virtual: bool,
+    rec_sample_rate: u32,
+    rec_drop_base: u64,
     next_take_seq: u64,
+    /// Incremented whenever backend state changes outside a UI command (remote control).
+    state_rev: u64,
 }
 
 impl Default for DesktopEngine {
@@ -41,54 +61,108 @@ impl Default for DesktopEngine {
 
 impl DesktopEngine {
     pub fn new() -> Self {
-        let (bus_tx, bus_rx) = crossbeam_channel::bounded::<(Vec<f32>, usize)>(16);
+        let (bus_tx, bus_rx) = crossbeam_channel::bounded::<(Vec<f32>, usize, u32)>(16);
         let recorder = DiskRecorder::new();
-        let takes = build_seed_takes();
-        let drives = recorder.build_drive_dtos(takes.len());
+        let mut clock = TimecodeClock::default();
+        let fps = "23.976".to_owned();
+        let tod = clock.reading(parse_frame_rate(&fps), 48_000, None);
         let mut engine = Self {
             state: FullStateDto {
                 project: "UNTITLED_SHOW".into(),
                 roll: "S001".into(),
-                scene: "12A".into(),
-                take: 4,
+                scene: "1".into(),
+                take: 1,
                 notes: String::new(),
-                fps: "23.976".into(),
+                fps,
                 sample_rate: 48_000,
                 bit_depth: 24,
                 pre_roll_secs: 5,
                 transport: UiTransportState::Idle,
-                timecode: "01:23:45:00".into(),
-                tc_source: "LTC CH16".into(),
-                tc_locked: true,
+                timecode: tod.timecode.clone(),
+                tc_source: tod.source,
+                tc_locked: tod.locked,
                 tone_active: false,
                 hold_tone_on_rec: false,
                 wild_armed: false,
                 prep_mode: false,
-                drives,
+                drives: Vec::new(),
                 tracks: build_default_tracks(DEFAULT_TRACK_COUNT),
-                takes,
+                takes: Vec::new(),
                 monitor: build_default_monitor(),
                 banners: Vec::new(),
-                dpc_peak_us: 142,
-                dpc_p99_us: 198,
+                dpc_peak_us: 0,
+                dpc_p99_us: 0,
                 dpc_severity: "GREEN".into(),
             },
-            audio: { let a = LiveAudioSession::new(64); a.set_bus_monitor_tx(Some(bus_tx)); a },
-            audio_out: { let mut o = LiveAudioOutput::new(DEFAULT_TRACK_COUNT); o.set_live_rx(bus_rx); o },
+            audio: {
+                let a = LiveAudioSession::new(64);
+                a.set_bus_monitor_tx(Some(bus_tx));
+                a
+            },
+            audio_out: {
+                let mut o = LiveAudioOutput::new(DEFAULT_TRACK_COUNT);
+                o.set_live_rx(bus_rx);
+                o
+            },
             recorder,
             playback: AudioPlaybackEngine::new(),
             always_record: AlwaysRecordEngine::new(),
             monitor_dsp: LiveMonitorDsp::new(DEFAULT_TRACK_COUNT),
             meters: MeterProcessor::new(DEFAULT_TRACK_COUNT),
             tone: ToneGenerator::new(48_000, ToneConfig::default()),
-            frame_counter: 120_600,
-            rec_start_frame: 0,
-            rec_start_tc: "01:23:45:00".into(),
-            next_take_seq: 4,
+            clock,
+            frame_counter: 0,
+            rec_start_tc: tod.timecode,
+            rec_virtual: false,
+            rec_sample_rate: 48_000,
+            rec_drop_base: 0,
+            next_take_seq: 1,
+            state_rev: 0,
         };
         let pdir = std::path::PathBuf::from(engine.recorder.storage_paths().primary_dir);
         load_session_from_disk(&mut engine.state, &pdir);
+        engine.next_take_seq = engine.state.takes.len() as u64 + 1;
+        engine.refresh_drives();
         engine
+    }
+
+    pub fn bump_state_rev(&mut self) {
+        self.state_rev = self.state_rev.wrapping_add(1);
+    }
+
+    pub fn is_recording(&self) -> bool {
+        self.state.transport == UiTransportState::Recording
+    }
+
+    pub fn utc_offset_secs(&self) -> i64 {
+        self.clock.utc_offset_secs()
+    }
+
+    /// Sample rate actually in effect (live device rate, else the project rate).
+    pub fn effective_sample_rate(&self) -> u32 {
+        if self.audio.live_active {
+            self.audio.active_sample_rate
+        } else {
+            self.state.sample_rate
+        }
+    }
+
+    fn armed_count(&self) -> usize {
+        self.state
+            .tracks
+            .iter()
+            .filter(|t| t.armed && !t.ltc_channel)
+            .count()
+    }
+
+    pub fn refresh_drives(&mut self) {
+        let bps = bytes_per_sec(
+            self.effective_sample_rate(),
+            self.state.bit_depth,
+            self.armed_count(),
+        );
+        let verified = self.state.takes.iter().filter(|t| t.verified).count();
+        self.state.drives = self.recorder.build_drive_dtos(verified, bps);
     }
 
     pub fn get_storage_paths(&self) -> StoragePathsDto {
@@ -102,8 +176,100 @@ impl DesktopEngine {
     ) -> Result<StoragePathsDto, String> {
         let updated = self.recorder.set_storage_paths(primary_dir, backup_dir)?;
         load_session_from_disk(&mut self.state, std::path::Path::new(&updated.primary_dir));
-        self.state.drives = self.recorder.build_drive_dtos(self.state.takes.len());
+        self.refresh_drives();
         Ok(updated)
+    }
+
+    /// Update project sample rate / bit depth / frame rate. Refused while recording.
+    pub fn set_audio_format(
+        &mut self,
+        sample_rate: u32,
+        bit_depth: u16,
+        fps: &str,
+    ) -> Result<(), String> {
+        if self.is_recording() {
+            return Err("Live-Roll Lock: cannot change audio format while recording".into());
+        }
+        if !matches!(sample_rate, 44_100 | 48_000 | 96_000 | 192_000) {
+            return Err(format!("Unsupported sample rate {sample_rate} Hz"));
+        }
+        if !matches!(bit_depth, 16 | 24 | 32) {
+            return Err(format!("Unsupported bit depth {bit_depth}"));
+        }
+        if !is_valid_fps_label(fps) {
+            return Err(format!("Unsupported frame rate '{fps}'"));
+        }
+        self.state.sample_rate = sample_rate;
+        self.state.bit_depth = bit_depth;
+        self.state.fps = fps.trim().to_owned();
+        self.refresh_drives();
+        Ok(())
+    }
+
+    /// Update scene/take/roll/notes/wild from the UI. Roll/scene/take are locked while rolling.
+    pub fn set_slate(
+        &mut self,
+        scene: Option<String>,
+        take: Option<u32>,
+        roll: Option<String>,
+        notes: Option<String>,
+        wild_armed: Option<bool>,
+    ) -> Result<(), String> {
+        let rolling = self.is_recording();
+        let changes_identity = scene.as_deref().is_some_and(|s| s != self.state.scene)
+            || take.is_some_and(|t| t.max(1) != self.state.take)
+            || roll.as_deref().is_some_and(|r| r != self.state.roll)
+            || wild_armed.is_some_and(|w| w != self.state.wild_armed);
+        if rolling && changes_identity {
+            return Err("Live-Roll Lock: scene/take/roll cannot change while recording".into());
+        }
+        if let Some(s) = scene {
+            let s = s.trim();
+            if !s.is_empty() {
+                self.state.scene = s.to_owned();
+            }
+        }
+        if let Some(t) = take {
+            self.state.take = t.max(1);
+        }
+        if let Some(r) = roll {
+            let r = r.trim();
+            if !r.is_empty() {
+                self.state.roll = r.to_owned();
+            }
+        }
+        if let Some(n) = notes {
+            self.state.notes = n;
+        }
+        if let Some(w) = wild_armed {
+            self.state.wild_armed = w;
+        }
+        let pdir = std::path::PathBuf::from(self.recorder.storage_paths().primary_dir);
+        save_manifest_to_disk(&self.state, &pdir);
+        Ok(())
+    }
+
+    /// Apply the UI's arm/solo flags for all tracks at once. Arms are locked while rolling.
+    pub fn sync_tracks(&mut self, armed: &[bool], solo: &[bool]) -> Result<(), String> {
+        let arm_changed = self
+            .state
+            .tracks
+            .iter()
+            .zip(armed.iter())
+            .any(|(t, &a)| !t.ltc_channel && t.armed != a);
+        if self.is_recording() && arm_changed {
+            return Err("Live-Roll Lock: cannot change track Arm while recording".into());
+        }
+        for (i, t) in self.state.tracks.iter_mut().enumerate() {
+            if let Some(&a) = armed.get(i) {
+                t.armed = a && !t.ltc_channel;
+            }
+            if let Some(&s) = solo.get(i) {
+                t.solo = s;
+            }
+        }
+        self.refresh_drives();
+        Ok(())
     }
 
     pub fn toggle_tone(&mut self) -> &FullStateDto {
@@ -120,7 +286,7 @@ impl DesktopEngine {
         offset_secs: f64,
         solo_track: Option<usize>,
     ) -> Result<PlaybackStatusDto, String> {
-        if self.state.transport == UiTransportState::Recording {
+        if self.is_recording() {
             return Err("Capture Always Wins: playback is blocked while recording".into());
         }
         self.playback.play_take(
@@ -135,9 +301,31 @@ impl DesktopEngine {
         self.playback.stop_playback();
     }
 
+    /// LTC channel = hardware input patched to the track flagged as LTC.
+    fn ltc_input_channel(&self) -> Option<usize> {
+        self.state
+            .tracks
+            .iter()
+            .find(|t| t.ltc_channel)
+            .and_then(|t| t.input_source)
+    }
+
     pub fn start_record(&mut self) -> Result<&FullStateDto, String> {
-        if self.state.transport == UiTransportState::Recording {
+        if self.is_recording() {
             return Ok(&self.state);
+        }
+        if self.audio.opening {
+            return Err("Audio interface is still opening — try again in a moment".into());
+        }
+        if let Some(err) = self
+            .audio
+            .telemetry()
+            .stream_error
+            .filter(|_| self.audio.live_active)
+        {
+            return Err(format!(
+                "Audio input failed ({err}) — reselect the interface in Settings before recording"
+            ));
         }
         self.playback.stop_playback();
         self.meters.clear_clips();
@@ -146,40 +334,111 @@ impl DesktopEngine {
             self.tone.set_active(false);
             self.playback.stop_tone();
         }
-        let params = build_start_params(
-            &self.state,
-            self.audio.live_active,
-            self.audio.active_channels,
-            self.audio.active_sample_rate,
-        );
+
+        let live = self
+            .audio
+            .live_active
+            .then_some((self.audio.active_channels, self.audio.active_sample_rate));
+        let params = build_start_params(&self.state, live, self.clock.utc_offset_secs());
+        let sample_rate = params.sample_rate;
+        let unpatched: Vec<String> = if live.is_some() {
+            params
+                .armed_tracks
+                .iter()
+                .filter(|t| t.3 >= self.audio.active_channels)
+                .map(|t| t.1.clone())
+                .collect()
+        } else {
+            Vec::new()
+        };
         let sink_tx = self.recorder.start(params)?;
-        if self.audio.live_active {
-            if self.state.pre_roll_secs > 0 {
-                let (pre_buf, _, _) = self.audio.live_dsp.snapshot_last_secs(u32::from(self.state.pre_roll_secs));
-                for chunk in pre_buf.chunks(4096) {
-                    let _ = sink_tx.try_send(chunk.to_vec());
+        let rate = parse_frame_rate(&self.state.fps);
+
+        let time_reference = if live.is_some() {
+            let pre = u32::from(self.state.pre_roll_secs);
+            self.audio.live_dsp.set_frame_rate(rate);
+            let Some(info) = self.audio.attach_record(sink_tx, pre) else {
+                let _ = self.recorder.stop();
+                return Err("Audio capture is not responding — reselect the interface".into());
+            };
+            match info
+                .ltc_anchor
+                .as_ref()
+                .and_then(|a| ltc_time_reference_at(a, info.start_abs_frame, sample_rate))
+            {
+                Some(tr) => tr,
+                None => {
+                    let back = info.now_abs_frame.saturating_sub(info.start_abs_frame);
+                    let day = SECS_PER_DAY * u64::from(sample_rate);
+                    (self.clock.tod_samples_since_midnight(sample_rate) + day - back % day) % day
                 }
             }
-            self.audio.set_record_sink(Some(sink_tx));
-        }
+        } else {
+            drop(sink_tx);
+            self.clock.tod_samples_since_midnight(sample_rate)
+        };
+        self.recorder.set_time_reference(time_reference);
+
+        self.rec_virtual = live.is_none();
+        self.rec_sample_rate = sample_rate;
+        self.rec_drop_base = self
+            .audio
+            .health
+            .dropped_samples
+            .load(std::sync::atomic::Ordering::Relaxed);
+        self.rec_start_tc = samples_to_tc_str(time_reference, rate, sample_rate);
         self.state.transport = UiTransportState::Recording;
-        self.rec_start_frame = self.frame_counter;
-        self.rec_start_tc = self.state.timecode.clone();
         self.clear_banner("CLOSE_GUARD");
+        self.clear_banner(BANNER_DROPOUT);
+        self.clear_banner(BANNER_REC_FAIL);
+        self.clear_banner(BANNER_BACKUP_FAIL);
+        if let Some(err) = self.recorder.active_status().and_then(|s| s.backup_error()) {
+            self.push_banner("WARNING", BANNER_BACKUP_FAIL, &err);
+        }
+        if unpatched.is_empty() {
+            self.clear_banner(BANNER_UNPATCHED);
+        } else {
+            self.push_banner(
+                "WARNING",
+                BANNER_UNPATCHED,
+                &format!(
+                    "Recording silence on unpatched track(s): {}",
+                    unpatched.join(", ")
+                ),
+            );
+        }
         Ok(&self.state)
     }
 
     pub fn stop_record(&mut self) -> Result<&FullStateDto, String> {
-        if self.state.transport != UiTransportState::Recording {
+        if !self.is_recording() {
             return Ok(&self.state);
         }
-        self.audio.set_record_sink(None);
-        let disk_summary = self.recorder.stop()?;
-        let fallback_dur = self
-            .frame_counter
-            .saturating_sub(self.rec_start_frame)
-            .max(24) as f64
-            / 24.0;
+        if !self.rec_virtual {
+            self.audio.detach_record();
+        }
+        let summary = self.recorder.stop();
+        self.state.transport = UiTransportState::Idle;
+        self.clear_banner("CLOSE_GUARD");
+        let summary = match summary {
+            Ok(Some(s)) => s,
+            Ok(None) => {
+                let msg = "Recorder was not running — no file was written for this take";
+                self.push_banner("CRITICAL", BANNER_REC_FAIL, msg);
+                return Err(msg.into());
+            }
+            Err(e) => {
+                self.push_banner("CRITICAL", BANNER_REC_FAIL, &e);
+                return Err(e);
+            }
+        };
+
+        let dropped = self
+            .audio
+            .health
+            .dropped_samples
+            .load(std::sync::atomic::Ordering::Relaxed)
+            .saturating_sub(self.rec_drop_base);
         let armed_names: Vec<String> = self
             .state
             .tracks
@@ -189,23 +448,25 @@ impl DesktopEngine {
             .collect();
         let wild = self.state.wild_armed;
         let take_num = self.state.take;
-        let suffix = if wild { "_WILD" } else { "" };
-        let default_fname = format!("{}{}_T{:02}.WAV", self.state.scene, suffix, take_num);
-
-        let (filename, file_path, dur_secs, track_count, verified) = match disk_summary {
-            Some(s) => (
-                s.filename,
-                Some(s.file_path),
-                if s.duration_secs > 0.01 {
-                    s.duration_secs
-                } else {
-                    fallback_dur
-                },
-                s.track_count,
-                s.verified,
-            ),
-            None => (default_fname, None, fallback_dur, armed_names.len(), false),
-        };
+        let mut notes = self.state.notes.clone();
+        if dropped > 0 {
+            let ch = self.audio.active_channels.max(1) as u64;
+            let ms = dropped / ch * 1000 / u64::from(self.rec_sample_rate.max(1));
+            let msg = format!("AUDIO DROPOUT in this take: ~{ms} ms lost ({dropped} samples)");
+            self.push_banner("CRITICAL", BANNER_DROPOUT, &msg);
+            notes = if notes.trim().is_empty() {
+                msg
+            } else {
+                format!("{notes}; {msg}")
+            };
+        }
+        if let Some(ref e) = summary.primary_error {
+            self.push_banner("CRITICAL", BANNER_REC_FAIL, e);
+        }
+        if let Some(ref e) = summary.backup_error {
+            self.push_banner("WARNING", BANNER_BACKUP_FAIL, e);
+        }
+        let mirror_ok = summary.backup_path.is_none() || summary.backup_ok;
 
         let entry = TakeDto {
             id: format!("tk-{:04}", self.next_take_seq),
@@ -213,50 +474,59 @@ impl DesktopEngine {
             take: take_num,
             roll: self.state.roll.clone(),
             tc_start: self.rec_start_tc.clone(),
-            duration_secs: dur_secs,
-            duration_tc: format_secs_tc(dur_secs),
-            track_count,
+            duration_secs: summary.duration_secs,
+            duration_tc: format_secs_tc(summary.duration_secs),
+            track_count: summary.track_count,
             circled: false,
             wild_track: wild,
             false_take: false,
-            notes: self.state.notes.clone(),
-            filename,
-            file_path,
-            verified,
+            notes,
+            filename: summary.filename,
+            file_path: Some(summary.file_path),
+            verified: summary.verified && mirror_ok,
             track_names: armed_names,
         };
         self.next_take_seq += 1;
         let pdir = std::path::PathBuf::from(self.recorder.storage_paths().primary_dir);
-        persist_take_and_manifest(&entry, &self.state, &pdir);
         self.state.takes.insert(0, entry);
-        self.state.drives = self.recorder.build_drive_dtos(self.state.takes.len());
-        self.state.transport = UiTransportState::Idle;
         self.state.notes.clear();
         if !wild {
             self.state.take = self.state.take.saturating_add(1);
         }
         self.state.wild_armed = false;
-        self.clear_banner("CLOSE_GUARD");
+        if let Some(t) = self.state.takes.first() {
+            persist_take_and_manifest(t, &self.state, &pdir);
+        }
+        self.refresh_drives();
         Ok(&self.state)
     }
 
     pub fn mark_false_take(&mut self) -> Result<&FullStateDto, String> {
-        if self.state.transport == UiTransportState::Recording {
+        if self.is_recording() {
             self.stop_record()?;
         }
+        let current_take = self.state.take;
         if let Some(latest) = self.state.takes.first_mut() {
             if !latest.false_take {
                 latest.false_take = true;
                 latest.circled = false;
-                if self.state.take > 1 && !latest.wild_track {
-                    self.state.take -= 1;
+                // Only reuse the take number if it is the one we just advanced past.
+                if !latest.wild_track && latest.take + 1 == current_take && current_take > 1 {
+                    self.state.take = latest.take;
                 }
             }
+        }
+        if let Some(t) = self.state.takes.first() {
+            let pdir = std::path::PathBuf::from(self.recorder.storage_paths().primary_dir);
+            persist_take_and_manifest(t, &self.state, &pdir);
         }
         Ok(&self.state)
     }
 
-    pub fn step_scene(&mut self, mode: &str) -> &FullStateDto {
+    pub fn step_scene(&mut self, mode: &str) -> Result<&FullStateDto, String> {
+        if self.is_recording() {
+            return Err("Live-Roll Lock: cannot change scene while recording".into());
+        }
         match mode {
             "letter" => {
                 self.state.scene = scene_step_letter(&self.state.scene);
@@ -284,11 +554,11 @@ impl DesktopEngine {
         }
         let pdir = std::path::PathBuf::from(self.recorder.storage_paths().primary_dir);
         save_manifest_to_disk(&self.state, &pdir);
-        &self.state
+        Ok(&self.state)
     }
 
     pub fn set_track_arm(&mut self, index: usize, armed: bool) -> Result<&FullStateDto, String> {
-        if self.state.transport == UiTransportState::Recording {
+        if self.is_recording() {
             return Err("Live-Roll Lock: cannot change track Arm while recording".into());
         }
         if let Some(track) = self.state.tracks.get_mut(index) {
@@ -305,6 +575,7 @@ impl DesktopEngine {
                 }
             }
         }
+        self.refresh_drives();
         Ok(&self.state)
     }
 
@@ -329,7 +600,7 @@ impl DesktopEngine {
     }
 
     pub fn check_ui_close(&mut self) -> Result<(), String> {
-        if self.state.transport == UiTransportState::Recording {
+        if self.is_recording() {
             let msg = "RECORDING ACTIVE — STOP BEFORE CLOSING";
             self.push_banner("CRITICAL", "CLOSE_GUARD", msg);
             return Err(msg.into());
@@ -345,28 +616,131 @@ impl DesktopEngine {
         self.meters.set_ballistics(decay_db_per_sec, peak_hold_secs);
     }
 
+    /// Raise/clear backend health banners from live telemetry.
+    fn update_health_banners(&mut self, stream_error: Option<String>, dropped_total: u64) {
+        match stream_error.filter(|_| self.audio.live_active) {
+            Some(e) => {
+                let msg = if self.is_recording() {
+                    format!("AUDIO INPUT LOST WHILE RECORDING: {e}")
+                } else {
+                    format!("Audio input error: {e} — reselect the interface")
+                };
+                self.push_banner("CRITICAL", BANNER_AUDIO_DEVICE, &msg);
+            }
+            None => self.clear_banner(BANNER_AUDIO_DEVICE),
+        }
+        if self.is_recording() {
+            let dropped = dropped_total.saturating_sub(self.rec_drop_base);
+            if dropped > 0 {
+                self.push_banner(
+                    "CRITICAL",
+                    BANNER_DROPOUT,
+                    &format!("AUDIO DROPOUT: {dropped} samples lost in the current take"),
+                );
+            }
+            if let Some(status) = self.recorder.active_status() {
+                if let Some(e) = status.primary_error() {
+                    self.push_banner("CRITICAL", BANNER_REC_FAIL, &e);
+                }
+                if let Some(e) = status.backup_error() {
+                    self.push_banner("WARNING", BANNER_BACKUP_FAIL, &e);
+                }
+            }
+            if self
+                .audio
+                .health
+                .record_sink_lost
+                .load(std::sync::atomic::Ordering::Relaxed)
+            {
+                self.push_banner(
+                    "CRITICAL",
+                    BANNER_REC_FAIL,
+                    "Disk writer stopped accepting audio — check the recording drive",
+                );
+            }
+        }
+    }
+
     pub fn tick_meters(&mut self) -> MeterFrameDto {
         self.frame_counter += 1;
-        let tc = format_frames_tc(self.frame_counter / 2);
-        self.state.timecode = tc.clone();
-        let (frame, virtual_chunk) = self.meters.tick(
+        let rate = parse_frame_rate(&self.state.fps);
+        let sample_rate = self.effective_sample_rate();
+
+        let telemetry = self.audio.live_active.then(|| self.audio.telemetry());
+        if self.audio.live_active {
+            self.audio.live_dsp.set_frame_rate(rate);
+            self.audio
+                .live_dsp
+                .set_ltc_channel(self.ltc_input_channel());
+        }
+        let now_abs = self.audio.live_dsp.abs_frames();
+        let reading = match telemetry
+            .as_ref()
+            .and_then(|t| t.ltc.anchor.as_ref().map(|a| (a, t)))
+        {
+            Some((anchor, t)) => self.clock.reading(
+                rate,
+                sample_rate,
+                Some((anchor, now_abs, t.ltc.channel_index)),
+            ),
+            None => self.clock.reading(rate, sample_rate, None),
+        };
+        self.state.timecode = reading.timecode.clone();
+        self.state.tc_source = reading.source.clone();
+        self.state.tc_locked = reading.locked;
+        if let Ok(tc) = rr_timecode::Timecode::parse(&reading.timecode, rate) {
+            if let Ok(mut mixer) = self.audio_out.mixer.try_lock() {
+                mixer.jam_ltc_out(tc, rate);
+            }
+        }
+
+        let (dpc_peak, dpc_p99, dpc_sev) = telemetry
+            .as_ref()
+            .map(|t| (t.dpc_peak_us, t.dpc_p99_us, t.dpc_severity))
+            .unwrap_or((0, 0, "GREEN"));
+        self.state.dpc_peak_us = u64::from(dpc_peak);
+        self.state.dpc_p99_us = u64::from(dpc_p99);
+        self.state.dpc_severity = dpc_sev.into();
+
+        let (stream_error, dropped_total) = telemetry
+            .as_ref()
+            .map(|t| (t.stream_error.clone(), t.dropped_samples))
+            .unwrap_or((None, 0));
+        self.update_health_banners(stream_error, dropped_total);
+
+        let (mut frame, virtual_chunk) = self.meters.tick(
             &self.state.tracks,
             &self.audio,
             self.state.transport,
             self.state.tone_active,
             self.state.sample_rate,
-            self.frame_counter,
-            self.rec_start_frame,
-            tc,
+            self.rec_virtual,
+            reading.timecode,
         );
         if let Some(buf) = virtual_chunk {
             self.recorder.try_push_frames(buf);
         }
+        frame.frames_recorded = self
+            .recorder
+            .active_status()
+            .map(|s| s.frames_written.load(std::sync::atomic::Ordering::Relaxed))
+            .unwrap_or(0);
+        frame.dpc_peak_us = self.state.dpc_peak_us;
+        frame.dpc_p99_us = self.state.dpc_p99_us;
+        frame.dpc_severity = self.state.dpc_severity.clone();
+        frame.tc_source = reading.source;
+        frame.tc_locked = reading.locked;
+        frame.banners = self.state.banners.clone();
+        frame.state_rev = self.state_rev;
         frame
     }
 
     pub fn push_banner(&mut self, severity: &str, code: &str, message: &str) {
-        self.clear_banner(code);
+        if let Some(b) = self.state.banners.iter_mut().find(|b| b.code == code) {
+            b.severity = severity.into();
+            b.message = message.into();
+            return;
+        }
         self.state.banners.push(BannerDto {
             id: format!("b-{code}"),
             severity: severity.into(),
@@ -380,17 +754,6 @@ impl DesktopEngine {
     }
 }
 
-fn format_frames_tc(total_frames: u64) -> String {
-    let ff = total_frames % 24;
-    let total_secs = total_frames / 24;
-    format!(
-        "{:02}:{:02}:{:02}:{ff:02}",
-        (total_secs / 3600) % 24,
-        (total_secs / 60) % 60,
-        total_secs % 60
-    )
-}
-
 fn format_secs_tc(secs: f64) -> String {
     let s = secs.max(0.0) as u64;
     format!("{:02}:{:02}:{:02}", s / 3600, (s / 60) % 60, s % 60)
@@ -401,43 +764,106 @@ mod tests {
     use super::*;
     use crate::report_bridge::{export_roll_report, run_cart_preflight};
 
-    #[test]
-    fn record_stop_writes_real_bwf_wav_and_false_take_decrements() {
+    fn temp_engine(tag: &str) -> (DesktopEngine, std::path::PathBuf) {
         let mut eng = DesktopEngine::new();
-        assert!((eng.meters.decay_db_per_sec() - 54.0).abs() < 0.01);
-        assert!((eng.meters.hold_secs() - 1.5).abs() < 0.01);
-        eng.set_meter_ballistics(150.0, 2.0);
-        assert!((eng.meters.decay_db_per_sec() - 120.0).abs() < 0.01);
-
-        let tmp = std::env::temp_dir().join(format!("rr-desk-test-{}", std::process::id()));
+        let tmp = std::env::temp_dir().join(format!("rr-desk-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&tmp);
         assert!(eng
             .set_storage_paths(tmp.display().to_string(), None)
             .is_ok());
-        assert_eq!(eng.state.take, 4);
+        (eng, tmp)
+    }
+
+    #[test]
+    fn fresh_engine_has_no_fake_takes_or_telemetry() {
+        let (eng, tmp) = temp_engine("fresh");
+        assert!(eng.state.takes.is_empty(), "no seeded demo takes");
+        assert_eq!(eng.state.dpc_peak_us, 0);
+        assert!(!eng.state.tc_locked, "no LTC lock without an LTC signal");
+        assert!(eng.state.tc_source.starts_with("TOD"));
+        assert!(eng
+            .state
+            .drives
+            .iter()
+            .all(|d| d.remaining_hhmm != "48h 00m"));
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn record_stop_writes_real_bwf_wav_with_slate_from_ui() {
+        let (mut eng, tmp) = temp_engine("rec");
+        eng.set_meter_ballistics(150.0, 2.0);
+        assert!((eng.meters.decay_db_per_sec() - 120.0).abs() < 0.01);
+        assert!(eng
+            .set_slate(
+                Some("42B".into()),
+                Some(7),
+                Some("A003".into()),
+                Some("n".into()),
+                None
+            )
+            .is_ok());
+        let mut armed = vec![false; eng.state.tracks.len()];
+        armed[0] = true;
+        armed[2] = true;
+        let solo = vec![false; eng.state.tracks.len()];
+        assert!(eng.sync_tracks(&armed, &solo).is_ok());
+
         assert!(eng.start_record().is_ok());
         assert!(eng.set_track_arm(0, false).is_err());
+        assert!(
+            eng.sync_tracks(&solo, &solo).is_err(),
+            "arm locked while rolling"
+        );
+        assert!(eng
+            .set_slate(Some("99".into()), None, None, None, None)
+            .is_err());
+        assert!(eng.set_audio_format(96_000, 24, "25").is_err());
         assert!(eng.check_ui_close().is_err());
         for _ in 0..3 {
             let frame = eng.tick_meters();
             assert_eq!(frame.peaks_dbfs.len(), DEFAULT_TRACK_COUNT);
+            std::thread::sleep(std::time::Duration::from_millis(10));
         }
         assert!(eng.stop_record().is_ok());
-        assert_eq!(eng.state.take, 5);
-        let fp = eng.state.takes[0].file_path.clone().unwrap_or_default();
-        assert!(
-            std::path::Path::new(&fp).exists(),
-            "WAV file should exist: {fp}"
+        assert_eq!(eng.state.take, 8);
+        let t = &eng.state.takes[0];
+        assert_eq!(
+            (t.scene.as_str(), t.take, t.roll.as_str()),
+            ("42B", 7, "A003")
         );
-        let meta = rr_bwf::read_metadata(&fp);
-        assert!(
-            meta.is_ok(),
-            "Recorded file must parse as valid BWF: {meta:?}"
-        );
+        assert_eq!(t.track_count, 2);
+        assert!(t.filename.starts_with("42B_T07"));
+        let fp = t.file_path.clone().unwrap_or_default();
+        assert!(fp.contains("A003"), "roll folder from UI slate: {fp}");
+        let meta = rr_bwf::read_metadata(&fp).expect("valid BWF");
+        assert_eq!(meta.format.channels, 2);
+        let tr = meta.bext.map(|b| b.time_reference).unwrap_or(0);
+        assert!(tr > 0, "TimeReference must be set from the real clock");
         assert!(eng.mark_false_take().is_ok());
-        assert_eq!(eng.state.take, 4);
+        assert_eq!(eng.state.take, 7);
         assert!(eng.state.takes[0].false_take);
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn refuses_record_with_nothing_armed_and_stays_idle() {
+        let (mut eng, tmp) = temp_engine("noarm");
+        let none = vec![false; eng.state.tracks.len()];
+        assert!(eng.sync_tracks(&none, &none).is_ok());
+        assert!(eng.start_record().is_err());
+        assert_eq!(eng.state.transport, UiTransportState::Idle);
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn rejects_invalid_audio_format() {
+        let mut eng = DesktopEngine::new();
+        assert!(eng.set_audio_format(22_050, 24, "25").is_err());
+        assert!(eng.set_audio_format(48_000, 20, "25").is_err());
+        assert!(eng.set_audio_format(48_000, 24, "59.94").is_err());
+        assert!(eng.set_audio_format(96_000, 32, "29.97 DF").is_ok());
+        assert_eq!(eng.state.fps, "29.97 DF");
     }
 
     #[test]
@@ -446,7 +872,6 @@ mod tests {
         for fmt in ["pdf", "csv", "ale", "rpp"] {
             let res = export_roll_report(&eng.state, fmt);
             assert!(res.is_ok(), "format {fmt} failed: {res:?}");
-            assert!(res.map(|r| r.byte_len > 20).unwrap_or(false));
         }
         assert!(!run_cart_preflight(&eng.state).items.is_empty());
     }

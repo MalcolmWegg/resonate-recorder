@@ -5,6 +5,7 @@ import { useLayoutStore } from '../../stores/layoutStore';
 import type { AudioDeviceList } from '../../ipc/types';
 import { useTransportStore } from '../../stores/transportStore';
 import { useOutputMatrixStore } from '../../stores/outputMatrixStore';
+import { applySnapshot, refreshFromBackend } from '../../ipc/backendSync';
 
 export function AudioEngineTab() {
   const {
@@ -27,6 +28,19 @@ export function AudioEngineTab() {
   const [busy, setBusy] = useState(false);
   const [testingHp, setTestingHp] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  /** Push the format to the recorder; on refusal show why and restore the backend's values. */
+  const applyFormat = (sr: number, bd: number, f: string) => {
+    setErrorMsg(null);
+    void cmdSetAudioFormat(sr, bd, f)
+      .then((snap) => {
+        if (snap) applySnapshot(snap);
+      })
+      .catch((err) => {
+        setErrorMsg(`Audio format not applied: ${String(err)}`);
+        void refreshFromBackend().catch(() => undefined);
+      });
+  };
 
   const refreshDevices = async () => {
     setBusy(true);
@@ -62,6 +76,8 @@ export function AudioEngineTab() {
       }
     } catch (err) {
       setErrorMsg(String(err));
+      // Show what the recorder is actually using after a failed/refused switch.
+      void refreshDevices();
     }
     // Picking a monitor output arms the live HW OUT bus mixer (HP / MIX / IFB) on that
     // device; picking none returns it to Safe Boot OFF. Independent of input errors.
@@ -141,7 +157,7 @@ export function AudioEngineTab() {
           <select
             disabled={isRec}
             value={sampleRate}
-            onChange={(e) => { const sr = Number(e.target.value); setSampleRate(sr); void cmdSetAudioFormat(sr, bitDepth, fps); }}
+            onChange={(e) => { const sr = Number(e.target.value); if (setSampleRate(sr)) applyFormat(sr, bitDepth, fps); }}
             className="bg-bg-inset border border-border-hard px-2 py-1.5"
           >
             {[44100, 48000, 96000, 192000].map((r) => (
@@ -156,7 +172,7 @@ export function AudioEngineTab() {
           <select
             disabled={isRec}
             value={bitDepth}
-            onChange={(e) => { const bd = Number(e.target.value); setBitDepth(bd); void cmdSetAudioFormat(sampleRate, bd, fps); }}
+            onChange={(e) => { const bd = Number(e.target.value); if (setBitDepth(bd)) applyFormat(sampleRate, bd, fps); }}
             className="bg-bg-inset border border-border-hard px-2 py-1.5"
           >
             <option value={16}>16-bit PCM</option>
@@ -169,7 +185,7 @@ export function AudioEngineTab() {
           <select
             disabled={isRec}
             value={fps}
-            onChange={(e) => { const f = e.target.value; setFps(f); void cmdSetAudioFormat(sampleRate, bitDepth, f); }}
+            onChange={(e) => { const f = e.target.value; setFps(f); applyFormat(sampleRate, bitDepth, f); }}
             className="bg-bg-inset border border-border-hard px-2 py-1.5"
           >
             {['23.976', '24', '25', '29.97 DF', '29.97 NDF', '30'].map((f) => (

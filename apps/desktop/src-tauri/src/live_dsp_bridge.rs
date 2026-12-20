@@ -1,24 +1,35 @@
-//! Live audio DSP bridge for `apps/desktop`:
-//! - Rolling Pre-Roll & Time-Machine RAM ring buffer (`Q12`, `Q54`)
-//! - Live hardware SMPTE 12M LTC decoder (`rr-timecode::LtcDecoder`)
-//! - Real OS audio callback jitter / DPC telemetry (`Instant` inter-arrival delta)
+//! Live audio DSP bridge for `apps/desktop`, fed by the capture worker thread (never the
+//! real-time callback):
+//! - Rolling Pre-Roll & Time-Machine RAM ring buffer (`Q12`, `Q54`), memory-capped
+//! - Live hardware SMPTE 12M LTC decoder (`rr-timecode::LtcDecoder`) with a sample-accurate
+//!   anchor (absolute capture frame <-> timecode) used for BEXT `TimeReference`.
 
 use std::collections::VecDeque;
 use std::sync::Mutex;
 use std::time::Instant;
 
-use rr_timecode::{FrameRate, LtcDecoder};
+use rr_timecode::{FrameRate, LtcDecoder, Timecode};
 
 const MAX_RING_SECS: usize = 60;
-const JITTER_WINDOW: usize = 128;
+/// Hard cap on RAM used by the rolling ring (64 Mi samples = 256 MiB of `f32`).
+const MAX_RING_SAMPLES: usize = 64 * 1024 * 1024;
+/// LTC is considered locked while a frame decoded within this window.
+const LTC_FRESH_MS: u128 = 1500;
+
+/// Last decoded LTC frame and where it started in the absolute capture stream.
+#[derive(Debug, Clone, Copy)]
+pub struct LtcAnchor {
+    pub tc: Timecode,
+    pub rate: FrameRate,
+    /// Absolute capture frame index (since stream open) at which this LTC frame began.
+    pub abs_frame: u64,
+}
 
 #[derive(Debug, Clone)]
-pub struct LiveDspSnapshot {
-    pub ltc_timecode: Option<String>,
-    pub ltc_locked: bool,
-    pub dpc_peak_us: u32,
-    pub dpc_p99_us: u32,
-    pub dpc_severity: String,
+pub struct LiveLtcSnapshot {
+    pub anchor: Option<LtcAnchor>,
+    pub locked: bool,
+    pub channel_index: Option<usize>,
     pub buffered_secs: u32,
 }
 
@@ -26,164 +37,184 @@ struct LiveDspInner {
     sample_rate: u32,
     channels: usize,
     ring: VecDeque<f32>,
-    ltc_channel_index: usize,
+    ring_cap: usize,
+    ltc_channel_index: Option<usize>,
+    ltc_rate: FrameRate,
     ltc_decoder: Option<LtcDecoder>,
-    last_ltc_tc: Option<String>,
+    /// Absolute capture frame at which the current decoder instance started counting samples.
+    decoder_base_abs: u64,
+    /// Absolute capture frames pushed so far (since `configure_stream`).
+    abs_frames: u64,
+    last_ltc: Option<LtcAnchor>,
     last_ltc_at: Option<Instant>,
-    last_callback_at: Option<Instant>,
-    jitter_samples_us: VecDeque<u32>,
-    dpc_peak_us: u32,
 }
 
-/// Shared live audio tap fed directly from the `cpal` capture callback.
+impl LiveDspInner {
+    fn rebuild_decoder(&mut self) {
+        self.ltc_decoder = LtcDecoder::new(self.sample_rate, self.ltc_rate).ok();
+        self.decoder_base_abs = self.abs_frames;
+        self.last_ltc = None;
+        self.last_ltc_at = None;
+    }
+}
+
+/// Shared live tap; written by the capture worker, read by UI/commands.
 pub struct LiveDspTap {
     inner: Mutex<LiveDspInner>,
 }
 
+fn ring_capacity(sample_rate: u32, channels: usize) -> usize {
+    (sample_rate as usize)
+        .saturating_mul(channels.max(1))
+        .saturating_mul(MAX_RING_SECS)
+        .min(MAX_RING_SAMPLES)
+}
+
 impl LiveDspTap {
-    pub fn new(ltc_channel_index: usize) -> Self {
+    pub fn new(ltc_channel_index: Option<usize>) -> Self {
         Self {
             inner: Mutex::new(LiveDspInner {
                 sample_rate: 48_000,
                 channels: 2,
                 ring: VecDeque::new(),
+                ring_cap: ring_capacity(48_000, 2),
                 ltc_channel_index,
+                ltc_rate: FrameRate::Fps23_976,
                 ltc_decoder: LtcDecoder::new(48_000, FrameRate::Fps23_976).ok(),
-                last_ltc_tc: None,
+                decoder_base_abs: 0,
+                abs_frames: 0,
+                last_ltc: None,
                 last_ltc_at: None,
-                last_callback_at: None,
-                jitter_samples_us: VecDeque::with_capacity(JITTER_WINDOW),
-                dpc_peak_us: 0,
             }),
         }
     }
 
-    /// Reset callback timing & LTC decoder when opening a new audio stream.
+    /// Reset ring & LTC decoder when opening a new audio stream.
     pub fn configure_stream(&self, channels: usize, sample_rate: u32) {
         if let Ok(mut g) = self.inner.lock() {
             g.channels = channels.max(1);
             g.sample_rate = sample_rate.max(8_000);
-            g.ring.clear();
-            g.ltc_decoder = LtcDecoder::new(g.sample_rate, FrameRate::Fps23_976).ok();
-            g.last_callback_at = None;
-            g.jitter_samples_us.clear();
-            g.dpc_peak_us = 0;
+            g.ring_cap = ring_capacity(g.sample_rate, g.channels);
+            g.ring = VecDeque::with_capacity(g.ring_cap);
+            g.abs_frames = 0;
+            g.rebuild_decoder();
         }
     }
 
-    /// Feed one `cpal` interleaved callback buffer into the rolling ring, LTC decoder & jitter tracker.
-    pub fn push_callback(&self, interleaved: &[f32], channels: usize, sample_rate: u32) {
-        let Ok(mut g) = self.inner.try_lock() else {
+    /// Select which hardware input channel carries LTC (`None` disables decoding).
+    pub fn set_ltc_channel(&self, channel: Option<usize>) {
+        if let Ok(mut g) = self.inner.lock() {
+            if g.ltc_channel_index != channel {
+                g.ltc_channel_index = channel;
+                g.rebuild_decoder();
+            }
+        }
+    }
+
+    /// Set the project frame rate used to interpret incoming LTC.
+    pub fn set_frame_rate(&self, rate: FrameRate) {
+        if let Ok(mut g) = self.inner.lock() {
+            if g.ltc_rate != rate {
+                g.ltc_rate = rate;
+                g.rebuild_decoder();
+            }
+        }
+    }
+
+    /// Feed one contiguous, frame-aligned interleaved block (capture worker thread only).
+    pub fn push_block(&self, interleaved: &[f32]) {
+        let Ok(mut g) = self.inner.lock() else {
             return;
         };
-        let ch = channels.max(1);
-        let sr = sample_rate.max(8_000);
+        let ch = g.channels.max(1);
         let frames = interleaved.len() / ch;
         if frames == 0 {
             return;
         }
+        let used = &interleaved[..frames * ch];
 
-        // 1. Measure real OS audio callback inter-arrival jitter vs expected buffer period
-        let now = Instant::now();
-        if let Some(prev) = g.last_callback_at {
-            let elapsed_us = now.duration_since(prev).as_micros() as i64;
-            let expected_us = (frames as i64 * 1_000_000) / sr as i64;
-            let jitter_us = (elapsed_us - expected_us).unsigned_abs().min(50_000) as u32;
-            if g.jitter_samples_us.len() >= JITTER_WINDOW {
-                g.jitter_samples_us.pop_front();
+        // 1. Rolling Pre-Roll / Time-Machine RAM ring (bulk trim, capacity pre-reserved).
+        let cap = g.ring_cap;
+        if used.len() >= cap {
+            g.ring.clear();
+            g.ring.extend(used[used.len() - cap..].iter().copied());
+        } else {
+            let overflow = (g.ring.len() + used.len()).saturating_sub(cap);
+            if overflow > 0 {
+                let n = overflow.min(g.ring.len());
+                g.ring.drain(..n);
             }
-            g.jitter_samples_us.push_back(jitter_us);
-            if jitter_us > g.dpc_peak_us {
-                g.dpc_peak_us = jitter_us;
-            }
+            g.ring.extend(used.iter().copied());
         }
-        g.last_callback_at = Some(now);
 
-        // 2. Append to rolling Pre-Roll / Time-Machine RAM ring (capped to MAX_RING_SECS)
-        let max_samples = sr as usize * ch * MAX_RING_SECS;
-        if g.ring.len() + interleaved.len() > max_samples {
-            let overflow = (g.ring.len() + interleaved.len()).saturating_sub(max_samples);
-            for _ in 0..overflow.min(g.ring.len()) {
-                g.ring.pop_front();
-            }
-        }
-        g.ring.extend(interleaved.iter().copied());
-
-        // 3. Feed LTC channel into zero-alloc SMPTE 12M LtcDecoder
-        let ltc_ch = g.ltc_channel_index;
-        if ltc_ch < ch {
+        // 2. LTC decode on the configured channel with absolute-frame anchoring.
+        let block_start_abs = g.abs_frames;
+        if let Some(ltc_ch) = g.ltc_channel_index.filter(|&c| c < ch) {
+            let base = g.decoder_base_abs;
+            let rate = g.ltc_rate;
+            let mut found: Option<LtcAnchor> = None;
             if let Some(ref mut dec) = g.ltc_decoder {
-                let mut decoded_tc: Option<String> = None;
-                for frame in interleaved.chunks_exact(ch) {
+                for frame in used.chunks_exact(ch) {
                     if let Some(f) = dec.process_sample(frame[ltc_ch]) {
-                        decoded_tc = Some(f.frame.tc.to_string());
+                        found = Some(LtcAnchor {
+                            tc: f.frame.tc,
+                            rate,
+                            abs_frame: base.saturating_add(f.frame_start_sample),
+                        });
                     }
                 }
-                if let Some(tc) = decoded_tc {
-                    g.last_ltc_tc = Some(tc);
-                    g.last_ltc_at = Some(now);
-                }
+            }
+            if let Some(a) = found {
+                g.last_ltc = Some(a);
+                g.last_ltc_at = Some(Instant::now());
             }
         }
+        g.abs_frames = block_start_abs + frames as u64;
     }
 
-    /// Snapshot the last `secs` of interleaved audio from the rolling ring (for Pre-Roll or Time-Machine).
+    /// Snapshot the last `secs` of interleaved audio from the rolling ring (frame-aligned).
     pub fn snapshot_last_secs(&self, secs: u32) -> (Vec<f32>, usize, u32) {
         let Ok(g) = self.inner.lock() else {
             return (Vec::new(), 2, 48_000);
         };
+        let ch = g.channels.max(1);
         let want = (secs as usize)
             .saturating_mul(g.sample_rate as usize)
-            .saturating_mul(g.channels);
+            .saturating_mul(ch);
         let take = want.min(g.ring.len());
-        let start = g.ring.len().saturating_sub(take);
-        let data = g.ring.iter().skip(start).copied().collect();
-        (data, g.channels, g.sample_rate)
+        let take = take - take % ch;
+        let start = g.ring.len() - take;
+        let data = g.ring.range(start..).copied().collect();
+        (data, ch, g.sample_rate)
     }
 
-    /// Read current live LTC lock + real measured callback jitter/DPC telemetry.
-    pub fn snapshot_telemetry(&self) -> LiveDspSnapshot {
+    /// Absolute capture frames pushed so far.
+    pub fn abs_frames(&self) -> u64 {
+        self.inner.lock().map(|g| g.abs_frames).unwrap_or(0)
+    }
+
+    /// Current LTC lock state and last anchor.
+    pub fn ltc_snapshot(&self) -> LiveLtcSnapshot {
         let Ok(g) = self.inner.lock() else {
-            return LiveDspSnapshot {
-                ltc_timecode: None,
-                ltc_locked: false,
-                dpc_peak_us: 0,
-                dpc_p99_us: 0,
-                dpc_severity: "GREEN".into(),
+            return LiveLtcSnapshot {
+                anchor: None,
+                locked: false,
+                channel_index: None,
                 buffered_secs: 0,
             };
         };
-        let ltc_fresh = g
+        let fresh = g
             .last_ltc_at
-            .map(|t| t.elapsed().as_millis() < 1500)
+            .map(|t| t.elapsed().as_millis() < LTC_FRESH_MS)
             .unwrap_or(false);
-        let mut sorted: Vec<u32> = g.jitter_samples_us.iter().copied().collect();
-        sorted.sort_unstable();
-        let p99 = if sorted.is_empty() {
-            0
-        } else {
-            let idx = ((sorted.len() * 99) / 100).min(sorted.len() - 1);
-            sorted[idx]
-        };
-        let severity = if p99 >= 1000 || g.dpc_peak_us >= 2000 {
-            "RED"
-        } else if p99 >= 500 || g.dpc_peak_us >= 1000 {
-            "AMBER"
-        } else {
-            "GREEN"
-        };
-        let buffered_secs = if g.sample_rate > 0 && g.channels > 0 {
-            (g.ring.len() / (g.sample_rate as usize * g.channels)) as u32
-        } else {
-            0
-        };
-        LiveDspSnapshot {
-            ltc_timecode: if ltc_fresh { g.last_ltc_tc.clone() } else { None },
-            ltc_locked: ltc_fresh,
-            dpc_peak_us: g.dpc_peak_us,
-            dpc_p99_us: p99,
-            dpc_severity: severity.into(),
-            buffered_secs,
+        let per_sec = (g.sample_rate as usize)
+            .saturating_mul(g.channels.max(1))
+            .max(1);
+        LiveLtcSnapshot {
+            anchor: if fresh { g.last_ltc } else { None },
+            locked: fresh,
+            channel_index: g.ltc_channel_index,
+            buffered_secs: (g.ring.len() / per_sec) as u32,
         }
     }
 }
@@ -191,11 +222,11 @@ impl LiveDspTap {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rr_timecode::{LtcSynth, Timecode};
+    use rr_timecode::LtcSynth;
 
     #[test]
-    fn decodes_live_ltc_and_drains_preroll_ring() {
-        let tap = LiveDspTap::new(0);
+    fn decodes_live_ltc_with_absolute_anchor_and_drains_preroll_ring() {
+        let tap = LiveDspTap::new(Some(0));
         tap.configure_stream(1, 48_000);
         let mut synth = LtcSynth::new(48_000, FrameRate::Fps23_976).expect("synth");
         let mut samples = Vec::new();
@@ -204,14 +235,40 @@ mod tests {
             samples.extend(synth.render_frame(tc, 0.8).expect("render"));
         }
         for chunk in samples.chunks(512) {
-            tap.push_callback(chunk, 1, 48_000);
+            tap.push_block(chunk);
         }
-        let snap = tap.snapshot_telemetry();
-        assert!(snap.ltc_locked, "expected live LTC lock");
-        assert!(snap.ltc_timecode.as_deref().unwrap_or("").starts_with("01:02:03:"));
+        let snap = tap.ltc_snapshot();
+        assert!(snap.locked, "expected live LTC lock");
+        let anchor = snap.anchor.expect("anchor");
+        assert_eq!(
+            (anchor.tc.hours, anchor.tc.minutes, anchor.tc.seconds),
+            (1, 2, 3)
+        );
+        // 48 kHz @ 23.976 = 2002 samples per frame; anchor sits on that frame's start.
+        let expected = u64::from(anchor.tc.frames) * 2002;
+        assert!(
+            anchor.abs_frame.abs_diff(expected) <= 64,
+            "anchor {} vs expected {expected}",
+            anchor.abs_frame
+        );
         let (buf, ch, sr) = tap.snapshot_last_secs(2);
         assert_eq!(ch, 1);
         assert_eq!(sr, 48_000);
-        assert!(!buf.is_empty());
+        assert_eq!(buf.len(), samples.len());
+    }
+
+    #[test]
+    fn ring_is_capped_and_snapshot_is_frame_aligned() {
+        let tap = LiveDspTap::new(None);
+        tap.configure_stream(3, 8_000);
+        let block = vec![0.25_f32; 3 * 8_000];
+        for _ in 0..70 {
+            tap.push_block(&block);
+        }
+        let (buf, ch, _) = tap.snapshot_last_secs(120);
+        assert_eq!(ch, 3);
+        assert_eq!(buf.len(), 3 * 8_000 * MAX_RING_SECS);
+        assert_eq!(buf.len() % 3, 0);
+        assert_eq!(tap.abs_frames(), 70 * 8_000);
     }
 }

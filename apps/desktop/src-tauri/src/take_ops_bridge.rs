@@ -223,6 +223,7 @@ mod tests {
         writer.finalize().expect("finalize");
 
         let mut engine = DesktopEngine::new();
+        engine.state.takes.insert(0, crate::seed::test_take());
         engine.state.takes[0].file_path = Some(wav_path.to_string_lossy().into_owned());
         let tid = engine.state.takes[0].id.clone();
 

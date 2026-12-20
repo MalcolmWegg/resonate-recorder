@@ -7,7 +7,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use crossbeam_channel::unbounded;
-use rr_bwf::{BextChunk, BwfReader, BwfWriter, IxmlMetadata, SampleFormat, WavFormat, WriterConfig};
+use rr_bwf::{
+    BextChunk, BwfReader, BwfWriter, IxmlMetadata, SampleFormat, WavFormat, WriterConfig,
+};
 use rr_control::{BindMode, ControlAction, ControlStatus, HttpControlServer, HttpServerConfig};
 use rr_playback::detect_bpm;
 use serde::Serialize;
@@ -74,51 +76,49 @@ fn build_control_status(engine: &DesktopEngine) -> ControlStatus {
 }
 
 fn dispatch_control_action(engine: &mut DesktopEngine, action: ControlAction) {
-    match action {
-        ControlAction::Record => {
-            let _ = engine.start_record();
-        }
-        ControlAction::Stop => {
-            let _ = engine.stop_record();
-        }
+    let result: Result<(), String> = match action {
+        ControlAction::Record => engine.start_record().map(|_| ()),
+        ControlAction::Stop => engine.stop_record().map(|_| ()),
         ControlAction::ToggleRecord => {
             if engine.state.transport == UiTransportState::Recording {
-                let _ = engine.stop_record();
+                engine.stop_record().map(|_| ())
             } else {
-                let _ = engine.start_record();
+                engine.start_record().map(|_| ())
             }
         }
-        ControlAction::MarkFalseTake => {
-            let _ = engine.mark_false_take();
-        }
-        ControlAction::SceneStepLetter => {
-            engine.step_scene("letter");
-        }
-        ControlAction::SceneStepNumber => {
-            engine.step_scene("number");
-        }
+        ControlAction::MarkFalseTake => engine.mark_false_take().map(|_| ()),
+        ControlAction::SceneStepLetter => engine.step_scene("letter").map(|_| ()),
+        ControlAction::SceneStepNumber => engine.step_scene("number").map(|_| ()),
         ControlAction::TakeIncrement => {
-            engine.state.take = engine.state.take.saturating_add(1);
+            let next = engine.state.take.saturating_add(1);
+            engine.set_slate(None, Some(next), None, None, None)
         }
         ControlAction::TakeDecrement => {
-            if engine.state.take > 1 {
-                engine.state.take -= 1;
-            }
+            let next = engine.state.take.saturating_sub(1).max(1);
+            engine.set_slate(None, Some(next), None, None, None)
         }
         ControlAction::ToggleTone => {
             engine.toggle_tone();
+            Ok(())
         }
         ControlAction::SetTrackArm { track, armed } => {
-            let _ = engine.set_track_arm(track, armed);
+            engine.set_track_arm(track, armed).map(|_| ())
         }
         ControlAction::SetTrackSolo { track, .. } => {
             engine.set_track_solo(track, true);
+            Ok(())
         }
         ControlAction::SetTrackName { track, name } => {
-            let _ = crate::take_ops_bridge::set_track_name_state(&mut engine.state, track, name);
+            crate::take_ops_bridge::set_track_name_state(&mut engine.state, track, name)
         }
-        _ => {}
+        _ => Ok(()),
+    };
+    match result {
+        Ok(()) => engine.clear_banner("REMOTE"),
+        Err(e) => engine.push_banner("WARNING", "REMOTE", &format!("Remote control: {e}")),
     }
+    // Tell the UI to re-read backend state (it changed outside a UI command).
+    engine.bump_state_rev();
 }
 
 /// Start the `rr-control` HTTP/WS LAN Companion & Stream Deck server off the audio thread.
@@ -242,8 +242,11 @@ pub fn save_live_time_machine(
         note: "Time-Machine Rehearsal Capture".into(),
         ..IxmlMetadata::default()
     };
-    let mut writer = BwfWriter::create(&wav_path, WriterConfig::new(fmt, BextChunk::default(), ixml))
-        .map_err(|e| format!("create Time-Machine WAV: {e}"))?;
+    let mut writer = BwfWriter::create(
+        &wav_path,
+        WriterConfig::new(fmt, BextChunk::default(), ixml),
+    )
+    .map_err(|e| format!("create Time-Machine WAV: {e}"))?;
     writer
         .write_interleaved_f32(&samples)
         .map_err(|e| format!("write Time-Machine frames: {e}"))?;

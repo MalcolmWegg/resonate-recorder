@@ -101,7 +101,10 @@ pub fn persist_take_and_manifest(take: &TakeDto, state: &FullStateDto, primary_d
         wild_track: take.wild_track,
         false_take: take.false_take,
         notes: take.notes.clone(),
-        relative_path: take.file_path.clone().unwrap_or_else(|| take.filename.clone()),
+        relative_path: take
+            .file_path
+            .clone()
+            .unwrap_or_else(|| take.filename.clone()),
         sha256_hex: String::new(),
         verified_mirror: take.verified,
     };
@@ -209,6 +212,7 @@ mod tests {
         engine.state.project = "PERSIST_TEST".into();
         engine.state.scene = "44B".into();
         engine.state.take = 9;
+        engine.state.takes.insert(0, crate::seed::test_take());
         let sample_take = engine.state.takes[0].clone();
         persist_take_and_manifest(&sample_take, &engine.state, &dir);
 

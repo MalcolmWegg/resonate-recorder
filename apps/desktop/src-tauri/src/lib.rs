@@ -22,6 +22,7 @@ pub mod report_bridge;
 pub mod runtime_bridge;
 pub mod seed;
 pub mod take_ops_bridge;
+pub mod tc_clock;
 pub mod types;
 pub mod waveform_popout_bridge;
 
@@ -72,6 +73,7 @@ pub fn run() {
             commands::mark_false_take,
             commands::step_scene,
             commands::set_slate,
+            commands::sync_tracks,
             commands::set_track_arm,
             commands::set_track_solo,
             commands::set_track_name,

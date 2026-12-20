@@ -1,4 +1,6 @@
+import { refreshFromBackend } from '../../ipc/backendSync';
 import { cmdRunPreflight } from '../../ipc/commands';
+import { isTauriRuntime } from '../../ipc/daemonClient';
 import { generateLocalPreflight } from '../../ipc/virtualSim';
 import { useDiagnosticsStore } from '../../stores/diagnosticsStore';
 
@@ -6,9 +8,15 @@ export function PreflightPanel() {
   const { preflight, setPreflight, drives, safeEjectDrive, runCatchUpSync } =
     useDiagnosticsStore();
 
+  const desktop = isTauriRuntime();
+
   const handleRunAudit = async () => {
-    const res = await cmdRunPreflight();
-    setPreflight(res ?? generateLocalPreflight());
+    try {
+      const res = await cmdRunPreflight();
+      setPreflight(res ?? generateLocalPreflight());
+    } catch {
+      setPreflight(generateLocalPreflight());
+    }
   };
 
   return (
@@ -55,6 +63,32 @@ export function PreflightPanel() {
         <span className="font-mono text-[11px] text-text-secondary uppercase">
           DIT DRIVE VERIFICATION & SAFE EJECT
         </span>
+        {desktop ? (
+          <div className="flex flex-wrap items-center gap-1.5">
+            {drives.map((d) => (
+              <span
+                key={d.id}
+                className={`px-2 py-1 border text-[10px] font-mono ${
+                  d.status === 'OK'
+                    ? 'border-status-ok text-status-ok'
+                    : d.status === 'WARN'
+                      ? 'border-status-warn text-status-warn'
+                      : 'border-status-rec text-status-rec'
+                }`}
+              >
+                {d.label}: {d.status} · {d.freeGb} GB free · {d.remainingHhmm}
+              </span>
+            ))}
+            <button
+              type="button"
+              onClick={() => void refreshFromBackend()}
+              className="hw-key px-2.5 min-h-[34px] text-[10px] font-mono"
+              title="Re-read real drive status from the recorder. Eject drives from the OS after stopping."
+            >
+              REFRESH DRIVE STATUS
+            </button>
+          </div>
+        ) : (
         <div className="flex flex-wrap gap-1.5">
           {drives.map((d) => (
             <button
@@ -74,6 +108,7 @@ export function PreflightPanel() {
             CATCH-UP SYNC MIRROR
           </button>
         </div>
+        )}
       </div>
     </div>
   );

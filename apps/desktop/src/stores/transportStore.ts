@@ -36,9 +36,9 @@ interface TransportStoreState {
 
 export const useTransportStore = create<TransportStoreState>((set, get) => ({
   transport: 'idle',
-  timecode: '01:23:45:00',
-  tcSource: 'LTC CH16',
-  tcLocked: true,
+  timecode: '00:00:00:00',
+  tcSource: 'TOD (system clock)',
+  tcLocked: false,
   fps: '23.976',
   sampleRate: 48000,
   bitDepth: 24,

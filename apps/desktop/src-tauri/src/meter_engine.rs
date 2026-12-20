@@ -65,8 +65,7 @@ impl MeterProcessor {
         transport: UiTransportState,
         tone_active: bool,
         sample_rate: u32,
-        frame_counter: u64,
-        rec_start_frame: u64,
+        record_virtual: bool,
         tc: String,
     ) -> (MeterFrameDto, Option<Vec<f32>>) {
         self.phase += 0.14;
@@ -87,13 +86,14 @@ impl MeterProcessor {
         };
         for (i, track) in tracks.iter().enumerate() {
             let patched = track.input_source.is_some();
-            let base = if tone_active && track.armed && !track.ltc_channel {
-                0.10_f32
-            } else if audio.live_active {
+            // Live mode always meters the real hardware input (tone is not mixed into capture).
+            let base = if audio.live_active {
                 track
                     .input_source
                     .and_then(|src| hw_peaks.get(src).copied())
                     .unwrap_or(0.0)
+            } else if tone_active && track.armed && !track.ltc_channel {
+                0.10_f32
             } else if virtual_mode && patched && track.armed && !track.ltc_channel {
                 let wave = ((self.phase * (1.0 + i as f64 * 0.23)).sin() * 0.5 + 0.5) as f32;
                 let mod2 = ((self.phase * 0.37 + i as f64).cos() * 0.5 + 0.5) as f32;
@@ -104,7 +104,7 @@ impl MeterProcessor {
             self.bases_buf[i] = base;
         }
 
-        let virtual_chunk = if transport == UiTransportState::Recording && !audio.live_active {
+        let virtual_chunk = if transport == UiTransportState::Recording && record_virtual {
             Some(self.synth_recording_chunk(tracks, tone_active, sample_rate, dt))
         } else {
             None
@@ -177,20 +177,21 @@ impl MeterProcessor {
 
         let frame = MeterFrameDto {
             timecode: tc,
-            frames_recorded: if transport == UiTransportState::Recording {
-                frame_counter.saturating_sub(rec_start_frame) * 1000
-            } else {
-                0
-            },
+            // Filled in by `DesktopEngine::tick_meters` from the real writer/telemetry state.
+            frames_recorded: 0,
             peaks_dbfs: peaks,
             rms_dbfs: rms,
             peak_hold_dbfs: holds,
             clipped: clips,
             dugan_gr_db: gr,
             spectrum_bins,
-            dpc_peak_us: 120 + ((frame_counter * 17) % 140),
-            dpc_p99_us: 185 + ((frame_counter * 7) % 60),
+            dpc_peak_us: 0,
+            dpc_p99_us: 0,
             dpc_severity: "GREEN".into(),
+            tc_source: String::new(),
+            tc_locked: false,
+            banners: Vec::new(),
+            state_rev: 0,
         };
         (frame, virtual_chunk)
     }
@@ -208,7 +209,7 @@ impl MeterProcessor {
             .filter(|(_, t)| t.armed && !t.ltc_channel)
             .map(|(i, _)| i)
             .collect();
-        let ch = armed.len().max(2);
+        let ch = armed.len().max(1);
         let sr = f64::from(sample_rate.max(8_000));
         let frames = (f64::from(dt) * sr).round().clamp(128.0, 4800.0) as usize;
         let freq = if tone_active { 1000.0 } else { 440.0 };
@@ -219,7 +220,6 @@ impl MeterProcessor {
             self.virtual_sample_phase =
                 (self.virtual_sample_phase + step) % (2.0 * std::f64::consts::PI);
             if armed.is_empty() {
-                buf.push(0.0);
                 buf.push(0.0);
             } else {
                 for &idx in &armed {

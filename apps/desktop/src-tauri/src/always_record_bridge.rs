@@ -10,7 +10,9 @@ use std::sync::mpsc::{self, SyncSender};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use rr_bwf::{BextChunk, BwfReader, BwfWriter, IxmlMetadata, SampleFormat, WavFormat, WriterConfig};
+use rr_bwf::{
+    BextChunk, BwfReader, BwfWriter, IxmlMetadata, SampleFormat, WavFormat, WriterConfig,
+};
 use rr_storage::query_disk_space;
 use serde::{Deserialize, Serialize};
 
@@ -141,7 +143,9 @@ impl AlwaysRecordEngine {
         let max_bytes = (self.config.max_gb * 1024.0 * 1024.0 * 1024.0) as u64;
         let src_ch = source_channels.max(1);
         let sr = sample_rate.max(8_000);
-        let start_tc_ref = crate::always_record_rescue::parse_tc_to_samples(&state.timecode, sr, crate::always_record_rescue::parse_fps_number(&state.fps)).unwrap_or(0);
+        let start_tc_ref =
+            crate::always_record_rescue::parse_tc_to_samples(&state.timecode, sr, &state.fps)
+                .unwrap_or(0);
         let mut written_total_frames: u64 = 0;
 
         let (audio_tx, audio_rx) = mpsc::sync_channel::<Vec<f32>>(128);
@@ -187,7 +191,13 @@ impl AlwaysRecordEngine {
                                 *p = false;
                             }
                             let _ = prune_oldest_segments(&ar_dir, max_bytes);
-                            writer = open_next_segment(&ar_dir, selected_ch.len() as u16, sr, start_tc_ref.saturating_add(written_total_frames)).ok();
+                            writer = open_next_segment(
+                                &ar_dir,
+                                selected_ch.len() as u16,
+                                sr,
+                                start_tc_ref.saturating_add(written_total_frames),
+                            )
+                            .ok();
                             seg_frames = 0;
                         }
 
@@ -243,7 +253,12 @@ impl AlwaysRecordEngine {
     }
 }
 
-fn open_next_segment(ar_dir: &Path, channels: u16, sample_rate: u32, time_reference: u64) -> Result<BwfWriter, String> {
+fn open_next_segment(
+    ar_dir: &Path,
+    channels: u16,
+    sample_rate: u32,
+    time_reference: u64,
+) -> Result<BwfWriter, String> {
     let ts = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())
@@ -256,8 +271,18 @@ fn open_next_segment(ar_dir: &Path, channels: u16, sample_rate: u32, time_refere
         wild_track: true,
         ..IxmlMetadata::default()
     };
-    BwfWriter::create(&path, WriterConfig::new(fmt, BextChunk { time_reference, ..BextChunk::default() }, ixml))
-        .map_err(|e| format!("create AR segment: {e}"))
+    BwfWriter::create(
+        &path,
+        WriterConfig::new(
+            fmt,
+            BextChunk {
+                time_reference,
+                ..BextChunk::default()
+            },
+            ixml,
+        ),
+    )
+    .map_err(|e| format!("create AR segment: {e}"))
 }
 
 pub fn list_ar_segments_sorted(ar_dir: &Path) -> Vec<(PathBuf, u64)> {
@@ -364,8 +389,11 @@ pub fn rescue_missed_take_to_roll(
         note: format!("RESCUED MISSED TAKE ({duration_secs}s Always-Record)"),
         ..IxmlMetadata::default()
     };
-    let mut writer = BwfWriter::create(&wav_path, WriterConfig::new(fmt, BextChunk::default(), ixml))
-        .map_err(|e| format!("create rescue WAV: {e}"))?;
+    let mut writer = BwfWriter::create(
+        &wav_path,
+        WriterConfig::new(fmt, BextChunk::default(), ixml),
+    )
+    .map_err(|e| format!("create rescue WAV: {e}"))?;
     writer
         .write_interleaved_f32(&samples)
         .map_err(|e| format!("write rescue frames: {e}"))?;

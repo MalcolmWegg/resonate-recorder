@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { createInitialSnapshot, generateLocalPreflight } from '../ipc/virtualSim';
+import { isTauriRuntime } from '../ipc/daemonClient';
 import type { DriveInfo, PreflightReport, SamplePadItem, ShowCueItem } from '../ipc/types';
 
 interface DiagnosticsStoreState {
@@ -86,10 +87,11 @@ const DEFAULT_PADS: SamplePadItem[] = [
 ];
 
 export const useDiagnosticsStore = create<DiagnosticsStoreState>((set) => ({
-  drives: initial.drives,
-  dpcPeakUs: initial.dpcPeakUs,
-  dpcP99Us: initial.dpcP99Us,
-  dpcSeverity: initial.dpcSeverity,
+  // Desktop app: drives & DPC come from the backend only (no demo values).
+  drives: isTauriRuntime() ? [] : initial.drives,
+  dpcPeakUs: isTauriRuntime() ? 0 : initial.dpcPeakUs,
+  dpcP99Us: isTauriRuntime() ? 0 : initial.dpcP99Us,
+  dpcSeverity: isTauriRuntime() ? 'GREEN' : initial.dpcSeverity,
   preflight: generateLocalPreflight(),
   showCues: DEFAULT_CUES,
   activeCueId: DEFAULT_CUES[0].id,

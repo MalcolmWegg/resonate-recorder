@@ -100,6 +100,12 @@ pub struct MeterFrameDto {
     pub dpc_peak_us: u64,
     pub dpc_p99_us: u64,
     pub dpc_severity: String,
+    pub tc_source: String,
+    pub tc_locked: bool,
+    /// Backend-raised health banners (device loss, dropouts, write/mirror failures).
+    pub banners: Vec<BannerDto>,
+    /// Changes when backend state was modified outside a UI command; UI re-reads state.
+    pub state_rev: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

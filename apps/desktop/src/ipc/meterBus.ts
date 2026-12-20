@@ -3,7 +3,7 @@ import type { MeterFrame } from './types';
 type MeterListener = (frame: MeterFrame) => void;
 
 const EMPTY_FRAME: MeterFrame = {
-  timecode: '01:23:45:00',
+  timecode: '00:00:00:00',
   framesRecorded: 0,
   peaksDbfs: Array.from({ length: 16 }, () => -60),
   rmsDbfs: Array.from({ length: 16 }, () => -64),
@@ -11,8 +11,8 @@ const EMPTY_FRAME: MeterFrame = {
   clipped: Array.from({ length: 16 }, () => false),
   duganGrDb: Array.from({ length: 16 }, () => 0),
   spectrumBins: Array.from({ length: 64 }, () => -72),
-  dpcPeakUs: 142,
-  dpcP99Us: 198,
+  dpcPeakUs: 0,
+  dpcP99Us: 0,
   dpcSeverity: 'GREEN',
 };
 

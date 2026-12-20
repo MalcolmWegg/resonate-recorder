@@ -1,38 +1,112 @@
 //! Native hardware `cpal` output stream controller (`WASAPI` / `CoreAudio` / `ALSA` / `ASIO`).
 //! Always boots OFF (`enabled = false`) for cart safety; quick-enabled via Tauri command.
+//!
+//! The `cpal::Stream` lives on its own thread (like the input stream), so no `unsafe Send`
+//! is needed. A requested device that is missing is an error — audio is never silently
+//! re-routed to the system default output (e.g. laptop speakers on set).
 
+use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-use cpal::{SampleFormat, Stream};
+use cpal::SampleFormat;
 use tauri::State;
 
-use crate::audio_io::{active_cpal_host, AudioDeviceDto};
+use crate::audio_io::{active_cpal_host, enumerate_devices, find_device, AudioDeviceDto};
 use crate::bus_matrix::{
     OutputBusMixer, OutputBusOptionsPatchDto, OutputMatrixStateDto, TrackMixSendPatchDto,
 };
 use crate::commands::SharedEngine;
 
+/// Live input blocks for the bus mixer: `(interleaved samples, channels, sample rate)`.
+pub type LiveBusRx = crossbeam_channel::Receiver<(Vec<f32>, usize, u32)>;
+
 pub struct LiveAudioOutput {
     pub mixer: Arc<Mutex<OutputBusMixer>>,
-    live_rx: Option<crossbeam_channel::Receiver<(Vec<f32>, usize)>>,
-    stream: Option<Stream>,
+    live_rx: Option<LiveBusRx>,
+    stop_tx: Option<Sender<()>>,
 }
 
-// SAFETY: `cpal::Stream` is only ever created, replaced, or dropped while holding
-// the outer `DesktopEngine` mutex.
-unsafe impl Send for LiveAudioOutput {}
+/// Render state owned by the output callback (pre-allocated scratch, no per-callback alloc).
+struct RtRender {
+    mixer: Arc<Mutex<OutputBusMixer>>,
+    rx: Option<LiveBusRx>,
+    scratch: Vec<f32>,
+    channels: usize,
+    sample_rate: u32,
+}
+
+impl RtRender {
+    fn render_f32(&mut self, dst: &mut [f32]) {
+        if let Ok(mut g) = self.mixer.try_lock() {
+            if let Some(ref rx) = self.rx {
+                for (chunk, in_ch, in_sr) in rx.try_iter() {
+                    g.push_live_input_at(&chunk, in_ch, in_sr);
+                }
+            }
+            g.render_live_block(dst, self.channels, self.sample_rate);
+        } else {
+            dst.fill(0.0);
+        }
+    }
+
+    fn render_into<T: Copy>(&mut self, data: &mut [T], conv: fn(f32) -> T) {
+        if self.scratch.len() < data.len() {
+            self.scratch.resize(data.len(), 0.0);
+        }
+        let mut tmp = std::mem::take(&mut self.scratch);
+        self.render_f32(&mut tmp[..data.len()]);
+        for (d, &s) in data.iter_mut().zip(tmp.iter()) {
+            *d = conv(s);
+        }
+        self.scratch = tmp;
+    }
+}
+
+fn out_i16(s: f32) -> i16 {
+    (s.clamp(-1.0, 1.0) * f32::from(i16::MAX)) as i16
+}
+fn out_u16(s: f32) -> u16 {
+    (((s.clamp(-1.0, 1.0) + 1.0) * 0.5) * f32::from(u16::MAX)) as u16
+}
+fn out_i32(s: f32) -> i32 {
+    (f64::from(s.clamp(-1.0, 1.0)) * f64::from(i32::MAX)) as i32
+}
+fn out_u32(s: f32) -> u32 {
+    (((f64::from(s.clamp(-1.0, 1.0)) + 1.0) * 0.5) * f64::from(u32::MAX)) as u32
+}
+fn out_f64(s: f32) -> f64 {
+    f64::from(s)
+}
+
+fn build_output<T>(
+    dev: &cpal::Device,
+    cfg: &cpal::StreamConfig,
+    mut rt: RtRender,
+    conv: fn(f32) -> T,
+) -> Result<cpal::Stream, cpal::BuildStreamError>
+where
+    T: cpal::SizedSample + Copy + Send + 'static,
+{
+    dev.build_output_stream(
+        cfg,
+        move |data: &mut [T], _| rt.render_into(data, conv),
+        |err| eprintln!("resonate-desktop audio output stream error: {err}"),
+        None,
+    )
+}
 
 impl LiveAudioOutput {
     pub fn new(track_count: usize) -> Self {
         Self {
             mixer: Arc::new(Mutex::new(OutputBusMixer::new(track_count))),
             live_rx: None,
-            stream: None,
+            stop_tx: None,
         }
     }
 
-    pub fn set_live_rx(&mut self, rx: crossbeam_channel::Receiver<(Vec<f32>, usize)>) {
+    pub fn set_live_rx(&mut self, rx: LiveBusRx) {
         self.live_rx = Some(rx);
     }
 
@@ -44,176 +118,154 @@ impl LiveAudioOutput {
     }
 
     pub fn list_output_devices(&self) -> Vec<AudioDeviceDto> {
-        let host = active_cpal_host();
-        let backend = format!("{:?}", host.id());
-        let default_name = host
-            .default_output_device()
-            .and_then(|d| d.name().ok())
-            .unwrap_or_default();
+        enumerate_devices(&active_cpal_host(), false, "out:")
+    }
 
-        let mut devices = Vec::new();
-        if let Ok(iter) = host.output_devices() {
-            for (idx, dev) in iter.enumerate() {
-                let name = dev.name().unwrap_or_else(|_| format!("Output {idx}"));
-                let cfg = dev.default_output_config().ok();
-                let channels = cfg.as_ref().map(|c| c.channels()).unwrap_or(2);
-                let sample_rate = cfg.as_ref().map(|c| c.sample_rate().0).unwrap_or(48_000);
-                devices.push(AudioDeviceDto {
-                    id: format!("out:{name}"),
-                    is_default: !default_name.is_empty() && name == default_name,
-                    name,
-                    channels,
-                    sample_rate,
-                    backend: backend.clone(),
-                });
-            }
+    fn with_state(&self, f: impl FnOnce(&mut OutputBusMixer)) -> OutputMatrixStateDto {
+        if let Ok(mut g) = self.mixer.lock() {
+            f(&mut g);
+            return g.state.clone();
         }
-        devices
+        self.snapshot()
+    }
+
+    fn stop_stream(&mut self) {
+        if let Some(tx) = self.stop_tx.take() {
+            let _ = tx.send(());
+        }
     }
 
     /// Enable or disable the hardware output stream. Safe-boot starts OFF.
-    pub fn set_enabled(&mut self, enabled: bool, device_id: Option<String>) -> OutputMatrixStateDto {
-        self.stream = None;
+    pub fn set_enabled(
+        &mut self,
+        enabled: bool,
+        device_id: Option<String>,
+    ) -> OutputMatrixStateDto {
+        self.stop_stream();
 
         if !enabled {
-            if let Ok(mut g) = self.mixer.lock() {
+            return self.with_state(|g| {
                 g.state.enabled = false;
                 g.state.live_stream_active = false;
                 g.state.selected_device_name = "OFF (Safe Boot)".into();
                 g.state.status_message =
                     "Hardware outputs OFF (safe boot — click HW OUT to enable)".into();
-                return g.state.clone();
-            }
-            return self.snapshot();
+            });
         }
 
-        let host = active_cpal_host();
-        let target_name = device_id
+        let wanted = device_id
             .as_deref()
-            .and_then(|id| id.strip_prefix("out:"))
-            .map(|s| s.to_owned());
+            .map(|id| id.strip_prefix("out:").unwrap_or(id).to_owned());
+        let mixer = Arc::clone(&self.mixer);
+        let rx = self.live_rx.clone();
+        let (ready_tx, ready_rx) = mpsc::channel::<Result<(String, usize, u32), String>>();
+        let (stop_tx, stop_rx) = mpsc::channel::<()>();
 
-        let chosen_dev = if let Some(ref wanted) = target_name {
-            host.output_devices()
-                .ok()
-                .and_then(|mut it| it.find(|d| d.name().ok().as_deref() == Some(wanted.as_str())))
-                .or_else(|| host.default_output_device())
-        } else {
-            host.default_output_device()
-        };
-
-        let Some(device) = chosen_dev else {
-            if let Ok(mut g) = self.mixer.lock() {
-                g.state.enabled = true;
-                g.state.live_stream_active = false;
-                g.state.selected_device_id = device_id;
-                g.state.selected_device_name = "Virtual Bus Monitor (No Host Audio Out)".into();
-                g.state.status_message =
-                    "HW OUT armed in virtual mode (no physical output device detected)".into();
-                return g.state.clone();
-            }
-            return self.snapshot();
-        };
-
-        let dev_name = device.name().unwrap_or_else(|_| "Default Output".into());
-        let Ok(default_cfg) = device.default_output_config() else {
-            if let Ok(mut g) = self.mixer.lock() {
-                g.state.enabled = true;
-                g.state.live_stream_active = false;
-                g.state.selected_device_name = format!("{dev_name} (config unavailable)");
-                g.state.status_message = "Could not query output device config".into();
-                return g.state.clone();
-            }
-            return self.snapshot();
-        };
-
-        let channels = default_cfg.channels() as usize;
-        let sample_rate = default_cfg.sample_rate().0;
-        let sample_format = default_cfg.sample_format();
-        let stream_cfg: cpal::StreamConfig = default_cfg.into();
-
-        if let Ok(mut g) = self.mixer.lock() {
-            g.configure_sample_rate(sample_rate);
-            g.state.enabled = true;
-            g.state.selected_device_id = Some(format!("out:{dev_name}"));
-            g.state.selected_device_name = dev_name.clone();
-            g.state.output_channels = channels.max(2) as u16;
-        }
-
-        let mixer_ref = Arc::clone(&self.mixer);
-        let rx_opt = self.live_rx.clone();
-        let err_fn = |err| eprintln!("resonate-desktop audio output stream error: {err}");
-        let render_f32 = move |dst: &mut [f32]| {
-            if let Ok(mut g) = mixer_ref.try_lock() {
-                if let Some(ref rx) = rx_opt {
-                    for (chunk, in_ch) in rx.try_iter() {
-                        g.push_live_input(&chunk, in_ch);
+        std::thread::spawn(move || {
+            let host = active_cpal_host();
+            let device = match wanted.as_deref() {
+                Some(id) => match find_device(&host, id, false) {
+                    Some(d) => d,
+                    None => {
+                        let _ = ready_tx.send(Err(format!(
+                            "Output device '{id}' not found — HW OUT left OFF (no fallback to system default)"
+                        )));
+                        return;
                     }
-                }
-                g.render_live_block(dst, channels, sample_rate);
-            } else {
-                dst.fill(0.0);
-            }
-        };
-
-        let built = match sample_format {
-            SampleFormat::F32 => device.build_output_stream(&stream_cfg, move |data: &mut [f32], _| render_f32(data), err_fn, None),
-            SampleFormat::I16 => device.build_output_stream(&stream_cfg, move |data: &mut [i16], _| {
-                let mut tmp = vec![0.0f32; data.len()]; render_f32(&mut tmp);
-                for (d, &s) in data.iter_mut().zip(tmp.iter()) { *d = (s.clamp(-1.0, 1.0) * i16::MAX as f32) as i16; }
-            }, err_fn, None),
-            SampleFormat::U16 => device.build_output_stream(&stream_cfg, move |data: &mut [u16], _| {
-                let mut tmp = vec![0.0f32; data.len()]; render_f32(&mut tmp);
-                for (d, &s) in data.iter_mut().zip(tmp.iter()) { *d = (((s.clamp(-1.0, 1.0) + 1.0) * 0.5) * u16::MAX as f32) as u16; }
-            }, err_fn, None),
-            SampleFormat::I32 => device.build_output_stream(&stream_cfg, move |data: &mut [i32], _| {
-                let mut tmp = vec![0.0f32; data.len()]; render_f32(&mut tmp);
-                for (d, &s) in data.iter_mut().zip(tmp.iter()) { *d = (s.clamp(-1.0, 1.0) as f64 * i32::MAX as f64) as i32; }
-            }, err_fn, None),
-            SampleFormat::U32 => device.build_output_stream(&stream_cfg, move |data: &mut [u32], _| {
-                let mut tmp = vec![0.0f32; data.len()]; render_f32(&mut tmp);
-                for (d, &s) in data.iter_mut().zip(tmp.iter()) { *d = (((s.clamp(-1.0, 1.0) as f64 + 1.0) * 0.5) * u32::MAX as f64) as u32; }
-            }, err_fn, None),
-            SampleFormat::F64 => device.build_output_stream(&stream_cfg, move |data: &mut [f64], _| {
-                let mut tmp = vec![0.0f32; data.len()]; render_f32(&mut tmp);
-                for (d, &s) in data.iter_mut().zip(tmp.iter()) { *d = s as f64; }
-            }, err_fn, None),
-            _ => {
-                if let Ok(mut g) = self.mixer.lock() {
-                    g.state.live_stream_active = false;
-                    g.state.status_message = format!("Unsupported output sample format: {sample_format:?}");
-                    return g.state.clone();
-                }
-                return self.snapshot();
-            }
-        };
-
-        match built {
-            Ok(stream) => {
-                if stream.play().is_ok() {
-                    self.stream = Some(stream);
-                    if let Ok(mut g) = self.mixer.lock() {
-                        g.state.live_stream_active = true;
-                        g.state.status_message =
-                            format!("LIVE HW OUT: {dev_name} ({channels}ch @ {sample_rate} Hz)");
-                        return g.state.clone();
+                },
+                None => match host.default_output_device() {
+                    Some(d) => d,
+                    None => {
+                        let _ = ready_tx.send(Err("No output device available".into()));
+                        return;
                     }
+                },
+            };
+            let name = wanted
+                .clone()
+                .unwrap_or_else(|| device.name().unwrap_or_else(|_| "Output".into()));
+            let cfg = match device.default_output_config() {
+                Ok(c) => c,
+                Err(e) => {
+                    let _ = ready_tx.send(Err(format!("Could not query output config: {e}")));
+                    return;
                 }
+            };
+            let channels = cfg.channels() as usize;
+            let sample_rate = cfg.sample_rate().0;
+            if let Ok(mut g) = mixer.lock() {
+                g.configure_sample_rate(sample_rate);
             }
-            Err(e) => {
-                if let Ok(mut g) = self.mixer.lock() {
-                    g.state.live_stream_active = false;
-                    g.state.status_message = format!("HW OUT stream fallback ({e})");
-                    return g.state.clone();
+            let stream_cfg: cpal::StreamConfig = cfg.clone().into();
+            let rt = RtRender {
+                mixer: Arc::clone(&mixer),
+                rx,
+                scratch: vec![0.0; channels.max(1) * 16_384],
+                channels,
+                sample_rate,
+            };
+            let built = match cfg.sample_format() {
+                SampleFormat::F32 => build_output(&device, &stream_cfg, rt, |s| s),
+                SampleFormat::I16 => build_output(&device, &stream_cfg, rt, out_i16),
+                SampleFormat::U16 => build_output(&device, &stream_cfg, rt, out_u16),
+                SampleFormat::I32 => build_output(&device, &stream_cfg, rt, out_i32),
+                SampleFormat::U32 => build_output(&device, &stream_cfg, rt, out_u32),
+                SampleFormat::F64 => build_output(&device, &stream_cfg, rt, out_f64),
+                other => {
+                    let _ =
+                        ready_tx.send(Err(format!("Unsupported output sample format: {other:?}")));
+                    return;
                 }
+            };
+            let stream = match built {
+                Ok(s) => s,
+                Err(e) => {
+                    let _ = ready_tx.send(Err(format!("Failed to open output stream: {e}")));
+                    return;
+                }
+            };
+            if let Err(e) = stream.play() {
+                let _ = ready_tx.send(Err(format!("Failed to start output stream: {e}")));
+                return;
             }
+            if ready_tx.send(Ok((name, channels, sample_rate))).is_err() {
+                return;
+            }
+            let _ = stop_rx.recv();
+            drop(stream);
+        });
+
+        match ready_rx.recv_timeout(Duration::from_secs(3)) {
+            Ok(Ok((name, channels, sample_rate))) => {
+                self.stop_tx = Some(stop_tx);
+                self.with_state(|g| {
+                    g.state.enabled = true;
+                    g.state.live_stream_active = true;
+                    g.state.selected_device_id = Some(format!("out:{name}"));
+                    g.state.selected_device_name = name.clone();
+                    g.state.output_channels = channels.max(2) as u16;
+                    g.state.status_message =
+                        format!("LIVE HW OUT: {name} ({channels}ch @ {sample_rate} Hz)");
+                })
+            }
+            Ok(Err(msg)) => self.with_state(|g| {
+                g.state.enabled = false;
+                g.state.live_stream_active = false;
+                g.state.status_message = msg;
+            }),
+            Err(_) => self.with_state(|g| {
+                g.state.enabled = false;
+                g.state.live_stream_active = false;
+                g.state.status_message = "Timed out opening output stream".into();
+            }),
         }
-        self.snapshot()
     }
 }
 
 #[tauri::command]
-pub async fn list_output_devices(engine: State<'_, SharedEngine>) -> Result<Vec<AudioDeviceDto>, String> {
+pub async fn list_output_devices(
+    engine: State<'_, SharedEngine>,
+) -> Result<Vec<AudioDeviceDto>, String> {
     let eng = Arc::clone(&engine.0);
     tauri::async_runtime::spawn_blocking(move || {
         let g = eng.lock().map_err(|_| "engine lock poisoned".to_owned())?;
@@ -227,7 +279,10 @@ pub async fn list_output_devices(engine: State<'_, SharedEngine>) -> Result<Vec<
 pub fn get_output_matrix_state(
     engine: State<'_, SharedEngine>,
 ) -> Result<OutputMatrixStateDto, String> {
-    let eng = engine.0.lock().map_err(|_| "engine lock poisoned".to_owned())?;
+    let eng = engine
+        .0
+        .lock()
+        .map_err(|_| "engine lock poisoned".to_owned())?;
     Ok(eng.audio_out.snapshot())
 }
 
@@ -252,7 +307,10 @@ pub fn set_bus_output_route(
     bus_index: usize,
     physical_channel: u16,
 ) -> Result<OutputMatrixStateDto, String> {
-    let eng = engine.0.lock().map_err(|_| "engine lock poisoned".to_owned())?;
+    let eng = engine
+        .0
+        .lock()
+        .map_err(|_| "engine lock poisoned".to_owned())?;
     if let Ok(mut g) = eng.audio_out.mixer.lock() {
         g.set_bus_route(bus_index, physical_channel);
     }
@@ -264,7 +322,10 @@ pub fn set_output_bus_options(
     engine: State<'_, SharedEngine>,
     patch: OutputBusOptionsPatchDto,
 ) -> Result<OutputMatrixStateDto, String> {
-    let eng = engine.0.lock().map_err(|_| "engine lock poisoned".to_owned())?;
+    let eng = engine
+        .0
+        .lock()
+        .map_err(|_| "engine lock poisoned".to_owned())?;
     if let Ok(mut g) = eng.audio_out.mixer.lock() {
         g.apply_options(&patch);
     }
@@ -276,7 +337,10 @@ pub fn set_track_mix_send(
     engine: State<'_, SharedEngine>,
     patch: TrackMixSendPatchDto,
 ) -> Result<OutputMatrixStateDto, String> {
-    let eng = engine.0.lock().map_err(|_| "engine lock poisoned".to_owned())?;
+    let eng = engine
+        .0
+        .lock()
+        .map_err(|_| "engine lock poisoned".to_owned())?;
     if let Ok(mut g) = eng.audio_out.mixer.lock() {
         g.apply_track_send(&patch);
     }
