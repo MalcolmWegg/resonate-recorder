@@ -88,3 +88,11 @@ Resonate Recorder is dual-licensed under the **GNU Affero General Public License
 Built by **Malcolm** at **[Resonate Productions](https://resonateproductions.ca)** because working sound mixers shouldn't have to pay recurring monthly subscriptions just to run a reliable, crash-safe recorder on their own cart.
 
 If this saves you money or stress on set, check out **[TrueKeep Invoice](https://truekeepinvoice.com)** — invoicing, running client tabs, gear kit rentals, day-rates/OT timecards, and **real-time tax set-asides per invoice** built specifically for freelance sound mixers, A1s, and film/AV crew.
+
+---
+
+## Transparency: AI-Assisted Development & Call for Contributors
+
+This project was built with the assistance of AI coding tools — **and it is not a one-prompt throwaway build.** Every workflow, audio/timecode requirement, BWF/iXML contract, and cart UI decision was specified, directed, and iterated on with care by a working production sound mixer, backed by written architecture specs ([`SPEC.md`](SPEC.md)), strict modularity and zero-panic engineering gates ([`CONTRIBUTING.md`](CONTRIBUTING.md)), external `mediainfo`/`ffprobe` verification, and automated CI.
+
+Resonate Recorder is open-sourced under GNU AGPLv3 specifically so **real Rust, audio DSP, Tauri, and cross-platform developers** — as well as fellow production sound mixers — can audit the code, challenge assumptions, catch edge cases, and help harden it into a rock-solid, set-proven tool. Issues, code reviews, hardware field tests, and PRs are very welcome.
