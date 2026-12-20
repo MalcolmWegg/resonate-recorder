@@ -2,9 +2,12 @@
 
 pub mod audio_io;
 pub mod commands;
+pub mod control_playback_bridge;
 pub mod engine_bridge;
+pub mod live_dsp_bridge;
 pub mod m7_bridge;
 pub mod meter_engine;
+pub mod persistence_bridge;
 pub mod playback_bridge;
 pub mod recorder_bridge;
 pub mod recorder_meta;
@@ -27,9 +30,11 @@ use crate::engine_bridge::DesktopEngine;
 pub fn run() {
     let shared = Arc::new(Mutex::new(DesktopEngine::new()));
     let emitter_engine = Arc::clone(&shared);
+    let companion_info = control_playback_bridge::spawn_lan_control_server(Arc::clone(&shared));
 
     let builder = tauri::Builder::default()
         .manage(SharedEngine(shared))
+        .manage(control_playback_bridge::SharedCompanionInfo(companion_info))
         .setup(move |app| {
             let handle = app.handle().clone();
             let eng = Arc::clone(&emitter_engine);
@@ -69,6 +74,9 @@ pub fn run() {
             commands::pick_folder,
             waveform_popout_bridge::read_take_waveform,
             waveform_popout_bridge::open_popout_window,
+            control_playback_bridge::get_companion_info,
+            control_playback_bridge::detect_wav_bpm,
+            control_playback_bridge::save_live_time_machine,
             commands::clear_all_clips,
             commands::toggle_tone,
             commands::request_ui_close,

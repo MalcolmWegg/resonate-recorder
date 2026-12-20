@@ -24,6 +24,10 @@ rr-storage = { path = "../../../crates/rr-storage" }
 rr-reports = { path = "../../../crates/rr-reports" }
 rr-diagnostics = { path = "../../../crates/rr-diagnostics" }
 rr-intelligence = { path = "../../../crates/rr-intelligence" }
+rr-control = { path = "../../../crates/rr-control" }
+rr-playback = { path = "../../../crates/rr-playback" }
+crossbeam-channel = "0.5"
 
 [features]
 custom-protocol = ["tauri/custom-protocol"]
+asio = ["cpal/asio"]

@@ -6,6 +6,7 @@ use rr_storage::{scene_step_letter, scene_step_number};
 
 use crate::audio_io::LiveAudioSession;
 use crate::meter_engine::MeterProcessor;
+use crate::persistence_bridge::{load_session_from_disk, persist_take_and_manifest, save_manifest_to_disk};
 use crate::playback_bridge::{AudioPlaybackEngine, PlaybackStatusDto};
 use crate::recorder_bridge::{build_start_params, DiskRecorder, StoragePathsDto};
 use crate::seed::{
@@ -37,7 +38,7 @@ impl DesktopEngine {
         let recorder = DiskRecorder::new();
         let takes = build_seed_takes();
         let drives = recorder.build_drive_dtos(takes.len());
-        Self {
+        let mut engine = Self {
             state: FullStateDto {
                 project: "NORTH_STAR".into(),
                 roll: "S001".into(),
@@ -74,7 +75,10 @@ impl DesktopEngine {
             rec_start_frame: 0,
             rec_start_tc: "01:23:45:00".into(),
             next_take_seq: 4,
-        }
+        };
+        let pdir = std::path::PathBuf::from(engine.recorder.storage_paths().primary_dir);
+        load_session_from_disk(&mut engine.state, &pdir);
+        engine
     }
 
     pub fn get_storage_paths(&self) -> StoragePathsDto {
@@ -87,6 +91,7 @@ impl DesktopEngine {
         backup_dir: Option<String>,
     ) -> Result<StoragePathsDto, String> {
         let updated = self.recorder.set_storage_paths(primary_dir, backup_dir)?;
+        load_session_from_disk(&mut self.state, std::path::Path::new(&updated.primary_dir));
         self.state.drives = self.recorder.build_drive_dtos(self.state.takes.len());
         Ok(updated)
     }
@@ -139,6 +144,12 @@ impl DesktopEngine {
         );
         let sink_tx = self.recorder.start(params)?;
         if self.audio.live_active {
+            if self.state.pre_roll_secs > 0 {
+                let (pre_buf, _, _) = self.audio.live_dsp.snapshot_last_secs(u32::from(self.state.pre_roll_secs));
+                for chunk in pre_buf.chunks(4096) {
+                    let _ = sink_tx.try_send(chunk.to_vec());
+                }
+            }
             self.audio.set_record_sink(Some(sink_tx));
         }
         self.state.transport = UiTransportState::Recording;
@@ -205,6 +216,8 @@ impl DesktopEngine {
             track_names: armed_names,
         };
         self.next_take_seq += 1;
+        let pdir = std::path::PathBuf::from(self.recorder.storage_paths().primary_dir);
+        persist_take_and_manifest(&entry, &self.state, &pdir);
         self.state.takes.insert(0, entry);
         self.state.drives = self.recorder.build_drive_dtos(self.state.takes.len());
         self.state.transport = UiTransportState::Idle;
@@ -259,6 +272,8 @@ impl DesktopEngine {
             }
             _ => {}
         }
+        let pdir = std::path::PathBuf::from(self.recorder.storage_paths().primary_dir);
+        save_manifest_to_disk(&self.state, &pdir);
         &self.state
     }
 

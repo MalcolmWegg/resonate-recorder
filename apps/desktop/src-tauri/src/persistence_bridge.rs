@@ -1,0 +1,225 @@
+//! Drive-resident SQLite (`take_log.sqlite`) + `project.json` persistence (`rr-storage`)
+//! and offline background post-take Whisper transcription worker (`whisper-cli` + GGML models).
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use rr_storage::{
+    list_whisper_models, resolve_current_exe_paths, ProjectManifest, ProjectTakeDb, TakeRecord,
+};
+use serde::Serialize;
+use tauri::{AppHandle, Emitter};
+
+use crate::types::{FullStateDto, TakeDto};
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TranscriptReadyEvent {
+    pub take_id: String,
+    pub roll: String,
+    pub scene: String,
+    pub take: u32,
+    pub text: String,
+    pub model_id: String,
+}
+
+/// Load persisted `project.json` and SQLite takes from `primary_dir` if present.
+pub fn load_session_from_disk(state: &mut FullStateDto, primary_dir: &Path) {
+    if let Ok(manifest) = ProjectManifest::load(primary_dir) {
+        if !manifest.project_name.trim().is_empty() {
+            state.project = manifest.project_name;
+        }
+        if !manifest.current_roll.trim().is_empty() {
+            state.roll = manifest.current_roll;
+        }
+        if !manifest.current_scene.trim().is_empty() {
+            state.scene = manifest.current_scene;
+        }
+        state.take = manifest.next_take.max(1);
+        state.sample_rate = manifest.sample_rate;
+        state.bit_depth = manifest.bit_depth;
+        state.fps = manifest.frame_rate;
+        for (i, name) in manifest.track_names.iter().enumerate() {
+            if let Some(tr) = state.tracks.get_mut(i) {
+                if !name.trim().is_empty() {
+                    tr.name = name.clone();
+                }
+            }
+        }
+    }
+
+    if primary_dir.join("take_log.sqlite").is_file() {
+        if let Ok(db) = ProjectTakeDb::open(primary_dir) {
+            if let Ok(records) = db.search_takes("", None) {
+                if !records.is_empty() {
+                    state.takes = records
+                        .into_iter()
+                        .map(|r| take_record_to_dto(r, primary_dir))
+                        .collect();
+                }
+            }
+        }
+    }
+}
+
+/// Persist `project.json` atomically to `primary_dir`.
+pub fn save_manifest_to_disk(state: &FullStateDto, primary_dir: &Path) {
+    let manifest = ProjectManifest {
+        project_name: state.project.clone(),
+        production_company: String::new(),
+        sound_mixer: String::new(),
+        boom_operator: String::new(),
+        current_roll: state.roll.clone(),
+        current_scene: state.scene.clone(),
+        next_take: state.take,
+        sample_rate: state.sample_rate,
+        bit_depth: state.bit_depth,
+        frame_rate: state.fps.clone(),
+        path_template: rr_storage::DEFAULT_PATH_TEMPLATE.into(),
+        track_names: state.tracks.iter().map(|t| t.name.clone()).collect(),
+    };
+    let _ = manifest.save_atomic(primary_dir);
+}
+
+/// Upsert one recorded or updated take into `take_log.sqlite` + refresh `project.json`.
+pub fn persist_take_and_manifest(take: &TakeDto, state: &FullStateDto, primary_dir: &Path) {
+    save_manifest_to_disk(state, primary_dir);
+    let Ok(db) = ProjectTakeDb::open(primary_dir) else {
+        return;
+    };
+    let rec = TakeRecord {
+        file_uid: take.id.clone(),
+        roll: take.roll.clone(),
+        scene: take.scene.clone(),
+        take: format!("{:02}", take.take),
+        tc_start: take.tc_start.clone(),
+        tc_end: take.duration_tc.clone(),
+        duration_frames: (take.duration_secs.max(0.0) * f64::from(state.sample_rate)) as u64,
+        sample_rate: state.sample_rate,
+        channels: take.track_count as u16,
+        circled: take.circled,
+        wild_track: take.wild_track,
+        false_take: take.false_take,
+        notes: take.notes.clone(),
+        relative_path: take.file_path.clone().unwrap_or_else(|| take.filename.clone()),
+        sha256_hex: String::new(),
+        verified_mirror: take.verified,
+    };
+    let _ = db.upsert_take(&rec);
+}
+
+fn take_record_to_dto(r: TakeRecord, primary_dir: &Path) -> TakeDto {
+    let take_num = r.take.trim_start_matches('T').parse::<u32>().unwrap_or(1);
+    let dur_secs = if r.sample_rate > 0 {
+        r.duration_frames as f64 / f64::from(r.sample_rate)
+    } else {
+        0.0
+    };
+    let rel_path = Path::new(&r.relative_path);
+    let resolved = if rel_path.is_absolute() {
+        rel_path.to_path_buf()
+    } else {
+        primary_dir.join(rel_path)
+    };
+    let filename = resolved
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| format!("{}_T{:02}.WAV", r.scene, take_num));
+    TakeDto {
+        id: r.file_uid,
+        scene: r.scene,
+        take: take_num,
+        roll: r.roll,
+        tc_start: r.tc_start,
+        duration_secs: dur_secs,
+        duration_tc: r.tc_end,
+        track_count: usize::from(r.channels),
+        circled: r.circled,
+        wild_track: r.wild_track,
+        false_take: r.false_take,
+        notes: r.notes,
+        filename,
+        file_path: Some(resolved.to_string_lossy().into_owned()),
+        verified: r.verified_mirror,
+        track_names: Vec::new(),
+    }
+}
+
+/// Spawn a non-blocking offline Whisper transcription worker if a GGML model + `whisper-cli` exist.
+pub fn spawn_post_take_whisper_worker(
+    wav_path: PathBuf,
+    take_id: String,
+    roll: String,
+    scene: String,
+    take: u32,
+    app: AppHandle,
+) {
+    std::thread::spawn(move || {
+        let paths = resolve_current_exe_paths(None, false);
+        let installed = list_whisper_models(&paths.models_dir)
+            .into_iter()
+            .find(|m| m.installed);
+        let Some(model) = installed else {
+            return;
+        };
+        let model_path = paths.models_dir.join(&model.filename);
+        let out = Command::new("whisper-cli")
+            .args([
+                "-m",
+                &model_path.to_string_lossy(),
+                "-f",
+                &wav_path.to_string_lossy(),
+                "-nt",
+            ])
+            .output();
+        if let Ok(res) = out {
+            if res.status.success() {
+                let text = String::from_utf8_lossy(&res.stdout).trim().to_owned();
+                if !text.is_empty() {
+                    let _ = app.emit(
+                        "transcript-ready",
+                        TranscriptReadyEvent {
+                            take_id,
+                            roll,
+                            scene,
+                            take,
+                            text,
+                            model_id: model.id.to_owned(),
+                        },
+                    );
+                }
+            }
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::engine_bridge::DesktopEngine;
+    use std::fs;
+
+    #[test]
+    fn sqlite_and_project_manifest_round_trip() {
+        let dir = std::env::temp_dir().join(format!("rr-persist-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("mkdir");
+
+        let mut engine = DesktopEngine::new();
+        engine.state.project = "PERSIST_TEST".into();
+        engine.state.scene = "44B".into();
+        engine.state.take = 9;
+        let sample_take = engine.state.takes[0].clone();
+        persist_take_and_manifest(&sample_take, &engine.state, &dir);
+
+        let mut reloaded = DesktopEngine::new();
+        load_session_from_disk(&mut reloaded.state, &dir);
+        assert_eq!(reloaded.state.project, "PERSIST_TEST");
+        assert_eq!(reloaded.state.scene, "44B");
+        assert_eq!(reloaded.state.take, 9);
+        assert_eq!(reloaded.state.takes.len(), 1);
+        assert_eq!(reloaded.state.takes[0].id, sample_take.id);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+}

@@ -143,3 +143,18 @@ export const cmdReadTakeWaveform = (filePath: string, bins = 48) =>
   invokeBridge<WaveformBinDto[]>('read_take_waveform', { filePath, bins });
 export const cmdOpenPopoutWindow = (label: string, title: string, view: string) =>
   invokeBridge<boolean>('open_popout_window', { label, title, view });
+export interface CompanionServerInfo {
+  url: string;
+  pin: string;
+  qrUri: string;
+  running: boolean;
+}
+export const cmdGetCompanionInfo = () =>
+  invokeBridge<CompanionServerInfo>('get_companion_info');
+export const cmdDetectWavBpm = (filePath: string) =>
+  invokeBridge<number>('detect_wav_bpm', { filePath });
+export const cmdSaveLiveTimeMachine = (durationSecs = 30) =>
+  invokeBridge<{ wavPath: string; framesWritten: number; durationSecs: number; usedLiveBuffer: boolean }>(
+    'save_live_time_machine',
+    { durationSecs },
+  );

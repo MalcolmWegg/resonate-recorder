@@ -35,9 +35,24 @@ pub fn start_record(engine: State<'_, SharedEngine>) -> Result<FullStateDto, Str
 }
 
 #[tauri::command]
-pub fn stop_record(engine: State<'_, SharedEngine>) -> Result<FullStateDto, String> {
+pub fn stop_record(
+    app: tauri::AppHandle,
+    engine: State<'_, SharedEngine>,
+) -> Result<FullStateDto, String> {
     let mut guard = lock_engine(&engine)?;
     guard.stop_record()?;
+    if let Some(latest) = guard.state.takes.first() {
+        if let Some(ref fp) = latest.file_path {
+            crate::persistence_bridge::spawn_post_take_whisper_worker(
+                std::path::PathBuf::from(fp),
+                latest.id.clone(),
+                latest.roll.clone(),
+                latest.scene.clone(),
+                latest.take,
+                app,
+            );
+        }
+    }
     Ok(guard.state.clone())
 }
 

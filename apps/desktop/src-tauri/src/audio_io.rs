@@ -1,5 +1,7 @@
 //! Live OS audio interface enumeration & lock-free capture via `cpal` (Windows WASAPI / Linux).
 
+use crate::live_dsp_bridge::LiveDspTap;
+
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::SyncSender;
 use std::sync::{Arc, Mutex};
@@ -142,6 +144,7 @@ pub struct LiveAudioSession {
     pub live_active: bool,
     pub status_message: String,
     pub tap: Arc<LiveMeterTap>,
+    pub live_dsp: Arc<LiveDspTap>,
     record_sink: RecordSinkSlot,
     stop_tx: Option<std::sync::mpsc::Sender<()>>,
 }
@@ -156,6 +159,7 @@ impl LiveAudioSession {
             live_active: false,
             status_message: "No audio interface selected — open Settings -> Audio Engine".into(),
             tap: Arc::new(LiveMeterTap::new(max_channels)),
+            live_dsp: Arc::new(LiveDspTap::new(15)),
             record_sink: Arc::new(Mutex::new(None)),
             stop_tx: None,
         }
@@ -202,12 +206,13 @@ impl LiveAudioSession {
 
         let target_name = input_id.to_owned();
         let tap = Arc::clone(&self.tap);
+        let live_dsp = Arc::clone(&self.live_dsp);
         let sink = Arc::clone(&self.record_sink);
         let (ready_tx, ready_rx) = std::sync::mpsc::channel::<Result<(usize, u32), String>>();
         let (stop_tx, stop_rx) = std::sync::mpsc::channel::<()>();
 
         std::thread::spawn(move || {
-            let host = cpal::default_host();
+            let host = active_cpal_host();
             let device = host
                 .input_devices()
                 .ok()
@@ -225,6 +230,7 @@ impl LiveAudioSession {
             };
             let ch = cfg.channels() as usize;
             let sr = cfg.sample_rate().0;
+            live_dsp.configure_stream(ch, sr);
             let stream_cfg: cpal::StreamConfig = cfg.clone().into();
             let err_fn = |err| eprintln!("resonate-desktop audio input error: {err}");
             let stream_res = match cfg.sample_format() {
@@ -232,6 +238,7 @@ impl LiveAudioSession {
                     &stream_cfg,
                     move |data: &[f32], _| {
                         tap.push_interleaved_f32(data, ch);
+                        live_dsp.push_callback(data, ch, sr);
                         forward_to_record_sink(&sink, data);
                     },
                     err_fn,
@@ -245,6 +252,7 @@ impl LiveAudioSession {
                             converted.push(src as f32 / 32768.0);
                         }
                         tap.push_interleaved_f32(&converted, ch);
+                        live_dsp.push_callback(&converted, ch, sr);
                         forward_to_record_sink(&sink, &converted);
                     },
                     err_fn,
@@ -258,6 +266,7 @@ impl LiveAudioSession {
                             converted.push((src as f32 - 32768.0) / 32768.0);
                         }
                         tap.push_interleaved_f32(&converted, ch);
+                        live_dsp.push_callback(&converted, ch, sr);
                         forward_to_record_sink(&sink, &converted);
                     },
                     err_fn,
@@ -310,7 +319,7 @@ impl LiveAudioSession {
     }
 
     pub fn list_devices(&self) -> AudioDeviceListDto {
-        let host = cpal::default_host();
+        let host = active_cpal_host();
         let backend = format!("{:?}", host.id());
         let def_in = host.default_input_device().and_then(|d| d.name().ok());
         let def_out = host.default_output_device().and_then(|d| d.name().ok());
@@ -405,4 +414,14 @@ mod tests {
             "AC signal peak should pass near 0.5, got {ac_peak}"
         );
     }
+}
+
+fn active_cpal_host() -> cpal::Host {
+    #[cfg(feature = "asio")]
+    {
+        if let Ok(asio) = cpal::host_from_id(cpal::HostId::Asio) {
+            return asio;
+        }
+    }
+    cpal::default_host()
 }
