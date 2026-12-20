@@ -10,17 +10,19 @@ export function SlateBar() {
   return (
     <section
       aria-label="Transport and Slate Deck"
-      className="flex flex-wrap items-center justify-center gap-2 px-2 py-1.5 bg-bg-panel border-t border-border-hard"
+      className="flex flex-wrap items-center justify-between gap-2 px-2 py-1.5 bg-bg-panel border-t border-border-hard"
     >
-      <div className="flex flex-wrap items-center justify-center gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         <TransportActions />
         <TimecodeDisplay />
       </div>
 
-      <div className="flex flex-wrap items-center justify-center gap-2 flex-1 min-w-[320px]">
-        <SceneStepper />
-        <TakeStepper />
-        <RollSelector />
+      <div className="flex flex-col gap-1.5 flex-1 min-w-[360px]">
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          <SceneStepper />
+          <TakeStepper />
+          <RollSelector />
+        </div>
         <QuickNotesInput />
       </div>
     </section>

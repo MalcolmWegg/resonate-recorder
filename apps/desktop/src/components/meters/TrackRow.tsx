@@ -188,7 +188,7 @@ export function TrackRow({ track, onArmSwipeStart, onArmSwipeEnter }: TrackRowPr
         }`}
         title="Q83: Stereo Link odd/even pair (couples Arm + Solo + Mute)"
       >
-        {track.number % 2 === 1 ? (track.stereoLinkedNext ? '⛓' : 'LNK') : '·'}
+        {track.number % 2 === 1 ? 'LNK' : '·'}
       </button>
 
       <input
