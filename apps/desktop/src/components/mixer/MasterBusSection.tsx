@@ -87,7 +87,7 @@ export function MasterBusSection() {
         </span>
       </div>
 
-      <div className="flex-1 min-h-[180px] flex items-stretch justify-center gap-3 bg-[#0B0D13] border border-border-hard/70 p-2.5">
+      <div className="flex-1 min-h-[180px] flex items-stretch justify-center gap-3 bg-bg-inset border border-border-hard/70 p-2.5">
         <ConsoleFader
           valueDb={matrix.masterMixDb}
           onChange={(db) => void patchOptions({ masterMixDb: db })}

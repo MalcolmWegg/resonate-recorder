@@ -26,7 +26,7 @@ export function TransportActions() {
         className={`hw-key min-w-[84px] min-h-[44px] px-3 text-sm font-mono font-bold ${
           isRec
             ? 'bg-status-rec text-white border-status-rec'
-            : 'bg-status-recDim text-white border-status-rec hover:bg-status-rec'
+            : 'bg-status-recDim text-text-primary border-status-rec hover:bg-status-rec hover:text-white'
         }`}
       >
         ● REC

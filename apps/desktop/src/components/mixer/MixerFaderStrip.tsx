@@ -172,7 +172,7 @@ export function MixerFaderStrip({ track }: MixerFaderStripProps) {
         />
       </div>
 
-      <div className="flex-1 min-h-[195px] flex items-stretch justify-center gap-1.5 px-1.5 py-2 bg-[#0B0D13]">
+      <div className="flex-1 min-h-[195px] flex items-stretch justify-center gap-1.5 px-1.5 py-2 bg-bg-inset">
         <ConsoleFader
           valueDb={faderDb}
           onChange={(db) => void patchTrackSend({ index: track.index, faderDb: db })}
