@@ -141,6 +141,8 @@ impl AlwaysRecordEngine {
         let max_bytes = (self.config.max_gb * 1024.0 * 1024.0 * 1024.0) as u64;
         let src_ch = source_channels.max(1);
         let sr = sample_rate.max(8_000);
+        let start_tc_ref = crate::always_record_rescue::parse_tc_to_samples(&state.timecode, sr, crate::always_record_rescue::parse_fps_number(&state.fps)).unwrap_or(0);
+        let mut written_total_frames: u64 = 0;
 
         let (audio_tx, audio_rx) = mpsc::sync_channel::<Vec<f32>>(128);
         let (stop_tx, stop_rx) = mpsc::channel::<()>();
@@ -185,7 +187,7 @@ impl AlwaysRecordEngine {
                                 *p = false;
                             }
                             let _ = prune_oldest_segments(&ar_dir, max_bytes);
-                            writer = open_next_segment(&ar_dir, selected_ch.len() as u16, sr).ok();
+                            writer = open_next_segment(&ar_dir, selected_ch.len() as u16, sr, start_tc_ref.saturating_add(written_total_frames)).ok();
                             seg_frames = 0;
                         }
 
@@ -197,7 +199,9 @@ impl AlwaysRecordEngine {
                                 }
                             }
                             if w.write_interleaved_f32(&out_buf).is_ok() {
-                                seg_frames += (out_buf.len() / selected_ch.len().max(1)) as u64;
+                                let added = (out_buf.len() / selected_ch.len().max(1)) as u64;
+                                seg_frames += added;
+                                written_total_frames += added;
                             }
                             if seg_frames >= seg_limit_frames {
                                 if let Some(done) = writer.take() {
@@ -239,7 +243,7 @@ impl AlwaysRecordEngine {
     }
 }
 
-fn open_next_segment(ar_dir: &Path, channels: u16, sample_rate: u32) -> Result<BwfWriter, String> {
+fn open_next_segment(ar_dir: &Path, channels: u16, sample_rate: u32, time_reference: u64) -> Result<BwfWriter, String> {
     let ts = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())
@@ -252,7 +256,7 @@ fn open_next_segment(ar_dir: &Path, channels: u16, sample_rate: u32) -> Result<B
         wild_track: true,
         ..IxmlMetadata::default()
     };
-    BwfWriter::create(&path, WriterConfig::new(fmt, BextChunk::default(), ixml))
+    BwfWriter::create(&path, WriterConfig::new(fmt, BextChunk { time_reference, ..BextChunk::default() }, ixml))
         .map_err(|e| format!("create AR segment: {e}"))
 }
 

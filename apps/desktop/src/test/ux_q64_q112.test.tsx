@@ -208,5 +208,11 @@ describe('Locked UI/UX Decisions (Q64-Q112 Phase 1)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'RESCUE 3M' }));
     await new Promise((r) => setTimeout(r, 20));
     expect(useTakesStore.getState().takes.length).toBe(beforeTakes + 1);
+
+    fireEvent.change(screen.getByLabelText('Rescue Timecode In'), { target: { value: '01:14:22:00' } });
+    fireEvent.change(screen.getByLabelText('Rescue Timecode Out'), { target: { value: '01:15:52:00' } });
+    fireEvent.click(screen.getByRole('button', { name: 'RESCUE TC RANGE' }));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(useTakesStore.getState().takes[0].tcStart).toBe('01:14:22:00');
   });
 });

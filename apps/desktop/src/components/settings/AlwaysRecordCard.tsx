@@ -1,9 +1,11 @@
+import { AlwaysRecordRescueBar, buildDemoRescueTake } from './AlwaysRecordRescueBar';
 import { useEffect, useState } from 'react';
 import {
   cmdGetAlwaysRecordConfig,
   cmdGetAlwaysRecordStatus,
   cmdPickFolder,
   cmdRescueMissedTake,
+  cmdRescueMissedTakeByTc,
   cmdSetAlwaysRecordConfig,
   type AlwaysRecordConfig,
   type AlwaysRecordStatus,
@@ -102,27 +104,43 @@ export function AlwaysRecordCard() {
       setStatusMessage(`Rescued missed take: ${native.filename}`);
       return;
     }
-    const mins = Math.floor(secs / 60);
-    const fname = `${slate.scene}_T${String(slate.take).padStart(2, '0')}_RESCUE.WAV`;
-    prependTake({
-      id: `rescue-${Date.now()}`,
-      scene: slate.scene,
-      take: slate.take,
-      roll: slate.roll,
-      tcStart: '01:00:00:00',
-      durationSecs: secs,
-      durationTc: `00:${String(mins).padStart(2, '0')}:${String(secs % 60).padStart(2, '0')}`,
+    const demo = buildDemoRescueTake({
+      scene: slate.scene, take: slate.take, roll: slate.roll, tcStart: '01:00:00:00', durationSecs: secs,
       trackCount: cfg.trackMode === 'mix_only' ? 2 : cfg.customTrackIndices.length || 2,
-      circled: false,
-      wildTrack: true,
-      falseTake: false,
-      notes: `RESCUED MISSED TAKE (${secs}s Always-Record)`,
-      filename: fname,
-      verified: true,
-      trackNames: ['Mix L', 'Mix R'],
+      notes: `RESCUED MISSED TAKE (${secs}s Always-Record)`, suffix: 'RESCUE',
     });
-    setFeedback(`Rescued ${fname} (${secs}s) into Take Log`);
-    setStatusMessage(`Rescued missed take: ${fname}`);
+    prependTake(demo);
+    setFeedback(`Rescued ${demo.filename} (${secs}s) into Take Log`);
+    setStatusMessage(`Rescued missed take: ${demo.filename}`);
+  };
+
+
+  const handleRescueTcRange = async (tcIn: string, tcOut: string) => {
+    const tcRe = /^\d{2}:\d{2}:\d{2}[:;]\d{2}$/;
+    if (!tcRe.test(tcIn) || !tcRe.test(tcOut)) {
+      setFeedback('Enter valid TC IN and TC OUT (HH:MM:SS:FF)');
+      return;
+    }
+    try {
+      const native = await cmdRescueMissedTakeByTc(tcIn, tcOut);
+      if (native) {
+        prependTake(native);
+        setFeedback(`Rescued ${native.filename} (${tcIn} → ${tcOut})`);
+        setStatusMessage(`Rescued TC take: ${native.filename}`);
+        return;
+      }
+    } catch (err) {
+      setFeedback(String(err));
+      return;
+    }
+    const demo = buildDemoRescueTake({
+      scene: slate.scene, take: slate.take, roll: slate.roll, tcStart: tcIn, durationSecs: 90,
+      trackCount: cfg.trackMode === 'mix_only' ? 2 : cfg.customTrackIndices.length || 2,
+      notes: `RESCUED TC ${tcIn} → ${tcOut}`, suffix: 'RESCUE_TC',
+    });
+    prependTake(demo);
+    setFeedback(`Rescued ${demo.filename} (${tcIn} → ${tcOut})`);
+    setStatusMessage(`Rescued TC take: ${demo.filename}`);
   };
 
   const usedPct = status
@@ -273,22 +291,7 @@ export function AlwaysRecordCard() {
         )}
       </div>
 
-      {/* 4. 1-Click Rescue Missed Take */}
-      <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-border-soft">
-        <span className="text-text-muted uppercase">RESCUE MISSED TAKE TO ACTIVE ROLL:</span>
-        <div className="flex flex-wrap items-center gap-1">
-          {[60, 180, 300, 600].map((secs) => (
-            <button
-              key={secs}
-              type="button"
-              onClick={() => void handleRescue(secs)}
-              className="hw-key px-2.5 py-1 text-[10px] border-status-warn text-status-warn"
-            >
-              RESCUE {secs / 60}M
-            </button>
-          ))}
-        </div>
-      </div>
+      <AlwaysRecordRescueBar onRescueDuration={(s) => void handleRescue(s)} onRescueTcRange={(i, o) => void handleRescueTcRange(i, o)} />
 
       {feedback && <div className="text-[11px] text-status-ok">{feedback}</div>}
     </section>

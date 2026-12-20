@@ -314,3 +314,24 @@ pub fn rescue_missed_take(
     guard.state.takes.insert(0, take.clone());
     Ok(take)
 }
+
+#[tauri::command]
+pub fn rescue_missed_take_by_tc(
+    engine: State<'_, SharedEngine>,
+    tc_in: String,
+    tc_out: String,
+) -> Result<crate::types::TakeDto, String> {
+    let mut guard = lock_engine(&engine)?;
+    let pdir = std::path::PathBuf::from(guard.recorder.storage_paths().primary_dir);
+    let target_dir = guard.always_record.config.target_dir.clone();
+    let take = crate::always_record_rescue::rescue_timecode_range_to_roll(
+        &target_dir,
+        &tc_in,
+        &tc_out,
+        &guard.state,
+        &pdir,
+    )?;
+    crate::persistence_bridge::persist_take_and_manifest(&take, &guard.state, &pdir);
+    guard.state.takes.insert(0, take.clone());
+    Ok(take)
+}

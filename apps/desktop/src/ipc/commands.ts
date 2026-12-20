@@ -185,3 +185,5 @@ export const cmdGetAlwaysRecordStatus = () =>
   invokeBridge<AlwaysRecordStatus>('get_always_record_status');
 export const cmdRescueMissedTake = (durationSecs = 180) =>
   invokeBridge<import('./types').TakeEntry>('rescue_missed_take', { durationSecs });
+export const cmdRescueMissedTakeByTc = (tcIn: string, tcOut: string) =>
+  invokeBridge<import('./types').TakeEntry>('rescue_missed_take_by_tc', { tcIn, tcOut });
