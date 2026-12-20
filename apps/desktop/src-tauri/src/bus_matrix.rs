@@ -8,147 +8,13 @@ use std::collections::VecDeque;
 use std::f32::consts::TAU;
 
 use rr_timecode::{FrameRate, LtcSynth, Timecode};
-use serde::{Deserialize, Serialize};
 
-pub const OUTPUT_BUS_COUNT: usize = 8;
-pub const MAX_PHYSICAL_OUTPUTS: usize = 16;
+pub use crate::bus_matrix_types::*;
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct OutputRouteDto {
-    pub bus_index: usize,
-    pub bus_id: String,
-    pub bus_label: String,
-    pub physical_channel: u16, // 1..=16, or 0 = unpatched
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct TrackMixSendDto {
-    pub index: usize,
-    pub fader_db: f32,
-    pub pan: f32, // -1.0 (L) .. 0.0 (C) .. +1.0 (R)
-    pub pre_fader_iso: bool,
-    pub send_mix: bool,
-    pub send_ifb1: bool,
-    pub send_ifb2: bool,
-    pub mute: bool,
-}
-
-impl TrackMixSendDto {
-    pub fn default_for(index: usize) -> Self {
-        Self {
-            index,
-            fader_db: 0.0,
-            pan: if index == 0 {
-                -1.0
-            } else if index == 1 {
-                1.0
-            } else {
-                0.0
-            },
-            pre_fader_iso: true,
-            send_mix: true,
-            send_ifb1: index < 2,
-            send_ifb2: (2..6).contains(&index),
-            mute: false,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct OutputMatrixStateDto {
-    pub enabled: bool,
-    pub live_stream_active: bool,
-    pub selected_device_id: Option<String>,
-    pub selected_device_name: String,
-    pub sample_rate: u32,
-    pub output_channels: u16,
-    pub bus_routes: Vec<OutputRouteDto>,
-    pub track_sends: Vec<TrackMixSendDto>,
-    pub slate_active: bool,
-    pub ltc_out_enabled: bool,
-    pub thumper_out_enabled: bool,
-    pub master_mix_db: f32,
-    pub bus_peaks_dbfs: [f32; OUTPUT_BUS_COUNT],
-    pub status_message: String,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct OutputBusOptionsPatchDto {
-    pub slate_active: Option<bool>,
-    pub ltc_out_enabled: Option<bool>,
-    pub thumper_out_enabled: Option<bool>,
-    pub master_mix_db: Option<f32>,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct TrackMixSendPatchDto {
-    pub index: usize,
-    pub fader_db: Option<f32>,
-    pub pan: Option<f32>,
-    pub pre_fader_iso: Option<bool>,
-    pub send_mix: Option<bool>,
-    pub send_ifb1: Option<bool>,
-    pub send_ifb2: Option<bool>,
-    pub mute: Option<bool>,
-}
-
-pub fn default_bus_routes() -> Vec<OutputRouteDto> {
-    vec![
-        OutputRouteDto {
-            bus_index: 0,
-            bus_id: "hp_l".into(),
-            bus_label: "HP L (Monitor)".into(),
-            physical_channel: 1,
-        },
-        OutputRouteDto {
-            bus_index: 1,
-            bus_id: "hp_r".into(),
-            bus_label: "HP R (Monitor)".into(),
-            physical_channel: 2,
-        },
-        OutputRouteDto {
-            bus_index: 2,
-            bus_id: "mix_l".into(),
-            bus_label: "MIX L (Master)".into(),
-            physical_channel: 3,
-        },
-        OutputRouteDto {
-            bus_index: 3,
-            bus_id: "mix_r".into(),
-            bus_label: "MIX R (Master)".into(),
-            physical_channel: 4,
-        },
-        OutputRouteDto {
-            bus_index: 4,
-            bus_id: "ifb_1".into(),
-            bus_label: "IFB 1 (Director)".into(),
-            physical_channel: 5,
-        },
-        OutputRouteDto {
-            bus_index: 5,
-            bus_id: "ifb_2".into(),
-            bus_label: "IFB 2 (Boom Op)".into(),
-            physical_channel: 6,
-        },
-        OutputRouteDto {
-            bus_index: 6,
-            bus_id: "thumper".into(),
-            bus_label: "THUMPER / CLICK".into(),
-            physical_channel: 7,
-        },
-        OutputRouteDto {
-            bus_index: 7,
-            bus_id: "ltc_out".into(),
-            bus_label: "LTC OUT (SMPTE)".into(),
-            physical_channel: 8,
-        },
-    ]
-}
+/// Maximum live input frames buffered between the input and output callbacks (~85 ms @ 48k).
+const LIVE_FIFO_FRAMES: usize = 4096;
+/// Maximum hardware input channels mixed per frame.
+const MAX_LIVE_IN_CHANNELS: usize = 64;
 
 /// Real-time audio bus mixer driven by the hardware `cpal` output callback.
 pub struct OutputBusMixer {
@@ -158,7 +24,8 @@ pub struct OutputBusMixer {
     ltc_frame_tc: Timecode,
     thumper_phase: f32,
     slate_phase: f32,
-    input_sources: [usize; 16],
+    /// Per-track hardware input routing (`None` = unpatched → silent on every bus).
+    input_sources: Vec<Option<usize>>,
     live_fifo: VecDeque<f32>,
     live_in_channels: usize,
     hp_gain: f32,
@@ -189,8 +56,8 @@ impl OutputBusMixer {
             ltc_frame_tc: Timecode::new(1, 0, 0, 0),
             thumper_phase: 0.0,
             slate_phase: 0.0,
-            input_sources: core::array::from_fn(|i| i),
-            live_fifo: VecDeque::with_capacity(8192),
+            input_sources: (0..track_count).map(Some).collect(),
+            live_fifo: VecDeque::with_capacity(LIVE_FIFO_FRAMES * MAX_LIVE_IN_CHANNELS),
             live_in_channels: 2,
             hp_gain: 0.78,
         }
@@ -250,11 +117,16 @@ impl OutputBusMixer {
         }
     }
 
-    /// Render one interleaved output block into `out_buf` and update `bus_peaks_dbfs`.
-    pub fn set_track_input_source(&mut self, track_idx: usize, source_ch: usize) {
+    /// Patch (`Some(ch)`) or unpatch (`None`) a track's hardware input feed.
+    pub fn set_track_input_source(&mut self, track_idx: usize, source_ch: Option<usize>) {
         if let Some(slot) = self.input_sources.get_mut(track_idx) {
             *slot = source_ch;
         }
+    }
+
+    /// Current input routing for a track (`None` = unpatched or out of range).
+    pub fn track_input_source(&self, track_idx: usize) -> Option<usize> {
+        self.input_sources.get(track_idx).copied().flatten()
     }
 
     pub fn set_hp_monitor(&mut self, dim: bool, level_pct: f32) {
@@ -262,82 +134,122 @@ impl OutputBusMixer {
         self.hp_gain = if dim { base * 0.1 } else { base };
     }
 
+    /// Queue one interleaved block from the live `cpal` input. Only whole frames are
+    /// accepted so channel alignment can never slip (a misaligned FIFO would shift
+    /// HW IN 1 onto HW IN 2 and silently mute tracks).
     pub fn push_live_input(&mut self, samples: &[f32], in_channels: usize) {
-        if in_channels == 0 || samples.is_empty() { return; }
+        if in_channels == 0 || samples.is_empty() {
+            return;
+        }
         if self.live_in_channels != in_channels {
             self.live_fifo.clear();
             self.live_in_channels = in_channels;
         }
-        let max_len = in_channels * 4096;
-        self.live_fifo.extend(samples.iter().copied());
+        let whole = (samples.len() / in_channels) * in_channels;
+        self.live_fifo.extend(samples[..whole].iter().copied());
+        let max_len = in_channels * LIVE_FIFO_FRAMES;
         if self.live_fifo.len() > max_len {
             let drop_n = ((self.live_fifo.len() - max_len) / in_channels) * in_channels;
             self.live_fifo.drain(..drop_n);
         }
     }
 
+    /// Number of whole live input frames currently buffered (diagnostics/tests).
+    pub fn live_frames_buffered(&self) -> usize {
+        self.live_fifo.len() / self.live_in_channels.max(1)
+    }
+
     /// Frame-by-frame live hardware bus mixer (MIX L/R, IFB 1, IFB 2, HP L/R, Thumper, LTC).
-    pub fn render_live_block(&mut self, out_buf: &mut [f32], out_channels: usize, sample_rate: u32) {
+    pub fn render_live_block(
+        &mut self,
+        out_buf: &mut [f32],
+        out_channels: usize,
+        sample_rate: u32,
+    ) {
         out_buf.fill(0.0);
         if !self.state.enabled || out_channels == 0 {
             self.state.bus_peaks_dbfs = [-96.0; OUTPUT_BUS_COUNT];
             return;
         }
         let frames = out_buf.len() / out_channels;
-        if frames == 0 { return; }
+        if frames == 0 {
+            return;
+        }
         let master_lin = db_to_lin(self.state.master_mix_db);
         let ifb_duck = if self.state.slate_active { 0.1 } else { 1.0 };
         let sr_f = sample_rate.max(8_000) as f32;
         let in_ch = self.live_in_channels.max(1);
         let mut peaks = [0.0f32; OUTPUT_BUS_COUNT];
-        let mut frame_in = [0.0f32; 64];
+        let mut frame_in = [0.0f32; MAX_LIVE_IN_CHANNELS];
 
         for frame_idx in 0..frames {
             frame_in.fill(0.0);
+            // Underrun → this frame is silent; channels beyond 64 are consumed & discarded.
             if self.live_fifo.len() >= in_ch {
                 for c in 0..in_ch {
-                    if let Some(v) = self.live_fifo.pop_front() {
-                        if c < 64 { frame_in[c] = v; }
+                    let v = self.live_fifo.pop_front().unwrap_or(0.0);
+                    if let Some(slot) = frame_in.get_mut(c) {
+                        *slot = if v.is_finite() { v } else { 0.0 };
                     }
                 }
             }
             let (mut mix_l, mut mix_r, mut ifb1, mut ifb2) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
             for (i, send) in self.state.track_sends.iter().enumerate() {
-                if send.mute || send.fader_db <= -59.5 { continue; }
-                let src_ch = self.input_sources.get(i).copied().unwrap_or(i);
+                if send.mute || send.fader_db <= -59.5 {
+                    continue;
+                }
+                // Unpatched tracks contribute nothing to any bus.
+                let Some(src_ch) = self.input_sources.get(i).copied().flatten() else {
+                    continue;
+                };
                 let s = frame_in.get(src_ch).copied().unwrap_or(0.0) * db_to_lin(send.fader_db);
                 if send.send_mix {
                     let pn = (send.pan + 1.0) * 0.5;
                     mix_l += s * (1.0 - pn).sqrt();
                     mix_r += s * pn.sqrt();
                 }
-                if send.send_ifb1 { ifb1 += s; }
-                if send.send_ifb2 { ifb2 += s; }
+                if send.send_ifb1 {
+                    ifb1 += s;
+                }
+                if send.send_ifb2 {
+                    ifb2 += s;
+                }
             }
             mix_l *= master_lin;
             mix_r *= master_lin;
             let slate_sig = if self.state.slate_active {
                 self.slate_phase = (self.slate_phase + TAU * 660.0 / sr_f) % TAU;
                 self.slate_phase.sin() * 0.18
-            } else { 0.0 };
+            } else {
+                0.0
+            };
             let thumper_sig = if self.state.thumper_out_enabled {
                 self.thumper_phase = (self.thumper_phase + TAU * 50.0 / sr_f) % TAU;
                 self.thumper_phase.sin() * 0.35
-            } else { 0.0 };
-            let ltc_sig = if self.state.ltc_out_enabled { self.next_ltc_sample() } else { 0.0 };
+            } else {
+                0.0
+            };
+            let ltc_sig = if self.state.ltc_out_enabled {
+                self.next_ltc_sample()
+            } else {
+                0.0
+            };
             let m_l = soft_limit(mix_l + slate_sig * 0.5);
             let m_r = soft_limit(mix_r + slate_sig * 0.5);
             let bus_vals = [
                 soft_limit(m_l * self.hp_gain),
                 soft_limit(m_r * self.hp_gain),
-                m_l, m_r,
+                m_l,
+                m_r,
                 soft_limit(ifb1 * ifb_duck + slate_sig),
                 soft_limit(ifb2 * ifb_duck + slate_sig),
                 soft_limit(thumper_sig),
                 ltc_sig,
             ];
             for (b_idx, &val) in bus_vals.iter().enumerate() {
-                if val.abs() > peaks[b_idx] { peaks[b_idx] = val.abs(); }
+                if val.abs() > peaks[b_idx] {
+                    peaks[b_idx] = val.abs();
+                }
                 if let Some(route) = self.state.bus_routes.get(b_idx) {
                     if route.physical_channel > 0 {
                         let ch_idx = (route.physical_channel as usize).saturating_sub(1);
@@ -351,7 +263,11 @@ impl OutputBusMixer {
             }
         }
         for (b_idx, p) in peaks.iter().enumerate() {
-            self.state.bus_peaks_dbfs[b_idx] = if *p <= 1e-5 { -96.0 } else { (20.0 * p.log10()).max(-96.0) };
+            self.state.bus_peaks_dbfs[b_idx] = if *p <= 1e-5 {
+                -96.0
+            } else {
+                (20.0 * p.log10()).max(-96.0)
+            };
         }
     }
 
@@ -516,68 +432,5 @@ fn soft_limit(x: f32) -> f32 {
 }
 
 #[cfg(test)]
-mod tests {
-    #[test]
-    fn routes_live_multiframe_input_to_mix_ifb1_ifb2_and_hp() {
-        let mut m = OutputBusMixer::new(16);
-        m.state.enabled = true;
-        m.set_track_input_source(2, 0); // Route HW IN 1 -> Track 3 (Boom 1, sends MIX + IFB2)
-        m.push_live_input(&[0.5, 0.0, 0.5, 0.0, 0.5, 0.0, 0.5, 0.0], 2);
-        let mut out = vec![0.0f32; 4 * 8];
-        m.render_live_block(&mut out, 8, 48_000);
-        // Bus 5 (IFB 2) -> physical ch 6 (index 5), Bus 0 (HP L) -> ch 1 (index 0)
-        assert!(out[5].abs() > 0.1, "IFB 2 output must carry routed live audio");
-        assert!(out[0].abs() > 0.1, "HP L output must carry live Mix L");
-        assert!(m.state.bus_peaks_dbfs[5] > -20.0, "IFB 2 meter must reflect live peak");
-    }
-
-    use super::*;
-    use rr_timecode::LtcDecoder;
-
-    #[test]
-    fn boots_with_hardware_outputs_off() {
-        let mut mixer = OutputBusMixer::new(8);
-        assert!(!mixer.state.enabled);
-        let mut buf = vec![0.5f32; 64];
-        mixer.render_output_block(&mut buf, 8, 48_000, &[0.5; 8], (0.25, -0.25));
-        assert!(buf.iter().all(|&s| s == 0.0));
-    }
-
-    #[test]
-    fn routes_hp_and_ducks_ifb_during_slate() {
-        let mut mixer = OutputBusMixer::new(4);
-        mixer.state.enabled = true;
-        mixer.state.track_sends[0].send_ifb1 = true;
-
-        let mut buf_normal = vec![0.0f32; 8 * 16];
-        mixer.render_output_block(&mut buf_normal, 8, 48_000, &[0.5, 0.0, 0.0, 0.0], (0.4, -0.4));
-        assert!((buf_normal[0] - 0.4).abs() < 0.02, "HP L routed to ch 1");
-        assert!((buf_normal[1] + 0.4).abs() < 0.02, "HP R routed to ch 2");
-        assert!(buf_normal[4] > 0.4, "IFB 1 routed to ch 5");
-
-        mixer.state.slate_active = true;
-        let mut buf_slate = vec![0.0f32; 8 * 16];
-        mixer.render_output_block(&mut buf_slate, 8, 48_000, &[0.5, 0.0, 0.0, 0.0], (0.0, 0.0));
-        assert!(buf_slate[4].abs() < 0.30, "IFB 1 ducked during slate");
-    }
-
-    #[test]
-    fn ltc_out_bus_generates_valid_smpte_frames() {
-        let mut mixer = OutputBusMixer::new(2);
-        mixer.state.enabled = true;
-        mixer.state.ltc_out_enabled = true;
-
-        let mut dec = LtcDecoder::new(48_000, FrameRate::Fps23_976).expect("decoder");
-        let mut ltc_samples = Vec::with_capacity(48_000 / 4);
-        let mut block = vec![0.0f32; 8 * 256];
-        for _ in 0..48 {
-            mixer.render_output_block(&mut block, 8, 48_000, &[0.0, 0.0], (0.0, 0.0));
-            for f in 0..256 {
-                ltc_samples.push(block[f * 8 + 7]);
-            }
-        }
-        let mut decoded = Vec::new();
-        dec.process_samples(&ltc_samples, |frame| decoded.push(frame));
-        assert!(!decoded.is_empty(), "LTC OUT bus must decode as valid SMPTE frames");
-    }
-}
+#[path = "bus_matrix_tests.rs"]
+mod tests;

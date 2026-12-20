@@ -1,3 +1,6 @@
+/** Track input sentinel: crosspoint link broken, track receives no hardware input. */
+export const UNPATCHED_INPUT = -1;
+
 export type TransportState = 'idle' | 'pre_roll' | 'recording';
 export type ActiveView = 'cart' | 'mixer' | 'sides' | 'patchbay' | 'playback' | 'reports' | 'settings';
 export type ThemeMode = 'dark' | 'sun';
@@ -28,6 +31,7 @@ export interface TrackInfo {
   duganMode: DuganMode;
   duganWeightDb: number;
   duganGrDb: number;
+  /** Hardware input channel (0-based); `UNPATCHED_INPUT` (-1) = no input routed (silent). */
   inputSource: number;
   ltcChannel: boolean;
 }

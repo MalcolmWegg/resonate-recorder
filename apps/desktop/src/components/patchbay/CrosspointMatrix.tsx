@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { subscribeMeterFrames } from '../../ipc/meterBus';
 import { useTracksStore } from '../../stores/tracksStore';
 import { useTransportStore } from '../../stores/transportStore';
+import { UNPATCHED_INPUT } from '../../ipc/types';
 import { PatchbayHeadphoneBar } from './PatchbayHeadphoneBar';
 import { OutputMatrixPanel } from './OutputMatrixPanel';
 import { PatchbayInspectorPanel } from './PatchbayInspectorPanel';
@@ -195,7 +196,8 @@ export function CrosspointMatrix() {
                         disabled={isRecording}
                         aria-label={`Route Input ${colIdx + 1} to Track ${track.number}`}
                         aria-pressed={patched}
-                        onClick={() => setInputSource(track.index, colIdx)}
+                        title={patched ? `Click to unpatch IN ${colIdx + 1} from Track ${track.number}` : undefined}
+                        onClick={() => setInputSource(track.index, patched ? UNPATCHED_INPUT : colIdx)}
                         className={`w-[38px] h-[30px] flex items-center justify-center text-[11px] font-bold focus:outline-none cursor-pointer ${
                           patched
                             ? 'bg-border-active text-text-inverse'

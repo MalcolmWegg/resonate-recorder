@@ -18,12 +18,12 @@ export function TransportActions() {
   const isRec = transport === 'recording';
 
   return (
-    <div className="flex items-center gap-2">
+    <div className="flex flex-nowrap items-center gap-1.5" aria-label="Transport Keys">
       <button
         type="button"
         onClick={startRecordingAction}
         aria-label="Record"
-        className={`hw-key min-w-[84px] min-h-[44px] px-3 text-sm font-mono font-bold ${
+        className={`hw-key min-w-[84px] min-h-[44px] px-3 text-sm font-mono font-bold whitespace-nowrap ${
           isRec
             ? 'bg-status-rec text-white border-status-rec'
             : 'bg-status-recDim text-text-primary border-status-rec hover:bg-status-rec hover:text-white'
@@ -36,7 +36,7 @@ export function TransportActions() {
         type="button"
         onClick={stopRecordingAction}
         aria-label="Stop"
-        className="hw-key min-w-[74px] min-h-[44px] px-3 text-sm font-mono"
+        className="hw-key min-w-[76px] min-h-[44px] px-3 text-sm font-mono whitespace-nowrap"
       >
         ■ STOP
       </button>
@@ -44,7 +44,7 @@ export function TransportActions() {
       <button
         type="button"
         onClick={cyclePreRollSecs}
-        className={`hw-key min-h-[44px] px-2.5 text-xs font-mono ${
+        className={`hw-key min-w-[68px] min-h-[44px] px-2.5 text-xs font-mono whitespace-nowrap ${
           preRollEnabled ? 'border-status-warn text-status-warn' : 'text-text-muted'
         }`}
         title="Cycle RAM Pre-Roll buffer: 5s / 10s / 15s / OFF (zero drive wear)"
@@ -52,12 +52,13 @@ export function TransportActions() {
         PRE {preRollEnabled ? `${preRollSecs}s` : 'OFF'}
       </button>
 
-      <div className="w-2" aria-hidden="true" />
+      {/* >=8px separation between REC/STOP group and destructive take-tag keys */}
+      <div className="w-px self-stretch mx-1 bg-border-soft" aria-hidden="true" />
 
       <button
         type="button"
         onClick={markFalseTakeAction}
-        className="hw-key min-h-[44px] px-3 text-xs font-mono border-status-falseTake text-status-falseTake"
+        className="hw-key min-h-[44px] px-3 text-xs font-mono whitespace-nowrap border-status-falseTake text-status-falseTake"
         title="Tag False Take, move to FalseTakes/, decrement Take (Ctrl+F)"
       >
         FALSE TAKE
@@ -66,7 +67,7 @@ export function TransportActions() {
       <button
         type="button"
         onClick={toggleWildArmed}
-        className={`hw-key min-h-[44px] px-3 text-xs font-mono ${
+        className={`hw-key min-w-[60px] min-h-[44px] px-3 text-xs font-mono whitespace-nowrap ${
           wildArmed
             ? 'bg-status-wild text-white border-status-wild'
             : 'border-status-wild text-status-wild'
@@ -79,7 +80,7 @@ export function TransportActions() {
       <button
         type="button"
         onClick={toggleToneAction}
-        className={`hw-key min-h-[44px] px-2.5 text-xs font-mono ${
+        className={`hw-key min-h-[44px] px-2.5 text-xs font-mono whitespace-nowrap ${
           toneActive
             ? 'bg-status-tone text-white border-status-tone'
             : 'text-text-secondary'

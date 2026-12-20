@@ -4,6 +4,7 @@ import { cmdListAudioDevices, cmdSelectAudioDevice, cmdSetAudioFormat, cmdSetMet
 import { useLayoutStore } from '../../stores/layoutStore';
 import type { AudioDeviceList } from '../../ipc/types';
 import { useTransportStore } from '../../stores/transportStore';
+import { useOutputMatrixStore } from '../../stores/outputMatrixStore';
 
 export function AudioEngineTab() {
   const {
@@ -49,6 +50,7 @@ export function AudioEngineTab() {
   }, []);
 
   const applyDevices = async (nextIn: string, nextOut: string) => {
+    const outChanged = nextOut !== selectedOut;
     setSelectedIn(nextIn);
     setSelectedOut(nextOut);
     setBusy(true);
@@ -60,9 +62,16 @@ export function AudioEngineTab() {
       }
     } catch (err) {
       setErrorMsg(String(err));
-    } finally {
-      setBusy(false);
     }
+    // Picking a monitor output arms the live HW OUT bus mixer (HP / MIX / IFB) on that
+    // device; picking none returns it to Safe Boot OFF. Independent of input errors.
+    if (outChanged) {
+      const outputs = useOutputMatrixStore.getState();
+      await (nextOut === 'none'
+        ? outputs.setEnabled(false, null)
+        : outputs.setEnabled(true, `out:${nextOut}`));
+    }
+    setBusy(false);
   };
 
   return (
@@ -115,7 +124,7 @@ export function AudioEngineTab() {
             onChange={(e) => void applyDevices(selectedIn, e.target.value)}
             className="bg-bg-inset border border-border-hard px-2 py-2 text-text-primary"
           >
-            <option value="none">-- System Default Output --</option>
+            <option value="none">-- None (HW OUT OFF · tone uses system default) --</option>
             {(devices?.outputs ?? []).map((dev) => (
               <option key={dev.id} value={dev.id}>
                 {dev.name} ({dev.channels}ch · {dev.sampleRate} Hz · {dev.backend})

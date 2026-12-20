@@ -3,29 +3,46 @@ import { useSlateStore } from '../../stores/slateStore';
 
 const QUICK_CHIPS = ['Plane', 'Genny', 'Rustle', 'Overlap', 'Great Alt'];
 
+/** Two-row notes block: [Take notes input | BANK] over a row of 1-tap quick chips (Q73). */
 export function QuickNotesInput() {
   const { notes, setNotes, noteBank, appendNotePhrase } = useSlateStore();
   const [bankOpen, setBankOpen] = useState(false);
 
   return (
-    <div className="relative flex flex-nowrap items-center gap-1 overflow-x-auto flex-1 min-w-0">
-      <input
-        type="text"
-        value={notes}
-        onChange={(e) => setNotes(e.target.value)}
-        placeholder="Take notes (Space safe while typing)..."
-        aria-label="Take Notes"
-        className="flex-1 min-w-[160px] min-h-[38px] px-2.5 bg-bg-inset border border-border-soft focus:border-border-active focus:outline-none text-xs text-text-primary placeholder:text-text-muted"
-      />
+    <div className="relative flex flex-col justify-center gap-1.5 flex-1 min-w-0">
+      <div className="flex items-center gap-1.5 min-w-0">
+        <input
+          type="text"
+          value={notes}
+          onChange={(e) => setNotes(e.target.value)}
+          placeholder="Take notes (Space safe while typing)..."
+          aria-label="Take Notes"
+          className="flex-1 min-w-0 min-h-[44px] px-2.5 bg-bg-inset border border-border-soft focus:border-border-active focus:outline-none text-xs text-text-primary placeholder:text-text-muted"
+        />
+        <button
+          type="button"
+          onClick={() => setBankOpen((v) => !v)}
+          aria-expanded={bankOpen}
+          className={`hw-key shrink-0 min-w-[64px] min-h-[44px] px-2.5 text-[11px] font-mono ${
+            bankOpen ? 'border-border-active text-border-active' : 'text-text-secondary'
+          }`}
+          title="Full 1-Tap Note Bank phrases"
+        >
+          BANK
+        </button>
+      </div>
 
-      {/* Q73: 1-tap preset chips right next to Notes input */}
-      <div className="flex flex-nowrap items-center gap-1 overflow-x-auto" aria-label="Quick Note Chips">
+      {/* Q73: 1-tap preset chips directly under the Notes input */}
+      <div
+        className="flex flex-nowrap items-center gap-1 overflow-x-auto min-w-0"
+        aria-label="Quick Note Chips"
+      >
         {QUICK_CHIPS.map((chip) => (
           <button
             key={chip}
             type="button"
             onClick={() => appendNotePhrase(chip)}
-            className="hw-key min-h-[30px] px-2 text-[10px] font-mono normal-case text-text-secondary hover:text-text-primary"
+            className="hw-key shrink-0 min-h-[32px] px-2.5 text-[10px] font-mono normal-case whitespace-nowrap text-text-secondary hover:text-text-primary"
             title={`Append "${chip}" to take notes`}
           >
             +{chip}
@@ -33,19 +50,8 @@ export function QuickNotesInput() {
         ))}
       </div>
 
-      <button
-        type="button"
-        onClick={() => setBankOpen((v) => !v)}
-        className={`hw-key min-h-[38px] px-2 text-[10px] font-mono ${
-          bankOpen ? 'border-border-active text-border-active' : 'text-text-secondary'
-        }`}
-        title="Full 1-Tap Note Bank phrases"
-      >
-        BANK
-      </button>
-
       {bankOpen && (
-        <div className="absolute right-0 bottom-[44px] z-40 w-[280px] bg-bg-panel border border-border-hard p-2 flex flex-wrap gap-1.5">
+        <div className="absolute right-0 bottom-full mb-1 z-40 w-[280px] bg-bg-panel border border-border-hard p-2 flex flex-wrap gap-1.5">
           {noteBank.map((phrase) => (
             <button
               key={phrase}

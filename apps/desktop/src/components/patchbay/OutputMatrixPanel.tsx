@@ -179,7 +179,8 @@ export function OutputMatrixPanel() {
                           type="button"
                           aria-label={`Route ${route.busLabel} to Physical Output ${ch}`}
                           aria-pressed={active}
-                          onClick={() => void setBusRoute(route.busIndex, ch)}
+                          title={active ? `Click to unpatch ${route.busLabel} from OUT ${ch}` : undefined}
+                          onClick={() => void setBusRoute(route.busIndex, active ? 0 : ch)}
                           className={`w-full h-[42px] font-bold text-xs flex items-center justify-center cursor-pointer ${
                             active
                               ? 'bg-status-accent text-text-inverse'

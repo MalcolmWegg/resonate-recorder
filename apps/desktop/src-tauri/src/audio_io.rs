@@ -470,7 +470,7 @@ pub fn enumerate_cpal_devices(
     }
 }
 
-fn active_cpal_host() -> cpal::Host {
+pub fn active_cpal_host() -> cpal::Host {
     #[cfg(feature = "asio")]
     {
         if let Ok(asio) = cpal::host_from_id(cpal::HostId::Asio) {

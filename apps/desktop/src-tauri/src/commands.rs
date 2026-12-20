@@ -259,10 +259,17 @@ pub fn set_track_name(
 pub fn set_track_input_source(
     engine: State<'_, SharedEngine>,
     index: usize,
-    input_source: usize,
+    input_source: i64,
 ) -> Result<(), String> {
+    let route = crate::input_route::from_wire(input_source);
     let mut guard = lock_engine(&engine)?;
-    crate::take_ops_bridge::set_track_input_state(&mut guard.state, index, input_source)
+    crate::take_ops_bridge::set_track_input_state(&mut guard.state, index, route)?;
+    // Keep the live HW OUT bus mixer routing in lock-step with the track patch so
+    // MIX / IFB / HP feeds follow the crosspoint matrix (unpatched = silent).
+    if let Ok(mut mixer) = guard.audio_out.mixer.lock() {
+        mixer.set_track_input_source(index, route);
+    }
+    Ok(())
 }
 
 #[tauri::command]

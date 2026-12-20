@@ -86,11 +86,15 @@ impl MeterProcessor {
             [0.0; 64]
         };
         for (i, track) in tracks.iter().enumerate() {
+            let patched = track.input_source.is_some();
             let base = if tone_active && track.armed && !track.ltc_channel {
                 0.10_f32
             } else if audio.live_active {
-                hw_peaks.get(track.input_source).copied().unwrap_or(0.0)
-            } else if virtual_mode && track.armed && !track.ltc_channel {
+                track
+                    .input_source
+                    .and_then(|src| hw_peaks.get(src).copied())
+                    .unwrap_or(0.0)
+            } else if virtual_mode && patched && track.armed && !track.ltc_channel {
                 let wave = ((self.phase * (1.0 + i as f64 * 0.23)).sin() * 0.5 + 0.5) as f32;
                 let mod2 = ((self.phase * 0.37 + i as f64).cos() * 0.5 + 0.5) as f32;
                 (0.015 + wave * mod2 * 0.38).min(0.92)

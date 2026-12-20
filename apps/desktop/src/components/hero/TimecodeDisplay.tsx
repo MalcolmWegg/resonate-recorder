@@ -41,8 +41,8 @@ export function TimecodeDisplay() {
         : 'text-status-ok';
 
   return (
-    <div className="flex items-center gap-3 px-3 py-1 bg-bg-inset border border-border-hard">
-      <div className="flex flex-col">
+    <div className="flex flex-1 items-center gap-3 px-3 py-1 bg-bg-inset border border-border-hard whitespace-nowrap">
+      <div className="flex flex-col justify-center">
         <div
           ref={tcRef}
           data-testid="hero-timecode"
@@ -62,9 +62,9 @@ export function TimecodeDisplay() {
           </span>
         </div>
       </div>
-      <div className="flex flex-col gap-1 border-l border-border-soft pl-2.5">
+      <div className="flex flex-col justify-center gap-1 self-stretch border-l border-border-soft pl-2.5">
         <span
-          className={`font-mono text-[11px] font-bold px-1.5 py-0.5 border ${
+          className={`min-w-[84px] text-center font-mono text-[11px] font-bold px-1.5 py-0.5 border ${
             tcLocked
               ? 'border-status-ok text-status-ok'
               : 'border-status-warn text-status-warn'

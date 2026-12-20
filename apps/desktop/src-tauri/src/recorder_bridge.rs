@@ -265,7 +265,9 @@ fn run_writer_loop(
             mapped.reserve(frames * out_ch);
             for frame in chunk.chunks_exact(in_ch) {
                 for &src in sources {
-                    let s = if src < in_ch {
+                    let s = if src == crate::input_route::UNPATCHED_SRC {
+                        0.0
+                    } else if src < in_ch {
                         frame[src]
                     } else if !any_direct {
                         frame[src % in_ch]
@@ -309,7 +311,7 @@ pub fn build_start_params(
                 t.number as u16,
                 t.name.clone(),
                 t.role.clone(),
-                t.input_source,
+                t.input_source.unwrap_or(crate::input_route::UNPATCHED_SRC),
             )
         })
         .collect();

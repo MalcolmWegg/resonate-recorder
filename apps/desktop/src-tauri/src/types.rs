@@ -28,7 +28,9 @@ pub struct TrackDto {
     pub dugan_mode: String,
     pub dugan_weight_db: f32,
     pub dugan_gr_db: f32,
-    pub input_source: usize,
+    /// Hardware input channel (`None` = unpatched / silent; `-1` on the IPC wire).
+    #[serde(with = "crate::input_route::serde_opt_source")]
+    pub input_source: Option<usize>,
     pub ltc_channel: bool,
 }
 

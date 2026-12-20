@@ -7,7 +7,7 @@ use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{SampleFormat, Stream};
 use tauri::State;
 
-use crate::audio_io::AudioDeviceDto;
+use crate::audio_io::{active_cpal_host, AudioDeviceDto};
 use crate::bus_matrix::{
     OutputBusMixer, OutputBusOptionsPatchDto, OutputMatrixStateDto, TrackMixSendPatchDto,
 };
@@ -44,7 +44,7 @@ impl LiveAudioOutput {
     }
 
     pub fn list_output_devices(&self) -> Vec<AudioDeviceDto> {
-        let host = cpal::default_host();
+        let host = active_cpal_host();
         let backend = format!("{:?}", host.id());
         let default_name = host
             .default_output_device()
@@ -87,7 +87,7 @@ impl LiveAudioOutput {
             return self.snapshot();
         }
 
-        let host = cpal::default_host();
+        let host = active_cpal_host();
         let target_name = device_id
             .as_deref()
             .and_then(|id| id.strip_prefix("out:"))
@@ -143,7 +143,7 @@ impl LiveAudioOutput {
         let mixer_ref = Arc::clone(&self.mixer);
         let rx_opt = self.live_rx.clone();
         let err_fn = |err| eprintln!("resonate-desktop audio output stream error: {err}");
-        let mut render_f32 = move |dst: &mut [f32]| {
+        let render_f32 = move |dst: &mut [f32]| {
             if let Ok(mut g) = mixer_ref.try_lock() {
                 if let Some(ref rx) = rx_opt {
                     for (chunk, in_ch) in rx.try_iter() {

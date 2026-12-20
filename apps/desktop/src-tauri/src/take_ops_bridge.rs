@@ -38,7 +38,7 @@ pub fn set_track_name_state(
 pub fn set_track_input_state(
     state: &mut FullStateDto,
     index: usize,
-    input_source: usize,
+    input_source: Option<usize>,
 ) -> Result<(), String> {
     if state.transport == UiTransportState::Recording {
         return Err("Cannot change I/O routing while recording".into());
