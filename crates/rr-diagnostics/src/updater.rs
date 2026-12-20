@@ -13,9 +13,9 @@ use serde::{Deserialize, Serialize};
 use crate::error::{DiagnosticsError, Result};
 use crate::semver::parse_semver;
 
-/// Default canonical Forgejo releases API endpoint (read-only, zero telemetry).
+/// Default public GitHub releases API endpoint (read-only, zero telemetry).
 pub const DEFAULT_UPDATE_ENDPOINT: &str =
-    "https://git.resonateproductions.ca/api/v1/repos/malcolm/resonate-recorder/releases/latest";
+    "https://api.github.com/repos/MalcolmWegg/resonate-recorder/releases/latest";
 /// Default short network timeout so startup checks never stall.
 pub const DEFAULT_UPDATE_TIMEOUT_MS: u64 = 3000;
 

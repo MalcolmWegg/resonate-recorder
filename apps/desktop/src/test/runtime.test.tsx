@@ -53,7 +53,7 @@ describe('Milestone 6 System, Portable Runtime, Updates & Whisper Models UI', ()
         status: 'update_available',
         currentVersion: '0.1.0',
         latestVersion: '0.2.0',
-        releaseUrl: 'https://git.resonateproductions.ca/malcolm/resonate-recorder/releases/tag/v0.2.0',
+        releaseUrl: 'https://github.com/MalcolmWegg/resonate-recorder/releases/tag/v0.2.0',
         notesSummary: 'Windows MSI & Portable ZIP',
         message: 'Update v0.2.0 available (manual download only).',
       },

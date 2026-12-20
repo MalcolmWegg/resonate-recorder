@@ -56,11 +56,6 @@ cd ..\..
 .\scripts\package-windows-portable.ps1 -Version 0.1.0 -OutDir dist-release
 ```
 
----
-
-## License
-
-MIT License — see [`LICENSE`](LICENSE). Zero telemetry, zero proprietary runtime dependencies.
 
 ---
 

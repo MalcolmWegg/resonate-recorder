@@ -18,14 +18,14 @@ fn semver_ordering_and_release_json_parsing() {
 
     let json = r#"{
       "tag_name": "v0.2.0",
-      "html_url": "https://git.resonateproductions.ca/malcolm/resonate-recorder/releases/tag/v0.2.0",
+      "html_url": "https://github.com/MalcolmWegg/resonate-recorder/releases/tag/v0.2.0",
       "published_at": "2026-12-20T00:00:00Z",
       "prerelease": true,
       "body": "Windows MSI + Portable ZIP\nWhisper model downloader",
       "assets": [
         {
           "name": "ResonateRecorder_0.2.0_x64_en-US.msi",
-          "browser_download_url": "https://git.resonateproductions.ca/releases/ResonateRecorder.msi",
+          "browser_download_url": "https://github.com/MalcolmWegg/resonate-recorder/releases/download/v0.2.0/ResonateRecorder.msi",
           "size": 19500000
         }
       ]
