@@ -1,9 +1,10 @@
 import { useEffect, useRef } from 'react';
-import { subscribeMeterFrames } from '../../ipc/meterBus';
+import { broadcastScaleNorm, subscribeMeterFrames } from '../../ipc/meterBus';
 import type { TrackInfo } from '../../ipc/types';
 import { useMonitorStore } from '../../stores/monitorStore';
 import { useOutputMatrixStore } from '../../stores/outputMatrixStore';
 import { useTracksStore } from '../../stores/tracksStore';
+import { ConsoleFader } from './ConsoleFader';
 
 interface MixerFaderStripProps {
   track: TrackInfo;
@@ -20,23 +21,36 @@ export function MixerFaderStrip({ track }: MixerFaderStripProps) {
   const patchTrackSend = useOutputMatrixStore((s) => s.patchTrackSend);
 
   const meterFillRef = useRef<HTMLDivElement | null>(null);
+  const peakLineRef = useRef<HTMLDivElement | null>(null);
+  const clipLedRef = useRef<HTMLSpanElement | null>(null);
   const peakReadoutRef = useRef<HTMLSpanElement | null>(null);
 
   useEffect(() => {
     let last = 0;
     return subscribeMeterFrames((frame) => {
       const now = performance.now();
-      if (now - last < 40) return;
+      if (now - last < 33) return;
       last = now;
       const db = frame.peaksDbfs[track.index] ?? -96;
-      const pct = Math.max(0, Math.min(100, ((db + 60) / 60) * 100));
+      const holdDb = frame.peakHoldDbfs[track.index] ?? db;
+      const clipped = Boolean(frame.clipped[track.index]) || db >= -0.5;
+      const pct = broadcastScaleNorm(db) * 100;
+      const holdPct = broadcastScaleNorm(holdDb) * 100;
+
       if (meterFillRef.current) {
         meterFillRef.current.style.height = `${pct}%`;
         meterFillRef.current.style.backgroundColor =
           db >= -2 ? 'var(--color-rec)' : db >= -12 ? 'var(--color-warn)' : 'var(--color-ok)';
       }
+      if (peakLineRef.current) {
+        peakLineRef.current.style.bottom = `${holdPct}%`;
+        peakLineRef.current.style.opacity = holdDb > -58 ? '1' : '0';
+      }
+      if (clipLedRef.current) {
+        clipLedRef.current.style.backgroundColor = clipped ? '#FF2A2A' : '#1E293B';
+      }
       if (peakReadoutRef.current) {
-        peakReadoutRef.current.textContent = db <= -80 ? '-∞' : `${db.toFixed(0)}`;
+        peakReadoutRef.current.textContent = db <= -72 ? '-∞' : `${db.toFixed(0)}`;
       }
     });
   }, [track.index]);
@@ -48,32 +62,35 @@ export function MixerFaderStrip({ track }: MixerFaderStripProps) {
   const sendIfb1 = send?.sendIfb1 ?? false;
   const sendIfb2 = send?.sendIfb2 ?? false;
 
-  const panLabel = pan <= -0.15 ? `L${Math.round(-pan * 100)}` : pan >= 0.15 ? `R${Math.round(pan * 100)}` : 'C';
+  const panLabel =
+    pan <= -0.15 ? `L${Math.round(-pan * 100)}` : pan >= 0.15 ? `R${Math.round(pan * 100)}` : 'C';
   const stripeColor = track.customColor ?? (track.index < 2 ? '#EF4444' : DEFAULT_STRIPE);
+  const duganActive = track.duganMode && track.duganMode !== 'OFF';
 
   return (
     <div
-      className="flex flex-col w-[96px] shrink-0 bg-bg-panel border border-border-hard select-none font-mono"
+      className="flex flex-col w-[108px] shrink-0 bg-bg-panel border border-border-hard select-none font-mono"
       style={{ borderTopWidth: '3px', borderTopColor: stripeColor }}
       aria-label={`Mixer Strip ${track.name}`}
     >
-      {/* Header: BWF Channel Index + Name */}
       <div className="px-1.5 py-1 border-b border-border-hard/70 bg-bg-surface">
         <div className="flex items-center justify-between text-[9px] text-text-muted">
-          <span>BWF {String(track.index + 1).padStart(2, '0')}</span>
-          <span ref={peakReadoutRef} className="tabular-nums text-text-secondary">
-            -∞
+          <span className="flex items-center gap-1">
+            <span>BWF {String(track.index + 1).padStart(2, '0')}</span>
+            {track.armed && <span className="w-1.5 h-1.5 rounded-full bg-status-rec" title="Armed" />}
+          </span>
+          <span className="flex items-center gap-1">
+            <span ref={peakReadoutRef} className="tabular-nums text-text-secondary">
+              -∞
+            </span>
+            <span ref={clipLedRef} className="w-1.5 h-1.5 rounded-full bg-slate-800" title="Clip" />
           </span>
         </div>
-        <div
-          className="text-[11px] font-bold text-text-primary truncate mt-0.5"
-          title={track.name}
-        >
+        <div className="text-[11px] font-bold text-text-primary truncate mt-0.5" title={track.name}>
           {track.name}
         </div>
       </div>
 
-      {/* Input DSP & ISO Pre/Post */}
       <div className="grid grid-cols-3 gap-0.5 p-1 border-b border-border-hard/50">
         <button
           type="button"
@@ -107,7 +124,6 @@ export function MixerFaderStrip({ track }: MixerFaderStripProps) {
         </button>
       </div>
 
-      {/* Bus Sends: MIX / IFB1 / IFB2 */}
       <div className="grid grid-cols-3 gap-0.5 p-1 border-b border-border-hard/50">
         <button
           type="button"
@@ -138,61 +154,55 @@ export function MixerFaderStrip({ track }: MixerFaderStripProps) {
         </button>
       </div>
 
-      {/* Pan Control */}
       <div className="px-1.5 py-1 border-b border-border-hard/50 flex flex-col gap-0.5">
         <div className="flex items-center justify-between text-[9px] text-text-muted">
-          <span>PAN</span>
-          <button
-            type="button"
-            onClick={() => void patchTrackSend({ index: track.index, pan: 0 })}
-            className="text-text-primary hover:text-border-active tabular-nums"
-            title="Click to center pan"
-          >
-            {panLabel}
-          </button>
+          <span>{duganActive ? `DUG:${String(track.duganMode).toUpperCase()}` : 'PAN'}</span>
+          <span className="text-text-primary font-bold tabular-nums">{panLabel}</span>
         </div>
         <input
           type="range"
-          aria-label={`${track.name} Pan`}
+          aria-label={`Pan ${track.name}`}
           min={-1}
           max={1}
           step={0.05}
           value={pan}
-          onChange={(e) =>
-            void patchTrackSend({ index: track.index, pan: Number(e.target.value) })
-          }
-          className="w-full accent-status-accent h-1.5 cursor-pointer"
+          onDoubleClick={() => void patchTrackSend({ index: track.index, pan: 0 })}
+          onChange={(e) => void patchTrackSend({ index: track.index, pan: Number(e.target.value) })}
+          className="w-full h-1.5 accent-status-accent cursor-pointer"
         />
       </div>
 
-      {/* Vertical Fader + Live Meter Bar */}
-      <div className="flex-1 min-h-[180px] flex items-center justify-center gap-2 px-2 py-2 bg-bg-inset/40">
-        <div className="h-full flex items-center justify-center w-7">
-          <input
-            type="range"
-            aria-label={`${track.name} Fader`}
-            min={-60}
-            max={12}
-            step={0.5}
-            value={faderDb}
-            onDoubleClick={() => void patchTrackSend({ index: track.index, faderDb: 0 })}
-            onChange={(e) =>
-              void patchTrackSend({ index: track.index, faderDb: Number(e.target.value) })
-            }
-            className="w-[155px] -rotate-90 accent-border-active cursor-pointer"
+      <div className="flex-1 min-h-[195px] flex items-stretch justify-center gap-1.5 px-1.5 py-2 bg-[#0B0D13]">
+        <ConsoleFader
+          valueDb={faderDb}
+          onChange={(db) => void patchTrackSend({ index: track.index, faderDb: db })}
+          ariaLabel={`Fader ${track.name}`}
+          accent="cyan"
+          showScale
+        />
+
+        <div className="relative w-3 h-full bg-bg-inset border border-border-hard/80 overflow-hidden">
+          <div
+            ref={meterFillRef}
+            className="absolute bottom-0 left-0 right-0"
+            style={{ height: '0%' }}
           />
-        </div>
-        <div className="w-2.5 h-[155px] bg-bg-inset border border-border-hard/60 flex flex-col justify-end overflow-hidden">
-          <div ref={meterFillRef} className="w-full transition-none" style={{ height: '0%' }} />
+          <div
+            ref={peakLineRef}
+            className="absolute left-0 right-0 h-[2px] bg-white pointer-events-none"
+            style={{ bottom: '0%', opacity: 0 }}
+          />
+          <div
+            style={{ bottom: `${broadcastScaleNorm(-20) * 100}%` }}
+            className="absolute left-0 right-0 h-[1px] bg-white/45 pointer-events-none"
+          />
         </div>
       </div>
 
-      {/* Fader dB readout */}
-      <div className="text-center text-[10px] py-0.5 border-t border-border-hard/50 tabular-nums text-text-secondary">
+      <div className="text-center text-[10px] font-bold tabular-nums py-0.5 bg-bg-surface border-t border-border-hard/70 text-text-primary">
         {faderDb <= -59.5 ? '-∞ dB' : `${faderDb > 0 ? '+' : ''}${faderDb.toFixed(1)} dB`}
       </div>
 
-      {/* MUTE / SOLO / PFL */}
       <div className="grid grid-cols-3 gap-0.5 p-1 border-t border-border-hard/70">
         <button
           type="button"
