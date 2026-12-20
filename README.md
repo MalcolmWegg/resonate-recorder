@@ -6,6 +6,20 @@
 
 ---
 
+## Screenshots
+
+![Resonate Recorder — Main Cart View](docs/screenshots/cart-view.png)
+
+| Live Cart Mixer | 64ch Crosspoint I/O Matrix |
+| :---: | :---: |
+| ![Live Cart Mixer](docs/screenshots/mixer-view.png) | ![64ch Crosspoint I/O Matrix](docs/screenshots/io-matrix.png) |
+
+| Show Playback, 50 Hz Thumper & Sample Pads | FFT / Waterfall Spectrogram & DPC Pre-Flight |
+| :---: | :---: |
+| ![Show Playback Deck](docs/screenshots/playback-view.png) | ![Reports & DPC Diagnostics](docs/screenshots/reports-dpc.png) |
+
+---
+
 ## Key Capabilities
 
 - **Crash-Safe Broadcast WAV / RF64 (`rr-bwf`):** Poly & Mono 16/24/32f, BEXT v2, iXML 2.10 + `sTRK` dual compatibility (Resolve, Avid, Premiere, Pro Tools), WAV `cue ` pre-roll markers, 5s/1s header flushing, and SHA-256 bit-identical in-place re-tagging (externally verified with `mediainfo` & `ffprobe`).
