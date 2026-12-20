@@ -16,6 +16,8 @@ export interface TrackInfo {
   colorGroup: string;
   customColor?: string;
   hidden?: boolean;
+  hpfHz?: number;
+  phaseInvert?: boolean;
   armed: boolean;
   solo: boolean;
   pfl: boolean;

@@ -1,4 +1,4 @@
-import { cmdSetTrackInputSource, cmdSetTrackName } from '../ipc/commands';
+import { cmdSetTrackDsp, cmdSetTrackInputSource, cmdSetTrackName } from '../ipc/commands';
 import { create } from 'zustand';
 import { createInitialSnapshot } from '../ipc/virtualSim';
 import type { DuganMode, SoloMode, TrackInfo } from '../ipc/types';
@@ -28,6 +28,8 @@ interface TracksStoreState {
   toggleStereoLink: (index: number) => void;
   setTrackName: (index: number, name: string) => void;
   setTrackGain: (index: number, gainDb: number) => void;
+  cycleTrackHpf: (index: number) => void;
+  toggleTrackPhase: (index: number) => void;
   cycleDuganMode: (index: number) => void;
   setDuganWeight: (index: number, weightDb: number) => void;
   setInputSource: (trackIndex: number, inputSource: number) => void;
@@ -160,12 +162,36 @@ export const useTracksStore = create<TracksStoreState>((set) => ({
     }));
     void cmdSetTrackName(index, name).catch(() => null);
   },
-  setTrackGain: (index, gainDb) =>
+  setTrackGain: (index, gainDb) => {
+    const clamped = Math.max(-24, Math.min(24, Math.round(gainDb)));
     set((s) => ({
-      tracks: s.tracks.map((t, i) =>
-        i === index ? { ...t, gainDb: Math.max(-24, Math.min(24, gainDb)) } : t,
-      ),
-    })),
+      tracks: s.tracks.map((t, i) => (i === index ? { ...t, gainDb: clamped } : t)),
+    }));
+    void cmdSetTrackDsp({ index, gainDb: clamped }).catch(() => null);
+  },
+  cycleTrackHpf: (index) => {
+    let nextHpf = 80;
+    set((s) => ({
+      tracks: s.tracks.map((t, i) => {
+        if (i !== index) return t;
+        const cur = t.hpfHz ?? 0;
+        nextHpf = cur === 0 ? 80 : cur === 80 ? 120 : 0;
+        return { ...t, hpfHz: nextHpf };
+      }),
+    }));
+    void cmdSetTrackDsp({ index, hpfHz: nextHpf }).catch(() => null);
+  },
+  toggleTrackPhase: (index) => {
+    let nextInv = false;
+    set((s) => ({
+      tracks: s.tracks.map((t, i) => {
+        if (i !== index) return t;
+        nextInv = !t.phaseInvert;
+        return { ...t, phaseInvert: nextInv };
+      }),
+    }));
+    void cmdSetTrackDsp({ index, phaseInvert: nextInv }).catch(() => null);
+  },
   cycleDuganMode: (index) =>
     set((s) => {
       const order: DuganMode[] = ['OFF', 'AUTO', 'MANUAL'];

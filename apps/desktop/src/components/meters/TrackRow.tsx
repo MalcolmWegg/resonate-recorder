@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from 'react';
-import { ContextMenu } from '../common/ContextMenu';
 import { getLatestMeterFrame, subscribeMeterFrames } from '../../ipc/meterBus';
 import type { RowDensity, TrackInfo } from '../../ipc/types';
 import { useIntelligenceStore } from '../../stores/intelligenceStore';
@@ -7,10 +6,10 @@ import { useLayoutStore } from '../../stores/layoutStore';
 import { useMonitorStore } from '../../stores/monitorStore';
 import { useTracksStore } from '../../stores/tracksStore';
 import { useTransportStore } from '../../stores/transportStore';
+import { ContextMenu } from '../common/ContextMenu';
 import { CanvasMeter } from './CanvasMeter';
 import { RfOverlayBadge } from './RfOverlayBadge';
 
-// Q81: Auto-colored by role (Mix amber, Boom green, Lavs cyan, Plant purple, LTC gray)
 const GROUP_COLORS: Record<string, string> = {
   mix: '#FFB000',
   boom: '#00C853',
@@ -25,8 +24,8 @@ const GROUP_COLORS: Record<string, string> = {
 const SWATCH_CYCLE = ['#FFB000', '#00C853', '#00E5FF', '#AA00FF', '#FF6D00', '#777777'];
 
 const DENSITY_CLASSES: Record<RowDensity, { row: string; btn: string; input: string }> = {
-  compact: { row: 'py-0', btn: 'min-h-[22px] text-[9px]', input: 'min-h-[22px] text-[11px]' },
-  normal: { row: 'py-0.5', btn: 'min-h-[28px] text-[10px]', input: 'min-h-[28px] text-xs' },
+  compact: { row: 'py-0', btn: 'min-h-[22px] text-[9px]', input: 'min-h-[22px] text-xs' },
+  normal: { row: 'py-0.5', btn: 'min-h-[28px] text-[10px]', input: 'min-h-[28px] text-[13px]' },
   large: { row: 'py-1.5', btn: 'min-h-[36px] text-[11px]', input: 'min-h-[36px] text-sm' },
 };
 
@@ -41,44 +40,44 @@ export function TrackRow({ track, onArmSwipeStart, onArmSwipeEnter }: TrackRowPr
   const soloMode = useMonitorStore((s) => s.soloMode);
   const rowDensity = useLayoutStore((s) => s.rowDensity);
   const {
-    toggleArm,
-    toggleSolo,
-    toggleMute,
-    toggleStereoLink,
-    setTrackName,
-    setTrackColor,
-    toggleHideTrack,
-    cycleDuganMode,
+    toggleArm, toggleSolo, toggleMute, toggleStereoLink, setTrackName,
+    setTrackColor, toggleHideTrack, setTrackGain, cycleTrackHpf, toggleTrackPhase, cycleDuganMode,
   } = useTracksStore();
 
   const isNextSpeaker = useIntelligenceStore((s) => s.nextSpeakerTracks.includes(track.index));
   const isActiveSpeaker = useIntelligenceStore((s) => s.activeSpeakerTracks.includes(track.index));
   const accent = track.customColor ?? GROUP_COLORS[track.colorGroup] ?? '#666666';
   const dc = DENSITY_CLASSES[rowDensity];
-
-  // Q77: Numeric peak dBFS readout throttled to ~4 Hz (250ms) without React re-renders
   const [menuPos, setMenuPos] = useState<{ x: number; y: number } | null>(null);
   const nameInputRef = useRef<HTMLInputElement | null>(null);
   const peakReadoutRef = useRef<HTMLSpanElement | null>(null);
+  const duganBarRef = useRef<HTMLSpanElement | null>(null);
+
   useEffect(() => {
     let lastUpdate = 0;
-    const renderPeak = (db: number) => {
-      if (!peakReadoutRef.current) return;
-      if (db <= -58) {
-        peakReadoutRef.current.textContent = '-∞';
-        peakReadoutRef.current.style.color = '';
-      } else {
-        peakReadoutRef.current.textContent = db.toFixed(1);
-        peakReadoutRef.current.style.color =
-          db >= -3 ? 'var(--color-rec)' : db >= -12 ? 'var(--color-warn)' : '';
+    const renderTelemetry = (db: number, grDb: number) => {
+      if (peakReadoutRef.current) {
+        if (db <= -58) {
+          peakReadoutRef.current.textContent = '-∞';
+          peakReadoutRef.current.style.color = '';
+        } else {
+          peakReadoutRef.current.textContent = db.toFixed(1);
+          peakReadoutRef.current.style.color =
+            db >= -3 ? 'var(--color-rec)' : db >= -12 ? 'var(--color-warn)' : '';
+        }
+      }
+      if (duganBarRef.current) {
+        const pct = Math.min(100, Math.round((Math.abs(grDb) / 18) * 100));
+        duganBarRef.current.style.width = `${pct}%`;
       }
     };
-    renderPeak(getLatestMeterFrame().peaksDbfs[track.index] ?? -96);
+    const latest = getLatestMeterFrame();
+    renderTelemetry(latest.peaksDbfs[track.index] ?? -96, latest.duganGrDb[track.index] ?? 0);
     return subscribeMeterFrames((frame) => {
       const now = performance.now();
       if (now - lastUpdate < 250) return;
       lastUpdate = now;
-      renderPeak(frame.peaksDbfs[track.index] ?? -96);
+      renderTelemetry(frame.peaksDbfs[track.index] ?? -96, frame.duganGrDb[track.index] ?? 0);
     });
   }, [track.index]);
 
@@ -100,19 +99,21 @@ export function TrackRow({ track, onArmSwipeStart, onArmSwipeEnter }: TrackRowPr
     }
   };
 
+  const hpf = track.hpfHz ?? 0;
+
   return (
     <div
       onContextMenu={(e) => {
         e.preventDefault();
         setMenuPos({ x: e.clientX, y: e.clientY });
       }}
-      className={`grid grid-cols-[8px_28px_46px_44px_42px_36px_144px_1fr_44px_86px_52px_42px] items-center gap-1 px-1.5 ${dc.row} border-b ${
+      className={`grid grid-cols-[6px_26px_44px_42px_40px_34px_156px_1fr_44px_82px_34px_26px_50px_48px] items-center gap-1 px-1.5 ${dc.row} border-b ${
         isActiveSpeaker
           ? 'border-status-ok bg-bg-raised'
           : isNextSpeaker
             ? 'border-status-accent bg-bg-panel'
-            : 'border-border-soft'
-      } ${track.armed ? 'bg-bg-panel' : 'bg-bg-base opacity-55'}`}
+            : 'border-white/5'
+      } ${track.armed ? 'bg-[#101216]' : 'bg-bg-base opacity-50'}`}
     >
       <button
         type="button"
@@ -123,7 +124,7 @@ export function TrackRow({ track, onArmSwipeStart, onArmSwipeEnter }: TrackRowPr
         style={{ backgroundColor: accent }}
       />
 
-      <span className="font-mono text-xs font-bold text-text-secondary tabular-nums text-center">
+      <span className="font-mono text-xs font-bold text-text-muted tabular-nums text-center">
         {String(track.number).padStart(2, '0')}
       </span>
 
@@ -136,11 +137,8 @@ export function TrackRow({ track, onArmSwipeStart, onArmSwipeEnter }: TrackRowPr
         }}
         onMouseEnter={() => onArmSwipeEnter?.(track.index)}
         onClick={(e) => {
-          if (e.shiftKey) {
-            toggleArm(track.index, isRecording, true);
-          } else if (!onArmSwipeStart) {
-            toggleArm(track.index, isRecording, false);
-          }
+          if (e.shiftKey) toggleArm(track.index, isRecording, true);
+          else if (!onArmSwipeStart) toggleArm(track.index, isRecording, false);
         }}
         aria-label={`Arm Track ${track.number}`}
         className={`hw-key ${dc.btn} font-mono ${
@@ -160,7 +158,7 @@ export function TrackRow({ track, onArmSwipeStart, onArmSwipeEnter }: TrackRowPr
         onClick={(e) => toggleSolo(track.index, soloMode, e.shiftKey)}
         aria-label={`Solo Track ${track.number}`}
         className={`hw-key ${dc.btn} font-mono ${
-          track.solo ? 'bg-status-warn text-text-inverse border-status-warn' : 'text-text-secondary'
+          track.solo ? 'bg-status-warn text-text-inverse border-status-warn' : 'text-text-muted'
         }`}
       >
         SOLO
@@ -186,7 +184,7 @@ export function TrackRow({ track, onArmSwipeStart, onArmSwipeEnter }: TrackRowPr
         className={`hw-key ${dc.btn} font-mono ${
           track.stereoLinkedNext ? 'border-border-active text-border-active' : 'text-text-muted'
         }`}
-        title="Q83: Stereo Link odd/even pair (couples Arm + Solo + Mute)"
+        title="Q83: Stereo Link odd/even pair"
       >
         {track.number % 2 === 1 ? 'LNK' : '·'}
       </button>
@@ -199,7 +197,7 @@ export function TrackRow({ track, onArmSwipeStart, onArmSwipeEnter }: TrackRowPr
         onChange={(e) => setTrackName(track.index, e.target.value)}
         onKeyDown={handleNameKeyDown}
         aria-label={`Track ${track.number} Name`}
-        className={`bg-bg-inset border border-border-soft focus:border-border-active focus:outline-none px-1.5 ${dc.input} font-mono text-text-primary`}
+        className={`bg-transparent border border-transparent hover:border-white/10 focus:bg-bg-inset focus:border-border-active focus:outline-none px-1.5 ${dc.input} font-mono font-semibold text-text-primary`}
       />
 
       <CanvasMeter channelIndex={track.index} orientation="horizontal" armed={track.armed} />
@@ -207,7 +205,7 @@ export function TrackRow({ track, onArmSwipeStart, onArmSwipeEnter }: TrackRowPr
       <span
         ref={peakReadoutRef}
         data-testid={`track-peak-${track.number}`}
-        className="font-mono text-[10px] text-text-secondary tabular-nums text-right pr-0.5"
+        className="font-mono text-[11px] font-semibold text-text-secondary tabular-nums text-right pr-0.5"
         title="Q77: Live peak dBFS (4 Hz)"
       >
         -∞
@@ -218,22 +216,64 @@ export function TrackRow({ track, onArmSwipeStart, onArmSwipeEnter }: TrackRowPr
       <button
         type="button"
         disabled={track.ltcChannel}
-        onClick={() => cycleDuganMode(track.index)}
+        onClick={() => cycleTrackHpf(track.index)}
+        aria-label={`HPF Track ${track.number}`}
         className={`hw-key ${dc.btn} font-mono ${
+          hpf > 0 ? 'border-border-active text-border-active' : 'text-text-muted'
+        }`}
+        title="High-Pass Filter (OFF / 80Hz / 120Hz)"
+      >
+        {hpf > 0 ? `${hpf}` : 'HPF'}
+      </button>
+
+      <button
+        type="button"
+        disabled={track.ltcChannel}
+        onClick={() => toggleTrackPhase(track.index)}
+        aria-label={`Phase Track ${track.number}`}
+        className={`hw-key ${dc.btn} font-mono ${
+          track.phaseInvert ? 'border-status-warn text-status-warn' : 'text-text-muted'
+        }`}
+        title="Phase Polarity Invert (Ø)"
+      >
+        Ø
+      </button>
+
+      <button
+        type="button"
+        disabled={track.ltcChannel}
+        onClick={() => cycleDuganMode(track.index)}
+        className={`hw-key ${dc.btn} font-mono flex flex-col items-center justify-center px-1 ${
           track.duganMode === 'AUTO'
             ? 'border-status-ok text-status-ok'
             : track.duganMode === 'MANUAL'
               ? 'border-status-warn text-status-warn'
               : 'text-text-muted'
         }`}
-        title="Q46: Dugan Automixer mode (AUTO / MANUAL / OFF)"
+        title="Dugan Automixer (AUTO / MANUAL / OFF) + live GR bar"
       >
-        {track.duganMode === 'AUTO' ? 'DUG:A' : track.duganMode === 'MANUAL' ? 'DUG:M' : 'OFF'}
+        <span>{track.duganMode === 'AUTO' ? 'DUG:A' : track.duganMode === 'MANUAL' ? 'DUG:M' : 'OFF'}</span>
+        <span className="w-full h-[2px] bg-bg-base overflow-hidden mt-0.5">
+          <span ref={duganBarRef} className="block h-full bg-status-warn" style={{ width: '0%' }} />
+        </span>
       </button>
 
-      <span className="font-mono text-[11px] text-text-secondary tabular-nums text-right">
+      <button
+        type="button"
+        disabled={track.ltcChannel}
+        onWheel={(e) => {
+          e.preventDefault();
+          setTrackGain(track.index, track.gainDb + (e.deltaY < 0 ? 1 : -1));
+        }}
+        onClick={(e) => setTrackGain(track.index, e.shiftKey ? 0 : track.gainDb + (e.altKey ? -1 : 1))}
+        aria-label={`Trim Gain Track ${track.number}`}
+        className={`hw-key ${dc.btn} font-mono tabular-nums px-1 ${
+          track.gainDb !== 0 ? 'border-border-active text-text-primary' : 'text-text-secondary'
+        }`}
+        title="Interactive Trim Gain (-24..+24 dB): Scroll wheel, Click +1dB, Alt+Click -1dB, Shift+Click reset 0dB"
+      >
         {track.gainDb >= 0 ? `+${track.gainDb}` : track.gainDb}dB
-      </span>
+      </button>
 
       {menuPos && (
         <ContextMenu

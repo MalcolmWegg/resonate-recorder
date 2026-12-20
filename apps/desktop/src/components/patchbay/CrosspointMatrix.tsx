@@ -3,6 +3,7 @@ import { subscribeMeterFrames } from '../../ipc/meterBus';
 import { useTracksStore } from '../../stores/tracksStore';
 import { useTransportStore } from '../../stores/transportStore';
 import { PatchbayHeadphoneBar } from './PatchbayHeadphoneBar';
+import { PatchbayInspectorPanel } from './PatchbayInspectorPanel';
 
 const BANKS = [
   { id: 0, label: '1–16', start: 0, end: 16 },
@@ -21,6 +22,7 @@ export function CrosspointMatrix() {
   const [hoverRow, setHoverRow] = useState<number | null>(null);
   const [hoverCol, setHoverCol] = useState<number | null>(null);
   const [bankId, setBankId] = useState(0);
+  const [selectedTrackIdx, setSelectedTrackIdx] = useState(0);
   const ledRefs = useRef<Record<number, HTMLSpanElement | null>>({});
 
   const bank = BANKS[bankId] ?? BANKS[0];
@@ -97,7 +99,8 @@ export function CrosspointMatrix() {
         </button>
       </div>
 
-      <div className="flex-1 overflow-auto bg-bg-panel border border-border-hard p-2">
+      <div className="grid grid-cols-1 xl:grid-cols-[auto_1fr] gap-2 flex-1 min-h-0">
+      <div className="overflow-auto bg-bg-panel border border-border-hard p-2">
         <table className="border-collapse font-mono text-[10px] select-none">
           <thead>
             <tr>
@@ -133,7 +136,8 @@ export function CrosspointMatrix() {
             {tracks.map((track, rowIdx) => (
               <tr key={track.index}>
                 <td
-                  className={`sticky left-0 z-10 border border-border-hard px-2 py-1 whitespace-nowrap ${
+                  onClick={() => setSelectedTrackIdx(track.index)}
+                  className={`sticky left-0 z-10 border border-border-hard px-2 py-1 whitespace-nowrap cursor-pointer ${
                     hoverRow === rowIdx
                       ? 'bg-bg-raised text-border-active'
                       : 'bg-bg-inset text-text-primary'
@@ -184,6 +188,8 @@ export function CrosspointMatrix() {
             ))}
           </tbody>
         </table>
+      </div>
+      <PatchbayInspectorPanel bankLabel={bank.label} inputCols={inputCols} selectedTrackIdx={selectedTrackIdx} />
       </div>
 
       <PatchbayHeadphoneBar />

@@ -90,12 +90,12 @@ body,
 /* Hardware instrument flat key feel — in @layer components so Tailwind status bg/border utilities win cleanly */
 @layer components {
   .hw-key {
-    border: 1px solid var(--color-border-hard);
-    background-color: var(--color-bg-raised);
+    border: 1px solid rgba(255, 255, 255, 0.09);
+    background-color: #16181D;
     color: var(--color-text-primary);
     font-weight: 600;
     text-transform: uppercase;
-    letter-spacing: 0.06em;
+    letter-spacing: 0.05em;
     transition: none;
   }
 

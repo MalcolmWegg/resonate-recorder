@@ -7,6 +7,7 @@ pub mod commands;
 pub mod control_playback_bridge;
 pub mod engine_bridge;
 pub mod live_dsp_bridge;
+pub mod live_monitor_dsp;
 pub mod m7_bridge;
 pub mod meter_engine;
 pub mod persistence_bridge;
@@ -80,6 +81,8 @@ pub fn run() {
             commands::get_always_record_status,
             commands::rescue_missed_take,
             commands::rescue_missed_take_by_tc,
+            commands::set_track_dsp,
+            commands::set_monitor_state,
             waveform_popout_bridge::read_take_waveform,
             waveform_popout_bridge::open_popout_window,
             control_playback_bridge::get_companion_info,

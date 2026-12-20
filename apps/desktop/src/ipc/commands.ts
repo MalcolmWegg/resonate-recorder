@@ -187,3 +187,19 @@ export const cmdRescueMissedTake = (durationSecs = 180) =>
   invokeBridge<import('./types').TakeEntry>('rescue_missed_take', { durationSecs });
 export const cmdRescueMissedTakeByTc = (tcIn: string, tcOut: string) =>
   invokeBridge<import('./types').TakeEntry>('rescue_missed_take_by_tc', { tcIn, tcOut });
+export const cmdSetTrackDsp = (patch: {
+  index: number;
+  gainDb?: number;
+  hpfHz?: number;
+  phaseInvert?: boolean;
+  mute?: boolean;
+  duganMode?: 'AUTO' | 'MANUAL' | 'OFF';
+}) => invokeBridge<void>('set_track_dsp', { patch });
+export const cmdSetMonitorState = (patch: {
+  source?: string;
+  dim?: boolean;
+  levelPct?: number;
+  slateActive?: boolean;
+  privateLineActive?: boolean;
+  mixLimiterEnabled?: boolean;
+}) => invokeBridge<void>('set_monitor_state', { patch });
