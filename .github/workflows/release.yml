@@ -6,6 +6,9 @@ on:
       - "v*"
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   release-desktop:
     strategy:
@@ -61,5 +64,5 @@ jobs:
           args: --target ${{ matrix.target }}
           tagName: ${{ github.ref_name }}
           releaseName: "Resonate Recorder ${{ github.ref_name }}"
-          releaseDraft: true
+          releaseDraft: false
           prerelease: true
