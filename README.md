@@ -1,6 +1,6 @@
 # Resonate Recorder
 
-**Open-source (MIT) Windows-native production sound cart recorder** — a crash-safe, zero-telemetry, hardware-instrument alternative to Boom Recorder / Metacorder built in Rust + Tauri v2 + React.
+**Open-source (GNU AGPLv3) cross-platform (Windows, macOS, Linux) production sound cart recorder** — a crash-safe, zero-telemetry, hardware-instrument alternative to Boom Recorder / Metacorder built in Rust + Tauri v2 + React.
 
 > **Release Status (Q60):** Milestones 0–6 are implemented and verified in CI (Linux + Windows x64). Public **`v1.0.0`** will ship after Milestone 7 (Signature Differentiators) and real Windows cart hardware sign-off ([`docs/WINDOWS_FIELD_TEST_CHECKLIST.md`](docs/WINDOWS_FIELD_TEST_CHECKLIST.md)).
 
@@ -61,3 +61,13 @@ cd ..\..
 ## License
 
 MIT License — see [`LICENSE`](LICENSE). Zero telemetry, zero proprietary runtime dependencies.
+
+---
+
+## License & Commercial Dual-Licensing
+
+Resonate Recorder is dual-licensed under the **GNU Affero General Public License v3.0 ([`LICENSE`](LICENSE))** and a **Commercial License ([`COMMERCIAL-LICENSE.md`](COMMERCIAL-LICENSE.md))**:
+
+- **Free for Sound Mixers:** Working production sound mixers and freelancers can download and use Resonate Recorder 100% free — including on paid commercial sets.
+- **Anti-Theft Copyleft (AGPLv3):** Competitors and vendors cannot absorb this codebase into closed-source subscription products or hosted services without open-sourcing their entire product under AGPLv3.
+- **Commercial Licensing:** Corporations, studios, rental houses, and OEMs seeking proprietary integration, private forks, or enterprise support can purchase a commercial license (see [`COMMERCIAL-LICENSE.md`](COMMERCIAL-LICENSE.md)).
