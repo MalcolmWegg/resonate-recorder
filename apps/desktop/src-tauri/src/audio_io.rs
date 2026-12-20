@@ -38,6 +38,7 @@ pub struct AudioDeviceListDto {
 
 /// Shared non-blocking recording sink slot populated while recording is active.
 pub type RecordSinkSlot = Arc<Mutex<Option<SyncSender<Vec<f32>>>>>;
+pub type BusMonitorSlot = Arc<Mutex<Option<crossbeam_channel::Sender<(Vec<f32>, usize)>>>>;
 
 /// Lock-free per-channel live peak accumulator with 1-pole DC blocker written by the `cpal`
 /// audio callback and read+cleared at 60fps by the UI meter emitter.
@@ -125,12 +126,17 @@ impl LiveMeterTap {
 }
 
 fn forward_to_record_sink(sink: &RecordSinkSlot, samples: &[f32]) {
-    if samples.is_empty() {
-        return;
+    if !samples.is_empty() {
+        if let Ok(guard) = sink.try_lock() {
+            if let Some(tx) = guard.as_ref() { let _ = tx.try_send(samples.to_vec()); }
+        }
     }
-    if let Ok(guard) = sink.try_lock() {
-        if let Some(tx) = guard.as_ref() {
-            let _ = tx.try_send(samples.to_vec());
+}
+
+fn forward_to_bus_monitor(slot: &BusMonitorSlot, samples: &[f32], ch: usize) {
+    if !samples.is_empty() && ch > 0 {
+        if let Ok(guard) = slot.try_lock() {
+            if let Some(tx) = guard.as_ref() { let _ = tx.try_send((samples.to_vec(), ch)); }
         }
     }
 }
@@ -147,6 +153,7 @@ pub struct LiveAudioSession {
     pub live_dsp: Arc<LiveDspTap>,
     record_sink: RecordSinkSlot,
     always_rec_sink: RecordSinkSlot,
+    bus_monitor_tx: BusMonitorSlot,
     stop_tx: Option<std::sync::mpsc::Sender<()>>,
 }
 
@@ -163,6 +170,7 @@ impl LiveAudioSession {
             live_dsp: Arc::new(LiveDspTap::new(15)),
             record_sink: Arc::new(Mutex::new(None)),
             always_rec_sink: Arc::new(Mutex::new(None)),
+            bus_monitor_tx: Arc::new(Mutex::new(None)),
             stop_tx: None,
         }
     }
@@ -172,6 +180,10 @@ impl LiveAudioSession {
         if let Ok(mut guard) = self.record_sink.lock() {
             *guard = tx;
         }
+    }
+
+    pub fn set_bus_monitor_tx(&self, tx: Option<crossbeam_channel::Sender<(Vec<f32>, usize)>>) {
+        if let Ok(mut guard) = self.bus_monitor_tx.lock() { *guard = tx; }
     }
 
     pub fn set_always_rec_sink(&self, sink: Option<SyncSender<Vec<f32>>>) {
@@ -217,6 +229,7 @@ impl LiveAudioSession {
         let live_dsp = Arc::clone(&self.live_dsp);
         let sink = Arc::clone(&self.record_sink);
         let ar_sink = Arc::clone(&self.always_rec_sink);
+        let bus_slot = Arc::clone(&self.bus_monitor_tx);
         let (ready_tx, ready_rx) = std::sync::mpsc::channel::<Result<(usize, u32), String>>();
         let (stop_tx, stop_rx) = std::sync::mpsc::channel::<()>();
 
@@ -250,6 +263,7 @@ impl LiveAudioSession {
                         live_dsp.push_callback(data, ch, sr);
                         forward_to_record_sink(&sink, data);
                         forward_to_record_sink(&ar_sink, data);
+                        forward_to_bus_monitor(&bus_slot, data, ch);
                     },
                     err_fn,
                     None,
@@ -265,6 +279,7 @@ impl LiveAudioSession {
                         live_dsp.push_callback(&converted, ch, sr);
                         forward_to_record_sink(&sink, &converted);
                         forward_to_record_sink(&ar_sink, &converted);
+                        forward_to_bus_monitor(&bus_slot, &converted, ch);
                     },
                     err_fn,
                     None,
@@ -280,6 +295,7 @@ impl LiveAudioSession {
                         live_dsp.push_callback(&converted, ch, sr);
                         forward_to_record_sink(&sink, &converted);
                         forward_to_record_sink(&ar_sink, &converted);
+                        forward_to_bus_monitor(&bus_slot, &converted, ch);
                     },
                     err_fn,
                     None,
@@ -292,6 +308,7 @@ impl LiveAudioSession {
                         live_dsp.push_callback(&converted, ch, sr);
                         forward_to_record_sink(&sink, &converted);
                         forward_to_record_sink(&ar_sink, &converted);
+                        forward_to_bus_monitor(&bus_slot, &converted, ch);
                     },
                     err_fn,
                     None,
@@ -304,6 +321,7 @@ impl LiveAudioSession {
                         live_dsp.push_callback(&converted, ch, sr);
                         forward_to_record_sink(&sink, &converted);
                         forward_to_record_sink(&ar_sink, &converted);
+                        forward_to_bus_monitor(&bus_slot, &converted, ch);
                     },
                     err_fn,
                     None,
@@ -316,6 +334,7 @@ impl LiveAudioSession {
                         live_dsp.push_callback(&converted, ch, sr);
                         forward_to_record_sink(&sink, &converted);
                         forward_to_record_sink(&ar_sink, &converted);
+                        forward_to_bus_monitor(&bus_slot, &converted, ch);
                     },
                     err_fn,
                     None,

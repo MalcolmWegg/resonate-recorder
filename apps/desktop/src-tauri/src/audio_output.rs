@@ -15,6 +15,7 @@ use crate::commands::SharedEngine;
 
 pub struct LiveAudioOutput {
     pub mixer: Arc<Mutex<OutputBusMixer>>,
+    live_rx: Option<crossbeam_channel::Receiver<(Vec<f32>, usize)>>,
     stream: Option<Stream>,
 }
 
@@ -26,8 +27,13 @@ impl LiveAudioOutput {
     pub fn new(track_count: usize) -> Self {
         Self {
             mixer: Arc::new(Mutex::new(OutputBusMixer::new(track_count))),
+            live_rx: None,
             stream: None,
         }
+    }
+
+    pub fn set_live_rx(&mut self, rx: crossbeam_channel::Receiver<(Vec<f32>, usize)>) {
+        self.live_rx = Some(rx);
     }
 
     pub fn snapshot(&self) -> OutputMatrixStateDto {
@@ -135,54 +141,47 @@ impl LiveAudioOutput {
         }
 
         let mixer_ref = Arc::clone(&self.mixer);
+        let rx_opt = self.live_rx.clone();
         let err_fn = |err| eprintln!("resonate-desktop audio output stream error: {err}");
+        let mut render_f32 = move |dst: &mut [f32]| {
+            if let Ok(mut g) = mixer_ref.try_lock() {
+                if let Some(ref rx) = rx_opt {
+                    for (chunk, in_ch) in rx.try_iter() {
+                        g.push_live_input(&chunk, in_ch);
+                    }
+                }
+                g.render_live_block(dst, channels, sample_rate);
+            } else {
+                dst.fill(0.0);
+            }
+        };
 
         let built = match sample_format {
-            SampleFormat::F32 => device.build_output_stream(
-                &stream_cfg,
-                move |data: &mut [f32], _| {
-                    if let Ok(mut g) = mixer_ref.try_lock() {
-                        g.render_output_block(data, channels, sample_rate, &[], (0.0, 0.0));
-                    } else {
-                        data.fill(0.0);
-                    }
-                },
-                err_fn,
-                None,
-            ),
-            SampleFormat::I16 => device.build_output_stream(
-                &stream_cfg,
-                move |data: &mut [i16], _| {
-                    let mut tmp = vec![0.0f32; data.len()];
-                    if let Ok(mut g) = mixer_ref.try_lock() {
-                        g.render_output_block(&mut tmp, channels, sample_rate, &[], (0.0, 0.0));
-                    }
-                    for (dst, &src) in data.iter_mut().zip(tmp.iter()) {
-                        *dst = (src.clamp(-1.0, 1.0) * i16::MAX as f32) as i16;
-                    }
-                },
-                err_fn,
-                None,
-            ),
-            SampleFormat::U16 => device.build_output_stream(
-                &stream_cfg,
-                move |data: &mut [u16], _| {
-                    let mut tmp = vec![0.0f32; data.len()];
-                    if let Ok(mut g) = mixer_ref.try_lock() {
-                        g.render_output_block(&mut tmp, channels, sample_rate, &[], (0.0, 0.0));
-                    }
-                    for (dst, &src) in data.iter_mut().zip(tmp.iter()) {
-                        let norm = (src.clamp(-1.0, 1.0) + 1.0) * 0.5;
-                        *dst = (norm * u16::MAX as f32) as u16;
-                    }
-                },
-                err_fn,
-                None,
-            ),
+            SampleFormat::F32 => device.build_output_stream(&stream_cfg, move |data: &mut [f32], _| render_f32(data), err_fn, None),
+            SampleFormat::I16 => device.build_output_stream(&stream_cfg, move |data: &mut [i16], _| {
+                let mut tmp = vec![0.0f32; data.len()]; render_f32(&mut tmp);
+                for (d, &s) in data.iter_mut().zip(tmp.iter()) { *d = (s.clamp(-1.0, 1.0) * i16::MAX as f32) as i16; }
+            }, err_fn, None),
+            SampleFormat::U16 => device.build_output_stream(&stream_cfg, move |data: &mut [u16], _| {
+                let mut tmp = vec![0.0f32; data.len()]; render_f32(&mut tmp);
+                for (d, &s) in data.iter_mut().zip(tmp.iter()) { *d = (((s.clamp(-1.0, 1.0) + 1.0) * 0.5) * u16::MAX as f32) as u16; }
+            }, err_fn, None),
+            SampleFormat::I32 => device.build_output_stream(&stream_cfg, move |data: &mut [i32], _| {
+                let mut tmp = vec![0.0f32; data.len()]; render_f32(&mut tmp);
+                for (d, &s) in data.iter_mut().zip(tmp.iter()) { *d = (s.clamp(-1.0, 1.0) as f64 * i32::MAX as f64) as i32; }
+            }, err_fn, None),
+            SampleFormat::U32 => device.build_output_stream(&stream_cfg, move |data: &mut [u32], _| {
+                let mut tmp = vec![0.0f32; data.len()]; render_f32(&mut tmp);
+                for (d, &s) in data.iter_mut().zip(tmp.iter()) { *d = (((s.clamp(-1.0, 1.0) as f64 + 1.0) * 0.5) * u32::MAX as f64) as u32; }
+            }, err_fn, None),
+            SampleFormat::F64 => device.build_output_stream(&stream_cfg, move |data: &mut [f64], _| {
+                let mut tmp = vec![0.0f32; data.len()]; render_f32(&mut tmp);
+                for (d, &s) in data.iter_mut().zip(tmp.iter()) { *d = s as f64; }
+            }, err_fn, None),
             _ => {
                 if let Ok(mut g) = self.mixer.lock() {
                     g.state.live_stream_active = false;
-                    g.state.status_message = "Unsupported output sample format".into();
+                    g.state.status_message = format!("Unsupported output sample format: {sample_format:?}");
                     return g.state.clone();
                 }
                 return self.snapshot();
@@ -214,9 +213,14 @@ impl LiveAudioOutput {
 }
 
 #[tauri::command]
-pub fn list_output_devices(engine: State<'_, SharedEngine>) -> Result<Vec<AudioDeviceDto>, String> {
-    let eng = engine.0.lock().map_err(|_| "engine lock poisoned".to_owned())?;
-    Ok(eng.audio_out.list_output_devices())
+pub async fn list_output_devices(engine: State<'_, SharedEngine>) -> Result<Vec<AudioDeviceDto>, String> {
+    let eng = Arc::clone(&engine.0);
+    tauri::async_runtime::spawn_blocking(move || {
+        let g = eng.lock().map_err(|_| "engine lock poisoned".to_owned())?;
+        Ok(g.audio_out.list_output_devices())
+    })
+    .await
+    .map_err(|e| format!("list_output_devices join error: {e}"))?
 }
 
 #[tauri::command]
@@ -228,13 +232,18 @@ pub fn get_output_matrix_state(
 }
 
 #[tauri::command]
-pub fn set_hardware_output_enabled(
+pub async fn set_hardware_output_enabled(
     engine: State<'_, SharedEngine>,
     enabled: bool,
     device_id: Option<String>,
 ) -> Result<OutputMatrixStateDto, String> {
-    let mut eng = engine.0.lock().map_err(|_| "engine lock poisoned".to_owned())?;
-    Ok(eng.audio_out.set_enabled(enabled, device_id))
+    let eng = Arc::clone(&engine.0);
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut g = eng.lock().map_err(|_| "engine lock poisoned".to_owned())?;
+        Ok(g.audio_out.set_enabled(enabled, device_id))
+    })
+    .await
+    .map_err(|e| format!("set_hardware_output_enabled join error: {e}"))?
 }
 
 #[tauri::command]

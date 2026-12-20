@@ -158,6 +158,10 @@ pub struct OutputBusMixer {
     ltc_frame_tc: Timecode,
     thumper_phase: f32,
     slate_phase: f32,
+    input_sources: [usize; 16],
+    live_fifo: VecDeque<f32>,
+    live_in_channels: usize,
+    hp_gain: f32,
 }
 
 impl OutputBusMixer {
@@ -185,6 +189,10 @@ impl OutputBusMixer {
             ltc_frame_tc: Timecode::new(1, 0, 0, 0),
             thumper_phase: 0.0,
             slate_phase: 0.0,
+            input_sources: core::array::from_fn(|i| i),
+            live_fifo: VecDeque::with_capacity(8192),
+            live_in_channels: 2,
+            hp_gain: 0.78,
         }
     }
 
@@ -243,6 +251,110 @@ impl OutputBusMixer {
     }
 
     /// Render one interleaved output block into `out_buf` and update `bus_peaks_dbfs`.
+    pub fn set_track_input_source(&mut self, track_idx: usize, source_ch: usize) {
+        if let Some(slot) = self.input_sources.get_mut(track_idx) {
+            *slot = source_ch;
+        }
+    }
+
+    pub fn set_hp_monitor(&mut self, dim: bool, level_pct: f32) {
+        let base = (level_pct / 100.0).clamp(0.0, 1.0);
+        self.hp_gain = if dim { base * 0.1 } else { base };
+    }
+
+    pub fn push_live_input(&mut self, samples: &[f32], in_channels: usize) {
+        if in_channels == 0 || samples.is_empty() { return; }
+        if self.live_in_channels != in_channels {
+            self.live_fifo.clear();
+            self.live_in_channels = in_channels;
+        }
+        let max_len = in_channels * 4096;
+        self.live_fifo.extend(samples.iter().copied());
+        if self.live_fifo.len() > max_len {
+            let drop_n = ((self.live_fifo.len() - max_len) / in_channels) * in_channels;
+            self.live_fifo.drain(..drop_n);
+        }
+    }
+
+    /// Frame-by-frame live hardware bus mixer (MIX L/R, IFB 1, IFB 2, HP L/R, Thumper, LTC).
+    pub fn render_live_block(&mut self, out_buf: &mut [f32], out_channels: usize, sample_rate: u32) {
+        out_buf.fill(0.0);
+        if !self.state.enabled || out_channels == 0 {
+            self.state.bus_peaks_dbfs = [-96.0; OUTPUT_BUS_COUNT];
+            return;
+        }
+        let frames = out_buf.len() / out_channels;
+        if frames == 0 { return; }
+        let master_lin = db_to_lin(self.state.master_mix_db);
+        let ifb_duck = if self.state.slate_active { 0.1 } else { 1.0 };
+        let sr_f = sample_rate.max(8_000) as f32;
+        let in_ch = self.live_in_channels.max(1);
+        let mut peaks = [0.0f32; OUTPUT_BUS_COUNT];
+        let mut frame_in = [0.0f32; 64];
+
+        for frame_idx in 0..frames {
+            frame_in.fill(0.0);
+            if self.live_fifo.len() >= in_ch {
+                for c in 0..in_ch {
+                    if let Some(v) = self.live_fifo.pop_front() {
+                        if c < 64 { frame_in[c] = v; }
+                    }
+                }
+            }
+            let (mut mix_l, mut mix_r, mut ifb1, mut ifb2) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
+            for (i, send) in self.state.track_sends.iter().enumerate() {
+                if send.mute || send.fader_db <= -59.5 { continue; }
+                let src_ch = self.input_sources.get(i).copied().unwrap_or(i);
+                let s = frame_in.get(src_ch).copied().unwrap_or(0.0) * db_to_lin(send.fader_db);
+                if send.send_mix {
+                    let pn = (send.pan + 1.0) * 0.5;
+                    mix_l += s * (1.0 - pn).sqrt();
+                    mix_r += s * pn.sqrt();
+                }
+                if send.send_ifb1 { ifb1 += s; }
+                if send.send_ifb2 { ifb2 += s; }
+            }
+            mix_l *= master_lin;
+            mix_r *= master_lin;
+            let slate_sig = if self.state.slate_active {
+                self.slate_phase = (self.slate_phase + TAU * 660.0 / sr_f) % TAU;
+                self.slate_phase.sin() * 0.18
+            } else { 0.0 };
+            let thumper_sig = if self.state.thumper_out_enabled {
+                self.thumper_phase = (self.thumper_phase + TAU * 50.0 / sr_f) % TAU;
+                self.thumper_phase.sin() * 0.35
+            } else { 0.0 };
+            let ltc_sig = if self.state.ltc_out_enabled { self.next_ltc_sample() } else { 0.0 };
+            let m_l = soft_limit(mix_l + slate_sig * 0.5);
+            let m_r = soft_limit(mix_r + slate_sig * 0.5);
+            let bus_vals = [
+                soft_limit(m_l * self.hp_gain),
+                soft_limit(m_r * self.hp_gain),
+                m_l, m_r,
+                soft_limit(ifb1 * ifb_duck + slate_sig),
+                soft_limit(ifb2 * ifb_duck + slate_sig),
+                soft_limit(thumper_sig),
+                ltc_sig,
+            ];
+            for (b_idx, &val) in bus_vals.iter().enumerate() {
+                if val.abs() > peaks[b_idx] { peaks[b_idx] = val.abs(); }
+                if let Some(route) = self.state.bus_routes.get(b_idx) {
+                    if route.physical_channel > 0 {
+                        let ch_idx = (route.physical_channel as usize).saturating_sub(1);
+                        if ch_idx < out_channels {
+                            if let Some(slot) = out_buf.get_mut(frame_idx * out_channels + ch_idx) {
+                                *slot = (*slot + val).clamp(-1.0, 1.0);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        for (b_idx, p) in peaks.iter().enumerate() {
+            self.state.bus_peaks_dbfs[b_idx] = if *p <= 1e-5 { -96.0 } else { (20.0 * p.log10()).max(-96.0) };
+        }
+    }
+
     pub fn render_output_block(
         &mut self,
         out_buf: &mut [f32],
@@ -405,6 +517,20 @@ fn soft_limit(x: f32) -> f32 {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn routes_live_multiframe_input_to_mix_ifb1_ifb2_and_hp() {
+        let mut m = OutputBusMixer::new(16);
+        m.state.enabled = true;
+        m.set_track_input_source(2, 0); // Route HW IN 1 -> Track 3 (Boom 1, sends MIX + IFB2)
+        m.push_live_input(&[0.5, 0.0, 0.5, 0.0, 0.5, 0.0, 0.5, 0.0], 2);
+        let mut out = vec![0.0f32; 4 * 8];
+        m.render_live_block(&mut out, 8, 48_000);
+        // Bus 5 (IFB 2) -> physical ch 6 (index 5), Bus 0 (HP L) -> ch 1 (index 0)
+        assert!(out[5].abs() > 0.1, "IFB 2 output must carry routed live audio");
+        assert!(out[0].abs() > 0.1, "HP L output must carry live Mix L");
+        assert!(m.state.bus_peaks_dbfs[5] > -20.0, "IFB 2 meter must reflect live peak");
+    }
+
     use super::*;
     use rr_timecode::LtcDecoder;
 

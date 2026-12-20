@@ -41,6 +41,7 @@ impl Default for DesktopEngine {
 
 impl DesktopEngine {
     pub fn new() -> Self {
+        let (bus_tx, bus_rx) = crossbeam_channel::bounded::<(Vec<f32>, usize)>(16);
         let recorder = DiskRecorder::new();
         let takes = build_seed_takes();
         let drives = recorder.build_drive_dtos(takes.len());
@@ -72,8 +73,8 @@ impl DesktopEngine {
                 dpc_p99_us: 198,
                 dpc_severity: "GREEN".into(),
             },
-            audio: LiveAudioSession::new(DEFAULT_TRACK_COUNT),
-            audio_out: LiveAudioOutput::new(DEFAULT_TRACK_COUNT),
+            audio: { let a = LiveAudioSession::new(64); a.set_bus_monitor_tx(Some(bus_tx)); a },
+            audio_out: { let mut o = LiveAudioOutput::new(DEFAULT_TRACK_COUNT); o.set_live_rx(bus_rx); o },
             recorder,
             playback: AudioPlaybackEngine::new(),
             always_record: AlwaysRecordEngine::new(),
