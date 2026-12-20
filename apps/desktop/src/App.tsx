@@ -4,6 +4,7 @@ import { StatusFooterBar } from './components/common/StatusFooterBar';
 import { RecStatusBanner } from './components/hero/RecStatusBanner';
 import { QcRadarBar } from './components/intelligence/QcRadarBar';
 import { TrackTable } from './components/meters/TrackTable';
+import { MixerView } from './components/mixer/MixerView';
 import { HeadphoneMonitorPanel } from './components/monitor/HeadphoneMonitorPanel';
 import { CrosspointMatrix } from './components/patchbay/CrosspointMatrix';
 import { ShowPlaybackPanel } from './components/playback/ShowPlaybackPanel';
@@ -62,6 +63,7 @@ export function App() {
               <SlateBar />
             </>
           )}
+          {activeView === 'mixer' && <MixerView />}
           {activeView === 'sides' && <SidesDrawer mode="full" />}
           {activeView === 'patchbay' && <CrosspointMatrix />}
           {activeView === 'playback' && <ShowPlaybackPanel />}

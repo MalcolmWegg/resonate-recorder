@@ -3,6 +3,8 @@
 pub mod always_record_bridge;
 pub mod always_record_rescue;
 pub mod audio_io;
+pub mod audio_output;
+pub mod bus_matrix;
 pub mod commands;
 pub mod control_playback_bridge;
 pub mod engine_bridge;
@@ -83,6 +85,12 @@ pub fn run() {
             commands::rescue_missed_take_by_tc,
             commands::set_track_dsp,
             commands::set_monitor_state,
+            audio_output::list_output_devices,
+            audio_output::get_output_matrix_state,
+            audio_output::set_hardware_output_enabled,
+            audio_output::set_bus_output_route,
+            audio_output::set_output_bus_options,
+            audio_output::set_track_mix_send,
             waveform_popout_bridge::read_take_waveform,
             waveform_popout_bridge::open_popout_window,
             control_playback_bridge::get_companion_info,

@@ -3,6 +3,38 @@ import { create } from 'zustand';
 import { createInitialSnapshot } from '../ipc/virtualSim';
 import type { DuganMode, SoloMode, TrackInfo } from '../ipc/types';
 
+const ORDER_KEY = 'resonate.trackDisplayOrder.v1';
+const COLOR_KEY = 'resonate.trackColors.v1';
+
+function loadSavedOrder(count: number): number[] {
+  const fallback = Array.from({ length: count }, (_, i) => i);
+  if (typeof window === 'undefined' || !window.localStorage) return fallback;
+  try {
+    const parsed = JSON.parse(window.localStorage.getItem(ORDER_KEY) ?? 'null');
+    if (Array.isArray(parsed) && parsed.length === count) return parsed as number[];
+  } catch { /* ignore */ }
+  return fallback;
+}
+
+function loadSavedColors(): Record<number, string> {
+  if (typeof window === 'undefined' || !window.localStorage) return {};
+  try {
+    return JSON.parse(window.localStorage.getItem(COLOR_KEY) ?? '{}') as Record<number, string>;
+  } catch { return {}; }
+}
+
+function persistOrder(order: number[]): void {
+  try { window.localStorage?.setItem(ORDER_KEY, JSON.stringify(order)); } catch { /* ignore */ }
+}
+
+function persistColors(tracks: TrackInfo[]): void {
+  const map: Record<number, string> = {};
+  for (const t of tracks) {
+    if (t.customColor) map[t.index] = t.customColor;
+  }
+  try { window.localStorage?.setItem(COLOR_KEY, JSON.stringify(map)); } catch { /* ignore */ }
+}
+
 export interface TrackTemplate {
   name: string;
   trackNames: string[];
@@ -10,6 +42,7 @@ export interface TrackTemplate {
 
 interface TracksStoreState {
   tracks: TrackInfo[];
+  displayOrder: number[];
   armedOnly: boolean;
   lastArmedIndex: number | null;
   templates: TrackTemplate[];
@@ -19,6 +52,8 @@ interface TracksStoreState {
   setTrackArmed: (index: number, armed: boolean, isRecording: boolean) => void;
   setAllArmed: (armed: boolean, isRecording: boolean) => void;
   setTrackColor: (index: number, color: string | undefined) => void;
+  reorderTrackDisplay: (fromTrackIndex: number, toTrackIndex: number) => void;
+  resetDisplayOrder: () => void;
   toggleHideTrack: (index: number) => void;
   showAllTracks: () => void;
   toggleSolo: (index: number, soloMode: SoloMode, additive: boolean) => void;
@@ -40,7 +75,8 @@ interface TracksStoreState {
 const initial = createInitialSnapshot();
 
 export const useTracksStore = create<TracksStoreState>((set) => ({
-  tracks: initial.tracks,
+  tracks: initial.tracks.map((t) => ({ ...t, customColor: loadSavedColors()[t.index] ?? t.customColor })),
+  displayOrder: loadSavedOrder(initial.tracks.length),
   armedOnly: false,
   lastArmedIndex: null,
   templates: [
@@ -53,7 +89,12 @@ export const useTracksStore = create<TracksStoreState>((set) => ({
       trackNames: initial.tracks.map((t) => t.name),
     },
   ],
-  setTracks: (tracks) => set({ tracks }),
+  setTracks: (tracks) => set((s) => {
+    const colors = loadSavedColors();
+    const merged = tracks.map((t) => ({ ...t, customColor: colors[t.index] ?? t.customColor }));
+    const nextOrder = s.displayOrder.length === merged.length ? s.displayOrder : loadSavedOrder(merged.length);
+    return { tracks: merged, displayOrder: nextOrder };
+  }),
   toggleArmedOnly: () => set((s) => ({ armedOnly: !s.armedOnly })),
   toggleArm: (index, isRecording, shiftKey = false) => {
     if (isRecording) return false;
@@ -111,9 +152,29 @@ export const useTracksStore = create<TracksStoreState>((set) => ({
       tracks: s.tracks.map((t) => ({ ...t, hidden: false })),
     })),
   setTrackColor: (index, customColor) =>
-    set((s) => ({
-      tracks: s.tracks.map((t, i) => (i === index ? { ...t, customColor } : t)),
-    })),
+    set((s) => {
+      const next = s.tracks.map((t, i) => (i === index ? { ...t, customColor } : t));
+      persistColors(next);
+      return { tracks: next };
+    }),
+  reorderTrackDisplay: (fromTrackIndex, toTrackIndex) =>
+    set((s) => {
+      if (fromTrackIndex === toTrackIndex) return s;
+      const order = [...s.displayOrder];
+      const fromPos = order.indexOf(fromTrackIndex);
+      const toPos = order.indexOf(toTrackIndex);
+      if (fromPos < 0 || toPos < 0) return s;
+      const [moved] = order.splice(fromPos, 1);
+      order.splice(toPos, 0, moved);
+      persistOrder(order);
+      return { displayOrder: order };
+    }),
+  resetDisplayOrder: () =>
+    set((s) => {
+      const order = Array.from({ length: s.tracks.length }, (_, i) => i);
+      persistOrder(order);
+      return { displayOrder: order };
+    }),
   toggleSolo: (index, soloMode, additive) =>
     set((s) => {
       const target = s.tracks[index];

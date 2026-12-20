@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useLayoutStore } from '../../stores/layoutStore';
 import { useMonitorStore } from '../../stores/monitorStore';
 import { useTracksStore } from '../../stores/tracksStore';
@@ -8,7 +8,8 @@ import { MeterScaleHeader } from './MeterScaleHeader';
 import { TrackRow } from './TrackRow';
 
 export function TrackTable() {
-  const { tracks, armedOnly, toggleArm, setTrackArmed, toggleSolo } = useTracksStore();
+  const { tracks, displayOrder, armedOnly, toggleArm, setTrackArmed, toggleSolo, reorderTrackDisplay, resetDisplayOrder } = useTracksStore();
+  const [dragTrackIdx, setDragTrackIdx] = useState<number | null>(null);
   const isRecording = useTransportStore((s) => s.transport === 'recording');
   const soloMode = useMonitorStore((s) => s.soloMode);
   const meterOrientation = useLayoutStore((s) => s.meterOrientation);
@@ -33,7 +34,11 @@ export function TrackTable() {
     setTrackArmed(index, swipeArmValueRef.current, isRecording);
   };
 
-  const visible = tracks.filter((t) => !t.hidden && (!armedOnly || (t.armed && !t.ltcChannel)));
+  const isReordered = displayOrder.some((idx, pos) => idx !== pos);
+  const orderedTracks = displayOrder
+    .map((idx) => tracks[idx])
+    .filter((t): t is NonNullable<typeof t> => Boolean(t));
+  const visible = orderedTracks.filter((t) => !t.hidden && (!armedOnly || (t.armed && !t.ltcChannel)));
 
   return (
     <section
@@ -41,16 +46,42 @@ export function TrackTable() {
       className="flex flex-col flex-1 min-h-0 bg-bg-base"
     >
       <MeterScaleHeader />
+      {isReordered && (
+        <div className="flex items-center justify-between px-2 py-0.5 bg-bg-surface border-b border-border-hard font-mono text-[10px]">
+          <span className="text-status-accent">
+            CUSTOM DISPLAY ORDER ACTIVE (BWF poly WAV channel order remains fixed 1..{tracks.length})
+          </span>
+          <button
+            type="button"
+            onClick={resetDisplayOrder}
+            className="hw-key px-2 py-0.5 text-[10px] text-text-secondary hover:text-text-primary"
+          >
+            RESET ORDER
+          </button>
+        </div>
+      )}
 
       {meterOrientation === 'horizontal' ? (
         <div className="flex-1 overflow-y-auto">
           {visible.map((track) => (
-            <TrackRow
+            <div
               key={track.index}
-              track={track}
-              onArmSwipeStart={handleArmSwipeStart}
-              onArmSwipeEnter={handleArmSwipeEnter}
-            />
+              draggable
+              onDragStart={() => setDragTrackIdx(track.index)}
+              onDragOver={(e) => e.preventDefault()}
+              onDrop={() => {
+                if (dragTrackIdx !== null) reorderTrackDisplay(dragTrackIdx, track.index);
+                setDragTrackIdx(null);
+              }}
+              onDragEnd={() => setDragTrackIdx(null)}
+              className={dragTrackIdx === track.index ? 'opacity-60' : ''}
+            >
+              <TrackRow
+                track={track}
+                onArmSwipeStart={handleArmSwipeStart}
+                onArmSwipeEnter={handleArmSwipeEnter}
+              />
+            </div>
           ))}
         </div>
       ) : (

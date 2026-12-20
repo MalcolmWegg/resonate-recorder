@@ -3,6 +3,7 @@ import { subscribeMeterFrames } from '../../ipc/meterBus';
 import { useTracksStore } from '../../stores/tracksStore';
 import { useTransportStore } from '../../stores/transportStore';
 import { PatchbayHeadphoneBar } from './PatchbayHeadphoneBar';
+import { OutputMatrixPanel } from './OutputMatrixPanel';
 import { PatchbayInspectorPanel } from './PatchbayInspectorPanel';
 
 const BANKS = [
@@ -21,6 +22,7 @@ export function CrosspointMatrix() {
   const isRecording = useTransportStore((s) => s.transport === 'recording');
   const [hoverRow, setHoverRow] = useState<number | null>(null);
   const [hoverCol, setHoverCol] = useState<number | null>(null);
+  const [mode, setMode] = useState<'inputs' | 'outputs'>('inputs');
   const [bankId, setBankId] = useState(0);
   const [selectedTrackIdx, setSelectedTrackIdx] = useState(0);
   const ledRefs = useRef<Record<number, HTMLSpanElement | null>>({});
@@ -62,8 +64,28 @@ export function CrosspointMatrix() {
     >
       <div className="flex flex-wrap items-center justify-between gap-2 px-2 py-1.5 bg-bg-panel border border-border-hard">
         <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center gap-1 pr-2 border-r border-border-hard" role="tablist" aria-label="Patchbay Mode">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mode === 'inputs'}
+              onClick={() => setMode('inputs')}
+              className={`hw-key px-3 min-h-[30px] text-[11px] font-bold ${mode === 'inputs' ? 'border-border-active text-border-active bg-bg-inset' : 'text-text-secondary'}`}
+            >
+              INPUTS (64CH)
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mode === 'outputs'}
+              onClick={() => setMode('outputs')}
+              className={`hw-key px-3 min-h-[30px] text-[11px] font-bold ${mode === 'outputs' ? 'border-status-accent text-status-accent bg-bg-inset' : 'text-text-secondary'}`}
+            >
+              OUTPUTS &amp; BUSES (16CH)
+            </button>
+          </div>
           <span className="font-mono text-xs font-bold uppercase text-border-active">
-            CROSSPOINT I/O MATRIX — IN {bank.label} → {tracks.length} CART TRACKS
+            {mode === 'inputs' ? `IN ${bank.label} → ${tracks.length} CART TRACKS` : '8 BUSES → PHYSICAL OUT 1–16'}
           </span>
           <div className="flex items-center gap-1" role="tablist" aria-label="64ch Input Banks">
             {BANKS.map((b) => (
@@ -99,6 +121,9 @@ export function CrosspointMatrix() {
         </button>
       </div>
 
+      {mode === 'outputs' ? (
+        <OutputMatrixPanel />
+      ) : (
       <div className="grid grid-cols-1 xl:grid-cols-[auto_1fr] gap-2 flex-1 min-h-0">
       <div className="overflow-auto bg-bg-panel border border-border-hard p-2">
         <table className="border-collapse font-mono text-[10px] select-none">
@@ -192,6 +217,7 @@ export function CrosspointMatrix() {
       <PatchbayInspectorPanel bankLabel={bank.label} inputCols={inputCols} selectedTrackIdx={selectedTrackIdx} />
       </div>
 
+      )}
       <PatchbayHeadphoneBar />
     </section>
   );
