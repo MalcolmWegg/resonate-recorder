@@ -19,8 +19,8 @@ use crate::playback_bridge::{AudioPlaybackEngine, PlaybackStatusDto};
 use crate::recorder_bridge::{build_start_params, bytes_per_sec, DiskRecorder, StoragePathsDto};
 use crate::seed::{build_default_monitor, build_default_tracks, DEFAULT_TRACK_COUNT};
 use crate::tc_clock::{
-    is_valid_fps_label, ltc_time_reference_at, parse_frame_rate, samples_to_tc_str, TimecodeClock,
-    SECS_PER_DAY,
+    format_duration_hms, is_valid_fps_label, ltc_time_reference_at, parse_frame_rate,
+    samples_to_tc_str, TimecodeClock, SECS_PER_DAY,
 };
 use crate::types::{BannerDto, FullStateDto, MeterFrameDto, TakeDto, UiTransportState};
 
@@ -475,7 +475,7 @@ impl DesktopEngine {
             roll: self.state.roll.clone(),
             tc_start: self.rec_start_tc.clone(),
             duration_secs: summary.duration_secs,
-            duration_tc: format_secs_tc(summary.duration_secs),
+            duration_tc: format_duration_hms(summary.duration_secs),
             track_count: summary.track_count,
             circled: false,
             wild_track: wild,
@@ -485,6 +485,7 @@ impl DesktopEngine {
             file_path: Some(summary.file_path),
             verified: summary.verified && mirror_ok,
             track_names: armed_names,
+            sample_rate: Some(summary.sample_rate),
         };
         self.next_take_seq += 1;
         let pdir = std::path::PathBuf::from(self.recorder.storage_paths().primary_dir);
@@ -749,14 +750,27 @@ impl DesktopEngine {
         });
     }
 
+    /// BEXT TimeReference (samples since midnight) of absolute capture frame `abs`: extrapolated
+    /// from live LTC when locked, otherwise the system Time-of-Day clock.
+    pub fn capture_time_reference(&mut self, abs: u64) -> u64 {
+        let sr = self.audio.active_sample_rate.max(1);
+        let snap = self.audio.live_dsp.ltc_snapshot();
+        if let Some(tr) = snap
+            .anchor
+            .as_ref()
+            .and_then(|a| ltc_time_reference_at(a, abs, sr))
+        {
+            return tr;
+        }
+        let now_abs = self.audio.live_dsp.abs_frames();
+        let day = i128::from(SECS_PER_DAY * u64::from(sr));
+        let tod = i128::from(self.clock.tod_samples_since_midnight(sr));
+        (tod - (i128::from(now_abs) - i128::from(abs))).rem_euclid(day) as u64
+    }
+
     pub fn clear_banner(&mut self, code: &str) {
         self.state.banners.retain(|b| b.code != code);
     }
-}
-
-fn format_secs_tc(secs: f64) -> String {
-    let s = secs.max(0.0) as u64;
-    format!("{:02}:{:02}:{:02}", s / 3600, (s / 60) % 60, s % 60)
 }
 
 #[cfg(test)]

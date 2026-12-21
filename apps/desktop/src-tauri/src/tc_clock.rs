@@ -17,6 +17,25 @@ pub fn parse_frame_rate(fps: &str) -> FrameRate {
     .unwrap_or(FrameRate::Fps23_976)
 }
 
+/// Take length as `HH:MM:SS`.
+pub fn format_duration_hms(secs: f64) -> String {
+    let s = secs.max(0.0) as u64;
+    format!("{:02}:{:02}:{:02}", s / 3600, (s / 60) % 60, s % 60)
+}
+
+/// End timecode of a take: `tc_start` plus `duration_frames` samples (wraps at midnight).
+/// Returns `tc_start` unchanged if it cannot be parsed.
+pub fn tc_end_str(tc_start: &str, fps: &str, sample_rate: u32, duration_frames: u64) -> String {
+    match tc_str_to_samples(tc_start, fps, sample_rate) {
+        Ok(start) => samples_to_tc_str(
+            start.saturating_add(duration_frames),
+            parse_frame_rate(fps),
+            sample_rate,
+        ),
+        Err(_) => tc_start.to_owned(),
+    }
+}
+
 /// True if `fps` is one of the supported labels.
 pub fn is_valid_fps_label(fps: &str) -> bool {
     matches!(

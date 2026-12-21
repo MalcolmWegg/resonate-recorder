@@ -53,6 +53,8 @@ export interface TakeEntry {
   filePath?: string | null;
   verified: boolean;
   trackNames: string[];
+  /** Sample rate the take was actually recorded at (absent for legacy rows). */
+  sampleRate?: number;
 }
 
 export interface DriveInfo {

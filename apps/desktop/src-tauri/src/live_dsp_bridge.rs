@@ -174,8 +174,15 @@ impl LiveDspTap {
 
     /// Snapshot the last `secs` of interleaved audio from the rolling ring (frame-aligned).
     pub fn snapshot_last_secs(&self, secs: u32) -> (Vec<f32>, usize, u32) {
+        let (data, ch, sr, _) = self.snapshot_tail(secs);
+        (data, ch, sr)
+    }
+
+    /// Like [`Self::snapshot_last_secs`], plus the absolute capture frame just past the last
+    /// returned sample (taken under the same lock, so the two always agree).
+    pub fn snapshot_tail(&self, secs: u32) -> (Vec<f32>, usize, u32, u64) {
         let Ok(g) = self.inner.lock() else {
-            return (Vec::new(), 2, 48_000);
+            return (Vec::new(), 2, 48_000, 0);
         };
         let ch = g.channels.max(1);
         let want = (secs as usize)
@@ -185,7 +192,7 @@ impl LiveDspTap {
         let take = take - take % ch;
         let start = g.ring.len() - take;
         let data = g.ring.range(start..).copied().collect();
-        (data, ch, g.sample_rate)
+        (data, ch, g.sample_rate, g.abs_frames)
     }
 
     /// Absolute capture frames pushed so far.

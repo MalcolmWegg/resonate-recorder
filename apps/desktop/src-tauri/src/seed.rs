@@ -1,8 +1,8 @@
 //! Default cart tracks and monitor settings.
 
-use crate::types::{MonitorDto, TrackDto};
 #[cfg(test)]
 use crate::types::TakeDto;
+use crate::types::{MonitorDto, TrackDto};
 
 pub const DEFAULT_TRACK_COUNT: usize = 16;
 
@@ -95,5 +95,6 @@ pub fn test_take() -> TakeDto {
         file_path: None,
         verified: true,
         track_names: vec!["MIX L".into(), "MIX R".into()],
+        sample_rate: Some(48_000),
     }
 }

@@ -54,6 +54,9 @@ pub struct TakeDto {
     pub file_path: Option<String>,
     pub verified: bool,
     pub track_names: Vec<String>,
+    /// Sample rate the take was actually recorded at (absent for legacy rows).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sample_rate: Option<u32>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

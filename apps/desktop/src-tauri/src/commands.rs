@@ -218,6 +218,12 @@ async fn reopen_audio_device(
     .map_err(|e| format!("audio device scan failed: {e}"))
 }
 
+/// (absolute capture frame, TimeReference) used to timestamp Always-Record segments.
+fn always_record_anchor(guard: &mut DesktopEngine) -> (u64, u64) {
+    let abs = guard.audio.live_dsp.abs_frames();
+    (abs, guard.capture_time_reference(abs))
+}
+
 /// Re-arm Always-Record for the current stream layout (channel count / rate may have changed).
 fn reconfigure_always_record(guard: &mut DesktopEngine) {
     guard.audio.set_always_rec_sink(None);
@@ -227,9 +233,10 @@ fn reconfigure_always_record(guard: &mut DesktopEngine) {
     let cfg = guard.always_record.config.clone();
     let state_snap = guard.state.clone();
     let (ch, sr) = (guard.audio.active_channels, guard.audio.active_sample_rate);
+    let anchor = always_record_anchor(guard);
     match guard
         .always_record
-        .configure_and_start(cfg, &state_snap, ch, sr)
+        .configure_and_start(cfg, &state_snap, ch, sr, anchor)
     {
         Ok(sink) => guard.audio.set_always_rec_sink(sink),
         Err(e) => guard.push_banner(
@@ -406,9 +413,10 @@ pub fn set_always_record_config(
         (2, guard.state.sample_rate)
     };
     let state_snap = guard.state.clone();
+    let anchor = always_record_anchor(&mut guard);
     let sink = guard
         .always_record
-        .configure_and_start(config, &state_snap, src_ch, sr)?;
+        .configure_and_start(config, &state_snap, src_ch, sr, anchor)?;
     guard.audio.set_always_rec_sink(sink);
     Ok(guard.always_record.status())
 }
@@ -427,15 +435,27 @@ pub fn rescue_missed_take(
 ) -> Result<crate::types::TakeDto, String> {
     let mut guard = lock_engine(&engine)?;
     let want = duration_secs.unwrap_or(180).clamp(10, 600);
-    let (ram_buf, ram_ch, ram_sr) = guard.audio.live_dsp.snapshot_last_secs(want.min(60));
+    let (ram_buf, ram_ch, ram_sr, ram_end_abs) = if guard.audio.live_active {
+        guard.audio.live_dsp.snapshot_tail(want.min(60))
+    } else {
+        (Vec::new(), 2, guard.state.sample_rate, 0)
+    };
+    let ram = crate::always_record_rescue::RamTail {
+        samples: &ram_buf,
+        channels: ram_ch,
+        sample_rate: ram_sr,
+        end_time_reference: guard.capture_time_reference(ram_end_abs),
+    };
     let pdir = std::path::PathBuf::from(guard.recorder.storage_paths().primary_dir);
-    let target_dir = guard.always_record.config.target_dir.clone();
-    let take = crate::always_record_bridge::rescue_missed_take_to_roll(
+    let target_dir = if guard.always_record.config.enabled {
+        guard.always_record.config.target_dir.clone()
+    } else {
+        String::new()
+    };
+    let take = crate::always_record_rescue::rescue_last_secs_to_roll(
         &target_dir,
-        &ram_buf,
-        ram_ch,
-        ram_sr,
         want,
+        ram,
         &guard.state,
         &pdir,
     )?;

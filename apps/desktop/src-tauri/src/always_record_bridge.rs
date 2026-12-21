@@ -10,13 +10,13 @@ use std::sync::mpsc::{self, SyncSender};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use rr_bwf::{
-    BextChunk, BwfReader, BwfWriter, IxmlMetadata, SampleFormat, WavFormat, WriterConfig,
-};
+use rr_bwf::{BextChunk, BwfWriter, IxmlMetadata, SampleFormat, WavFormat, WriterConfig};
 use rr_storage::query_disk_space;
 use serde::{Deserialize, Serialize};
 
-use crate::types::{FullStateDto, TakeDto};
+use crate::audio_io::ArChunk;
+use crate::tc_clock::SECS_PER_DAY;
+use crate::types::FullStateDto;
 
 const MIN_FREE_GB_SAFETY_FLOOR: f64 = 20.0;
 const SEGMENT_SECS: u64 = 300; // 5-minute rolling safety segments
@@ -68,6 +68,7 @@ pub struct AlwaysRecordEngine {
     stop_tx: Option<mpsc::Sender<()>>,
     paused_low_space: Arc<Mutex<bool>>,
     status_message: Arc<Mutex<String>>,
+    min_free_gb: f64,
 }
 
 impl Default for AlwaysRecordEngine {
@@ -83,6 +84,7 @@ impl AlwaysRecordEngine {
             stop_tx: None,
             paused_low_space: Arc::new(Mutex::new(false)),
             status_message: Arc::new(Mutex::new("Always-Record OFF".into())),
+            min_free_gb: MIN_FREE_GB_SAFETY_FLOOR,
         }
     }
 
@@ -126,7 +128,8 @@ impl AlwaysRecordEngine {
         state: &FullStateDto,
         source_channels: usize,
         sample_rate: u32,
-    ) -> Result<Option<SyncSender<Vec<f32>>>, String> {
+        tr_anchor: (u64, u64),
+    ) -> Result<Option<SyncSender<ArChunk>>, String> {
         self.stop();
         let mut clean = cfg;
         clean.max_gb = clean.max_gb.clamp(1.0, 2000.0);
@@ -140,15 +143,25 @@ impl AlwaysRecordEngine {
         fs::create_dir_all(&ar_dir).map_err(|e| format!("create _AlwaysRecord dir: {e}"))?;
 
         let selected_ch = self.resolve_selected_channels(state);
+        // Track -> hardware input through the patchbay (same as the recorder); unpatched = silence.
+        let sources: Vec<Option<usize>> = selected_ch
+            .iter()
+            .map(|&i| state.tracks.get(i).and_then(|t| t.input_source))
+            .collect();
+        let min_free_gb = self.min_free_gb;
         let max_bytes = (self.config.max_gb * 1024.0 * 1024.0 * 1024.0) as u64;
         let src_ch = source_channels.max(1);
         let sr = sample_rate.max(8_000);
-        let start_tc_ref =
-            crate::always_record_rescue::parse_tc_to_samples(&state.timecode, sr, &state.fps)
-                .unwrap_or(0);
-        let mut written_total_frames: u64 = 0;
+        // `tr_anchor` = (absolute capture frame, its TimeReference); every segment's BEXT
+        // TimeReference is derived from it so dropped blocks never shift timecode.
+        let (anchor_abs, anchor_tr) = tr_anchor;
+        let day = i128::from(SECS_PER_DAY * u64::from(sr));
+        let tr_at = move |abs: u64| -> u64 {
+            (i128::from(anchor_tr) + i128::from(abs) - i128::from(anchor_abs)).rem_euclid(day)
+                as u64
+        };
 
-        let (audio_tx, audio_rx) = mpsc::sync_channel::<Vec<f32>>(128);
+        let (audio_tx, audio_rx) = mpsc::sync_channel::<ArChunk>(128);
         let (stop_tx, stop_rx) = mpsc::channel::<()>();
         let paused_flag = Arc::clone(&self.paused_low_space);
         let status_msg = Arc::clone(&self.status_message);
@@ -167,17 +180,29 @@ impl AlwaysRecordEngine {
             let mut seg_frames: u64 = 0;
             let seg_limit_frames = SEGMENT_SECS * u64::from(sr);
             let mut out_buf: Vec<f32> = Vec::with_capacity(4096);
+            let mut expected_abs: Option<u64> = None;
 
             loop {
                 if stop_rx.try_recv().is_ok() {
                     break;
                 }
                 match audio_rx.recv_timeout(std::time::Duration::from_millis(200)) {
-                    Ok(chunk) => {
+                    Ok(ArChunk {
+                        abs_frame,
+                        samples: chunk,
+                    }) => {
+                        // A gap (dropped block or low-space pause) closes the segment so the
+                        // next one starts with a correct TimeReference.
+                        if expected_abs.is_some_and(|e| e != abs_frame) {
+                            if let Some(done) = writer.take() {
+                                let _ = done.finalize();
+                            }
+                        }
+                        expected_abs = None;
                         if writer.is_none() {
                             if let Ok(space) = query_disk_space(&ar_dir) {
                                 let free_gb = space.0 as f64 / (1024.0 * 1024.0 * 1024.0);
-                                if free_gb < MIN_FREE_GB_SAFETY_FLOOR {
+                                if free_gb < min_free_gb {
                                     if let Ok(mut p) = paused_flag.lock() {
                                         *p = true;
                                     }
@@ -195,7 +220,7 @@ impl AlwaysRecordEngine {
                                 &ar_dir,
                                 selected_ch.len() as u16,
                                 sr,
-                                start_tc_ref.saturating_add(written_total_frames),
+                                tr_at(abs_frame),
                             )
                             .ok();
                             seg_frames = 0;
@@ -204,14 +229,18 @@ impl AlwaysRecordEngine {
                         if let Some(ref mut w) = writer {
                             out_buf.clear();
                             for frame in chunk.chunks_exact(src_ch) {
-                                for &ch_idx in &selected_ch {
-                                    out_buf.push(frame.get(ch_idx).copied().unwrap_or(0.0));
+                                for src in &sources {
+                                    out_buf.push(
+                                        src.and_then(|c| frame.get(c).copied()).unwrap_or(0.0),
+                                    );
                                 }
                             }
                             if w.write_interleaved_f32(&out_buf).is_ok() {
                                 let added = (out_buf.len() / selected_ch.len().max(1)) as u64;
                                 seg_frames += added;
-                                written_total_frames += added;
+                                expected_abs = Some(abs_frame + added);
+                            } else if let Some(done) = writer.take() {
+                                let _ = done.finalize();
                             }
                             if seg_frames >= seg_limit_frames {
                                 if let Some(done) = writer.take() {
@@ -271,18 +300,17 @@ fn open_next_segment(
         wild_track: true,
         ..IxmlMetadata::default()
     };
-    BwfWriter::create(
-        &path,
-        WriterConfig::new(
-            fmt,
-            BextChunk {
-                time_reference,
-                ..BextChunk::default()
-            },
-            ixml,
-        ),
-    )
-    .map_err(|e| format!("create AR segment: {e}"))
+    let mut cfg = WriterConfig::new(
+        fmt,
+        BextChunk {
+            time_reference,
+            ..BextChunk::default()
+        },
+        ixml,
+    );
+    // Refresh the on-disk frame count every second so a rescue sees the newest audio.
+    cfg.flush_interval_secs = 1;
+    BwfWriter::create(&path, cfg).map_err(|e| format!("create AR segment: {e}"))
 }
 
 pub fn list_ar_segments_sorted(ar_dir: &Path) -> Vec<(PathBuf, u64)> {
@@ -328,119 +356,73 @@ pub fn prune_oldest_segments(ar_dir: &Path, max_bytes: u64) -> usize {
     removed
 }
 
-/// Rescue the last `duration_secs` from Always-Record segments (or live RAM ring fallback)
-/// into a clean Poly BWF/iXML take inside `<primary_dir>/<roll>/`.
-pub fn rescue_missed_take_to_roll(
-    ar_target_dir: &str,
-    live_ram_buf: &[f32],
-    live_ch: usize,
-    live_sr: u32,
-    duration_secs: u32,
-    state: &FullStateDto,
-    primary_dir: &Path,
-) -> Result<TakeDto, String> {
-    let mut samples: Vec<f32> = Vec::new();
-    let mut channels = live_ch.max(1) as u16;
-    let mut sample_rate = live_sr.max(8_000);
-
-    // 1. Prefer newest Always-Record segment on disk if present
-    let ar_dir = PathBuf::from(ar_target_dir.trim()).join("_AlwaysRecord");
-    let segs = list_ar_segments_sorted(&ar_dir);
-    if let Some((latest_seg, _)) = segs.last() {
-        if let Ok(mut reader) = BwfReader::open(latest_seg) {
-            channels = reader.metadata().format.channels.max(1);
-            sample_rate = reader.metadata().format.sample_rate.max(8_000);
-            let want_frames = u64::from(duration_secs) * u64::from(sample_rate);
-            let total = reader.metadata().frame_count;
-            let start = total.saturating_sub(want_frames);
-            let _ = reader.seek_frame(start);
-            let _ = reader.read_frames_f32((total - start) as usize, &mut samples);
-        }
-    }
-
-    // 2. Fallback to live RAM ring buffer (or 2s silent marker if neither was active)
-    if samples.is_empty() {
-        if !live_ram_buf.is_empty() {
-            samples.extend_from_slice(live_ram_buf);
-        } else {
-            channels = 2;
-            sample_rate = state.sample_rate.max(48_000);
-            samples = vec![0.0_f32; sample_rate as usize * 2 * 2];
-        }
-    }
-
-    let roll_dir = primary_dir.join(&state.roll);
-    fs::create_dir_all(&roll_dir).map_err(|e| format!("mkdir roll dir: {e}"))?;
-    let fname = format!(
-        "{}_T{:02}_RESCUE.WAV",
-        rr_bwf::sanitize_component(&state.scene),
-        state.take
-    );
-    let wav_path = rr_bwf::resolve_collision(&roll_dir.join(&fname));
-
-    let fmt = WavFormat::new(channels, sample_rate, SampleFormat::Pcm24)
-        .map_err(|e| format!("wav fmt: {e}"))?;
-    let ixml = IxmlMetadata {
-        project: state.project.clone(),
-        scene: state.scene.clone(),
-        take: format!("{:02}", state.take),
-        tape: state.roll.clone(),
-        wild_track: true,
-        note: format!("RESCUED MISSED TAKE ({duration_secs}s Always-Record)"),
-        ..IxmlMetadata::default()
-    };
-    let mut writer = BwfWriter::create(
-        &wav_path,
-        WriterConfig::new(fmt, BextChunk::default(), ixml),
-    )
-    .map_err(|e| format!("create rescue WAV: {e}"))?;
-    writer
-        .write_interleaved_f32(&samples)
-        .map_err(|e| format!("write rescue frames: {e}"))?;
-    let frames = writer.frames_written();
-    writer
-        .finalize()
-        .map_err(|e| format!("finalize rescue WAV: {e}"))?;
-
-    let dur_secs = frames as f64 / f64::from(sample_rate);
-    let mins = (dur_secs as u64) / 60;
-    let secs = (dur_secs as u64) % 60;
-    Ok(TakeDto {
-        id: format!(
-            "rescue-{}",
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .map(|d| d.as_millis())
-                .unwrap_or(0)
-        ),
-        scene: state.scene.clone(),
-        take: state.take,
-        roll: state.roll.clone(),
-        tc_start: state.timecode.clone(),
-        duration_secs: dur_secs,
-        duration_tc: format!("00:{mins:02}:{secs:02}"),
-        track_count: usize::from(channels),
-        circled: false,
-        wild_track: true,
-        false_take: false,
-        notes: format!("RESCUED MISSED TAKE ({duration_secs}s)"),
-        filename: wav_path
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or(fname),
-        file_path: Some(wav_path.to_string_lossy().into_owned()),
-        verified: true,
-        track_names: (1..=channels).map(|c| format!("Ch {c}")).collect(),
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::engine_bridge::DesktopEngine;
 
     #[test]
-    fn prunes_oldest_segments_and_rescues_missed_take_to_roll() {
+    fn segments_follow_patching_and_restart_with_exact_tc_after_a_gap() {
+        let dir = std::env::temp_dir().join(format!("rr-ar-writer-gap-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let mut engine = DesktopEngine::new();
+        // Track 1 <- input 2, track 2 <- input 1 (crossed patch).
+        engine.state.tracks[0].input_source = Some(1);
+        engine.state.tracks[1].input_source = Some(0);
+        let mut ar = AlwaysRecordEngine::new();
+        ar.min_free_gb = 0.0;
+        let cfg = AlwaysRecordConfigDto {
+            enabled: true,
+            target_dir: dir.to_string_lossy().into_owned(),
+            max_gb: 10.0,
+            track_mode: AlwaysRecordTrackMode::Custom,
+            custom_track_indices: vec![0, 1],
+        };
+        let tx = ar
+            .configure_and_start(cfg, &engine.state, 2, 48_000, (1_000, 5_000_000))
+            .expect("start")
+            .expect("sink");
+        let block = |abs_frame: u64| ArChunk {
+            abs_frame,
+            samples: [0.25_f32, -0.5].repeat(4_800),
+        };
+        tx.send(block(1_000)).expect("send");
+        tx.send(block(5_800)).expect("send"); // contiguous
+        tx.send(block(20_000)).expect("send"); // gap -> new segment
+        drop(tx);
+
+        let ar_dir = dir.join("_AlwaysRecord");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let metas = loop {
+            let metas: Vec<_> = list_ar_segments_sorted(&ar_dir)
+                .iter()
+                .filter_map(|(p, _)| rr_bwf::read_metadata(p).ok())
+                .collect();
+            let done = metas.len() == 2 && metas[0].frame_count + metas[1].frame_count == 14_400;
+            if done || std::time::Instant::now() > deadline {
+                break metas;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        };
+        assert_eq!(metas.len(), 2, "gap must start a new segment");
+        assert_eq!(metas[0].frame_count, 9_600);
+        assert_eq!(metas[1].frame_count, 4_800);
+        let tr = |m: &rr_bwf::BwfMetadata| m.bext.as_ref().map(|b| b.time_reference);
+        assert_eq!(tr(&metas[0]), Some(5_000_000));
+        assert_eq!(tr(&metas[1]), Some(5_000_000 + 19_000));
+
+        let mut reader =
+            rr_bwf::BwfReader::open(&list_ar_segments_sorted(&ar_dir)[0].0).expect("open");
+        let mut first = Vec::new();
+        reader.read_frames_f32(1, &mut first).expect("read");
+        assert!((first[0] + 0.5).abs() < 1e-3, "track 1 carries input 2");
+        assert!((first[1] - 0.25).abs() < 1e-3, "track 2 carries input 1");
+        ar.stop();
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn prunes_oldest_segments() {
         let dir = std::env::temp_dir().join(format!("rr-ar-test-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         let ar_dir = dir.join("_AlwaysRecord");
@@ -464,20 +446,6 @@ mod tests {
         let removed = prune_oldest_segments(&ar_dir, segs[1].1 + 64);
         assert_eq!(removed, 1);
         assert_eq!(list_ar_segments_sorted(&ar_dir).len(), 1);
-
-        let engine = DesktopEngine::new();
-        let rescued = rescue_missed_take_to_roll(
-            dir.to_str().expect("str"),
-            &[],
-            2,
-            48_000,
-            60,
-            &engine.state,
-            &dir,
-        )
-        .expect("rescue");
-        assert!(rescued.filename.contains("RESCUE"));
-        assert!(Path::new(rescued.file_path.as_deref().unwrap_or("")).is_file());
 
         let _ = fs::remove_dir_all(&dir);
     }

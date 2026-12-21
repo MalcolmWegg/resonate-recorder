@@ -87,15 +87,17 @@ pub fn persist_take_and_manifest(take: &TakeDto, state: &FullStateDto, primary_d
     let Ok(db) = ProjectTakeDb::open(primary_dir) else {
         return;
     };
+    let sr = take.sample_rate.unwrap_or(state.sample_rate).max(1);
+    let duration_frames = (take.duration_secs.max(0.0) * f64::from(sr)).round() as u64;
     let rec = TakeRecord {
         file_uid: take.id.clone(),
         roll: take.roll.clone(),
         scene: take.scene.clone(),
         take: format!("{:02}", take.take),
         tc_start: take.tc_start.clone(),
-        tc_end: take.duration_tc.clone(),
-        duration_frames: (take.duration_secs.max(0.0) * f64::from(state.sample_rate)) as u64,
-        sample_rate: state.sample_rate,
+        tc_end: crate::tc_clock::tc_end_str(&take.tc_start, &state.fps, sr, duration_frames),
+        duration_frames,
+        sample_rate: sr,
         channels: take.track_count as u16,
         circled: take.circled,
         wild_track: take.wild_track,
@@ -135,7 +137,7 @@ fn take_record_to_dto(r: TakeRecord, primary_dir: &Path) -> TakeDto {
         roll: r.roll,
         tc_start: r.tc_start,
         duration_secs: dur_secs,
-        duration_tc: r.tc_end,
+        duration_tc: crate::tc_clock::format_duration_hms(dur_secs),
         track_count: usize::from(r.channels),
         circled: r.circled,
         wild_track: r.wild_track,
@@ -145,6 +147,7 @@ fn take_record_to_dto(r: TakeRecord, primary_dir: &Path) -> TakeDto {
         file_path: Some(resolved.to_string_lossy().into_owned()),
         verified: r.verified_mirror,
         track_names: Vec::new(),
+        sample_rate: (r.sample_rate > 0).then_some(r.sample_rate),
     }
 }
 
