@@ -50,7 +50,16 @@ pub struct LiveMeterTap {
     peaks: Vec<AtomicU32>,
     dc_prev_x: Vec<AtomicU32>,
     dc_prev_y: Vec<AtomicU32>,
+    /// Bitmask of hardware channels summed into the RTA feed (bit `ch` = channel `ch`).
+    rta_mask: AtomicU64,
+    /// Lock-free mono ring of the most recent RTA samples (DC-blocked sum of masked channels).
+    rta_ring: Vec<AtomicU32>,
+    /// Total RTA samples ever written; `rta_written % RTA_RING_LEN` is the next write slot.
+    rta_written: AtomicUsize,
 }
+
+/// Mono RTA history kept by the tap (power of two, >= the largest FFT window used).
+pub const RTA_RING_LEN: usize = 8192;
 
 impl LiveMeterTap {
     pub fn new(max_channels: usize) -> Self {
@@ -64,6 +73,30 @@ impl LiveMeterTap {
             peaks: mk(),
             dc_prev_x: mk(),
             dc_prev_y: mk(),
+            rta_mask: AtomicU64::new(0),
+            rta_ring: (0..RTA_RING_LEN).map(|_| AtomicU32::new(zero)).collect(),
+            rta_written: AtomicUsize::new(0),
+        }
+    }
+
+    /// Select which hardware channels feed the RTA (bit `ch` set = include channel `ch`).
+    pub fn set_rta_mask(&self, mask: u64) {
+        self.rta_mask.store(mask, Ordering::Relaxed);
+    }
+
+    /// Copy the most recent `out.len()` RTA samples (oldest first) into `out`.
+    /// Samples older than the ring (or never written) read as silence.
+    pub fn snapshot_rta(&self, out: &mut [f32]) {
+        let written = self.rta_written.load(Ordering::Acquire);
+        let n = out.len();
+        for (i, slot) in out.iter_mut().enumerate() {
+            let back = n - i; // 1 = newest sample
+            *slot = if back > written || back > RTA_RING_LEN {
+                0.0
+            } else {
+                let idx = (written - back) % RTA_RING_LEN;
+                f32::from_bits(self.rta_ring[idx].load(Ordering::Relaxed))
+            };
         }
     }
 
@@ -75,6 +108,10 @@ impl LiveMeterTap {
             self.dc_prev_x[ch].store(zero, Ordering::Relaxed);
             self.dc_prev_y[ch].store(zero, Ordering::Relaxed);
         }
+        for slot in &self.rta_ring {
+            slot.store(zero, Ordering::Relaxed);
+        }
+        self.rta_written.store(0, Ordering::Release);
     }
 
     /// Called on the real-time `cpal` callback thread — zero allocations, zero locks.
@@ -83,7 +120,10 @@ impl LiveMeterTap {
             return;
         }
         let limit = channels.min(self.peaks.len());
+        let mask = self.rta_mask.load(Ordering::Relaxed);
+        let mut written = self.rta_written.load(Ordering::Relaxed);
         for frame in data.chunks_exact(channels) {
+            let mut rta_sum = 0.0_f32;
             for (ch, &raw_sample) in frame.iter().take(limit).enumerate() {
                 let x = if raw_sample.is_finite() {
                     raw_sample
@@ -96,6 +136,10 @@ impl LiveMeterTap {
                 let y = if y_raw.is_finite() { y_raw } else { 0.0 };
                 self.dc_prev_x[ch].store(x.to_bits(), Ordering::Relaxed);
                 self.dc_prev_y[ch].store(y.to_bits(), Ordering::Relaxed);
+
+                if ch < 64 && mask & (1_u64 << ch) != 0 {
+                    rta_sum += y;
+                }
 
                 let mag = y.abs();
                 let slot = &self.peaks[ch];
@@ -112,7 +156,10 @@ impl LiveMeterTap {
                     }
                 }
             }
+            self.rta_ring[written % RTA_RING_LEN].store(rta_sum.to_bits(), Ordering::Relaxed);
+            written = written.wrapping_add(1);
         }
+        self.rta_written.store(written, Ordering::Release);
     }
 
     /// Read and reset the peak magnitude for channel `ch` (called at 60fps).
@@ -505,6 +552,33 @@ impl LiveAudioSession {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rta_ring_sums_masked_channels_in_order() {
+        let tap = LiveMeterTap::new(4);
+        tap.set_rta_mask(0b0101); // channels 0 and 2
+                                  // 3 frames x 4 channels; DC blocker passes the first sample of a step unchanged.
+        tap.push_interleaved_f32(
+            &[0.1, 9.0, 0.2, 9.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+            4,
+        );
+        let mut out = [1.0_f32; 5];
+        tap.snapshot_rta(&mut out);
+        assert_eq!(out[0], 0.0, "never-written history reads as silence");
+        assert_eq!(out[1], 0.0);
+        assert!(
+            (out[2] - 0.3).abs() < 1e-6,
+            "frame 0 = ch0 + ch2, got {}",
+            out[2]
+        );
+        assert!(
+            out[3] < 0.0 && out[4] < 0.0,
+            "DC blocker decays after the step"
+        );
+        tap.reset();
+        tap.snapshot_rta(&mut out);
+        assert!(out.iter().all(|&v| v == 0.0));
+    }
 
     #[test]
     fn callback_timing_reports_peak_and_p99() {
