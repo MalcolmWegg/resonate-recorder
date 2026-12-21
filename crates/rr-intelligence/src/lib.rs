@@ -14,6 +14,7 @@ mod mix_guardian_dsp;
 pub mod pdf_extract;
 pub mod pdf_layout;
 mod pdf_layout_lines;
+pub mod script_follow;
 mod sides_blocks;
 pub mod sides_fdx;
 pub mod sides_model;
@@ -28,6 +29,7 @@ pub use callsheet::{parse_callsheet_csv, suggest_lav_tracks};
 pub use error::{IntelligenceError, Result};
 pub use mix_guardian::{MixGuardianAnalyzer, MixGuardianConfig, QcIssueKind, QcMarker, QcSeverity};
 pub use pdf_extract::{extract_pdf_text, ExtractedPdfText};
+pub use script_follow::{spoken_words, FollowPosition, ScriptFollower, ScriptLine};
 pub use sides_fdx::parse_fdx;
 pub use sides_model::{
     normalize_scene_key, CallSheetData, CastEntry, CharacterTrackMap, DialogueBlock, LineTakeBadge,

@@ -1,4 +1,5 @@
 import type { SidesSceneItem } from '../../ipc/intelligenceTypes';
+import { useLiveFollowStore } from '../../stores/liveFollowStore';
 import type { MarkupTool } from './SidesMarkupCanvas';
 
 interface SidesToolbarProps {
@@ -8,7 +9,6 @@ interface SidesToolbarProps {
   sidesZoomPct: number;
   autoFollowEnabled: boolean;
   autoFollowManualPaused: boolean;
-  autoFollowDpcPaused: boolean;
   markupTool: MarkupTool;
   strokeCount: number;
   onSelectScene: (sceneNumber: string) => void;
@@ -28,7 +28,6 @@ export function SidesToolbar({
   sidesZoomPct,
   autoFollowEnabled,
   autoFollowManualPaused,
-  autoFollowDpcPaused,
   markupTool,
   strokeCount,
   onSelectScene,
@@ -40,6 +39,7 @@ export function SidesToolbar({
   onUndoStroke,
   onClearStrokes,
 }: SidesToolbarProps) {
+  const live = useLiveFollowStore();
   return (
     <>
       <div className="flex flex-wrap items-center justify-between gap-1 px-2 py-1 bg-bg-inset border-b border-border-hard font-mono text-[10px]">
@@ -91,23 +91,44 @@ export function SidesToolbar({
         <button
           type="button"
           onClick={onToggleAutoFollow}
-          title="Follows the speaker from the lav meters. Name each lav after its character (e.g. LAV JUNE)."
+          title={
+            live.pack?.installed
+              ? 'Follows the script by listening to the mix.'
+              : 'Follows the speaker from the lav meters. Install LIVE FOLLOW to follow by the words.'
+          }
           className={`hw-key px-2 py-0.5 text-[10px] font-bold ${
-            autoFollowDpcPaused
+            live.state === 'paused' || live.state === 'error'
               ? 'border-status-warn text-status-warn bg-bg-panel'
               : autoFollowEnabled && !autoFollowManualPaused
                 ? 'border-status-ok text-status-ok bg-bg-panel'
                 : 'border-border-active text-border-active'
           }`}
         >
-          {autoFollowDpcPaused
-            ? 'AUTO: DPC PAUSED'
-            : autoFollowManualPaused
-              ? 'RESUME AUTO-FOLLOW'
-              : autoFollowEnabled
-                ? 'AUTO-FOLLOW ON'
-                : 'AUTO-FOLLOW'}
+          {autoFollowManualPaused
+            ? 'RESUME AUTO-FOLLOW'
+            : !autoFollowEnabled
+              ? 'AUTO-FOLLOW'
+              : live.state === 'listening'
+                ? 'AUTO: LISTENING'
+                : live.state === 'following'
+                  ? 'AUTO: FOLLOWING'
+                  : live.state === 'paused'
+                    ? 'AUTO: PAUSED'
+                    : live.state === 'error'
+                      ? 'AUTO: METERS ONLY'
+                      : 'AUTO-FOLLOW ON'}
         </button>
+        {live.pack?.supported && !live.pack.installed && (
+          <button
+            type="button"
+            disabled={live.installing}
+            onClick={() => void live.install()}
+            className="hw-key px-1.5 py-0.5 text-[10px] font-mono text-text-secondary disabled:opacity-40"
+            title="Download the live follow recogniser (about 60 MB, checksum-verified)"
+          >
+            {live.installing ? 'INSTALLING...' : 'INSTALL LIVE FOLLOW'}
+          </button>
+        )}
       </div>
 
       {!rawPdfFallback && (

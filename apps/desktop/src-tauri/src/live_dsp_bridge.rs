@@ -195,6 +195,28 @@ impl LiveDspTap {
         (data, ch, g.sample_rate, g.abs_frames)
     }
 
+    /// Frames captured after absolute frame `since_abs` (at most `max_frames`), plus channel
+    /// count, sample rate and the absolute frame just past the data. Copies only new audio;
+    /// after a stream restart (counter went back) it returns nothing and the new position.
+    pub fn snapshot_since(&self, since_abs: u64, max_frames: usize) -> (Vec<f32>, usize, u32, u64) {
+        let Ok(g) = self.inner.lock() else {
+            return (Vec::new(), 1, 48_000, since_abs);
+        };
+        let ch = g.channels.max(1);
+        let fresh = g
+            .abs_frames
+            .saturating_sub(since_abs)
+            .min(max_frames as u64) as usize;
+        let take = fresh.min(g.ring.len() / ch);
+        let start = g.ring.len() - take * ch;
+        (
+            g.ring.range(start..).copied().collect(),
+            ch,
+            g.sample_rate,
+            g.abs_frames,
+        )
+    }
+
     /// Absolute capture frames pushed so far.
     pub fn abs_frames(&self) -> u64 {
         self.inner.lock().map(|g| g.abs_frames).unwrap_or(0)

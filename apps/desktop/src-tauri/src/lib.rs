@@ -13,6 +13,7 @@ pub mod control_playback_bridge;
 pub mod engine_bridge;
 pub mod input_route;
 pub mod live_dsp_bridge;
+pub mod live_follow;
 pub mod live_monitor_dsp;
 pub mod m7_bridge;
 pub mod meter_engine;
@@ -55,6 +56,7 @@ pub fn run() {
 
     let builder = tauri::Builder::default()
         .manage(SharedEngine(shared))
+        .manage(live_follow::LiveFollowState::default())
         .manage(companion_bridge::SharedCompanionInfo(companion))
         .setup(move |app| {
             // Re-open the interface the operator last used, so a restarted cart is live again.
@@ -106,6 +108,12 @@ pub fn run() {
             commands::get_full_state,
             commands::start_record,
             commands::stop_record,
+            live_follow::live_follow_status,
+            live_follow::install_live_follow,
+            live_follow::remove_live_follow,
+            live_follow::start_live_follow,
+            live_follow::stop_live_follow,
+            live_follow::live_follow_new_take,
             commands::mark_false_take,
             commands::step_scene,
             commands::set_slate,

@@ -2,6 +2,7 @@ import { cmdOpenPopoutWindow } from '../../ipc/commands';
 import { loadSidesMarkup, saveSidesMarkup } from '../../stores/sidesPrefs';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useIntelligenceStore } from '../../stores/intelligenceStore';
+import { useLiveFollowStore } from '../../stores/liveFollowStore';
 import { useSlateStore } from '../../stores/slateStore';
 import { useTakesStore } from '../../stores/takesStore';
 import { useTracksStore } from '../../stores/tracksStore';
@@ -32,11 +33,11 @@ export function SidesDrawer({ mode = 'drawer' }: { mode?: 'drawer' | 'full' }) {
     pauseAutoFollowFromScroll, resumeAutoFollow, pinScriptCue, removeScriptCue,
   } = useIntelligenceStore();
 
+  const liveFollow = useLiveFollowStore();
   const [manualScene, setManualScene] = useState<string | null>(null);
   const [markupTool, setMarkupTool] = useState<MarkupTool>('read');
   const [strokesByScene, setStrokesByScene] = useState<Record<string, MarkupStroke[]>>(() => loadSidesMarkup<MarkupStroke>());
   const elementRefs = useRef<Record<string, HTMLDivElement | null>>({});
-  const programmaticScrollUntilRef = useRef<number>(0);
 
   const autoMatched = sidesDoc.scenes.find(
     (sc) => sc.sceneNumber.toUpperCase() === slateScene.toUpperCase(),
@@ -69,7 +70,6 @@ export function SidesDrawer({ mode = 'drawer' }: { mode?: 'drawer' | 'full' }) {
     if (!active || !activeElementId) return;
     const target = elementRefs.current[activeElementId];
     if (target && typeof target.scrollIntoView === 'function') {
-      programmaticScrollUntilRef.current = Date.now() + 600;
       target.scrollIntoView({ behavior: 'smooth', block: 'center' });
     }
   }, [sidesDrawerOpen, rawPdfFallback, autoFollowEnabled, autoFollowManualPaused, autoFollowDpcPaused, activeElementId]);
@@ -84,9 +84,11 @@ export function SidesDrawer({ mode = 'drawer' }: { mode?: 'drawer' | 'full' }) {
         ? 'fixed inset-4 z-40 flex flex-col bg-bg-base border-2 border-border-active shadow-2xl'
         : 'w-[390px] shrink-0 flex flex-col bg-bg-base border-l border-border-hard min-h-0';
 
-  const handleListScroll = () => {
-    if (Date.now() < programmaticScrollUntilRef.current) return;
-    pauseAutoFollowFromScroll();
+  // Only a person's own scrolling pauses auto-follow: smooth programmatic scrolls and
+  // layout shifts also fire `scroll`, so listen to the inputs instead.
+  const handleUserScroll = () => pauseAutoFollowFromScroll();
+  const handleScrollKey = (e: React.KeyboardEvent) => {
+    if (['PageUp', 'PageDown', 'ArrowUp', 'ArrowDown', 'Home', 'End', ' '].includes(e.key)) pauseAutoFollowFromScroll();
   };
 
   return (
@@ -154,7 +156,6 @@ export function SidesDrawer({ mode = 'drawer' }: { mode?: 'drawer' | 'full' }) {
         sidesZoomPct={sidesZoomPct}
         autoFollowEnabled={autoFollowEnabled}
         autoFollowManualPaused={autoFollowManualPaused}
-        autoFollowDpcPaused={autoFollowDpcPaused}
         markupTool={markupTool}
         strokeCount={sceneStrokes.length}
         onSelectScene={setManualScene}
@@ -169,6 +170,11 @@ export function SidesDrawer({ mode = 'drawer' }: { mode?: 'drawer' | 'full' }) {
         onClearStrokes={() => setStrokesByScene((prev) => ({ ...prev, [sceneKey]: [] }))}
       />
 
+      {(liveFollow.state === 'listening' || liveFollow.state === 'following' || liveFollow.message) && (
+        <div className="px-2 py-0.5 bg-bg-panel border-b border-border-soft font-mono text-[9px] text-text-muted truncate" data-testid="live-follow-heard">
+          {liveFollow.message ?? (liveFollow.heard ? `HEARD: ${liveFollow.heard.toLowerCase()}` : 'LISTENING TO MIX...')}
+        </div>
+      )}
       {nextSpeakerLabel && (
         <div className="px-2 py-1 bg-bg-panel border-b border-border-soft font-mono text-[10px] text-status-accent font-bold">
           {nextSpeakerLabel}
@@ -190,7 +196,12 @@ export function SidesDrawer({ mode = 'drawer' }: { mode?: 'drawer' | 'full' }) {
           </div>
         )
       ) : (
-        <div onScroll={handleListScroll} className="flex-1 overflow-y-auto p-2.5 bg-[#E6E2D8]">
+        <div
+          onWheel={handleUserScroll}
+          onTouchMove={handleUserScroll}
+          onKeyDown={handleScrollKey}
+          className="flex-1 overflow-y-auto p-2.5 bg-[#E6E2D8]"
+        >
           {activeScene ? (
             <div
               data-testid="digital-script-page"

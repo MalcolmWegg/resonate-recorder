@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import { buildFollowSteps, initialFollowState, nextSpeakerLabel, stepFollow, type FollowState } from '../ipc/autoFollow';
 import { subscribeMeterFrames } from '../ipc/meterBus';
 import { useIntelligenceStore } from '../stores/intelligenceStore';
+import { useLiveFollowStore } from '../stores/liveFollowStore';
 import { useSlateStore } from '../stores/slateStore';
 import { useTracksStore } from '../stores/tracksStore';
 import { useTransportStore } from '../stores/transportStore';
@@ -9,7 +10,8 @@ import { useTransportStore } from '../stores/transportStore';
 const SAMPLE_MS = 50;
 
 /**
- * Drive the Sides highlight from the lav meters while AUTO-FOLLOW is on (see `autoFollow.ts`).
+ * Fallback follow from the lav meters while AUTO-FOLLOW is on and the word-based live
+ * follow pack is not installed (see `autoFollow.ts`).
  * Restarts at the scene's first speech when the slate scene changes or a take starts.
  */
 export function useSidesAutoFollow(): void {
@@ -18,9 +20,11 @@ export function useSidesAutoFollow(): void {
   const scene = useSlateStore((s) => s.scene);
   const tracks = useTracksStore((s) => s.tracks);
   const recording = useTransportStore((s) => s.transport === 'recording');
+  // Word-based live follow takes over when its pack is installed and working.
+  const liveActive = useLiveFollowStore((s) => Boolean(s.pack?.installed) && s.state !== 'error');
 
   useEffect(() => {
-    if (!enabled) return undefined;
+    if (!enabled || liveActive) return undefined;
     const active =
       sidesDoc.scenes.find((sc) => sc.sceneNumber.toUpperCase() === scene.toUpperCase()) ?? sidesDoc.scenes[0] ?? null;
     const steps = buildFollowSteps(active, tracks);
@@ -45,5 +49,5 @@ export function useSidesAutoFollow(): void {
       state = stepFollow(state, steps, frame.rmsDbfs, Math.min(dt, 250));
       publish();
     });
-  }, [enabled, sidesDoc, scene, tracks, recording]);
+  }, [enabled, liveActive, sidesDoc, scene, tracks, recording]);
 }

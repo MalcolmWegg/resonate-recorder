@@ -7,6 +7,7 @@ pub mod cloud_rclone;
 pub mod conform;
 pub mod error;
 pub mod health;
+pub mod live_follow_pack;
 pub mod mhl;
 pub mod mirror;
 pub mod portable;
@@ -36,6 +37,10 @@ pub use health::{
     compute_remaining_minutes, evaluate_drive_health, format_remaining_hhmm, query_disk_space,
     DriveHealthInput, DriveHealthLevel, DriveHealthSnapshot, WriteLatencyTracker,
     CRITICAL_MINUTES_LEFT, QUEUE_CRITICAL_RATIO, QUEUE_WARN_RATIO, WARN_MINUTES_LEFT,
+};
+pub use live_follow_pack::{
+    install_live_follow_pack, live_follow_dir, live_follow_pack_status, remove_live_follow_pack,
+    LiveFollowPackStatus, SHERPA_ONNX_VERSION,
 };
 pub use mhl::{MhlEntry, RollManifest};
 pub use mirror::{
