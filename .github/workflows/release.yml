@@ -1,7 +1,14 @@
 name: Cross-Platform Release (Windows, macOS & Linux)
 
+# v* tag      -> "Resonate Recorder vX.Y.Z" release with installers for every platform.
+# push to main -> test pre-release "vX.Y.Z-dev.<run>" with the same installers, so every
+#                 shipped fix has downloadables. Skipped when the pushed commit already
+#                 carries a v* tag (the tag run builds it).
+
 on:
   push:
+    branches:
+      - main
     tags:
       - "v*"
   workflow_dispatch:
@@ -9,8 +16,40 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref == 'refs/heads/main' }}
+
 jobs:
+  plan:
+    runs-on: ubuntu-22.04
+    outputs:
+      skip: ${{ steps.plan.outputs.skip }}
+      tag: ${{ steps.plan.outputs.tag }}
+      name: ${{ steps.plan.outputs.name }}
+    steps:
+      - name: Decide release tag
+        id: plan
+        shell: bash
+        env:
+          REPO_URL: https://github.com/${{ github.repository }}.git
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+            echo "tag=$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"
+            echo "name=Resonate Recorder $GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"
+          elif git ls-remote --tags "$REPO_URL" | grep -Eq "^${GITHUB_SHA}[[:space:]]+refs/tags/v"; then
+            echo "Commit $GITHUB_SHA is tagged for release; the tag run builds it."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+            echo "tag=v__VERSION__-dev.${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
+            echo "name=Resonate Recorder v__VERSION__-dev.${GITHUB_RUN_NUMBER} (test build ${GITHUB_SHA::7})" >> "$GITHUB_OUTPUT"
+          fi
+
   release-desktop:
+    needs: plan
+    if: needs.plan.outputs.skip != 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -62,7 +101,8 @@ jobs:
         with:
           projectPath: apps/desktop
           args: --target ${{ matrix.target }}
-          tagName: ${{ github.ref_name }}
-          releaseName: "Resonate Recorder ${{ github.ref_name }}"
+          tagName: ${{ needs.plan.outputs.tag }}
+          releaseName: ${{ needs.plan.outputs.name }}
+          releaseCommitish: ${{ github.sha }}
           releaseDraft: false
           prerelease: true
