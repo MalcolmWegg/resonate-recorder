@@ -8,38 +8,39 @@ import { TransportActions } from './TransportActions';
 /**
  * Q69: Bottom-center anchored Transport & Slate dock (closer to thumb/touchscreen on cart).
  *
- * >= 1280px — balanced 2-row hardware console grid:
+ * Deck >= 1400px wide — balanced 2-row hardware console grid (1120–1400: Notes on a 3rd row):
  *   ┌ Transport keys ─────────┐┌──────────────┐┌ Take notes ……………… [BANK] ┐
  *   └ SCN · TK · ROLL steppers ┘│  TIMECODE    │└ +quick chips ……………………… ┘
  *                               └──────────────┘
- * <  1280px — the same four blocks wrap as a flex row.
+ * Deck <  1120px — the same four blocks wrap as a flex row.
  */
 export function SlateBar() {
+  // Layout follows the width actually available to the deck (container query in tokens.css),
+  // not the window width — the Sides drawer can take ~400 px and used to push Notes off-screen.
   return (
-    <section
-      aria-label="Transport and Slate Deck"
-      className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-2 py-1.5 bg-bg-panel border-t border-border-hard xl:grid xl:grid-cols-[auto_auto_minmax(300px,1fr)] xl:grid-rows-[auto_auto] xl:items-stretch"
-    >
-      <div className="flex items-center xl:col-start-1 xl:row-start-1">
-        <TransportActions />
-      </div>
-
-      <div
-        className="flex flex-nowrap items-center gap-1.5 xl:col-start-1 xl:row-start-2"
-        aria-label="Slate Steppers"
+    <div className="slate-deck-wrap">
+      <section
+        aria-label="Transport and Slate Deck"
+        className="slate-deck flex flex-wrap items-center gap-x-3 gap-y-1.5 px-2 py-1.5 bg-bg-panel border-t border-border-hard"
       >
-        <SceneStepper />
-        <TakeStepper />
-        <RollSelector />
-      </div>
+        <div className="slate-transport flex items-center">
+          <TransportActions />
+        </div>
 
-      <div className="flex xl:col-start-2 xl:row-start-1 xl:row-span-2">
-        <TimecodeDisplay />
-      </div>
+        <div className="slate-steppers flex flex-nowrap items-center gap-1.5" aria-label="Slate Steppers">
+          <SceneStepper />
+          <TakeStepper />
+          <RollSelector />
+        </div>
 
-      <div className="flex flex-1 min-w-[300px] xl:min-w-0 xl:col-start-3 xl:row-start-1 xl:row-span-2">
-        <QuickNotesInput />
-      </div>
-    </section>
+        <div className="slate-tc flex">
+          <TimecodeDisplay />
+        </div>
+
+        <div className="slate-notes flex flex-1 min-w-[300px]">
+          <QuickNotesInput />
+        </div>
+      </section>
+    </div>
   );
 }

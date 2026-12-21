@@ -14,14 +14,22 @@ export function SoundReportModal() {
   const takes = useTakesStore((s) => s.takes);
   const [format, setFormat] = useState<ReportFormat>('PDF');
   const [result, setResult] = useState<ReportExportResult | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
   if (!reportModalOpen) return null;
 
   const rollTakes = takes.filter((t) => t.roll === roll);
 
   const handleGenerate = async () => {
-    const remote = await cmdExportReport(format);
-    setResult(remote ?? generateLocalReportPreview(project, roll, rollTakes, format));
+    setError(null);
+    try {
+      // null only in the browser preview; the desktop app reports real export failures.
+      const remote = await cmdExportReport(format);
+      setResult(remote ?? generateLocalReportPreview(project, roll, rollTakes, format));
+    } catch (err) {
+      setResult(null);
+      setError(err instanceof Error ? err.message : String(err));
+    }
   };
 
   return (
@@ -76,6 +84,12 @@ export function SoundReportModal() {
               ))}
             </tbody>
           </table>
+
+          {error && (
+            <div role="alert" className="bg-bg-inset border border-status-rec p-2 font-mono text-[11px] text-status-rec">
+              REPORT NOT SAVED: {error}
+            </div>
+          )}
 
           {result && (
             <div className="bg-bg-inset border border-status-ok p-2 font-mono text-[11px]">

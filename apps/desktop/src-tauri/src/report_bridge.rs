@@ -60,8 +60,8 @@ pub fn export_roll_report(
                     .file_path
                     .clone()
                     .unwrap_or_else(|| format!("{}/{}/{}", state.project, t.roll, t.filename)),
-                sha256_hex: String::new(),
-                verified_mirror: t.verified,
+                sha256_hex: t.sha256.clone().unwrap_or_default(),
+                verified_mirror: t.mirror_verified == Some(true),
                 tracks: tracks.clone(),
                 cues: Vec::new(),
             }
@@ -136,15 +136,40 @@ pub fn export_roll_report(
     }
 }
 
-pub fn run_cart_preflight(state: &FullStateDto) -> PreflightReport {
+/// Live audio facts for the pre-flight (`None` when no stream is open).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct LiveAudioFacts {
+    pub buffer_frames: Option<u32>,
+    pub jitter_p99_us: Option<u64>,
+}
+
+/// Run the pre-flight against real host measurements and the real record destinations.
+pub fn run_cart_preflight(
+    state: &FullStateDto,
+    record_paths: Vec<std::path::PathBuf>,
+    live: LiveAudioFacts,
+) -> PreflightReport {
     let armed = state.tracks.iter().filter(|t| t.armed).count().max(1);
+    let probe = rr_diagnostics::probe_host(&record_paths);
     let inputs = HostAuditInputs {
+        high_performance_power_plan: probe.high_performance_power_plan,
+        usb_selective_suspend_enabled: probe.usb_selective_suspend_enabled,
+        pcie_aspm_enabled: probe.pcie_aspm_enabled,
+        defender_excluded_paths: probe.defender_excluded_paths,
+        wifi_or_bt_active: probe.wifi_or_bt_active,
+        filesystem_types: probe.filesystem_types,
+        record_paths,
         active_channels: armed,
         sample_rate: state.sample_rate,
-        bytes_per_sample: usize::from(state.bit_depth / 8).max(3),
-        measured_jitter_p99_us: state.dpc_p99_us.max(180),
-        benchmark_bytes: 0,
-        ..HostAuditInputs::default()
+        bytes_per_sample: match state.bit_depth {
+            16 => 2,
+            32 => 4,
+            _ => 3,
+        },
+        current_buffer_frames: live.buffer_frames.map(|f| f as usize),
+        measured_jitter_p99_us: live.jitter_p99_us,
+        // Real sequential-write probe on each record drive (temp file, always deleted).
+        benchmark_bytes: 16 * 1024 * 1024,
     };
     run_preflight(&inputs)
 }

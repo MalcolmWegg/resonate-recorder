@@ -244,6 +244,10 @@ fn handle_login(body: &[u8], stream: &mut TcpStream, shared: &SharedHttpState) {
             let resp = format!(r#"{{"token":"{token}","role":"mixer_unlocked"}}"#);
             let _ = write_http(stream, 200, "application/json", &resp);
         }
+        Err(ControlError::RateLimited(secs)) => {
+            let body = format!(r#"{{"error":"too many wrong PINs","retryAfterSecs":{secs}}}"#);
+            let _ = write_http(stream, 429, "application/json", &body);
+        }
         Err(_) => {
             let _ = write_http(
                 stream,

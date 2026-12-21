@@ -188,6 +188,13 @@ impl ProjectTakeDb {
         Ok(())
     }
 
+    /// Delete a take row by `file_uid` (used when a take is moved to `_DeletedTakes/`).
+    pub fn delete_take(&self, file_uid: &str) -> Result<()> {
+        self.conn
+            .execute("DELETE FROM takes WHERE file_uid = ?1", params![file_uid])?;
+        Ok(())
+    }
+
     /// Q55 Search takes scoped to `active_roll` (`Some("S001")`) or across all rolls (`None`).
     pub fn search_takes(&self, query: &str, roll_filter: Option<&str>) -> Result<Vec<TakeRecord>> {
         let pattern = format!("%{}%", query.trim());

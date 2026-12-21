@@ -4,6 +4,7 @@ import { handleMeterFrame, initBackendSync } from '../ipc/backendSync';
 import { isTauriRuntime, subscribeTauriMeters } from '../ipc/daemonClient';
 import { publishMeterFrame, subscribeMeterFrames } from '../ipc/meterBus';
 import { stepVirtualMeters } from '../ipc/virtualSim';
+import { cuePositionSec } from '../ipc/showPlayer';
 import { useDiagnosticsStore } from '../stores/diagnosticsStore';
 import { useIntelligenceStore } from '../stores/intelligenceStore';
 import { useLayoutStore } from '../stores/layoutStore';
@@ -63,17 +64,10 @@ export function useMeterLoop(): void {
       const diag = useDiagnosticsStore.getState();
       useIntelligenceStore.getState().setAutoFollowDpcPaused(diag.dpcPeakUs > 1000);
       if (diag.showPlaying) {
-        const cue = diag.showCues.find((c) => c.id === diag.activeCueId);
-        if (cue) {
-          const rate = diag.showVarispeedPct / 100;
-          let next = diag.showPositionSec + 0.1 * rate;
-          if (diag.abLoopEnabled && next >= diag.abLoopEndSec) {
-            next = diag.abLoopStartSec;
-          } else if (next >= cue.durationSec) {
-            next = 0;
-          }
-          diag.setShowPositionSec(next);
-        }
+        // Playhead comes from the real Web Audio player; null means the cue ended.
+        const pos = cuePositionSec();
+        if (pos === null) diag.showEnded();
+        else diag.setShowPositionSec(pos);
       }
     }, 100);
 

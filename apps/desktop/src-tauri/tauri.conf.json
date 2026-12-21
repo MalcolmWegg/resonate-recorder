@@ -59,6 +59,18 @@
     "macOS": {
       "minimumSystemVersion": "12.0",
       "entitlements": null
+    },
+    "linux": {
+      "deb": {
+        "depends": [
+          "libasound2t64 | libasound2"
+        ]
+      },
+      "rpm": {
+        "depends": [
+          "alsa-lib"
+        ]
+      }
     }
   }
 }

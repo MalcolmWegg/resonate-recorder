@@ -2,11 +2,13 @@
 
 pub mod always_record_bridge;
 pub mod always_record_rescue;
+pub mod app_settings;
 pub mod audio_io;
 pub mod audio_output;
 pub mod bus_matrix;
 pub mod bus_matrix_types;
 pub mod commands;
+pub mod companion_bridge;
 pub mod control_playback_bridge;
 pub mod engine_bridge;
 pub mod input_route;
@@ -22,6 +24,7 @@ pub mod report_bridge;
 pub mod runtime_bridge;
 pub mod seed;
 pub mod take_ops_bridge;
+pub mod take_verify;
 pub mod tc_clock;
 pub mod types;
 pub mod waveform_popout_bridge;
@@ -38,12 +41,45 @@ use crate::engine_bridge::DesktopEngine;
 pub fn run() {
     let shared = Arc::new(Mutex::new(DesktopEngine::new()));
     let emitter_engine = Arc::clone(&shared);
-    let companion_info = control_playback_bridge::spawn_lan_control_server(Arc::clone(&shared));
+    let restore_engine = Arc::clone(&shared);
+    let settings = app_settings::load();
+    let companion = Arc::new(Mutex::new(companion_bridge::CompanionRuntime::default()));
+    // LAN Companion binds every interface, so it only starts if the operator turned it on.
+    if settings.companion_enabled {
+        if let Err(e) = companion_bridge::start_companion(Arc::clone(&shared), &companion) {
+            if let Ok(mut g) = shared.lock() {
+                g.push_banner("WARNING", "COMPANION", &e);
+            }
+        }
+    }
 
     let builder = tauri::Builder::default()
         .manage(SharedEngine(shared))
-        .manage(control_playback_bridge::SharedCompanionInfo(companion_info))
+        .manage(companion_bridge::SharedCompanionInfo(companion))
         .setup(move |app| {
+            // Re-open the interface the operator last used, so a restarted cart is live again.
+            if let Some(input) = settings.audio_input_id.clone() {
+                let output = settings
+                    .audio_output_id
+                    .clone()
+                    .unwrap_or_else(|| audio_io::NONE_DEVICE_ID.to_owned());
+                let eng = Arc::clone(&restore_engine);
+                tauri::async_runtime::spawn(async move {
+                    let res =
+                        commands::reopen_audio_device(Arc::clone(&eng), input.clone(), output, None)
+                            .await;
+                    if let Ok(mut g) = eng.lock() {
+                        if let Err(e) = res {
+                            g.push_banner(
+                                "WARNING",
+                                engine_bridge::BANNER_AUDIO_DEVICE,
+                                &format!("Saved audio interface '{input}' could not be opened ({e}) — select one in Settings"),
+                            );
+                        }
+                        g.bump_state_rev();
+                    }
+                });
+            }
             let handle = app.handle().clone();
             let eng = Arc::clone(&emitter_engine);
             std::thread::spawn(move || loop {
@@ -97,7 +133,8 @@ pub fn run() {
             audio_output::set_track_mix_send,
             waveform_popout_bridge::read_take_waveform,
             waveform_popout_bridge::open_popout_window,
-            control_playback_bridge::get_companion_info,
+            companion_bridge::get_companion_info,
+            companion_bridge::set_companion_enabled,
             control_playback_bridge::detect_wav_bpm,
             control_playback_bridge::save_live_time_machine,
             commands::clear_all_clips,

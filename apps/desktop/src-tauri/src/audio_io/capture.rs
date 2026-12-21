@@ -18,9 +18,14 @@ impl RtCapture {
     #[inline]
     fn process<T: Copy>(&mut self, data: &[T], conv: fn(T) -> f32) {
         let ch = self.channels.max(1);
+        let frames = data.len() / ch;
+        self.health.timing.on_callback(frames, self.sample_rate);
         self.health
-            .timing
-            .on_callback(data.len() / ch, self.sample_rate);
+            .frames_captured
+            .fetch_add(frames as u64, Ordering::Relaxed);
+        self.health
+            .last_buffer_frames
+            .store(frames as u32, Ordering::Relaxed);
         if self.scratch.len() < data.len() {
             // Only if the driver delivers a larger buffer than pre-allocated (rare).
             self.scratch.resize(data.len(), 0.0);
@@ -100,7 +105,16 @@ fn pick_input_config(
         let default_fmt = default.sample_format();
         let best = ranges
             .filter(|r| r.min_sample_rate().0 <= desired_sr && desired_sr <= r.max_sample_rate().0)
-            .max_by_key(|r| (r.channels(), r.sample_format() == default_fmt));
+            // Prefer the device's own channel count (what the device list reports). Sound-server
+            // plugins (PulseAudio/PipeWire "pulse"/"default") accept up to 32 channels and would
+            // otherwise upmix a stereo source onto fake extra inputs.
+            .max_by_key(|r| {
+                (
+                    r.channels() == default.channels(),
+                    r.sample_format() == default_fmt,
+                    r.channels(),
+                )
+            });
         if let Some(r) = best {
             return Ok((r.with_sample_rate(cpal::SampleRate(desired_sr)), None));
         }

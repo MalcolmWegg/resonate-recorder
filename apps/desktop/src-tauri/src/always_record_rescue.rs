@@ -10,8 +10,8 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use rr_bwf::{
-    read_metadata, BextChunk, BwfReader, BwfWriter, IxmlMetadata, SampleFormat, WavFormat,
-    WriterConfig,
+    read_metadata, BextChunk, BwfReader, BwfWriter, IxmlMetadata, SampleFormat, TrackFunction,
+    TrackInfo, WavFormat, WriterConfig,
 };
 
 use crate::always_record_bridge::list_ar_segments_sorted;
@@ -70,6 +70,18 @@ fn load_segments(dir: &Path) -> Vec<Segment> {
         .collect()
 }
 
+/// iXML track list for raw hardware-input captures: `IN 1` .. `IN n` (no invented roles).
+pub fn input_tracks(channels: u16) -> Vec<TrackInfo> {
+    (1..=channels)
+        .map(|c| TrackInfo {
+            channel_index: c,
+            interleave_index: c,
+            name: format!("IN {c}"),
+            function: TrackFunction::Iso,
+        })
+        .collect()
+}
+
 /// A rescue file being written.
 struct RescueFile {
     writer: BwfWriter,
@@ -111,6 +123,7 @@ impl RescueFile {
             tape: state.roll.clone(),
             wild_track: true,
             note: note.to_owned(),
+            tracks: input_tracks(channels),
             ..IxmlMetadata::default()
         };
         let writer = BwfWriter::create(&path, WriterConfig::new(fmt, bext, ixml))
@@ -189,8 +202,11 @@ impl RescueFile {
             file_path: Some(self.path.to_string_lossy().into_owned()),
             // Single copy on the primary drive — never mirror-verified.
             verified: false,
-            track_names: (1..=self.channels).map(|c| format!("Ch {c}")).collect(),
+            track_names: (1..=self.channels).map(|c| format!("IN {c}")).collect(),
             sample_rate: Some(sr),
+            sha256: None,
+            mirror_verified: None,
+            backup_path: None,
         })
     }
 }

@@ -5,7 +5,6 @@ use std::collections::HashMap;
 use cpal::traits::{DeviceTrait, HostTrait};
 use serde::{Deserialize, Serialize};
 
-pub const VIRTUAL_DEVICE_ID: &str = "virtual";
 pub const NONE_DEVICE_ID: &str = "none";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -122,15 +121,7 @@ pub fn enumerate_cpal_devices(
     status_message: String,
 ) -> AudioDeviceListDto {
     let host = active_cpal_host();
-    let mut inputs = enumerate_devices(&host, true, "");
-    inputs.push(AudioDeviceDto {
-        id: VIRTUAL_DEVICE_ID.to_owned(),
-        name: "Virtual Test Signal (Demo Simulator)".to_owned(),
-        channels: 16,
-        sample_rate: 48_000,
-        is_default: false,
-        backend: "Virtual".to_owned(),
-    });
+    let inputs = enumerate_devices(&host, true, "");
     let outputs = enumerate_devices(&host, false, "");
     AudioDeviceListDto {
         inputs,

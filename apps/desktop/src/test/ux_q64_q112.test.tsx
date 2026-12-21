@@ -1,7 +1,8 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { App } from '../App';
 import { createInitialSnapshot } from '../ipc/seedData';
+import { useDiagnosticsStore } from '../stores/diagnosticsStore';
 import { useIntelligenceStore } from '../stores/intelligenceStore';
 import { useLayoutStore } from '../stores/layoutStore';
 import { useSlateStore } from '../stores/slateStore';
@@ -143,7 +144,15 @@ describe('Locked UI/UX Decisions (Q64-Q112 Phase 1)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'PLAYBACK' }));
     expect(screen.getByTestId('beat-pulse-led')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /PANIC CUT/i })).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Direct BPM Input')).toBeDisabled();
+    act(() =>
+      useDiagnosticsStore.getState().addCue({
+        id: 'cue-test', title: '01 — TEST', bpm: null, ltcOffset: '00:00:00:00',
+        durationSec: 10, peaks: [], markers: [],
+      }),
+    );
     const bpmInput = screen.getByLabelText('Direct BPM Input');
+    expect((bpmInput as HTMLInputElement).value).toBe('');
     fireEvent.change(bpmInput, { target: { value: '128' } });
     expect((bpmInput as HTMLInputElement).value).toBe('128');
     fireEvent.click(screen.getByRole('button', { name: 'PAD OPTIONS' }));

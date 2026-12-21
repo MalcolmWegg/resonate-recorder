@@ -30,6 +30,8 @@ pub const BANNER_DROPOUT: &str = "DROPOUT";
 pub const BANNER_REC_FAIL: &str = "REC_FAIL";
 pub const BANNER_BACKUP_FAIL: &str = "BACKUP_FAIL";
 pub const BANNER_UNPATCHED: &str = "UNPATCHED";
+pub const BANNER_NO_INPUT: &str = "NO_INPUT";
+pub const BANNER_PREROLL_SHORT: &str = "PREROLL_SHORT";
 
 pub struct DesktopEngine {
     pub state: FullStateDto,
@@ -44,8 +46,11 @@ pub struct DesktopEngine {
     clock: TimecodeClock,
     frame_counter: u64,
     rec_start_tc: String,
-    /// True when the current take is fed by the virtual signal generator (no hardware).
-    rec_virtual: bool,
+    /// True when the current take is fed by a live capture stream (detach on stop).
+    rec_live: bool,
+    /// Test-only escape hatch: allow rolling with no interface (writes nothing but what the
+    /// test pushes). Never set by the app — rolling without an input is refused.
+    pub(crate) allow_offline_record: bool,
     rec_sample_rate: u32,
     rec_drop_base: u64,
     next_take_seq: u64,
@@ -113,7 +118,8 @@ impl DesktopEngine {
             clock,
             frame_counter: 0,
             rec_start_tc: tod.timecode,
-            rec_virtual: false,
+            rec_live: false,
+            allow_offline_record: false,
             rec_sample_rate: 48_000,
             rec_drop_base: 0,
             next_take_seq: 1,
@@ -124,6 +130,11 @@ impl DesktopEngine {
         engine.next_take_seq = engine.state.takes.len() as u64 + 1;
         engine.refresh_drives();
         engine
+    }
+
+    /// Current primary recording folder.
+    pub fn recorder_primary_dir(&self) -> String {
+        self.recorder.storage_paths().primary_dir
     }
 
     pub fn bump_state_rev(&mut self) {
@@ -317,6 +328,19 @@ impl DesktopEngine {
         if self.audio.opening {
             return Err("Audio interface is still opening — try again in a moment".into());
         }
+        if !self.audio.live_active && !self.allow_offline_record {
+            let msg =
+                "NO AUDIO INPUT — select an interface in Settings → Audio Engine before rolling";
+            self.push_banner("CRITICAL", BANNER_NO_INPUT, msg);
+            return Err(msg.into());
+        }
+        if self.audio.live_active && self.audio.frames_captured() == 0 {
+            return Err(
+                "Audio interface has not delivered any audio yet — wait a moment and roll again"
+                    .into(),
+            );
+        }
+        self.clear_banner(BANNER_NO_INPUT);
         if let Some(err) = self
             .audio
             .telemetry()
@@ -361,6 +385,17 @@ impl DesktopEngine {
                 let _ = self.recorder.stop();
                 return Err("Audio capture is not responding — reselect the interface".into());
             };
+            let want = u64::from(pre) * u64::from(sample_rate);
+            if pre > 0 && info.preroll_frames + u64::from(sample_rate) / 10 < want {
+                let got = info.preroll_frames as f64 / f64::from(sample_rate.max(1));
+                self.push_banner(
+                    "WARNING",
+                    BANNER_PREROLL_SHORT,
+                    &format!("PRE-ROLL SHORT: only {got:.1} s of {pre} s buffered (interface was just opened)"),
+                );
+            } else {
+                self.clear_banner(BANNER_PREROLL_SHORT);
+            }
             match info
                 .ltc_anchor
                 .as_ref()
@@ -379,7 +414,7 @@ impl DesktopEngine {
         };
         self.recorder.set_time_reference(time_reference);
 
-        self.rec_virtual = live.is_none();
+        self.rec_live = live.is_some();
         self.rec_sample_rate = sample_rate;
         self.rec_drop_base = self
             .audio
@@ -414,7 +449,7 @@ impl DesktopEngine {
         if !self.is_recording() {
             return Ok(&self.state);
         }
-        if !self.rec_virtual {
+        if self.rec_live {
             self.audio.detach_record();
         }
         let summary = self.recorder.stop();
@@ -466,7 +501,6 @@ impl DesktopEngine {
         if let Some(ref e) = summary.backup_error {
             self.push_banner("WARNING", BANNER_BACKUP_FAIL, e);
         }
-        let mirror_ok = summary.backup_path.is_none() || summary.backup_ok;
 
         let entry = TakeDto {
             id: format!("tk-{:04}", self.next_take_seq),
@@ -483,9 +517,17 @@ impl DesktopEngine {
             notes,
             filename: summary.filename,
             file_path: Some(summary.file_path),
-            verified: summary.verified && mirror_ok,
+            verified: summary.verified,
             track_names: armed_names,
             sample_rate: Some(summary.sample_rate),
+            sha256: None,
+            // Decided by the read-back SHA-256 comparison in `take_verify` (never assumed).
+            mirror_verified: if summary.backup_path.is_some() && !summary.backup_ok {
+                Some(false)
+            } else {
+                None
+            },
+            backup_path: summary.backup_path.clone().filter(|_| summary.backup_ok),
         };
         self.next_take_seq += 1;
         let pdir = std::path::PathBuf::from(self.recorder.storage_paths().primary_dir);
@@ -551,7 +593,7 @@ impl DesktopEngine {
                     }
                 }
             }
-            _ => {}
+            other => return Err(format!("Unknown scene step '{other}'")),
         }
         let pdir = std::path::PathBuf::from(self.recorder.storage_paths().primary_dir);
         save_manifest_to_disk(&self.state, &pdir);
@@ -709,18 +751,9 @@ impl DesktopEngine {
             .unwrap_or((None, 0));
         self.update_health_banners(stream_error, dropped_total);
 
-        let (mut frame, virtual_chunk) = self.meters.tick(
-            &self.state.tracks,
-            &self.audio,
-            self.state.transport,
-            self.state.tone_active,
-            self.state.sample_rate,
-            self.rec_virtual,
-            reading.timecode,
-        );
-        if let Some(buf) = virtual_chunk {
-            self.recorder.try_push_frames(buf);
-        }
+        let mut frame = self
+            .meters
+            .tick(&self.state.tracks, &self.audio, reading.timecode);
         frame.frames_recorded = self
             .recorder
             .active_status()
@@ -785,7 +818,17 @@ mod tests {
         assert!(eng
             .set_storage_paths(tmp.display().to_string(), None)
             .is_ok());
+        eng.allow_offline_record = true;
         (eng, tmp)
+    }
+
+    #[test]
+    fn refuses_to_roll_without_an_audio_input() {
+        let mut eng = DesktopEngine::new();
+        let err = eng.start_record().expect_err("must refuse");
+        assert!(err.contains("NO AUDIO INPUT"), "{err}");
+        assert_eq!(eng.state.transport, UiTransportState::Idle);
+        assert!(eng.state.banners.iter().any(|b| b.code == BANNER_NO_INPUT));
     }
 
     #[test]
@@ -824,6 +867,7 @@ mod tests {
         assert!(eng.sync_tracks(&armed, &solo).is_ok());
 
         assert!(eng.start_record().is_ok());
+        eng.recorder.try_push_frames(vec![0.0_f32; 2 * 4_800]);
         assert!(eng.set_track_arm(0, false).is_err());
         assert!(
             eng.sync_tracks(&solo, &solo).is_err(),
@@ -887,6 +931,17 @@ mod tests {
             let res = export_roll_report(&eng.state, fmt);
             assert!(res.is_ok(), "format {fmt} failed: {res:?}");
         }
-        assert!(!run_cart_preflight(&eng.state).items.is_empty());
+        let pf = run_cart_preflight(
+            &eng.state,
+            vec![std::env::temp_dir()],
+            crate::report_bridge::LiveAudioFacts::default(),
+        );
+        assert!(!pf.items.is_empty());
+        // No interface open: the buffer advisor must not claim a pass.
+        assert!(pf
+            .items
+            .iter()
+            .any(|i| i.id == "asio_buffer_advisor"
+                && i.status == rr_diagnostics::CheckStatus::Unknown));
     }
 }

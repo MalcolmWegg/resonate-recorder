@@ -33,7 +33,8 @@ fn ct111_a_64ch_stress_and_flat_rss() {
 
     let mut cfg = EngineConfig::default_64ch(primary.clone(), Some(backup.clone()));
     cfg.pre_roll_secs = 3;
-    cfg.queue_capacity_bytes = 32 * 1024 * 1024;
+    // Production stall-absorber size: the test must exercise what a cart actually runs.
+    cfg.queue_capacity_bytes = rr_storage::DEFAULT_QUEUE_BYTES;
 
     let mut engine = DaemonEngine::open(cfg, &backend, None, false).unwrap();
 

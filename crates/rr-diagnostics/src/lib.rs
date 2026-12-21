@@ -4,6 +4,7 @@
 
 pub mod error;
 pub mod etw_dpc;
+pub mod host_probe;
 pub mod jitter;
 pub mod power_ups;
 pub mod preflight;
@@ -17,6 +18,7 @@ pub use etw_dpc::{
     aggregate_etw_events, remediation_for_driver, tracer_helper_args, DriverDpcOffender,
     EtwDpcEvent, EtwDpcReport,
 };
+pub use host_probe::{probe_host, HostProbe};
 pub use jitter::{
     create_jitter_monitor, DpcSeverity, JitterAnalyzer, JitterProbe, JitterSample, JitterSummary,
     JitterThresholds, JITTER_RING_CAPACITY,

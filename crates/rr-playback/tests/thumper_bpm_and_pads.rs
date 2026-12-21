@@ -258,3 +258,17 @@ fn sample_pad_wav_disk_load_fade_out_and_marker_bank_nav() {
 
     let _ = std::fs::remove_file(&path);
 }
+
+/// A steady 1 kHz tone has no beat: it must not come back as a confident tempo.
+#[test]
+fn steady_tone_reports_no_confident_tempo() {
+    let sr = 48_000u32;
+    let tone: Vec<f32> = (0..sr as usize * 10)
+        .map(|i| 0.5 * (2.0 * std::f32::consts::PI * 1000.0 * i as f32 / sr as f32).sin())
+        .collect();
+    let est = detect_bpm(&tone, 1, sr).expect("detect bpm");
+    assert!(
+        est.confidence < 0.2,
+        "steady tone produced a confident tempo: {est:?}"
+    );
+}

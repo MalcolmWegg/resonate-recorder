@@ -15,6 +15,9 @@ pub struct BpmEstimate {
     pub confidence: f32,
 }
 
+/// Mean positive RMS rise per hop relative to mean RMS below which there is no beat to track.
+const MIN_ONSET_STRENGTH: f64 = 0.02;
+
 /// Automatically detect tempo (BPM) and downbeat phase from an interleaved audio buffer.
 pub fn detect_bpm(interleaved: &[f32], channels: usize, sample_rate: u32) -> Result<BpmEstimate> {
     if sample_rate == 0 {
@@ -56,8 +59,12 @@ pub fn detect_bpm(interleaved: &[f32], channels: usize, sample_rate: u32) -> Res
         });
     }
 
+    // A steady tone / drone has no onsets: its tiny frame-to-frame RMS ripple autocorrelates
+    // "perfectly" and used to come out as a confident (fake) tempo.
+    let mean_env = env.iter().sum::<f64>() / num_hops as f64;
+    let mean_flux = flux.iter().sum::<f64>() / num_hops as f64;
     let zero_lag: f64 = flux.iter().map(|&v| v * v).sum();
-    if zero_lag <= 1e-12 {
+    if zero_lag <= 1e-12 || mean_env <= 1e-9 || mean_flux / mean_env < MIN_ONSET_STRENGTH {
         return Ok(BpmEstimate {
             bpm: DEFAULT_BPM,
             downbeat_offset_secs: 0.0,
