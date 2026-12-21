@@ -18,7 +18,14 @@ pub fn render_reaper_rpp(data: &RollReportData) -> Result<String> {
     let p = &data.production;
 
     let mut out = String::with_capacity(2048 + data.takes.len() * 512);
-    out.push_str("<REAPER_PROJECT 0.1 \"7.0/resonate-recorder\" 1700000000\n");
+    let saved_at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let _ = writeln!(
+        out,
+        "<REAPER_PROJECT 0.1 \"7.0/resonate-recorder\" {saved_at}"
+    );
     let _ = writeln!(out, "  SAMPLERATE {} 1 0", p.sample_rate.max(1));
     let _ = writeln!(
         out,

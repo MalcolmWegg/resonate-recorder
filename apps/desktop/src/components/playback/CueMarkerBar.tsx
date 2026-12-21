@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useRef } from 'react';
 import type { ShowCueItem } from '../../ipc/types';
 import { useDiagnosticsStore } from '../../stores/diagnosticsStore';
 
@@ -6,31 +6,13 @@ interface CueMarkerBarProps {
   cue: ShowCueItem;
 }
 
-const WF_BINS = 160;
-
-function generateCueEnvelope(seed: string): number[] {
-  let h = 2166136261;
-  for (let i = 0; i < seed.length; i += 1) {
-    h ^= seed.charCodeAt(i);
-    h = Math.imul(h, 16777619);
-  }
-  const out: number[] = [];
-  for (let i = 0; i < WF_BINS; i += 1) {
-    h = Math.imul(h ^ (i + 31), 1664525) + 1013904223;
-    const raw = ((h >>> 0) % 1000) / 1000;
-    const phrase = 0.55 + 0.45 * Math.sin((i / WF_BINS) * Math.PI * 5);
-    out.push(0.14 + raw * 0.82 * phrase);
-  }
-  return out;
-}
-
-/** Pro-audio Show Playback Waveform + Beat Grid + A-B Loop Region + Cue Markers Deck Canvas. */
+/** Show Playback waveform (real decoded peaks) + beat grid + A-B loop region + cue markers. */
 export function CueMarkerBar({ cue }: CueMarkerBarProps) {
-  const { showPositionSec, setShowPositionSec, abLoopEnabled, abLoopStartSec, abLoopEndSec } =
+  const { showPositionSec, seekShow, abLoopEnabled, abLoopStartSec, abLoopEndSec } =
     useDiagnosticsStore();
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const envelope = useMemo(() => generateCueEnvelope(cue.id + cue.title), [cue.id, cue.title]);
-  const dur = Math.max(1, cue.durationSec);
+  const envelope = cue.peaks;
+  const dur = Math.max(0.001, cue.durationSec);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -49,9 +31,9 @@ export function CueMarkerBar({ cue }: CueMarkerBarProps) {
     ctx.fillStyle = '#0D1015';
     ctx.fillRect(0, 0, w, h);
 
-    // Beat / Bar grid lines synced to cue.bpm (4/4 bar accents)
-    const secPerBar = (60 / Math.max(40, cue.bpm)) * 4;
-    const totalBars = Math.min(200, Math.floor(dur / secPerBar));
+    // Bar grid (4/4) only when the cue has a detected or entered tempo
+    const secPerBar = cue.bpm ? (60 / Math.max(40, cue.bpm)) * 4 : 0;
+    const totalBars = secPerBar > 0 ? Math.min(200, Math.floor(dur / secPerBar)) : -1;
     for (let b = 0; b <= totalBars; b += 1) {
       const bx = Math.round(((b * secPerBar) / dur) * w);
       ctx.fillStyle = b % 4 === 0 ? 'rgba(255,255,255,0.14)' : 'rgba(255,255,255,0.05)';
@@ -75,10 +57,10 @@ export function CueMarkerBar({ cue }: CueMarkerBarProps) {
 
     // Symmetric stereo waveform bars
     const playPct = showPositionSec / dur;
-    const barW = w / envelope.length;
+    const barW = w / Math.max(1, envelope.length);
     for (let i = 0; i < envelope.length; i += 1) {
       const amp = envelope[i];
-      const barH = Math.max(4, amp * (h - 16));
+      const barH = Math.max(1, amp * (h - 16));
       const y = (h - barH) / 2;
       const x = i * barW;
       const played = (i + 0.5) / envelope.length <= playPct;
@@ -105,7 +87,7 @@ export function CueMarkerBar({ cue }: CueMarkerBarProps) {
   const handleCanvasClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
     const ratio = rect.width > 0 ? Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width)) : 0;
-    setShowPositionSec(Number((ratio * dur).toFixed(1)));
+    seekShow(ratio * dur);
   };
 
   return (
@@ -113,7 +95,7 @@ export function CueMarkerBar({ cue }: CueMarkerBarProps) {
       <div className="flex items-center justify-between font-mono text-xs">
         <span className="font-bold text-text-primary">{cue.title}</span>
         <span className="text-text-secondary tabular-nums">
-          POS {showPositionSec.toFixed(1)}s / {cue.durationSec}s • {cue.bpm} BPM • LTC OFFSET {cue.ltcOffset}
+          POS {showPositionSec.toFixed(1)}s / {cue.durationSec.toFixed(1)}s • {cue.bpm ?? '—'} BPM
         </span>
       </div>
 
@@ -130,7 +112,7 @@ export function CueMarkerBar({ cue }: CueMarkerBarProps) {
           <button
             key={m.id}
             type="button"
-            onClick={() => setShowPositionSec(m.sec)}
+            onClick={() => seekShow(m.sec)}
             className="hw-key px-2.5 py-1 text-[10px] font-mono text-text-secondary hover:text-border-active"
           >
             {m.label} ({m.sec}s)

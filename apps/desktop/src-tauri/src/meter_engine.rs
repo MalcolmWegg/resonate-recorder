@@ -1,12 +1,13 @@
-//! Meter ballistics (54 dB/s default DAW peak fall-off, 1.5s peak hold) and Virtual/Tone PCM generator.
+//! Meter ballistics (54 dB/s default DAW peak fall-off, 1.5s peak hold).
+//! Meters only ever show real captured input — nothing is synthesized.
 
 use std::time::Instant;
 
 use rr_core::{linear_to_dbfs, CLIP_THRESHOLD_DBFS};
 use rr_playback::spectrum::SpectrumAnalyzer;
 
-use crate::audio_io::{LiveAudioSession, VIRTUAL_DEVICE_ID};
-use crate::types::{MeterFrameDto, TrackDto, UiTransportState};
+use crate::audio_io::LiveAudioSession;
+use crate::types::{MeterFrameDto, TrackDto};
 
 pub struct MeterProcessor {
     peaks: Vec<f32>,
@@ -17,8 +18,6 @@ pub struct MeterProcessor {
     decay_db_per_sec: f32,
     hold_secs: f32,
     last_tick: Instant,
-    phase: f64,
-    virtual_sample_phase: f64,
     bases_buf: Vec<f32>,
     rta: RtaAnalyzer,
 }
@@ -131,8 +130,6 @@ impl MeterProcessor {
             decay_db_per_sec: 54.0,
             hold_secs: 1.5,
             last_tick: Instant::now(),
-            phase: 0.0,
-            virtual_sample_phase: 0.0,
             bases_buf: vec![0.0_f32; track_count],
             rta: RtaAnalyzer::new(),
         }
@@ -155,20 +152,13 @@ impl MeterProcessor {
         self.hold_secs
     }
 
-    /// Advance meters by one UI tick; returns `(MeterFrameDto, dt_secs)` and optional
-    /// synthesized PCM chunk when recording in Virtual/Tone mode.
-    #[allow(clippy::too_many_arguments)]
+    /// Advance meters by one UI tick from the real hardware input peaks.
     pub fn tick(
         &mut self,
         tracks: &[TrackDto],
         audio: &LiveAudioSession,
-        transport: UiTransportState,
-        tone_active: bool,
-        sample_rate: u32,
-        record_virtual: bool,
         tc: String,
-    ) -> (MeterFrameDto, Option<Vec<f32>>) {
-        self.phase += 0.14;
+    ) -> MeterFrameDto {
         let now = Instant::now();
         let dt = now
             .saturating_duration_since(self.last_tick)
@@ -178,37 +168,22 @@ impl MeterProcessor {
 
         let count = tracks.len();
         self.bases_buf.resize(count, 0.0);
-        let virtual_mode = audio.active_input_id == VIRTUAL_DEVICE_ID;
         let hw_peaks: [f32; 64] = if audio.live_active {
             core::array::from_fn(|ch| audio.tap.take_channel_peak(ch))
         } else {
             [0.0; 64]
         };
         for (i, track) in tracks.iter().enumerate() {
-            let patched = track.input_source.is_some();
-            // Live mode always meters the real hardware input (tone is not mixed into capture).
-            let base = if audio.live_active {
+            // Only the real hardware input is metered; no interface = silence (-inf).
+            self.bases_buf[i] = if audio.live_active {
                 track
                     .input_source
                     .and_then(|src| hw_peaks.get(src).copied())
                     .unwrap_or(0.0)
-            } else if tone_active && track.armed && !track.ltc_channel {
-                0.10_f32
-            } else if virtual_mode && patched && track.armed && !track.ltc_channel {
-                let wave = ((self.phase * (1.0 + i as f64 * 0.23)).sin() * 0.5 + 0.5) as f32;
-                let mod2 = ((self.phase * 0.37 + i as f64).cos() * 0.5 + 0.5) as f32;
-                (0.015 + wave * mod2 * 0.38).min(0.92)
             } else {
-                0.0_f32
+                0.0
             };
-            self.bases_buf[i] = base;
         }
-
-        let virtual_chunk = if transport == UiTransportState::Recording && record_virtual {
-            Some(self.synth_recording_chunk(tracks, tone_active, sample_rate, dt))
-        } else {
-            None
-        };
 
         let fall_db = self.decay_db_per_sec * dt;
         let rms_alpha = (dt / 0.18).clamp(0.05, 0.5);
@@ -273,7 +248,7 @@ impl MeterProcessor {
             RtaAnalyzer::floor()
         };
 
-        let frame = MeterFrameDto {
+        MeterFrameDto {
             timecode: tc,
             // Filled in by `DesktopEngine::tick_meters` from the real writer/telemetry state.
             frames_recorded: 0,
@@ -290,47 +265,7 @@ impl MeterProcessor {
             tc_locked: false,
             banners: Vec::new(),
             state_rev: 0,
-        };
-        (frame, virtual_chunk)
-    }
-
-    fn synth_recording_chunk(
-        &mut self,
-        tracks: &[TrackDto],
-        tone_active: bool,
-        sample_rate: u32,
-        dt: f32,
-    ) -> Vec<f32> {
-        let armed: Vec<usize> = tracks
-            .iter()
-            .enumerate()
-            .filter(|(_, t)| t.armed && !t.ltc_channel)
-            .map(|(i, _)| i)
-            .collect();
-        let ch = armed.len().max(1);
-        let sr = f64::from(sample_rate.max(8_000));
-        let frames = (f64::from(dt) * sr).round().clamp(128.0, 4800.0) as usize;
-        let freq = if tone_active { 1000.0 } else { 440.0 };
-        let step = 2.0 * std::f64::consts::PI * freq / sr;
-        let mut buf = Vec::with_capacity(frames * ch);
-        for _ in 0..frames {
-            let s = self.virtual_sample_phase.sin() as f32;
-            self.virtual_sample_phase =
-                (self.virtual_sample_phase + step) % (2.0 * std::f64::consts::PI);
-            if armed.is_empty() {
-                buf.push(0.0);
-            } else {
-                for &idx in &armed {
-                    let amp = if tone_active {
-                        0.10
-                    } else {
-                        self.bases_buf.get(idx).copied().unwrap_or(0.0) * 0.6
-                    };
-                    buf.push(s * amp);
-                }
-            }
         }
-        buf
     }
 }
 

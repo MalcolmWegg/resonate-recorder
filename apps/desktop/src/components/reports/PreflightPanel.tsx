@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { refreshFromBackend } from '../../ipc/backendSync';
 import { cmdRunPreflight } from '../../ipc/commands';
 import { isTauriRuntime } from '../../ipc/daemonClient';
@@ -9,30 +10,52 @@ export function PreflightPanel() {
     useDiagnosticsStore();
 
   const desktop = isTauriRuntime();
+  const [error, setError] = useState<string | null>(null);
+  const [running, setRunning] = useState(false);
 
   const handleRunAudit = async () => {
+    setRunning(true);
+    setError(null);
     try {
+      // null only outside the desktop app (browser preview) — never substitute a fake audit.
       const res = await cmdRunPreflight();
       setPreflight(res ?? generateLocalPreflight());
-    } catch {
-      setPreflight(generateLocalPreflight());
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setRunning(false);
     }
   };
+
+  const overallLabel =
+    preflight.items.length === 0 ? 'NOT RUN' : preflight.overall === 'Unknown' ? 'N/A' : preflight.overall.toUpperCase();
 
   return (
     <div className="bg-bg-panel border border-border-hard p-2.5 flex flex-col gap-2.5">
       <div className="flex items-center justify-between">
         <span className="font-mono text-xs font-bold uppercase text-border-active">
-          DPC / ISR PRE-FLIGHT CART HEALTH CHECK ({preflight.overall.toUpperCase()})
+          DPC / ISR PRE-FLIGHT CART HEALTH CHECK ({overallLabel})
         </span>
         <button
           type="button"
           onClick={() => void handleRunAudit()}
+          disabled={running}
           className="hw-key px-3 min-h-[34px] text-[11px] font-mono"
         >
-          RUN PRE-FLIGHT AUDIT
+          {running ? 'AUDITING…' : 'RUN PRE-FLIGHT AUDIT'}
         </button>
       </div>
+
+      {error && (
+        <div role="alert" className="border border-status-rec text-status-rec px-2 py-1 font-mono text-[11px]">
+          PRE-FLIGHT FAILED: {error}
+        </div>
+      )}
+      {preflight.items.length === 0 && !error && (
+        <div className="font-mono text-[11px] text-text-muted">
+          Not run yet on this machine. Press RUN PRE-FLIGHT AUDIT to measure it.
+        </div>
+      )}
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-1.5">
         {preflight.items.map((item) => {
@@ -41,7 +64,9 @@ export function PreflightPanel() {
               ? 'border-status-rec text-status-rec'
               : item.status === 'Warn'
                 ? 'border-status-warn text-status-warn'
-                : 'border-status-ok text-status-ok';
+                : item.status === 'Unknown'
+                  ? 'border-border-soft text-text-muted'
+                  : 'border-status-ok text-status-ok';
           return (
             <div
               key={item.id}
@@ -52,7 +77,7 @@ export function PreflightPanel() {
                 <div className="text-[11px] text-text-secondary">{item.detail}</div>
               </div>
               <span className={`px-1.5 py-0.5 border text-[10px] font-bold ${color}`}>
-                {item.status.toUpperCase()}
+                {item.status === 'Unknown' ? 'N/A' : item.status.toUpperCase()}
               </span>
             </div>
           );

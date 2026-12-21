@@ -116,6 +116,16 @@ impl HttpControlServer {
             .unwrap_or_default()
     }
 
+    /// Pairing URI advertising an explicit reachable `host:port` (e.g. the cart's LAN IP) instead
+    /// of the bind address, which is `0.0.0.0` in LAN mode and unusable by a phone.
+    pub fn qr_pairing_uri_for(&self, host_port: &str) -> String {
+        self.shared
+            .auth
+            .lock()
+            .map(|a| a.qr_pairing_uri(host_port))
+            .unwrap_or_default()
+    }
+
     /// Update live status and broadcast a single pre-encoded RFC 6455 frame to all WebSocket clients.
     pub fn update_status(&self, status: ControlStatus) -> Result<usize> {
         let json = serde_json::to_string(&status)?;

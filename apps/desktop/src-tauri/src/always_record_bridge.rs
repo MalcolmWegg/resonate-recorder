@@ -95,6 +95,9 @@ impl AlwaysRecordEngine {
         if let Ok(mut m) = self.status_message.lock() {
             *m = "Always-Record OFF".into();
         }
+        if let Ok(mut p) = self.paused_low_space.lock() {
+            *p = false;
+        }
     }
 
     /// Resolve which 0-based track indices should be captured based on the user's mode.
@@ -174,6 +177,20 @@ impl AlwaysRecordEngine {
                 ar_dir.display()
             );
         }
+        // Report the real state immediately instead of "ARMED" until the first block arrives.
+        if let Ok(space) = query_disk_space(&ar_dir) {
+            let free_gb = space.0 as f64 / (1024.0 * 1024.0 * 1024.0);
+            if free_gb < min_free_gb {
+                if let Ok(mut p) = paused_flag.lock() {
+                    *p = true;
+                }
+                if let Ok(mut m) = status_msg.lock() {
+                    *m = format!(
+                        "PAUSED — Drive free space {free_gb:.1} GB < {min_free_gb:.0} GB safety floor (protects the take drive)"
+                    );
+                }
+            }
+        }
 
         std::thread::spawn(move || {
             let mut writer: Option<BwfWriter> = None;
@@ -207,7 +224,7 @@ impl AlwaysRecordEngine {
                                         *p = true;
                                     }
                                     if let Ok(mut m) = status_msg.lock() {
-                                        *m = format!("PAUSED — Drive free space {free_gb:.1} GB < 20 GB safety floor");
+                                        *m = format!("PAUSED — Drive free space {free_gb:.1} GB < {min_free_gb:.0} GB safety floor (protects the take drive)");
                                     }
                                     continue;
                                 }

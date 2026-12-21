@@ -1,0 +1,136 @@
+//! Post-take read-back verification: SHA-256 of the primary file and, when a mirror drive is
+//! configured, byte-for-byte comparison with the backup copy. Runs off the UI/audio threads;
+//! results are written to the take list, `take_log.sqlite` and the sound report.
+
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+use rr_storage::hash_file_readback;
+
+use crate::engine_bridge::DesktopEngine;
+
+pub const BANNER_MIRROR: &str = "MIRROR_VERIFY";
+
+/// Result of verifying one take on disk.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TakeVerification {
+    pub sha256: Option<String>,
+    /// `None` = no mirror to compare against.
+    pub mirror_ok: Option<bool>,
+    pub error: Option<String>,
+}
+
+pub fn verify_take_files(primary: &Path, backup: Option<&Path>) -> TakeVerification {
+    let p = match hash_file_readback(primary) {
+        Ok(h) => h,
+        Err(e) => {
+            return TakeVerification {
+                sha256: None,
+                mirror_ok: backup.map(|_| false),
+                error: Some(format!("read-back of {} failed: {e}", primary.display())),
+            }
+        }
+    };
+    let (mirror_ok, error) = match backup {
+        None => (None, None),
+        Some(b) => match hash_file_readback(b) {
+            Ok(h) if h.sha256_hex == p.sha256_hex => (Some(true), None),
+            Ok(_) => (
+                Some(false),
+                Some(format!("backup {} differs from primary", b.display())),
+            ),
+            Err(e) => (
+                Some(false),
+                Some(format!("read-back of backup {} failed: {e}", b.display())),
+            ),
+        },
+    };
+    TakeVerification {
+        sha256: Some(p.sha256_hex),
+        mirror_ok,
+        error,
+    }
+}
+
+/// Hash the take in the background and publish the result.
+///
+/// Never touches the engine lock on the calling thread, so it is safe to call while the
+/// caller still holds that lock (e.g. from inside `stop_record`).
+pub fn spawn_take_verification(shared: Arc<Mutex<DesktopEngine>>, take_id: String) {
+    std::thread::spawn(move || {
+        let paths = shared.lock().ok().and_then(|g| {
+            g.state
+                .takes
+                .iter()
+                .find(|t| t.id == take_id)
+                .and_then(|t| t.file_path.clone().map(|p| (p, t.backup_path.clone())))
+        });
+        let Some((primary, backup)) = paths else {
+            return;
+        };
+        let res = verify_take_files(Path::new(&primary), backup.as_deref().map(Path::new));
+        let Ok(mut g) = shared.lock() else {
+            return;
+        };
+        let pdir = PathBuf::from(g.recorder_primary_dir());
+        if let Some(t) = g.state.takes.iter_mut().find(|t| t.id == take_id) {
+            t.sha256 = res.sha256.clone();
+            if res.mirror_ok.is_some() {
+                t.mirror_verified = res.mirror_ok;
+            }
+            let snapshot = t.clone();
+            let state = g.state.clone();
+            crate::persistence_bridge::persist_take_and_manifest(&snapshot, &state, &pdir);
+        }
+        match res.error {
+            Some(e) => g.push_banner("CRITICAL", BANNER_MIRROR, &format!("VERIFY FAILED: {e}")),
+            None => g.clear_banner(BANNER_MIRROR),
+        }
+        g.bump_state_rev();
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mirror_is_only_verified_when_a_matching_backup_exists() {
+        let dir = std::env::temp_dir().join(format!("rr-verify-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("mkdir");
+        let (a, b, c) = (dir.join("a.wav"), dir.join("b.wav"), dir.join("c.wav"));
+        std::fs::write(&a, b"RIFF-same").expect("w");
+        std::fs::write(&b, b"RIFF-same").expect("w");
+        std::fs::write(&c, b"RIFF-diff").expect("w");
+
+        let solo = verify_take_files(&a, None);
+        assert_eq!(
+            solo.mirror_ok, None,
+            "no backup must never read as verified"
+        );
+        assert_eq!(solo.sha256.as_deref().map(str::len), Some(64));
+        assert_eq!(verify_take_files(&a, Some(&b)).mirror_ok, Some(true));
+        let bad = verify_take_files(&a, Some(&c));
+        assert_eq!(bad.mirror_ok, Some(false));
+        assert!(bad.error.is_some());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Regression: `stop_record` calls this while holding the engine lock (it deadlocked the UI).
+    #[test]
+    fn spawning_while_holding_the_engine_lock_does_not_deadlock() {
+        let shared = Arc::new(Mutex::new(DesktopEngine::new()));
+        let (tx, rx) = std::sync::mpsc::channel();
+        let s2 = Arc::clone(&shared);
+        std::thread::spawn(move || {
+            let _held = s2.lock().expect("lock");
+            spawn_take_verification(Arc::clone(&s2), "no-such-take".into());
+            let _ = tx.send(());
+        });
+        assert!(
+            rx.recv_timeout(std::time::Duration::from_secs(5)).is_ok(),
+            "spawn_take_verification blocked on the caller's engine lock"
+        );
+    }
+}

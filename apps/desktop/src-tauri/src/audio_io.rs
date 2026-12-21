@@ -13,7 +13,7 @@ mod devices;
 pub use capture::open_capture;
 pub use devices::{
     active_cpal_host, enumerate_cpal_devices, enumerate_devices, find_device, unique_device_ids,
-    AudioDeviceDto, AudioDeviceListDto, NONE_DEVICE_ID, VIRTUAL_DEVICE_ID,
+    AudioDeviceDto, AudioDeviceListDto, NONE_DEVICE_ID,
 };
 
 use crate::live_dsp_bridge::{LiveDspTap, LiveLtcSnapshot, LtcAnchor};
@@ -243,6 +243,10 @@ pub struct CaptureHealth {
     pub stream_error: Mutex<Option<String>>,
     /// Set when the disk writer disappeared while the worker was still feeding it.
     pub record_sink_lost: AtomicBool,
+    /// Frames delivered by the driver since the stream was opened (0 = not flowing yet).
+    pub frames_captured: AtomicU64,
+    /// Frames in the most recent driver callback (actual buffer size).
+    pub last_buffer_frames: AtomicU32,
     pub timing: CallbackTiming,
 }
 
@@ -251,6 +255,8 @@ impl CaptureHealth {
         self.dropped_samples.store(0, Ordering::Relaxed);
         self.stream_failed.store(false, Ordering::Relaxed);
         self.record_sink_lost.store(false, Ordering::Relaxed);
+        self.frames_captured.store(0, Ordering::Relaxed);
+        self.last_buffer_frames.store(0, Ordering::Relaxed);
         if let Ok(mut g) = self.stream_error.lock() {
             *g = None;
         }
@@ -419,7 +425,7 @@ impl LiveAudioSession {
     }
 
     /// Stop the current stream and prepare an open request (call under the engine lock).
-    /// Returns `Ok(None)` for `"none"` / `"virtual"` which complete immediately.
+    /// Returns `Ok(None)` for `"none"`, which completes immediately.
     pub fn prepare_open(
         &mut self,
         input_id: &str,
@@ -432,11 +438,6 @@ impl LiveAudioSession {
         if input_id == NONE_DEVICE_ID || input_id.is_empty() {
             self.active_input_id = NONE_DEVICE_ID.to_owned();
             self.status_message = "Idle — select an audio input interface".into();
-            return None;
-        }
-        if input_id == VIRTUAL_DEVICE_ID {
-            self.active_input_id = VIRTUAL_DEVICE_ID.to_owned();
-            self.status_message = "Virtual Test Signal Simulator (Demo Mode)".into();
             return None;
         }
         self.opening = true;
@@ -499,6 +500,17 @@ impl LiveAudioSession {
             self.install(res)?;
         }
         Ok(self.list_devices())
+    }
+
+    /// Frames the open stream has delivered so far (0 while the driver is still starting).
+    pub fn frames_captured(&self) -> u64 {
+        self.health.frames_captured.load(Ordering::Relaxed)
+    }
+
+    /// Actual driver buffer size in frames, once audio is flowing.
+    pub fn buffer_frames(&self) -> Option<u32> {
+        let f = self.health.last_buffer_frames.load(Ordering::Relaxed);
+        (self.live_active && f > 0).then_some(f)
     }
 
     pub fn telemetry(&self) -> AudioTelemetry {

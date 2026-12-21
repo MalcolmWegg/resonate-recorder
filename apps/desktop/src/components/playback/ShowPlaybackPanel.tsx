@@ -1,14 +1,12 @@
 import { playClickPulse, playThumperPulse } from '../../ipc/playbackAudioEngine';
+import { detectedTempo } from '../../ipc/showPlayer';
+import { addCueFiles, formatDur } from './cueFiles';
 import { useEffect, useRef, useState } from 'react';
 import { useDiagnosticsStore } from '../../stores/diagnosticsStore';
 import { CueMarkerBar } from './CueMarkerBar';
 import { SamplePadGrid } from './SamplePadGrid';
 
-/**
- * Screen 3: Show/Cue Playback Engine (Q99 split deck layout, Q100 clean pads,
- * Q101 TAP BPM + pulsing beat LED + Thumper 50Hz + Click to Earwig + numeric BPM + Auto-BPM,
- * Q102 clean STOP without Panic clutter, Q103 drag-and-drop & Browse audio loading).
- */
+/** Screen 3: Show/Cue Playback (real decoded cues, tempo, Thumper/Click, pads, A-B loop). */
 export function ShowPlaybackPanel() {
   const {
     showCues,
@@ -20,6 +18,7 @@ export function ShowPlaybackPanel() {
     countInPa,
     countInEarwig,
     abLoopEnabled,
+    abLoopArmed,
     selectCue,
     toggleShowPlaying,
     setShowVarispeedPct,
@@ -27,25 +26,26 @@ export function ShowPlaybackPanel() {
     setThumperHz,
     toggleCountInPa,
     toggleCountInEarwig,
-    toggleAbLoop,
+    stepAbLoop,
     tapTempo,
     setCueBpm,
-    addCueFromFile,
   } = useDiagnosticsStore();
 
   const activeCue = showCues.find((c) => c.id === activeCueId) ?? showCues[0];
+  const cueBpm = activeCue?.bpm ?? null;
   const [beatPulse, setBeatPulse] = useState(false);
   const [dragActive, setDragActive] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  // Q101: Visual pulsing beat LED + real 50 Hz accented Thumper & Earwig Click audio
+  // Beat LED + Thumper / Click only while a cue with a known tempo is actually rolling.
   useEffect(() => {
-    if (!showPlaying && !thumperEnabled) {
+    if (!showPlaying || cueBpm === null) {
       setBeatPulse(false);
       return;
     }
     let beatIndex = 0;
-    const intervalMs = Math.max(200, Math.round(60000 / Math.max(40, activeCue.bpm)));
+    const intervalMs = Math.max(200, Math.round(60000 / Math.max(40, cueBpm)));
     const id = window.setInterval(() => {
       const isBeatOne = beatIndex % 4 === 0;
       beatIndex += 1;
@@ -55,21 +55,24 @@ export function ShowPlaybackPanel() {
       window.setTimeout(() => setBeatPulse(false), Math.min(120, Math.round(intervalMs * 0.35)));
     }, intervalMs);
     return () => window.clearInterval(id);
-  }, [showPlaying, thumperEnabled, thumperHz, countInEarwig, countInPa, activeCue.bpm]);
+  }, [showPlaying, thumperEnabled, thumperHz, countInEarwig, countInPa, cueBpm]);
 
   const handleAutoBpm = () => {
-    // Deterministic local onset-estimate fallback for cue title
-    const hash = activeCue.title.split('').reduce((acc, ch) => acc + ch.charCodeAt(0), 0);
-    setCueBpm(96 + (hash % 44));
+    if (!activeCue) return;
+    const bpm = detectedTempo(activeCue.id);
+    if (bpm === null) setMessage('No clear beat detected in this cue — tap or type the BPM.');
+    else {
+      setCueBpm(bpm);
+      setMessage(null);
+    }
   };
+
+  const addFiles = async (files: File[]) => setMessage(await addCueFiles(files));
 
   const handleCueDrop = (e: React.DragEvent<HTMLDivElement>) => {
     e.preventDefault();
     setDragActive(false);
-    const files = Array.from(e.dataTransfer?.files ?? []);
-    for (const f of files) {
-      if (/\.(wav|mp3|flac)$/i.test(f.name)) addCueFromFile(f.name);
-    }
+    void addFiles(Array.from(e.dataTransfer?.files ?? []));
   };
 
   return (
@@ -83,6 +86,7 @@ export function ShowPlaybackPanel() {
           <button
             type="button"
             onClick={toggleShowPlaying}
+            disabled={!activeCue}
             className={`hw-key min-w-[116px] min-h-[42px] px-3 text-xs font-mono ${
               showPlaying ? 'bg-status-ok text-text-inverse border-status-ok' : ''
             }`}
@@ -91,12 +95,14 @@ export function ShowPlaybackPanel() {
           </button>
           <button
             type="button"
-            onClick={toggleAbLoop}
+            onClick={stepAbLoop}
+            disabled={!activeCue}
             className={`hw-key min-h-[42px] px-3 text-xs font-mono ${
-              abLoopEnabled ? 'border-status-warn text-status-warn' : ''
+              abLoopEnabled || abLoopArmed ? 'border-status-warn text-status-warn' : ''
             }`}
+            title="Press at the loop start (A), again at the end (B); press once more to clear"
           >
-            A-B LOOP
+            {abLoopEnabled ? 'A-B LOOP ON' : abLoopArmed ? 'SET B' : 'SET A'}
           </button>
         </div>
 
@@ -122,7 +128,9 @@ export function ShowPlaybackPanel() {
               type="number"
               min={40}
               max={240}
-              value={activeCue.bpm}
+              value={cueBpm ?? ''}
+              disabled={!activeCue}
+              placeholder="—"
               onChange={(e) => setCueBpm(Number(e.target.value))}
               aria-label="Direct BPM Input"
               className="w-14 bg-bg-panel border border-border-soft px-1 py-0.5 text-center text-text-primary tabular-nums"
@@ -189,7 +197,19 @@ export function ShowPlaybackPanel() {
         </div>
       </div>
 
-      <CueMarkerBar cue={activeCue} />
+      {message && (
+        <div role="status" className="bg-bg-panel border border-status-warn px-2 py-1 font-mono text-[11px] text-status-warn">
+          {message}
+        </div>
+      )}
+
+      {activeCue ? (
+        <CueMarkerBar cue={activeCue} />
+      ) : (
+        <div className="bg-bg-panel border border-border-hard p-4 font-mono text-xs text-text-muted text-center">
+          NO CUES LOADED — DROP OR BROWSE A .WAV / .MP3 / .FLAC FILE BELOW
+        </div>
+      )}
 
       {/* Q99: Bottom Split — Left: Cue Playlist (with Q103 Drag-and-Drop + Browse), Right: Sample Pads + Multi-Bus Outputs */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-2 flex-1 min-h-0">
@@ -223,7 +243,7 @@ export function ShowPlaybackPanel() {
               aria-label="Browse Playback Audio Files"
               className="hidden"
               onChange={(e) => {
-                Array.from(e.target.files ?? []).forEach((f) => addCueFromFile(f.name));
+                void addFiles(Array.from(e.target.files ?? []));
                 e.target.value = '';
               }}
             />
@@ -231,7 +251,7 @@ export function ShowPlaybackPanel() {
 
           <div className="flex flex-col gap-1 overflow-y-auto">
             {showCues.map((c) => {
-              const active = c.id === activeCue.id;
+              const active = c.id === activeCue?.id;
               return (
                 <button
                   key={c.id}
@@ -245,7 +265,7 @@ export function ShowPlaybackPanel() {
                 >
                   <span className="font-bold truncate">{c.title}</span>
                   <span className="text-[11px] text-text-muted tabular-nums ml-2 shrink-0">
-                    {c.bpm} BPM • LTC {c.ltcOffset}
+                    {c.bpm ?? '—'} BPM • {formatDur(c.durationSec)}
                   </span>
                 </button>
               );

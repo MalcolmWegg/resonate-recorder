@@ -108,7 +108,8 @@ export const useLayoutStore = create<LayoutStoreState>((set, get) => ({
   shortcutsOpen: false,
   guestLocked: false,
   guestPin: '482190',
-  statusMessage: 'READY — Cart armed & standing by',
+  // Last UI event; the footer prefixes the live transport state itself.
+  statusMessage: '',
   setActiveView: (activeView) => set({ activeView }),
   toggleTheme: () => {
     const next: ThemeMode = get().theme === 'dark' ? 'sun' : 'dark';

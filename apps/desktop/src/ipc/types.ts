@@ -51,10 +51,16 @@ export interface TakeEntry {
   notes: string;
   filename: string;
   filePath?: string | null;
+  /** The primary file exists on disk (not a checksum claim). */
   verified: boolean;
   trackNames: string[];
   /** Sample rate the take was actually recorded at (absent for legacy rows). */
   sampleRate?: number;
+  /** SHA-256 of the primary file, once read-back verification has finished. */
+  sha256?: string | null;
+  /** true = backup copy hashed identical; false = mirror missing/different; null = not checked yet. */
+  mirrorVerified?: boolean | null;
+  backupPath?: string | null;
 }
 
 export interface DriveInfo {
@@ -150,23 +156,29 @@ export interface ReportExportResult {
 export interface PreflightItem {
   id: string;
   label: string;
-  status: 'Pass' | 'Warn' | 'Fail';
+  status: PreflightStatus;
   detail: string;
   remediation?: string | null;
 }
 
+/** `Unknown` = could not be measured on this machine / without a live audio stream. */
+export type PreflightStatus = 'Pass' | 'Warn' | 'Fail' | 'Unknown';
+
 export interface PreflightReport {
-  overall: 'Pass' | 'Warn' | 'Fail';
+  overall: PreflightStatus;
   items: PreflightItem[];
 }
 
 export interface ShowCueItem {
   id: string;
   title: string;
-  bpm: number;
+  /** Detected or tapped tempo; null when no clear beat was found and none was entered. */
+  bpm: number | null;
   ltcOffset: string;
   durationSec: number;
   markers: { id: string; label: string; sec: number }[];
+  /** Real waveform peaks (0..1) decoded from the cue file. */
+  peaks: number[];
 }
 
 export interface SamplePadItem {

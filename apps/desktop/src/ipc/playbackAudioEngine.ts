@@ -7,7 +7,7 @@ let sharedCtx: AudioContext | null = null;
 const padObjectUrls = new Map<number, string>();
 const padAudioEls = new Map<number, HTMLAudioElement>();
 
-function getAudioContext(): AudioContext | null {
+export function getAudioContext(): AudioContext | null {
   if (typeof window === 'undefined') return null;
   const Ctor =
     window.AudioContext ||
@@ -75,37 +75,40 @@ export function registerSamplePadFile(padId: number, file: File): void {
   padObjectUrls.set(padId, url);
 }
 
-/** Trigger real audio for a Sample Pad (loaded WAV/MP3/FLAC if present, else clean synth cue). */
-export function triggerSamplePadAudio(padId: number, loop: boolean): void {
+/** True when a real audio file has been loaded onto this pad. */
+export function padHasAudio(padId: number): boolean {
+  return padObjectUrls.has(padId);
+}
+
+/**
+ * Toggle a loaded Sample Pad. Returns true when the pad is now playing. Empty pads make no
+ * sound (no placeholder beep). `onEnded` fires when a one-shot finishes on its own.
+ */
+export function triggerSamplePadAudio(padId: number, loop: boolean, onEnded?: () => void): boolean {
   try {
     const existing = padAudioEls.get(padId);
     if (existing && !existing.paused) {
       existing.pause();
       existing.currentTime = 0;
-      return;
+      return false;
     }
     const url = padObjectUrls.get(padId);
-    if (url && typeof Audio !== 'undefined') {
-      const audio = new Audio(url);
-      audio.loop = loop;
-      padAudioEls.set(padId, audio);
-      void audio.play().catch(() => null);
-      return;
-    }
-    const ctx = getAudioContext();
-    if (!ctx) return;
-    const now = ctx.currentTime;
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(320 + padId * 65, now);
-    gain.gain.setValueAtTime(0.14, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.start(now);
-    osc.stop(now + 0.2);
+    if (!url || typeof Audio === 'undefined') return false;
+    const audio = new Audio(url);
+    audio.loop = loop;
+    if (onEnded) audio.addEventListener('ended', onEnded);
+    padAudioEls.set(padId, audio);
+    void audio.play().catch(() => onEnded?.());
+    return true;
   } catch {
-    // ignore headless/JSDOM environments
+    return false;
+  }
+}
+
+/** Stop every pad (PANIC / STOP ALL). */
+export function stopAllSamplePads(): void {
+  for (const audio of padAudioEls.values()) {
+    audio.pause();
+    audio.currentTime = 0;
   }
 }

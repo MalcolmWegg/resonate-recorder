@@ -57,6 +57,15 @@ pub struct TakeDto {
     /// Sample rate the take was actually recorded at (absent for legacy rows).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sample_rate: Option<u32>,
+    /// Read-back SHA-256 of the primary file (`None` until verification has run).
+    #[serde(default)]
+    pub sha256: Option<String>,
+    /// `Some(true)` only when a backup copy exists and its SHA-256 matches the primary;
+    /// `Some(false)` = mirror mismatch/missing; `None` = no mirror drive (or not checked yet).
+    #[serde(default)]
+    pub mirror_verified: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backup_path: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

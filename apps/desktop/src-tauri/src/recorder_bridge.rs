@@ -579,10 +579,17 @@ pub fn bytes_per_sec(sample_rate: u32, bit_depth: u16, tracks: usize) -> u64 {
     u64::from(sample_rate) * bytes * tracks.max(1) as u64
 }
 
+/// Portable bundles (with `portable.flag` beside the app) record next to the app; installed
+/// builds record to the user's Documents — never into the install folder (e.g. `/usr/bin`).
 fn default_primary_dir() -> PathBuf {
+    // Unit tests must never read or write the developer's real recordings folder.
+    if cfg!(test) {
+        return std::env::temp_dir().join(format!("rr-test-default-{}", std::process::id()));
+    }
     if let Some(parent) = std::env::current_exe()
         .ok()
         .and_then(|p| p.parent().map(Path::to_path_buf))
+        .filter(|dir| dir.join(rr_storage::PORTABLE_FLAG_FILENAME).is_file())
     {
         let candidate = parent.join("ResonateRecordings");
         if std::fs::create_dir_all(&candidate).is_ok() {

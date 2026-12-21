@@ -9,6 +9,8 @@ pub enum ControlError {
     Io(io::Error),
     Protocol(String),
     AuthDenied(String),
+    /// Too many wrong PINs: logins refused for this many more seconds.
+    RateLimited(u64),
     InvalidRoute(String),
     ChannelClosed,
     Serialization(String),
@@ -20,6 +22,9 @@ impl fmt::Display for ControlError {
             Self::Io(err) => write!(f, "control I/O error: {err}"),
             Self::Protocol(msg) => write!(f, "control protocol error: {msg}"),
             Self::AuthDenied(msg) => write!(f, "control auth denied: {msg}"),
+            Self::RateLimited(secs) => {
+                write!(f, "too many wrong PINs; try again in {secs} s")
+            }
             Self::InvalidRoute(msg) => write!(f, "invalid control route: {msg}"),
             Self::ChannelClosed => write!(f, "control dispatch channel closed"),
             Self::Serialization(msg) => write!(f, "serialization error: {msg}"),

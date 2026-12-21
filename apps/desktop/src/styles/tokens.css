@@ -87,8 +87,48 @@ body,
   color: var(--color-text-primary);
 }
 
+/* Native form controls (WebKitGTK draws <select>/<option> with the GTK theme otherwise:
+   light-grey text on white popups was unreadable). */
+:root,
+[data-theme='dark'] {
+  color-scheme: dark;
+}
+[data-theme='sun'] {
+  color-scheme: light;
+}
+select,
+option,
+optgroup {
+  background-color: var(--color-bg-inset);
+  color: var(--color-text-primary);
+}
+
 .tabular-nums {
   font-variant-numeric: tabular-nums;
+}
+
+/* Transport & Slate deck: lay out by the width the deck really has (Sides drawer open or not). */
+.slate-deck-wrap {
+  container: slate-deck / inline-size;
+}
+@container slate-deck (min-width: 1120px) {
+  .slate-deck {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-rows: auto auto auto;
+    align-items: stretch;
+  }
+  .slate-transport { grid-column: 1; grid-row: 1; }
+  .slate-steppers { grid-column: 1; grid-row: 2; }
+  .slate-tc { grid-column: 2; grid-row: 1 / span 2; }
+  .slate-notes { grid-column: 1 / span 2; grid-row: 3; min-width: 0; }
+}
+@container slate-deck (min-width: 1400px) {
+  .slate-deck {
+    grid-template-columns: auto auto minmax(260px, 1fr);
+    grid-template-rows: auto auto;
+  }
+  .slate-notes { grid-column: 3; grid-row: 1 / span 2; }
 }
 
 /* Hardware instrument flat key feel — in @layer components so Tailwind status bg/border utilities win cleanly */

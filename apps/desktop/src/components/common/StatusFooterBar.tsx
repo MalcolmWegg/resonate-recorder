@@ -1,11 +1,13 @@
 import { useLayoutStore } from '../../stores/layoutStore';
 import { useTakesStore } from '../../stores/takesStore';
+import { useTransportStore } from '../../stores/transportStore';
 
 /** Q109: Static status text footer bar (no floating pop-up toasts) + Q84 TAKES drawer toggle. */
 export function StatusFooterBar() {
   const { activeView, statusMessage, takeBrowserOpen, toggleTakeBrowser, toggleShortcutsOpen } =
     useLayoutStore();
   const takeCount = useTakesStore((s) => s.takes.length);
+  const recording = useTransportStore((s) => s.transport === 'recording');
 
   return (
     <footer
@@ -29,7 +31,10 @@ export function StatusFooterBar() {
           </button>
         )}
         <span data-testid="status-footer-text" className="text-text-secondary truncate">
-          {statusMessage}
+          <span className={recording ? 'text-status-rec font-bold' : 'text-text-primary'}>
+            {recording ? '● RECORDING' : 'STOPPED'}
+          </span>
+          {statusMessage ? ` — ${statusMessage}` : ''}
         </span>
       </div>
 

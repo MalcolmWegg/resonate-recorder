@@ -84,8 +84,9 @@ describe('Resonate Recorder Precision Cart UI', () => {
     // Screen 3: Show Playback + Sample Pads
     fireEvent.click(screen.getByRole('button', { name: 'PLAYBACK' }));
     expect(screen.getByLabelText('Show Playback Engine')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: /PLAY CUE/i }));
-    expect(screen.getByRole('button', { name: /STOP CUE/i })).toBeInTheDocument();
+    // No demo cue: nothing can play until a real file is loaded.
+    expect(screen.getByText(/NO CUES LOADED/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /PLAY CUE/i })).toBeDisabled();
 
     // Screen 4: Reports & DPC + Sound Report Modal
     fireEvent.click(screen.getByRole('button', { name: 'REPORTS & DPC' }));

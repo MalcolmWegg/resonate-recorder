@@ -75,10 +75,17 @@ pub fn save_manifest_to_disk(state: &FullStateDto, primary_dir: &Path) {
         sample_rate: state.sample_rate,
         bit_depth: state.bit_depth,
         frame_rate: state.fps.clone(),
-        path_template: rr_storage::DEFAULT_PATH_TEMPLATE.into(),
+        path_template: crate::recorder_meta::DESKTOP_PATH_TEMPLATE.into(),
         track_names: state.tracks.iter().map(|t| t.name.clone()).collect(),
     };
     let _ = manifest.save_atomic(primary_dir);
+}
+
+/// Remove a take's row from `take_log.sqlite` (the WAV itself is archived, never deleted).
+pub fn forget_take(take_id: &str, primary_dir: &Path) -> Result<(), String> {
+    let db = ProjectTakeDb::open(primary_dir).map_err(|e| format!("open take log: {e}"))?;
+    db.delete_take(take_id)
+        .map_err(|e| format!("remove take from log: {e}"))
 }
 
 /// Upsert one recorded or updated take into `take_log.sqlite` + refresh `project.json`.
@@ -107,8 +114,8 @@ pub fn persist_take_and_manifest(take: &TakeDto, state: &FullStateDto, primary_d
             .file_path
             .clone()
             .unwrap_or_else(|| take.filename.clone()),
-        sha256_hex: String::new(),
-        verified_mirror: take.verified,
+        sha256_hex: take.sha256.clone().unwrap_or_default(),
+        verified_mirror: take.mirror_verified == Some(true),
     };
     let _ = db.upsert_take(&rec);
 }
@@ -145,9 +152,12 @@ fn take_record_to_dto(r: TakeRecord, primary_dir: &Path) -> TakeDto {
         notes: r.notes,
         filename,
         file_path: Some(resolved.to_string_lossy().into_owned()),
-        verified: r.verified_mirror,
+        verified: resolved.is_file(),
         track_names: Vec::new(),
         sample_rate: (r.sample_rate > 0).then_some(r.sample_rate),
+        sha256: (!r.sha256_hex.is_empty()).then_some(r.sha256_hex),
+        mirror_verified: r.verified_mirror.then_some(true),
+        backup_path: None,
     }
 }
 

@@ -1,9 +1,15 @@
-import { registerSamplePadFile, triggerSamplePadAudio } from '../../ipc/playbackAudioEngine';
+import { padHasAudio, registerSamplePadFile, triggerSamplePadAudio } from '../../ipc/playbackAudioEngine';
 import { useState } from 'react';
 import { useDiagnosticsStore } from '../../stores/diagnosticsStore';
 
 export function SamplePadGrid() {
-  const { samplePads, triggerSamplePad, loadSamplePadFile } = useDiagnosticsStore();
+  const { samplePads, setSamplePadActive, loadSamplePadFile } = useDiagnosticsStore();
+
+  const trigger = (padId: number, loop: boolean) => {
+    if (!padHasAudio(padId)) return;
+    const playing = triggerSamplePadAudio(padId, loop, () => setSamplePadActive(padId, false));
+    setSamplePadActive(padId, playing);
+  };
   const [showMeta, setShowMeta] = useState(false);
 
   const handleDrop = (padId: number, e: React.DragEvent<HTMLButtonElement>) => {
@@ -39,7 +45,7 @@ export function SamplePadGrid() {
           <button
             key={pad.id}
             type="button"
-            onClick={() => { triggerSamplePad(pad.id); triggerSamplePadAudio(pad.id, pad.loop); }}
+            onClick={() => trigger(pad.id, pad.loop)}
             onDragOver={(e) => e.preventDefault()}
             onDrop={(e) => handleDrop(pad.id, e)}
             style={{ borderColor: pad.active ? pad.color : undefined }}

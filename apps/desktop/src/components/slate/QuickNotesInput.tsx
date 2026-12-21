@@ -34,7 +34,7 @@ export function QuickNotesInput() {
 
       {/* Q73: 1-tap preset chips directly under the Notes input */}
       <div
-        className="flex flex-nowrap items-center gap-1 overflow-x-auto min-w-0"
+        className="flex flex-wrap items-center gap-1 min-w-0"
         aria-label="Quick Note Chips"
       >
         {QUICK_CHIPS.map((chip) => (

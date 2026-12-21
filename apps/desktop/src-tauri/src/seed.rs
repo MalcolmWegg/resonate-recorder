@@ -27,10 +27,10 @@ pub fn build_default_tracks(count: usize) -> Vec<TrackDto> {
         ("MIX R", "MIX", "mix", true, false, false),
         ("BOOM 1", "ISO", "boom", true, false, false),
         ("BOOM 2", "ISO", "boom", true, false, false),
-        ("LAV 1 — MAYA", "ISO", "lav", true, false, false),
-        ("LAV 2 — COLE", "ISO", "lav", true, false, false),
-        ("LAV 3 — DR. LIN", "ISO", "lav", true, false, false),
-        ("LAV 4 — AGENT", "ISO", "lav", true, false, false),
+        ("LAV 1", "ISO", "lav", true, false, false),
+        ("LAV 2", "ISO", "lav", true, false, false),
+        ("LAV 3", "ISO", "lav", true, false, false),
+        ("LAV 4", "ISO", "lav", true, false, false),
         ("PLANT CAR L", "ISO", "plant", false, true, false),
         ("PLANT CAR R", "ISO", "plant", false, false, false),
         ("AMB ST L", "ISO", "amb", false, true, false),
@@ -96,5 +96,8 @@ pub fn test_take() -> TakeDto {
         verified: true,
         track_names: vec!["MIX L".into(), "MIX R".into()],
         sample_rate: Some(48_000),
+        sha256: None,
+        mirror_verified: None,
+        backup_path: None,
     }
 }

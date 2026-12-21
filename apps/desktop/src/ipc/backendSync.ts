@@ -24,6 +24,10 @@ export const BACKEND_BANNER_CODES = [
   'UNPATCHED',
   'REMOTE',
   'ALWAYS_RECORD',
+  'COMPANION',
+  'NO_INPUT',
+  'PREROLL_SHORT',
+  'MIRROR_VERIFY',
 ] as const;
 
 const SYNC_ERROR_CODE = 'BACKEND_SYNC';
@@ -104,6 +108,8 @@ export function applySnapshot(snap: FullStateSnapshot): void {
     useTakesStore.getState().setTakes(snap.takes);
     useDiagnosticsStore.getState().setDrives(snap.drives);
     applyBackendBanners(snap.banners);
+    // Recording may have been stopped elsewhere (hotkey, companion, pedal): drop the close guard.
+    if (snap.transport !== 'recording') useTransportStore.getState().dismissBanner('CLOSE_GUARD');
     lastSlate = pickSlate();
     const flags = trackFlags();
     lastArmed = flags.armed;

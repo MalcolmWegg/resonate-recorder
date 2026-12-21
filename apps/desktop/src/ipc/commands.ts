@@ -150,9 +150,14 @@ export interface CompanionServerInfo {
   pin: string;
   qrUri: string;
   running: boolean;
+  /** Last start error (port busy …), if any. */
+  error?: string | null;
 }
 export const cmdGetCompanionInfo = () =>
   invokeBridge<CompanionServerInfo>('get_companion_info');
+/** Start/stop the LAN Companion (off by default; the choice is remembered). */
+export const cmdSetCompanionEnabled = (enabled: boolean) =>
+  invokeBridge<CompanionServerInfo>('set_companion_enabled', { enabled });
 export const cmdDetectWavBpm = (filePath: string) =>
   invokeBridge<number>('detect_wav_bpm', { filePath });
 export const cmdSaveLiveTimeMachine = (durationSecs = 30) =>

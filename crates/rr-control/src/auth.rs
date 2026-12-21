@@ -61,7 +61,14 @@ pub struct CompanionAuth {
     pin: String,
     session_ttl: Duration,
     sessions: HashMap<String, SessionEntry>,
+    failed_logins: u32,
+    locked_until: Option<Instant>,
 }
+
+/// Wrong PINs tolerated before logins are locked out.
+pub const PIN_FAILURES_BEFORE_LOCKOUT: u32 = 5;
+const LOCKOUT_BASE_SECS: u64 = 30;
+const LOCKOUT_MAX_SECS: u64 = 15 * 60;
 
 impl CompanionAuth {
     /// Create a new auth policy with a freshly generated 6-digit PIN.
@@ -72,6 +79,8 @@ impl CompanionAuth {
             pin: generate_6digit_pin(),
             session_ttl: Duration::from_secs(12 * 3600),
             sessions: HashMap::new(),
+            failed_logins: 0,
+            locked_until: None,
         }
     }
 
@@ -93,6 +102,8 @@ impl CompanionAuth {
             pin: pin_str,
             session_ttl: Duration::from_secs(12 * 3600),
             sessions: HashMap::new(),
+            failed_logins: 0,
+            locked_until: None,
         })
     }
 
@@ -124,10 +135,30 @@ impl CompanionAuth {
     }
 
     /// Exchange the current 6-digit PIN for a Mixer Mode bearer token.
+    /// After [`PIN_FAILURES_BEFORE_LOCKOUT`] consecutive wrong PINs every further attempt —
+    /// right or wrong — is refused for an exponentially growing window (30 s .. 15 min), so the
+    /// 6-digit PIN cannot be brute-forced from the LAN.
     pub fn login_with_pin(&mut self, submitted_pin: &str) -> Result<String> {
+        let now = Instant::now();
+        if let Some(until) = self.locked_until {
+            if until > now {
+                return Err(ControlError::RateLimited(
+                    until.saturating_duration_since(now).as_secs().max(1),
+                ));
+            }
+        }
         if !constant_time_eq(self.pin.as_bytes(), submitted_pin.trim().as_bytes()) {
+            self.failed_logins = self.failed_logins.saturating_add(1);
+            if self.failed_logins >= PIN_FAILURES_BEFORE_LOCKOUT {
+                let exp = (self.failed_logins - PIN_FAILURES_BEFORE_LOCKOUT).min(5);
+                let secs = (LOCKOUT_BASE_SECS << exp).min(LOCKOUT_MAX_SECS);
+                self.locked_until = Some(now + Duration::from_secs(secs));
+                return Err(ControlError::RateLimited(secs));
+            }
             return Err(ControlError::AuthDenied("invalid 6-digit PIN".into()));
         }
+        self.failed_logins = 0;
+        self.locked_until = None;
         let token = Uuid::new_v4().to_string();
         self.sessions.insert(
             token.clone(),

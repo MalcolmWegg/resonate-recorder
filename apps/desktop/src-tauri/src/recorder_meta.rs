@@ -10,6 +10,9 @@ use rr_bwf::{
 use crate::recorder_bridge::RecordStartParams;
 use crate::tc_clock::{local_date_time_strings, parse_frame_rate};
 
+/// Folder/file layout the desktop recorder actually writes (recorded in `project.json`).
+pub const DESKTOP_PATH_TEMPLATE: &str = "{ROLL}/{SCENE}_T{TAKE}.WAV";
+
 pub fn build_roll_take_path(base_dir: &Path, params: &RecordStartParams) -> PathBuf {
     let roll = sanitize_component(&params.roll);
     let scene = sanitize_component(&params.scene);

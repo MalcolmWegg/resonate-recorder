@@ -8,7 +8,7 @@ use std::process::Command;
 use rr_bwf::{read_metadata, resolve_collision, retag_file, RetagMode, RetagUpdate};
 use serde::Deserialize;
 
-use crate::types::{FullStateDto, UiTransportState};
+use crate::types::{FullStateDto, TakeDto, UiTransportState};
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -90,7 +90,24 @@ pub fn retag_take_on_disk(state: &mut FullStateDto, req: RetagTakeReq) -> Result
     if !path.is_file() {
         return Ok("Updated take metadata in session log (file not on disk)".into());
     }
+    let mode_str = write_take_tags(path, take)?;
+    // Keep the mirror copy identical (metadata edits must reach both drives).
+    let mut mirror_note = String::new();
+    if let Some(bp) = take.backup_path.clone() {
+        let bpath = Path::new(&bp);
+        if bpath.is_file() {
+            write_take_tags(bpath, take).map_err(|e| format!("backup copy: {e}"))?;
+            mirror_note = " + backup".into();
+        }
+    }
+    Ok(format!(
+        "Re-tagged {}{mirror_note} ({mode_str})",
+        take.filename
+    ))
+}
 
+/// Rewrite one file's iXML/BEXT from the take's slate fields.
+fn write_take_tags(path: &Path, take: &TakeDto) -> Result<&'static str, String> {
     let existing = read_metadata(path).map_err(|e| format!("read BWF metadata: {e}"))?;
     let mut ixml = existing.ixml.unwrap_or_default();
     ixml.scene = take.scene.clone();
@@ -110,11 +127,10 @@ pub fn retag_take_on_disk(state: &mut FullStateDto, req: RetagTakeReq) -> Result
     )
     .map_err(|e| format!("BWF re-tag failed: {e}"))?;
 
-    let mode_str = match mode {
+    Ok(match mode {
         RetagMode::InPlace => "in-place JUNK fast-path",
         RetagMode::AtomicRewrite => "atomic rewrite",
-    };
-    Ok(format!("Re-tagged {} ({mode_str})", take.filename))
+    })
 }
 
 pub fn trash_take_on_disk(state: &mut FullStateDto, take_id: &str) -> Result<String, String> {

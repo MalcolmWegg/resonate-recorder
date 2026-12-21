@@ -1,34 +1,22 @@
-//! Live `rr-control` HTTP/WS LAN Companion & Stream Deck server, real `rr-playback` Auto-BPM
+//! Remote-control action dispatch + status for the LAN Companion, real `rr-playback` Auto-BPM
 //! analysis, and real rolling-RAM Time-Machine rehearsal BWF capture.
 
-use std::fs;
-use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
-
-use crossbeam_channel::unbounded;
 use rr_bwf::{
     BextChunk, BwfReader, BwfWriter, IxmlMetadata, SampleFormat, WavFormat, WriterConfig,
 };
-use rr_control::{BindMode, ControlAction, ControlStatus, HttpControlServer, HttpServerConfig};
+use rr_control::{ControlAction, ControlStatus};
 use rr_playback::detect_bpm;
 use serde::Serialize;
+use std::fs;
+use std::path::PathBuf;
 use tauri::State;
 
 use crate::commands::SharedEngine;
 use crate::engine_bridge::DesktopEngine;
 use crate::types::UiTransportState;
 
-#[derive(Debug, Clone, Serialize, Default)]
-#[serde(rename_all = "camelCase")]
-pub struct CompanionServerInfoDto {
-    pub url: String,
-    pub pin: String,
-    pub qr_uri: String,
-    pub running: bool,
-}
-
-pub struct SharedCompanionInfo(pub Arc<Mutex<CompanionServerInfoDto>>);
+/// Below this autocorrelation confidence the file has no usable beat (e.g. a steady tone).
+const MIN_BPM_CONFIDENCE: f32 = 0.2;
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -39,7 +27,7 @@ pub struct LiveTimeMachineResultDto {
     pub used_live_buffer: bool,
 }
 
-fn build_control_status(engine: &DesktopEngine) -> ControlStatus {
+pub(crate) fn build_control_status(engine: &DesktopEngine) -> ControlStatus {
     let s = &engine.state;
     let armed = s
         .tracks
@@ -75,7 +63,13 @@ fn build_control_status(engine: &DesktopEngine) -> ControlStatus {
     }
 }
 
-fn dispatch_control_action(engine: &mut DesktopEngine, action: ControlAction) {
+/// Apply a remote action. Returns the id of a take that this action just finished (so the
+/// caller can start its SHA-256 verification), if any.
+pub(crate) fn dispatch_control_action(
+    engine: &mut DesktopEngine,
+    action: ControlAction,
+) -> Option<String> {
+    let newest_before = engine.state.takes.first().map(|t| t.id.clone());
     let result: Result<(), String> = match action {
         ControlAction::Record => engine.start_record().map(|_| ()),
         ControlAction::Stop => engine.stop_record().map(|_| ()),
@@ -119,75 +113,8 @@ fn dispatch_control_action(engine: &mut DesktopEngine, action: ControlAction) {
     }
     // Tell the UI to re-read backend state (it changed outside a UI command).
     engine.bump_state_rev();
-}
-
-/// Start the `rr-control` HTTP/WS LAN Companion & Stream Deck server off the audio thread.
-pub fn spawn_lan_control_server(
-    engine: Arc<Mutex<DesktopEngine>>,
-) -> Arc<Mutex<CompanionServerInfoDto>> {
-    let info = Arc::new(Mutex::new(CompanionServerInfoDto::default()));
-    let info_clone = Arc::clone(&info);
-
-    std::thread::spawn(move || {
-        let (tx, rx) = unbounded();
-        let server_res = HttpControlServer::start(
-            HttpServerConfig {
-                bind_mode: BindMode::LanOptIn,
-                port: 8787,
-                read_only_companion: false,
-                initial_pin: None,
-            },
-            tx.clone(),
-        )
-        .or_else(|_| {
-            HttpControlServer::start(
-                HttpServerConfig {
-                    bind_mode: BindMode::LocalhostOnly,
-                    port: 0,
-                    read_only_companion: false,
-                    initial_pin: None,
-                },
-                tx,
-            )
-        });
-
-        let Ok(server) = server_res else {
-            return;
-        };
-        let addr = server.local_addr();
-        let pin = server.current_pin();
-        let qr = server.qr_pairing_uri();
-        if let Ok(mut g) = info_clone.lock() {
-            g.url = format!("http://{addr}");
-            g.pin = pin;
-            g.qr_uri = qr;
-            g.running = true;
-        }
-
-        loop {
-            while let Ok(ev) = rx.try_recv() {
-                if let Ok(mut guard) = engine.lock() {
-                    dispatch_control_action(&mut guard, ev.action);
-                }
-            }
-            if let Ok(guard) = engine.lock() {
-                let _ = server.update_status(build_control_status(&guard));
-            }
-            std::thread::sleep(Duration::from_millis(200));
-        }
-    });
-
-    info
-}
-
-#[tauri::command]
-pub fn get_companion_info(
-    info: State<'_, SharedCompanionInfo>,
-) -> Result<CompanionServerInfoDto, String> {
-    info.0
-        .lock()
-        .map(|g| g.clone())
-        .map_err(|_| "companion info lock poisoned".into())
+    let newest = engine.state.takes.first().map(|t| t.id.clone());
+    (newest != newest_before).then_some(newest).flatten()
 }
 
 #[tauri::command]
@@ -201,6 +128,9 @@ pub fn detect_wav_bpm(file_path: String) -> Result<f32, String> {
         .read_frames_f32(max_frames, &mut buf)
         .map_err(|e| format!("read WAV frames: {e}"))?;
     let est = detect_bpm(&buf, channels, sr).map_err(|e| format!("BPM detect: {e}"))?;
+    if est.confidence < MIN_BPM_CONFIDENCE {
+        return Err("No clear tempo detected in this file — tap the tempo instead".into());
+    }
     Ok(est.bpm as f32)
 }
 
@@ -209,18 +139,22 @@ pub fn save_live_time_machine(
     engine: State<'_, SharedEngine>,
     duration_secs: Option<u32>,
 ) -> Result<LiveTimeMachineResultDto, String> {
-    let guard = engine
+    let mut guard = engine
         .0
         .lock()
         .map_err(|_| "engine lock poisoned".to_owned())?;
     let want_secs = duration_secs.unwrap_or(30).clamp(2, 60);
+    let end_abs = guard.audio.live_dsp.abs_frames();
     let (live_buf, ch, sr) = guard.audio.live_dsp.snapshot_last_secs(want_secs);
-    let used_live_buffer = !live_buf.is_empty();
-    let (channels, sample_rate, samples) = if used_live_buffer {
-        (ch.min(64) as u16, sr, live_buf)
-    } else {
-        (2_u16, 48_000_u32, vec![0.0_f32; 48_000 * 2 * 2])
-    };
+    if live_buf.is_empty() || ch == 0 {
+        return Err(
+            "No live input is buffered — select an audio interface before saving the Time-Machine"
+                .into(),
+        );
+    }
+    let used_live_buffer = true;
+    let channels = ch.min(64) as u16;
+    let (sample_rate, samples) = (sr, live_buf);
 
     let primary_dir = PathBuf::from(guard.recorder.storage_paths().primary_dir);
     let roll_dir = primary_dir.join(&guard.state.roll);
@@ -240,13 +174,18 @@ pub fn save_live_time_machine(
         tape: guard.state.roll.clone(),
         wild_track: true,
         note: "Time-Machine Rehearsal Capture".into(),
+        tracks: crate::always_record_rescue::input_tracks(channels),
         ..IxmlMetadata::default()
     };
-    let mut writer = BwfWriter::create(
-        &wav_path,
-        WriterConfig::new(fmt, BextChunk::default(), ixml),
-    )
-    .map_err(|e| format!("create Time-Machine WAV: {e}"))?;
+    let frames = (samples.len() / usize::from(channels.max(1))) as u64;
+    let day = crate::tc_clock::SECS_PER_DAY * u64::from(sample_rate.max(1));
+    let end_tr = guard.capture_time_reference(end_abs);
+    let bext = BextChunk {
+        time_reference: (end_tr + day - frames % day) % day,
+        ..BextChunk::default()
+    };
+    let mut writer = BwfWriter::create(&wav_path, WriterConfig::new(fmt, bext, ixml))
+        .map_err(|e| format!("create Time-Machine WAV: {e}"))?;
     writer
         .write_interleaved_f32(&samples)
         .map_err(|e| format!("write Time-Machine frames: {e}"))?;
