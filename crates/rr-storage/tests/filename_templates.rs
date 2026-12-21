@@ -11,7 +11,7 @@ use rr_storage::{
 
 #[test]
 fn templates_wild_track_part_and_collisions() {
-    let root = std::env::temp_dir().join("rr-storage-tpl-test");
+    let root = std::env::temp_dir().join(format!("rr-storage-tpl-test-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).unwrap();
 

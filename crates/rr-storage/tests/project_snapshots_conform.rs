@@ -12,7 +12,7 @@ use rr_storage::{
 
 #[test]
 fn portable_project_db_wal_search_q55_and_mirror_swap() {
-    let base = std::env::temp_dir().join("rr-storage-projdb-test");
+    let base = std::env::temp_dir().join(format!("rr-storage-projdb-test-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
     let prim_proj = base.join("primary/MyFilm");
     let back_proj = base.join("backup/MyFilm");
@@ -122,7 +122,7 @@ fn portable_project_db_wal_search_q55_and_mirror_swap() {
 
 #[test]
 fn conform_place_by_timecode_stitch_and_poly_to_mono() {
-    let base = std::env::temp_dir().join("rr-storage-conform-test");
+    let base = std::env::temp_dir().join(format!("rr-storage-conform-test-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
     std::fs::create_dir_all(&base).unwrap();
 

@@ -13,7 +13,7 @@ use rr_timecode::{FrameRate, Timecode};
 
 #[test]
 fn ct111_a_64ch_stress_and_flat_rss() {
-    let base = std::env::temp_dir().join("rr-chaos-ct111-a");
+    let base = std::env::temp_dir().join(format!("rr-chaos-ct111-a-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
     let primary = base.join("primary");
     let backup = base.join("backup");

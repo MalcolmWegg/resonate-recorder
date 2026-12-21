@@ -23,7 +23,7 @@ use rr_timecode::{FrameRate, Timecode};
 /// CT-111-B: Mid-Take Backup Disconnect (Scenario 1) & ENOSPC Disk Full (Scenario 2) + Catch-Up Sync.
 #[test]
 fn ct111_b_backup_disconnect_enospc_and_catchup() {
-    let base = std::env::temp_dir().join("rr-chaos-ct111-b");
+    let base = std::env::temp_dir().join(format!("rr-chaos-ct111-b-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
 
     // Scenario 1: Backup disconnects mid-take at frame 4,096
@@ -118,7 +118,7 @@ fn ct111_b_backup_disconnect_enospc_and_catchup() {
 /// CT-111-C: Hard Power-Loss Truncation & Recovery verified by external `mediainfo` & `ffprobe`.
 #[test]
 fn ct111_c_hard_power_loss_truncation_and_external_validator_recovery() {
-    let base = std::env::temp_dir().join("rr-chaos-ct111-c");
+    let base = std::env::temp_dir().join(format!("rr-chaos-ct111-c-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
     std::fs::create_dir_all(&base).unwrap();
 
@@ -217,7 +217,7 @@ fn ct111_c_hard_power_loss_truncation_and_external_validator_recovery() {
 /// CT-111-D: RT Callback Jitter / DPC Spike Injection Test (2 ms, 5 ms, 10 ms spikes).
 #[test]
 fn ct111_d_rt_callback_jitter_dpc_spike_injection() {
-    let base = std::env::temp_dir().join("rr-chaos-ct111-d");
+    let base = std::env::temp_dir().join(format!("rr-chaos-ct111-d-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
     let primary = base.join("primary");
 

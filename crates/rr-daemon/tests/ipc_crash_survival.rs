@@ -47,7 +47,8 @@ fn rfc7396_merge_patch_and_watchdog_verdicts() {
 #[cfg(unix)]
 #[test]
 fn daemon_survives_ui_crash_mid_take_and_resyncs_on_reconnect() {
-    let base = std::env::temp_dir().join("rr-daemon-crash-survival");
+    let base =
+        std::env::temp_dir().join(format!("rr-daemon-crash-survival-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
     let primary = base.join("primary");
     let backup = base.join("backup");

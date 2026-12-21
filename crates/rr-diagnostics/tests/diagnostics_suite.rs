@@ -98,7 +98,7 @@ fn wedge_detector_ignores_silence_catches_stuck_dma_and_trips_circuit_breaker() 
 
 #[test]
 fn preflight_etw_set_mode_and_power_monitor() {
-    let tmp = std::env::temp_dir().join("rr-diag-preflight-test");
+    let tmp = std::env::temp_dir().join(format!("rr-diag-preflight-test-{}", std::process::id()));
     let _ = std::fs::create_dir_all(&tmp);
     let inputs = HostAuditInputs {
         defender_excluded_paths: false,

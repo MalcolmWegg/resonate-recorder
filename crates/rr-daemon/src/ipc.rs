@@ -225,10 +225,10 @@ pub use windows_ipc::{IpcClient, IpcServer};
 pub fn temp_ipc_path(name: &str) -> PathBuf {
     #[cfg(windows)]
     {
-        PathBuf::from(format!(r"\\.\pipe\rr-test-{name}"))
+        PathBuf::from(format!(r"\\.\pipe\rr-test-{name}-{}", std::process::id()))
     }
     #[cfg(not(windows))]
     {
-        std::env::temp_dir().join(format!("rr-test-{name}.sock"))
+        std::env::temp_dir().join(format!("rr-test-{name}-{}.sock", std::process::id()))
     }
 }
