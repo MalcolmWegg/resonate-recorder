@@ -1,6 +1,6 @@
 [package]
 name = "resonate-desktop"
-version = "0.1.1"
+version = "0.1.2"
 edition = "2021"
 license = "AGPL-3.0-only"
 description = "Resonate Recorder Tauri v2 desktop precision cart shell"
@@ -27,6 +27,8 @@ rr-intelligence = { path = "../../../crates/rr-intelligence" }
 rr-control = { path = "../../../crates/rr-control" }
 rr-playback = { path = "../../../crates/rr-playback" }
 crossbeam-channel = "0.5"
+rtrb = "0.3"
+time = { version = "0.3", features = ["local-offset", "macros"] }
 
 [features]
 custom-protocol = ["tauri/custom-protocol"]

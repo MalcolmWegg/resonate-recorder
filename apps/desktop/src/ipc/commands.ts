@@ -28,6 +28,8 @@ export const cmdSetSlate = (payload: {
 }) => invokeBridge<FullStateSnapshot>('set_slate', payload);
 export const cmdSetTrackArm = (index: number, armed: boolean) =>
   invokeBridge<FullStateSnapshot>('set_track_arm', { index, armed });
+export const cmdSyncTracks = (armed: boolean[], solo: boolean[]) =>
+  invokeBridge<FullStateSnapshot>('sync_tracks', { armed, solo });
 export const cmdSetTrackSolo = (index: number, additive: boolean) =>
   invokeBridge<FullStateSnapshot>('set_track_solo', { index, additive });
 export const cmdClearAllClips = () => invokeBridge<void>('clear_all_clips');
@@ -204,10 +206,6 @@ export const cmdSetMonitorState = (patch: {
   mixLimiterEnabled?: boolean;
 }) => invokeBridge<void>('set_monitor_state', { patch });
 
-export async function cmdSetAudioFormat(
-  sampleRate: number,
-  bitDepth: number,
-  fps: string,
-): Promise<void> {
-  await invokeBridge('set_audio_format', { sampleRate, bitDepth, fps });
-}
+/** Rejects (with the backend's reason) if refused, e.g. while recording. */
+export const cmdSetAudioFormat = (sampleRate: number, bitDepth: number, fps: string) =>
+  invokeBridge<FullStateSnapshot>('set_audio_format', { sampleRate, bitDepth, fps });

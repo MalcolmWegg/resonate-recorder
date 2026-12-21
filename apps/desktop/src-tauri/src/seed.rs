@@ -1,37 +1,10 @@
-//! Default cart tracks, drives, and initial takes for Virtual Test Signal startup.
+//! Default cart tracks and monitor settings.
 
-use crate::types::{DriveDto, MonitorDto, TakeDto, TrackDto};
+#[cfg(test)]
+use crate::types::TakeDto;
+use crate::types::{MonitorDto, TrackDto};
 
 pub const DEFAULT_TRACK_COUNT: usize = 16;
-
-pub fn build_default_drives() -> Vec<DriveDto> {
-    vec![
-        DriveDto {
-            id: "primary".into(),
-            role: "PRIMARY".into(),
-            label: "PROD_NVME_A".into(),
-            path: "D:\\Resonate_Rolls".into(),
-            volume_guid: "\\\\?\\Volume{a100-4800-9000-0001}\\".into(),
-            free_gb: 1420.0,
-            remaining_hhmm: "68:20".into(),
-            status: "OK".into(),
-            queue_pct: 2,
-            verified_count: 3,
-        },
-        DriveDto {
-            id: "backup".into(),
-            role: "BACKUP".into(),
-            label: "DIT_SD_B".into(),
-            path: "E:\\Resonate_Mirror".into(),
-            volume_guid: "\\\\?\\Volume{b200-4800-9000-0002}\\".into(),
-            free_gb: 242.5,
-            remaining_hhmm: "11:40".into(),
-            status: "OK".into(),
-            queue_pct: 3,
-            verified_count: 3,
-        },
-    ]
-}
 
 pub fn build_default_monitor() -> MonitorDto {
     MonitorDto {
@@ -102,76 +75,26 @@ pub fn build_default_tracks(count: usize) -> Vec<TrackDto> {
         .collect()
 }
 
-pub fn build_seed_takes() -> Vec<TakeDto> {
-    vec![
-        TakeDto {
-            id: "tk-0003".into(),
-            scene: "12A".into(),
-            take: 3,
-            roll: "S001".into(),
-            tc_start: "01:21:14:08".into(),
-            duration_secs: 142.5,
-            duration_tc: "00:02:22".into(),
-            track_count: 8,
-            circled: true,
-            wild_track: false,
-            false_take: false,
-            notes: "Clean boom; slight AC hum at tail".into(),
-            filename: "12A_T03.WAV".into(),
-            file_path: None,
-            verified: true,
-            track_names: vec![
-                "MIX L".into(),
-                "MIX R".into(),
-                "BOOM 1".into(),
-                "LAV 1 — MAYA".into(),
-            ],
-        },
-        TakeDto {
-            id: "tk-0002".into(),
-            scene: "12A".into(),
-            take: 2,
-            roll: "S001".into(),
-            tc_start: "01:18:40:12".into(),
-            duration_secs: 28.0,
-            duration_tc: "00:00:28".into(),
-            track_count: 8,
-            circled: false,
-            wild_track: false,
-            false_take: true,
-            notes: "Plane overhead — False start".into(),
-            filename: "12A_T02.WAV".into(),
-            file_path: None,
-            verified: true,
-            track_names: vec![
-                "MIX L".into(),
-                "MIX R".into(),
-                "BOOM 1".into(),
-                "LAV 1 — MAYA".into(),
-            ],
-        },
-        TakeDto {
-            id: "tk-0001".into(),
-            scene: "12A".into(),
-            take: 1,
-            roll: "S001".into(),
-            tc_start: "01:14:02:00".into(),
-            duration_secs: 64.0,
-            duration_tc: "00:01:04".into(),
-            track_count: 8,
-            circled: false,
-            wild_track: true,
-            false_take: false,
-            notes: "Room tone — Stage A quiet".into(),
-            filename: "12A_WILD_T01.WAV".into(),
-            file_path: None,
-            verified: true,
-            track_names: vec![
-                "MIX L".into(),
-                "MIX R".into(),
-                "BOOM 1".into(),
-                "BOOM 2".into(),
-            ],
-        },
-    ]
+/// Test-only take fixture (never shown to users).
+#[cfg(test)]
+pub fn test_take() -> TakeDto {
+    TakeDto {
+        id: "tk-test".into(),
+        scene: "12A".into(),
+        take: 3,
+        roll: "S001".into(),
+        tc_start: "01:21:14:08".into(),
+        duration_secs: 142.5,
+        duration_tc: "00:02:22".into(),
+        track_count: 8,
+        circled: true,
+        wild_track: false,
+        false_take: false,
+        notes: "fixture".into(),
+        filename: "12A_T03.WAV".into(),
+        file_path: None,
+        verified: true,
+        track_names: vec!["MIX L".into(), "MIX R".into()],
+        sample_rate: Some(48_000),
+    }
 }

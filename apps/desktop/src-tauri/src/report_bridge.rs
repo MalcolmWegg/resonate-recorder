@@ -1,12 +1,14 @@
 //! Bridges UI take rows to `rr-reports` (PDF, CSV, ALE, RPP) and `rr-diagnostics` Pre-Flight.
 
+use crate::tc_clock::{
+    local_date_time_strings, local_utc_offset_secs, parse_frame_rate, tc_end_str, tc_str_to_samples,
+};
 use rr_diagnostics::{run_preflight, HostAuditInputs, PreflightReport};
 use rr_reports::{
     format_duration_tc, render_avid_ale, render_reaper_rpp, render_sound_report_csv,
     render_sound_report_pdf, PageFormat, PdfReportConfig, ProductionInfo, ReportTakeEntry,
     ReportTrackInfo, RollReportData,
 };
-use rr_timecode::FrameRate;
 
 use crate::types::{FullStateDto, ReportExportResultDto};
 
@@ -14,7 +16,7 @@ pub fn export_roll_report(
     state: &FullStateDto,
     format: &str,
 ) -> Result<ReportExportResultDto, String> {
-    let fps = parse_fps(&state.fps);
+    let fps = parse_frame_rate(&state.fps);
     let tracks: Vec<ReportTrackInfo> = state
         .tracks
         .iter()
@@ -29,33 +31,40 @@ pub fn export_roll_report(
     let takes: Vec<ReportTakeEntry> = state
         .takes
         .iter()
-        .map(|t| ReportTakeEntry {
-            project: state.project.clone(),
-            roll: t.roll.clone(),
-            scene: t.scene.clone(),
-            take: format!("{:02}", t.take),
-            tc_start: t.tc_start.clone(),
-            tc_end: t.tc_start.clone(),
-            duration_secs: t.duration_secs,
-            duration_tc: format_duration_tc(t.duration_secs, fps),
-            time_reference_samples: 0,
-            duration_frames: (t.duration_secs * f64::from(state.sample_rate)) as u64,
-            circled: t.circled,
-            wild_track: t.wild_track,
-            false_take: t.false_take,
-            ltc_free_run: false,
-            driver_auto_reset: false,
-            notes: t.notes.clone(),
-            file_uid: t.id.clone(),
-            sample_rate: state.sample_rate,
-            bit_depth: state.bit_depth,
-            channels: t.track_count as u16,
-            filename: t.filename.clone(),
-            source_path: format!("{}/{}/{}", state.project, t.roll, t.filename),
-            sha256_hex: String::new(),
-            verified_mirror: t.verified,
-            tracks: tracks.clone(),
-            cues: Vec::new(),
+        .map(|t| {
+            let sr = t.sample_rate.unwrap_or(state.sample_rate).max(1);
+            let duration_frames = (t.duration_secs.max(0.0) * f64::from(sr)).round() as u64;
+            ReportTakeEntry {
+                project: state.project.clone(),
+                roll: t.roll.clone(),
+                scene: t.scene.clone(),
+                take: format!("{:02}", t.take),
+                tc_start: t.tc_start.clone(),
+                tc_end: tc_end_str(&t.tc_start, &state.fps, sr, duration_frames),
+                duration_secs: t.duration_secs,
+                duration_tc: format_duration_tc(t.duration_secs, fps),
+                time_reference_samples: tc_str_to_samples(&t.tc_start, &state.fps, sr).unwrap_or(0),
+                duration_frames,
+                circled: t.circled,
+                wild_track: t.wild_track,
+                false_take: t.false_take,
+                ltc_free_run: false,
+                driver_auto_reset: false,
+                notes: t.notes.clone(),
+                file_uid: t.id.clone(),
+                sample_rate: sr,
+                bit_depth: state.bit_depth,
+                channels: t.track_count as u16,
+                filename: t.filename.clone(),
+                source_path: t
+                    .file_path
+                    .clone()
+                    .unwrap_or_else(|| format!("{}/{}/{}", state.project, t.roll, t.filename)),
+                sha256_hex: String::new(),
+                verified_mirror: t.verified,
+                tracks: tracks.clone(),
+                cues: Vec::new(),
+            }
         })
         .collect();
 
@@ -63,11 +72,12 @@ pub fn export_roll_report(
         production: ProductionInfo {
             production_name: state.project.clone(),
             roll: state.roll.clone(),
-            date: "2026-12-14".into(),
-            director: "Production Director".into(),
-            location: "Stage A".into(),
-            sound_mixer: "Malcolm".into(),
-            boom_op: "Boom 1".into(),
+            // Only facts the app actually knows; blank fields print as "-" on the report.
+            date: local_date_time_strings(local_utc_offset_secs()).0,
+            director: String::new(),
+            location: String::new(),
+            sound_mixer: String::new(),
+            boom_op: String::new(),
             fps,
             sample_rate: state.sample_rate,
             bit_depth: state.bit_depth,
@@ -137,15 +147,4 @@ pub fn run_cart_preflight(state: &FullStateDto) -> PreflightReport {
         ..HostAuditInputs::default()
     };
     run_preflight(&inputs)
-}
-
-fn parse_fps(fps: &str) -> FrameRate {
-    match fps {
-        "24" => FrameRate::Fps24,
-        "25" => FrameRate::Fps25,
-        "29.97 DF" => FrameRate::Fps29_97Df,
-        "29.97 NDF" => FrameRate::Fps29_97Ndf,
-        "30" => FrameRate::Fps30,
-        _ => FrameRate::Fps23_976,
-    }
 }

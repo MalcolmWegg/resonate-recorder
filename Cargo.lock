@@ -307,7 +307,7 @@ checksum = "985ede7b27e96936c369ba18787c9178af0ef38d130792fc88e936242a7071c4"
 
 [[package]]
 name = "rr-bwf"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "quick-xml",
  "serde",
@@ -317,7 +317,7 @@ dependencies = [
 
 [[package]]
 name = "rr-control"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "crossbeam-channel",
  "rr-daemon",
@@ -330,7 +330,7 @@ dependencies = [
 
 [[package]]
 name = "rr-core"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "rr-timecode",
  "rtrb",
@@ -339,7 +339,7 @@ dependencies = [
 
 [[package]]
 name = "rr-daemon"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "rr-bwf",
  "rr-core",
@@ -352,7 +352,7 @@ dependencies = [
 
 [[package]]
 name = "rr-diagnostics"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "rtrb",
  "serde",
@@ -361,7 +361,7 @@ dependencies = [
 
 [[package]]
 name = "rr-intelligence"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "flate2",
  "quick-xml",
@@ -375,7 +375,7 @@ dependencies = [
 
 [[package]]
 name = "rr-playback"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "rr-bwf",
  "rr-core",
@@ -387,7 +387,7 @@ dependencies = [
 
 [[package]]
 name = "rr-reports"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "rr-bwf",
  "rr-storage",
@@ -399,7 +399,7 @@ dependencies = [
 
 [[package]]
 name = "rr-storage"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "crossbeam-channel",
  "quick-xml",
@@ -413,7 +413,7 @@ dependencies = [
 
 [[package]]
 name = "rr-timecode"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "serde",
 ]

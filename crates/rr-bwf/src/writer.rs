@@ -153,6 +153,28 @@ impl BwfWriter {
         Ok(())
     }
 
+    /// Update the BEXT `TimeReference` (samples since midnight) after the file was created,
+    /// e.g. once the exact first-sample position is known. Persisted immediately via a
+    /// header flush; the BEXT chunk size never changes so the `data` offset is unaffected.
+    pub fn set_time_reference(&mut self, samples_since_midnight: u64) -> Result<()> {
+        self.bext.time_reference = samples_since_midnight;
+        let body = self.bext.to_bytes();
+        if body.len() != self.meta_encoded.bext_body.len() {
+            return Err(BwfError::InvalidHeader(format!(
+                "bext size changed on TimeReference update: {} != {}",
+                body.len(),
+                self.meta_encoded.bext_body.len()
+            )));
+        }
+        self.meta_encoded.bext_body = body;
+        self.flush_header()
+    }
+
+    /// Current BEXT `TimeReference`.
+    pub fn time_reference(&self) -> u64 {
+        self.bext.time_reference
+    }
+
     /// Finalize RIFF/RF64 sizes, append odd-byte RIFF pad if needed, and `sync_all()`.
     pub fn finalize(mut self) -> Result<PathBuf> {
         self.finalize_inner()?;

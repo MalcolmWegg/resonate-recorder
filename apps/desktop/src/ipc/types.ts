@@ -53,6 +53,8 @@ export interface TakeEntry {
   filePath?: string | null;
   verified: boolean;
   trackNames: string[];
+  /** Sample rate the take was actually recorded at (absent for legacy rows). */
+  sampleRate?: number;
 }
 
 export interface DriveInfo {
@@ -93,6 +95,13 @@ export interface MeterFrame {
   dpcPeakUs: number;
   dpcP99Us: number;
   dpcSeverity: 'GREEN' | 'AMBER' | 'RED';
+  /** Desktop backend only: active timecode source label (e.g. `LTC IN 16`, `TOD (system clock)`). */
+  tcSource?: string;
+  tcLocked?: boolean;
+  /** Desktop backend only: backend-raised health banners. */
+  banners?: StatusBanner[];
+  /** Desktop backend only: changes when backend state changed outside a UI command. */
+  stateRev?: number;
 }
 
 export interface StatusBanner {

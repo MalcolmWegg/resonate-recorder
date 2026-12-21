@@ -66,7 +66,7 @@ pub fn mark_false_take(engine: State<'_, SharedEngine>) -> Result<FullStateDto, 
 #[tauri::command]
 pub fn step_scene(engine: State<'_, SharedEngine>, mode: String) -> Result<FullStateDto, String> {
     let mut guard = lock_engine(&engine)?;
-    guard.step_scene(&mode);
+    guard.step_scene(&mode)?;
     Ok(guard.state.clone())
 }
 
@@ -80,21 +80,19 @@ pub fn set_slate(
     wild_armed: Option<bool>,
 ) -> Result<FullStateDto, String> {
     let mut guard = lock_engine(&engine)?;
-    if let Some(s) = scene {
-        guard.state.scene = s;
-    }
-    if let Some(t) = take {
-        guard.state.take = t.max(1);
-    }
-    if let Some(r) = roll {
-        guard.state.roll = r;
-    }
-    if let Some(n) = notes {
-        guard.state.notes = n;
-    }
-    if let Some(w) = wild_armed {
-        guard.state.wild_armed = w;
-    }
+    guard.set_slate(scene, take, roll, notes, wild_armed)?;
+    Ok(guard.state.clone())
+}
+
+/// Push the UI's per-track Arm and Solo flags (index-aligned) in one call.
+#[tauri::command]
+pub fn sync_tracks(
+    engine: State<'_, SharedEngine>,
+    armed: Vec<bool>,
+    solo: Vec<bool>,
+) -> Result<FullStateDto, String> {
+    let mut guard = lock_engine(&engine)?;
+    guard.sync_tracks(&armed, &solo)?;
     Ok(guard.state.clone())
 }
 
@@ -170,39 +168,121 @@ pub async fn list_audio_devices(
     .map_err(|e| format!("audio device scan failed: {e}"))
 }
 
+/// Open `input_id` at `sample_rate` WITHOUT holding the engine lock during the (up to 3 s)
+/// device open, so meters/timecode keep running. Refused while recording.
+async fn reopen_audio_device(
+    shared: Arc<Mutex<DesktopEngine>>,
+    input_id: String,
+    output_id: String,
+    sample_rate: Option<u32>,
+) -> Result<crate::audio_io::AudioDeviceListDto, String> {
+    let req = {
+        let mut guard = shared
+            .lock()
+            .map_err(|_| "engine state lock poisoned".to_owned())?;
+        if guard.is_recording() {
+            return Err("Live-Roll Lock: cannot change the audio interface while recording".into());
+        }
+        if guard.audio.opening {
+            return Err("An audio interface is already being opened".into());
+        }
+        let sr = sample_rate.unwrap_or(guard.state.sample_rate);
+        guard.audio.prepare_open(&input_id, &output_id, sr)
+    };
+    let opened = match req {
+        Some(req) => Some(
+            tauri::async_runtime::spawn_blocking(move || crate::audio_io::open_capture(req))
+                .await
+                .map_err(|e| format!("audio open join error: {e}"))?,
+        ),
+        None => None,
+    };
+    let (a_in, a_out, live, msg, result) = {
+        let mut guard = shared
+            .lock()
+            .map_err(|_| "engine state lock poisoned".to_owned())?;
+        let result = match opened {
+            Some(res) => guard.audio.install(res),
+            None => Ok(()),
+        };
+        reconfigure_always_record(&mut guard);
+        guard.refresh_drives();
+        let (a, b, c, d) = guard.audio.device_status_tuple();
+        (a, b, c, d, result)
+    };
+    result?;
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::audio_io::enumerate_cpal_devices(a_in, a_out, live, msg)
+    })
+    .await
+    .map_err(|e| format!("audio device scan failed: {e}"))
+}
+
+/// (absolute capture frame, TimeReference) used to timestamp Always-Record segments.
+fn always_record_anchor(guard: &mut DesktopEngine) -> (u64, u64) {
+    let abs = guard.audio.live_dsp.abs_frames();
+    (abs, guard.capture_time_reference(abs))
+}
+
+/// Re-arm Always-Record for the current stream layout (channel count / rate may have changed).
+fn reconfigure_always_record(guard: &mut DesktopEngine) {
+    guard.audio.set_always_rec_sink(None);
+    if !guard.always_record.config.enabled || !guard.audio.live_active {
+        return;
+    }
+    let cfg = guard.always_record.config.clone();
+    let state_snap = guard.state.clone();
+    let (ch, sr) = (guard.audio.active_channels, guard.audio.active_sample_rate);
+    let anchor = always_record_anchor(guard);
+    match guard
+        .always_record
+        .configure_and_start(cfg, &state_snap, ch, sr, anchor)
+    {
+        Ok(sink) => guard.audio.set_always_rec_sink(sink),
+        Err(e) => guard.push_banner(
+            "WARNING",
+            "ALWAYS_RECORD",
+            &format!("Always-Record stopped: {e}"),
+        ),
+    }
+}
+
 #[tauri::command]
 pub async fn select_audio_device(
     engine: State<'_, SharedEngine>,
     input_id: String,
     output_id: String,
 ) -> Result<crate::audio_io::AudioDeviceListDto, String> {
-    let eng = std::sync::Arc::clone(&engine.0);
-    tauri::async_runtime::spawn_blocking(move || {
-        let mut guard = eng.lock().map_err(|_| "DesktopEngine mutex poisoned".to_owned())?;
-        guard.audio.select_devices(&input_id, &output_id)
-    })
-    .await
-    .map_err(|e| format!("select audio device join error: {e}"))?
+    reopen_audio_device(Arc::clone(&engine.0), input_id, output_id, None).await
 }
 
 #[tauri::command]
-pub fn set_audio_format(
+pub async fn set_audio_format(
     engine: State<'_, SharedEngine>,
     sample_rate: u32,
     bit_depth: u16,
     fps: String,
-) -> Result<(), String> {
-    let mut guard = lock_engine(&engine)?;
-    if matches!(sample_rate, 44100 | 48000 | 96000 | 192000) {
-        guard.state.sample_rate = sample_rate;
+) -> Result<FullStateDto, String> {
+    let shared = Arc::clone(&engine.0);
+    let reopen = {
+        let mut guard = shared
+            .lock()
+            .map_err(|_| "engine state lock poisoned".to_owned())?;
+        guard.set_audio_format(sample_rate, bit_depth, &fps)?;
+        (guard.audio.live_active && guard.audio.active_sample_rate != sample_rate).then(|| {
+            (
+                guard.audio.active_input_id.clone(),
+                guard.audio.active_output_id.clone(),
+            )
+        })
+    };
+    if let Some((input, output)) = reopen {
+        reopen_audio_device(Arc::clone(&shared), input, output, Some(sample_rate)).await?;
     }
-    if matches!(bit_depth, 16 | 24 | 32) {
-        guard.state.bit_depth = bit_depth;
-    }
-    if !fps.trim().is_empty() {
-        guard.state.fps = fps;
-    }
-    Ok(())
+    let guard = shared
+        .lock()
+        .map_err(|_| "engine state lock poisoned".to_owned())?;
+    Ok(guard.state.clone())
 }
 
 #[tauri::command]
@@ -263,6 +343,9 @@ pub fn set_track_input_source(
 ) -> Result<(), String> {
     let route = crate::input_route::from_wire(input_source);
     let mut guard = lock_engine(&engine)?;
+    if guard.is_recording() && guard.state.tracks.get(index).is_some_and(|t| t.armed) {
+        return Err("Live-Roll Lock: cannot re-patch an armed track while recording".into());
+    }
     crate::take_ops_bridge::set_track_input_state(&mut guard.state, index, route)?;
     // Keep the live HW OUT bus mixer routing in lock-step with the track patch so
     // MIX / IFB / HP feeds follow the crosspoint matrix (unpatched = silent).
@@ -290,14 +373,19 @@ pub fn trash_take(engine: State<'_, SharedEngine>, take_id: String) -> Result<St
 #[tauri::command]
 pub async fn pick_folder(title: Option<String>) -> Result<Option<String>, String> {
     let heading = title.unwrap_or_else(|| "Select Folder".to_owned());
-    tauri::async_runtime::spawn_blocking(move || crate::take_ops_bridge::pick_folder_native(&heading))
-        .await
-        .map_err(|e| format!("folder picker join error: {e}"))?
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::take_ops_bridge::pick_folder_native(&heading)
+    })
+    .await
+    .map_err(|e| format!("folder picker join error: {e}"))?
 }
 
 #[tauri::command]
 pub fn set_pre_roll_secs(engine: State<'_, SharedEngine>, secs: u8) -> Result<u8, String> {
     let mut guard = lock_engine(&engine)?;
+    if guard.is_recording() {
+        return Err("Live-Roll Lock: cannot change pre-roll while recording".into());
+    }
     let clamped = secs.min(15);
     guard.state.pre_roll_secs = clamped;
     Ok(clamped)
@@ -316,12 +404,19 @@ pub fn set_always_record_config(
     config: crate::always_record_bridge::AlwaysRecordConfigDto,
 ) -> Result<crate::always_record_bridge::AlwaysRecordStatusDto, String> {
     let mut guard = lock_engine(&engine)?;
-    let src_ch = guard.audio.active_channels.max(2);
-    let sr = guard.audio.active_sample_rate.max(48_000);
+    let (src_ch, sr) = if guard.audio.live_active {
+        (
+            guard.audio.active_channels.max(1),
+            guard.audio.active_sample_rate,
+        )
+    } else {
+        (2, guard.state.sample_rate)
+    };
     let state_snap = guard.state.clone();
+    let anchor = always_record_anchor(&mut guard);
     let sink = guard
         .always_record
-        .configure_and_start(config, &state_snap, src_ch, sr)?;
+        .configure_and_start(config, &state_snap, src_ch, sr, anchor)?;
     guard.audio.set_always_rec_sink(sink);
     Ok(guard.always_record.status())
 }
@@ -340,15 +435,27 @@ pub fn rescue_missed_take(
 ) -> Result<crate::types::TakeDto, String> {
     let mut guard = lock_engine(&engine)?;
     let want = duration_secs.unwrap_or(180).clamp(10, 600);
-    let (ram_buf, ram_ch, ram_sr) = guard.audio.live_dsp.snapshot_last_secs(want.min(60));
+    let (ram_buf, ram_ch, ram_sr, ram_end_abs) = if guard.audio.live_active {
+        guard.audio.live_dsp.snapshot_tail(want.min(60))
+    } else {
+        (Vec::new(), 2, guard.state.sample_rate, 0)
+    };
+    let ram = crate::always_record_rescue::RamTail {
+        samples: &ram_buf,
+        channels: ram_ch,
+        sample_rate: ram_sr,
+        end_time_reference: guard.capture_time_reference(ram_end_abs),
+    };
     let pdir = std::path::PathBuf::from(guard.recorder.storage_paths().primary_dir);
-    let target_dir = guard.always_record.config.target_dir.clone();
-    let take = crate::always_record_bridge::rescue_missed_take_to_roll(
+    let target_dir = if guard.always_record.config.enabled {
+        guard.always_record.config.target_dir.clone()
+    } else {
+        String::new()
+    };
+    let take = crate::always_record_rescue::rescue_last_secs_to_roll(
         &target_dir,
-        &ram_buf,
-        ram_ch,
-        ram_sr,
         want,
+        ram,
         &guard.state,
         &pdir,
     )?;
@@ -385,7 +492,9 @@ pub fn set_track_dsp(
 ) -> Result<(), String> {
     let mut guard = lock_engine(&engine)?;
     let mut state_clone = guard.state.clone();
-    guard.monitor_dsp.apply_track_patch(&mut state_clone, patch)?;
+    guard
+        .monitor_dsp
+        .apply_track_patch(&mut state_clone, patch)?;
     guard.state = state_clone;
     Ok(())
 }
@@ -397,7 +506,9 @@ pub fn set_monitor_state(
 ) -> Result<(), String> {
     let mut guard = lock_engine(&engine)?;
     let mut state_clone = guard.state.clone();
-    guard.monitor_dsp.apply_monitor_patch(&mut state_clone, patch);
+    guard
+        .monitor_dsp
+        .apply_monitor_patch(&mut state_clone, patch);
     guard.state = state_clone;
     Ok(())
 }

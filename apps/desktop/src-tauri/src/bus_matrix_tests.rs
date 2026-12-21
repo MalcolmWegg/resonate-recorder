@@ -166,3 +166,41 @@ fn ltc_out_bus_generates_valid_smpte_frames() {
         "LTC OUT bus must decode as valid SMPTE frames"
     );
 }
+
+#[test]
+fn resamples_44k1_input_to_48k_output_without_fifo_runaway() {
+    let mut m = OutputBusMixer::new(16);
+    m.state.enabled = true;
+    m.configure_sample_rate(48_000);
+    m.set_track_input_source(2, Some(0));
+    let mut out = vec![0.0f32; 480 * 8];
+    let mut tail_ok = true;
+    // 4 seconds: input callbacks of 441 frames @ 44.1k vs output blocks of 480 @ 48k (10 ms each).
+    for block in 0..400 {
+        m.push_live_input_at(&stereo_block(441, 0.4, 0.4), 2, 44_100);
+        m.render_live_block(&mut out, 8, 48_000);
+        if block > 200 {
+            // MIX L (ch index 2) must carry continuous audio once primed.
+            tail_ok &= out.as_chunks::<8>().0.iter().all(|f| f[2] > 0.1);
+        }
+    }
+    assert!(tail_ok, "resampled MIX L must be continuous after priming");
+    let fill = m.live_frames_buffered() as f64;
+    assert!(
+        (fill - RESAMPLE_TARGET_FRAMES).abs() < 600.0,
+        "drift servo keeps FIFO near target, got {fill}"
+    );
+}
+
+#[test]
+fn ltc_out_jams_to_cart_timecode_and_rate() {
+    let mut m = OutputBusMixer::new(16);
+    m.jam_ltc_out(Timecode::new(10, 0, 0, 0), FrameRate::Fps25);
+    assert_eq!(m.ltc_rate, FrameRate::Fps25);
+    assert_eq!(m.ltc_frame_tc, Timecode::new(10, 0, 0, 0));
+    // Within one frame: no re-jam.
+    m.jam_ltc_out(Timecode::new(10, 0, 0, 1), FrameRate::Fps25);
+    assert_eq!(m.ltc_frame_tc, Timecode::new(10, 0, 0, 0));
+    m.jam_ltc_out(Timecode::new(11, 0, 0, 0), FrameRate::Fps25);
+    assert_eq!(m.ltc_frame_tc, Timecode::new(11, 0, 0, 0));
+}

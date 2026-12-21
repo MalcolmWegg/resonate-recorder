@@ -104,7 +104,11 @@ impl LiveMonitorDsp {
     }
 
     /// Sync per-track DSP parameters from `DesktopEngine` state.
-    pub fn apply_track_patch(&self, state: &mut FullStateDto, patch: TrackDspPatchDto) -> Result<(), String> {
+    pub fn apply_track_patch(
+        &self,
+        state: &mut FullStateDto,
+        patch: TrackDspPatchDto,
+    ) -> Result<(), String> {
         let tr = state
             .tracks
             .get_mut(patch.index)
@@ -306,9 +310,15 @@ mod tests {
         let mut buf = vec![0.5_f32; 4800 * 2];
         let mon = dsp.process_and_mix_monitor(&mut buf, 2, 48_000);
         let tail_abs = buf[buf.len() - 2].abs();
-        assert!(tail_abs < 0.05, "120Hz HPF should attenuate DC, got {tail_abs}");
+        assert!(
+            tail_abs < 0.05,
+            "120Hz HPF should attenuate DC, got {tail_abs}"
+        );
         // Dim -20dB keeps monitor output <= 0.12
         let mon_tail = mon[mon.len() - 1].abs();
-        assert!(mon_tail < 0.12, "DIM -20dB should attenuate monitor, got {mon_tail}");
+        assert!(
+            mon_tail < 0.12,
+            "DIM -20dB should attenuate monitor, got {mon_tail}"
+        );
     }
 }

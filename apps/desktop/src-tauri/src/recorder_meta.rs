@@ -1,7 +1,6 @@
 //! BEXT v2 & iXML 2.10 metadata construction helpers for `recorder_bridge`.
 
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use rr_bwf::{
     resolve_collision, sanitize_component, BextChunk, IxmlMetadata, SpeedInfo, TrackFunction,
@@ -9,6 +8,7 @@ use rr_bwf::{
 };
 
 use crate::recorder_bridge::RecordStartParams;
+use crate::tc_clock::{local_date_time_strings, parse_frame_rate};
 
 pub fn build_roll_take_path(base_dir: &Path, params: &RecordStartParams) -> PathBuf {
     let roll = sanitize_component(&params.roll);
@@ -26,11 +26,13 @@ pub fn build_bwf_metadata(
     sample_rate: u32,
     wav_format: &WavFormat,
 ) -> (BextChunk, IxmlMetadata) {
-    let (date_str, time_str) = current_utc_date_time();
+    let (date_str, time_str) = local_date_time_strings(params.utc_offset_secs);
+    // TimeReference is set once the exact first-sample position is known
+    // (`DiskRecorder::set_time_reference`), see `DesktopEngine::start_record`.
     let mut bext = BextChunk {
         origination_date: date_str,
         origination_time: time_str,
-        time_reference: parse_tc_to_samples(&params.tc_start, sample_rate),
+        time_reference: 0,
         ..BextChunk::default()
     };
     let line = BextChunk::format_coding_history_line(
@@ -41,7 +43,7 @@ pub fn build_bwf_metadata(
         &bext.origination_date,
         &bext.origination_time,
         1,
-        "UTC",
+        &utc_offset_label(params.utc_offset_secs),
         None,
     );
     bext.append_coding_history(&line);
@@ -57,14 +59,9 @@ pub fn build_bwf_metadata(
             function: TrackFunction::parse(role),
         })
         .collect();
-    let (rate_str, flag) = match params.fps.trim() {
-        "24" => ("24/1", "NDF"),
-        "25" => ("25/1", "NDF"),
-        "29.97 DF" => ("30000/1001", "DF"),
-        "29.97 NDF" => ("30000/1001", "NDF"),
-        "30" => ("30/1", "NDF"),
-        _ => ("24000/1001", "NDF"),
-    };
+    let rate = parse_frame_rate(&params.fps);
+    let (num, den) = rate.rational_fps();
+    let flag = if rate.is_drop_frame() { "DF" } else { "NDF" };
     let ixml = IxmlMetadata {
         project: params.project.clone(),
         scene: params.scene.clone(),
@@ -73,7 +70,7 @@ pub fn build_bwf_metadata(
         wild_track: params.wild_track,
         note: params.notes.clone(),
         speed: SpeedInfo {
-            timecode_rate: rate_str.to_owned(),
+            timecode_rate: format!("{num}/{den}"),
             timecode_flag: Some(flag.to_owned()),
             sample_rate,
         },
@@ -83,35 +80,9 @@ pub fn build_bwf_metadata(
     (bext, ixml)
 }
 
-fn parse_tc_to_samples(tc: &str, sample_rate: u32) -> u64 {
-    let parts: Vec<u64> = tc
-        .split([':', ';'])
-        .filter_map(|p| p.parse().ok())
-        .collect();
-    if parts.len() >= 3 {
-        (parts[0] * 3600 + parts[1] * 60 + parts[2]).saturating_mul(u64::from(sample_rate))
-    } else {
-        0
-    }
-}
-
-fn current_utc_date_time() -> (String, String) {
-    let secs = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
-    let (days, rem) = ((secs / 86_400) as i64, secs % 86_400);
-    let z = days + 719_468;
-    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
-    let doe = (z - era * 146_097) as u64;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = yoe as i64 + era * 400 + i64::from(m <= 2);
-    (
-        format!("{year:04}-{m:02}-{d:02}"),
-        format!("{:02}:{:02}:{:02}", rem / 3600, (rem % 3600) / 60, rem % 60),
-    )
+/// `UTC+HH:MM` / `UTC-HH:MM` label for the BEXT coding history.
+fn utc_offset_label(offset_secs: i64) -> String {
+    let sign = if offset_secs < 0 { '-' } else { '+' };
+    let a = offset_secs.unsigned_abs();
+    format!("UTC{sign}{:02}:{:02}", a / 3600, (a % 3600) / 60)
 }

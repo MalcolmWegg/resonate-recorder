@@ -1,7 +1,8 @@
 import { listen } from '@tauri-apps/api/event';
 import { useEffect } from 'react';
+import { handleMeterFrame, initBackendSync } from '../ipc/backendSync';
 import { isTauriRuntime, subscribeTauriMeters } from '../ipc/daemonClient';
-import { publishMeterFrame } from '../ipc/meterBus';
+import { publishMeterFrame, subscribeMeterFrames } from '../ipc/meterBus';
 import { stepVirtualMeters } from '../ipc/virtualSim';
 import { useDiagnosticsStore } from '../stores/diagnosticsStore';
 import { useIntelligenceStore } from '../stores/intelligenceStore';
@@ -17,7 +18,10 @@ export function useMeterLoop(): void {
     let unlisten: (() => void) | null = null;
 
     let unlistenTranscript: (() => void) | null = null;
+    let unlistenSync: (() => void) | null = null;
     if (isTauriRuntime()) {
+      void initBackendSync();
+      unlistenSync = subscribeMeterFrames(handleMeterFrame);
       void subscribeTauriMeters().then((fn) => {
         if (cancelled) fn();
         else unlisten = fn;
@@ -77,6 +81,7 @@ export function useMeterLoop(): void {
       cancelled = true;
       unlisten?.();
       unlistenTranscript?.();
+      unlistenSync?.();
       window.clearInterval(playbackTimer);
     };
   }, []);

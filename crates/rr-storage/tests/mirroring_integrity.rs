@@ -26,7 +26,7 @@ fn make_bwf_cfg(ch: u16, sr: u32, tref: u64) -> WriterConfig {
 
 #[test]
 fn dual_and_third_mirror_with_autosplit_and_q37_retag() {
-    let base = std::env::temp_dir().join("rr-storage-mirror-test");
+    let base = std::env::temp_dir().join(format!("rr-storage-mirror-test-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
     let primary = base.join("primary");
     let backup = base.join("backup");
@@ -122,7 +122,7 @@ fn dual_and_third_mirror_with_autosplit_and_q37_retag() {
 
 #[test]
 fn backup_disconnect_and_catchup_sync_preserves_primary() {
-    let base = std::env::temp_dir().join("rr-storage-catchup-test");
+    let base = std::env::temp_dir().join(format!("rr-storage-catchup-test-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
     let primary = base.join("primary");
     let backup = base.join("backup");

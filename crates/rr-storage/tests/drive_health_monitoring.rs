@@ -72,7 +72,7 @@ fn q39_remaining_time_and_queue_depth_thresholds() {
 
 #[test]
 fn sd_probe_safe_formatter_guard_and_safe_eject_q32_q33_q40() {
-    let dir = std::env::temp_dir().join("rr-storage-sd-test");
+    let dir = std::env::temp_dir().join(format!("rr-storage-sd-test-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
 

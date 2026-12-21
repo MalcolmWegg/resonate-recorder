@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import { cmdPlayTake, cmdRetagTakeMetadata, cmdStopPlayback, cmdTrashTake } from '../ipc/commands';
 import { useLayoutStore } from './layoutStore';
 import { createInitialSnapshot } from '../ipc/virtualSim';
+import { isTauriRuntime } from '../ipc/daemonClient';
 import type { TakeEntry } from '../ipc/types';
 
 interface TakesStoreState {
@@ -47,10 +48,11 @@ function dispatchNativePlay(
 }
 
 export const useTakesStore = create<TakesStoreState>((set, get) => ({
-  takes: initial.takes,
+  // Desktop app: the take log comes from the recorder backend only (no demo takes).
+  takes: isTauriRuntime() ? [] : initial.takes,
   searchQuery: '',
   allRollsScope: false,
-  selectedTakeId: initial.takes[0]?.id ?? null,
+  selectedTakeId: isTauriRuntime() ? null : (initial.takes[0]?.id ?? null),
   playingTakeId: null,
   playheadSec: 0,
   playbackSoloTrack: null,

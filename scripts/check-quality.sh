@@ -12,7 +12,11 @@ import pathlib, re, sys
 
 bad = []
 pat = re.compile(r'\.(unwrap|expect)\s*\(|\b(panic|todo|unimplemented)!\s*\(')
-for path in sorted(pathlib.Path("crates").glob("*/src/**/*.rs")):
+paths = sorted(pathlib.Path("crates").glob("*/src/**/*.rs"))
+# Desktop backend too (whole-file test modules are named *_tests.rs).
+paths += sorted(p for p in pathlib.Path("apps/desktop/src-tauri/src").glob("**/*.rs")
+                if not p.name.endswith("_tests.rs"))
+for path in paths:
     lines = path.read_text().splitlines()
     for i, line in enumerate(lines, 1):
         if "#[cfg(test)]" in line:
