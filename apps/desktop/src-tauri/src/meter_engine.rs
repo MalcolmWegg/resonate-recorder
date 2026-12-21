@@ -3,6 +3,7 @@
 use std::time::Instant;
 
 use rr_core::{linear_to_dbfs, CLIP_THRESHOLD_DBFS};
+use rr_playback::spectrum::SpectrumAnalyzer;
 
 use crate::audio_io::{LiveAudioSession, VIRTUAL_DEVICE_ID};
 use crate::types::{MeterFrameDto, TrackDto, UiTransportState};
@@ -19,6 +20,104 @@ pub struct MeterProcessor {
     phase: f64,
     virtual_sample_phase: f64,
     bases_buf: Vec<f32>,
+    rta: RtaAnalyzer,
+}
+
+/// FFT window for the live RTA (~85 ms at 48 kHz, ~11.7 Hz bin spacing).
+const RTA_FFT_SIZE: usize = 4096;
+/// Log-spaced display bands, 20 Hz–20 kHz (must match the UI's `binIndexToHz`).
+pub const RTA_BANDS: usize = 64;
+const RTA_MIN_HZ: f32 = 20.0;
+const RTA_MAX_HZ: f32 = 20_000.0;
+/// Reported for every band when no live input feeds the RTA.
+pub const RTA_FLOOR_DB: f32 = -96.0;
+
+/// Real FFT analyzer for the live RTA / spectrogram, folded into log-spaced display bands.
+struct RtaAnalyzer {
+    fft: Option<SpectrumAnalyzer>,
+    sample_rate: u32,
+    window: Vec<f32>,
+}
+
+impl RtaAnalyzer {
+    fn new() -> Self {
+        Self {
+            fft: None,
+            sample_rate: 0,
+            window: vec![0.0; RTA_FFT_SIZE],
+        }
+    }
+
+    fn floor() -> Vec<f32> {
+        vec![RTA_FLOOR_DB; RTA_BANDS]
+    }
+
+    /// Analyze the latest window of `samples` (oldest first) and return `RTA_BANDS` dBFS values.
+    fn analyze(&mut self, sample_rate: u32) -> Vec<f32> {
+        if self.fft.is_none() || self.sample_rate != sample_rate {
+            self.fft = SpectrumAnalyzer::new(RTA_FFT_SIZE, sample_rate, 1).ok();
+            self.sample_rate = sample_rate;
+        }
+        let Some(fft) = self.fft.as_mut() else {
+            return Self::floor();
+        };
+        fft.analyze_window(&self.window);
+        fold_to_log_bands(
+            fft.magnitudes_dbfs(),
+            sample_rate as f32 / RTA_FFT_SIZE as f32,
+        )
+    }
+}
+
+/// Fold linear FFT bins (`bin_hz` apart) into `RTA_BANDS` log-spaced bands centred on the same
+/// frequencies the UI draws. Each band takes the loudest bin inside its edges; bands narrower
+/// than one bin (low end) interpolate the spectrum at the band centre instead.
+pub(crate) fn fold_to_log_bands(mags_db: &[f32], bin_hz: f32) -> Vec<f32> {
+    let lo = RTA_MIN_HZ.log10();
+    let span = RTA_MAX_HZ.log10() - lo;
+    let step = span / (RTA_BANDS - 1) as f32;
+    let last = mags_db.len().saturating_sub(1);
+    let at = |hz: f32| -> f32 {
+        let pos = (hz / bin_hz).clamp(0.0, last as f32);
+        let i = pos.floor() as usize;
+        let j = (i + 1).min(last);
+        let t = pos - i as f32;
+        mags_db[i] + (mags_db[j] - mags_db[i]) * t
+    };
+    (0..RTA_BANDS)
+        .map(|b| {
+            if mags_db.is_empty() || bin_hz <= 0.0 {
+                return RTA_FLOOR_DB;
+            }
+            let centre = lo + b as f32 * step;
+            let f_lo = 10_f32.powf(centre - step * 0.5);
+            let f_hi = 10_f32.powf(centre + step * 0.5);
+            let k_lo = (f_lo / bin_hz).ceil() as usize;
+            let k_hi = ((f_hi / bin_hz).floor() as usize).min(last);
+            let v = if k_lo <= k_hi {
+                mags_db[k_lo..=k_hi]
+                    .iter()
+                    .copied()
+                    .fold(f32::MIN, f32::max)
+            } else {
+                at(10_f32.powf(centre))
+            };
+            v.max(RTA_FLOOR_DB)
+        })
+        .collect()
+}
+
+/// RTA source: hardware channels of PFL'd tracks if any track is PFL'd, otherwise the mix of
+/// every patched, armed, non-LTC track. Returned as a bitmask (bit `ch` = hardware channel).
+pub(crate) fn rta_source_mask(tracks: &[TrackDto]) -> u64 {
+    let any_pfl = tracks.iter().any(|t| t.pfl && t.input_source.is_some());
+    tracks
+        .iter()
+        .filter(|t| !t.ltc_channel)
+        .filter(|t| if any_pfl { t.pfl } else { t.armed && !t.mute })
+        .filter_map(|t| t.input_source)
+        .filter(|&src| src < 64)
+        .fold(0_u64, |m, src| m | (1_u64 << src))
 }
 
 impl MeterProcessor {
@@ -35,6 +134,7 @@ impl MeterProcessor {
             phase: 0.0,
             virtual_sample_phase: 0.0,
             bases_buf: vec![0.0_f32; track_count],
+            rta: RtaAnalyzer::new(),
         }
     }
 
@@ -163,17 +263,15 @@ impl MeterProcessor {
             );
         }
 
-        let avg = self.bases_buf.iter().copied().fold(0.0_f32, f32::max);
-        let spectrum_bins = (0..64)
-            .map(|b| {
-                if avg <= 0.0005 {
-                    -84.0
-                } else {
-                    let shape = (1.0 - (b as f32 / 64.0) * 0.65).max(0.1);
-                    (20.0 * (avg * shape).max(1e-5).log10()).clamp(-84.0, -4.0)
-                }
-            })
-            .collect();
+        // Real RTA: FFT of the live PFL/mix feed captured by the audio tap. No live input = floor.
+        let mask = rta_source_mask(tracks);
+        audio.tap.set_rta_mask(mask);
+        let spectrum_bins = if audio.live_active && mask != 0 {
+            audio.tap.snapshot_rta(&mut self.rta.window);
+            self.rta.analyze(audio.active_sample_rate.max(8_000))
+        } else {
+            RtaAnalyzer::floor()
+        };
 
         let frame = MeterFrameDto {
             timecode: tc,
@@ -233,5 +331,104 @@ impl MeterProcessor {
             }
         }
         buf
+    }
+}
+
+#[cfg(test)]
+mod rta_tests {
+    use super::*;
+
+    fn sine(hz: f32, sr: u32, n: usize, amp: f32) -> Vec<f32> {
+        (0..n)
+            .map(|i| amp * (std::f32::consts::TAU * hz * i as f32 / sr as f32).sin())
+            .collect()
+    }
+
+    fn band_for(hz: f32) -> usize {
+        let lo = RTA_MIN_HZ.log10();
+        let span = RTA_MAX_HZ.log10() - lo;
+        (((hz.log10() - lo) / span) * (RTA_BANDS - 1) as f32).round() as usize
+    }
+
+    #[test]
+    fn sine_peaks_in_its_own_band() {
+        for &hz in &[100.0_f32, 1_000.0, 10_000.0] {
+            let mut rta = RtaAnalyzer::new();
+            rta.window = sine(hz, 48_000, RTA_FFT_SIZE, 0.5);
+            let bands = rta.analyze(48_000);
+            assert_eq!(bands.len(), RTA_BANDS);
+            let (peak_idx, peak_db) = bands
+                .iter()
+                .copied()
+                .enumerate()
+                .fold((0, f32::MIN), |a, (i, v)| if v > a.1 { (i, v) } else { a });
+            let want = band_for(hz);
+            assert!(
+                peak_idx.abs_diff(want) <= 1,
+                "{hz} Hz peaked in band {peak_idx}, want ~{want}"
+            );
+            assert!(
+                (peak_db - (-6.0)).abs() < 1.5,
+                "{hz} Hz read {peak_db} dB, want ~-6"
+            );
+            // Far-away bands must be well below the tone: this is a spectrum, not a level meter.
+            let far = if want > 32 { 5 } else { 58 };
+            assert!(
+                bands[far] < peak_db - 40.0,
+                "{hz} Hz: band {far} = {} dB",
+                bands[far]
+            );
+        }
+    }
+
+    #[test]
+    fn silence_reads_floor() {
+        let mut rta = RtaAnalyzer::new();
+        let bands = rta.analyze(48_000);
+        assert!(bands.iter().all(|&v| v <= RTA_FLOOR_DB + 0.01));
+    }
+
+    fn track(src: Option<usize>, armed: bool, pfl: bool) -> TrackDto {
+        TrackDto {
+            index: 0,
+            number: 1,
+            name: String::new(),
+            role: String::new(),
+            color_group: String::new(),
+            armed,
+            solo: false,
+            pfl,
+            mute: false,
+            stereo_linked_next: false,
+            gain_db: 0.0,
+            pan: 0.0,
+            dugan_mode: String::new(),
+            dugan_weight_db: 0.0,
+            dugan_gr_db: 0.0,
+            input_source: src,
+            ltc_channel: false,
+        }
+    }
+
+    #[test]
+    fn source_is_pfl_else_mix() {
+        let mut tracks = vec![
+            track(Some(0), true, false),
+            track(Some(3), true, false),
+            track(Some(5), false, false),
+        ];
+        assert_eq!(rta_source_mask(&tracks), 0b1001, "mix = patched + armed");
+        tracks[2].pfl = true;
+        assert_eq!(
+            rta_source_mask(&tracks),
+            1 << 5,
+            "PFL overrides mix, even if unarmed"
+        );
+        tracks[2].input_source = None;
+        assert_eq!(
+            rta_source_mask(&tracks),
+            0b1001,
+            "unpatched PFL falls back to mix"
+        );
     }
 }
