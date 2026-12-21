@@ -4,6 +4,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use rr_intelligence::parse_whisper_full_json;
 use rr_storage::{
     list_whisper_models, resolve_current_exe_paths, ProjectManifest, ProjectTakeDb, TakeRecord,
 };
@@ -21,6 +22,19 @@ pub struct TranscriptReadyEvent {
     pub take: u32,
     pub text: String,
     pub model_id: String,
+    /// Sentence-level segments with real times from whisper's token offsets.
+    pub segments: Vec<WorkerSegment>,
+}
+
+/// One transcript segment as the frontend stores it.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkerSegment {
+    pub start_sec: f64,
+    pub end_sec: f64,
+    pub timecode: String,
+    pub text: String,
+    pub confidence: f32,
 }
 
 /// Load persisted `project.json` and SQLite takes from `primary_dir` if present.
@@ -168,6 +182,7 @@ pub fn spawn_post_take_whisper_worker(
     roll: String,
     scene: String,
     take: u32,
+    tc_start: String,
     app: AppHandle,
 ) {
     std::thread::spawn(move || {
@@ -179,33 +194,54 @@ pub fn spawn_post_take_whisper_worker(
             return;
         };
         let model_path = paths.models_dir.join(&model.filename);
+        let json_base = std::env::temp_dir().join(format!("rr-whisper-{take_id}"));
         let out = Command::new("whisper-cli")
-            .args([
-                "-m",
-                &model_path.to_string_lossy(),
-                "-f",
-                &wav_path.to_string_lossy(),
-                "-nt",
-            ])
+            .arg("-m")
+            .arg(&model_path)
+            .arg("-f")
+            .arg(&wav_path)
+            .args(["-np", "-ojf", "-of"])
+            .arg(&json_base)
             .output();
-        if let Ok(res) = out {
-            if res.status.success() {
-                let text = String::from_utf8_lossy(&res.stdout).trim().to_owned();
-                if !text.is_empty() {
-                    let _ = app.emit(
-                        "transcript-ready",
-                        TranscriptReadyEvent {
-                            take_id,
-                            roll,
-                            scene,
-                            take,
-                            text,
-                            model_id: model.id.to_owned(),
-                        },
-                    );
-                }
-            }
+        let json_path = json_base.with_extension("json");
+        let json = std::fs::read_to_string(&json_path).unwrap_or_default();
+        let _ = std::fs::remove_file(&json_path);
+        let Ok(res) = out else {
+            return;
+        };
+        if !res.status.success() {
+            return;
         }
+        let segments: Vec<WorkerSegment> = parse_whisper_full_json(&json, &tc_start)
+            .into_iter()
+            .map(|s| WorkerSegment {
+                start_sec: s.start_sec,
+                end_sec: s.end_sec,
+                timecode: s.timecode,
+                text: s.text,
+                confidence: s.confidence,
+            })
+            .collect();
+        let text = segments
+            .iter()
+            .map(|s| s.text.as_str())
+            .collect::<Vec<_>>()
+            .join(" ");
+        if text.is_empty() {
+            return;
+        }
+        let _ = app.emit(
+            "transcript-ready",
+            TranscriptReadyEvent {
+                take_id,
+                roll,
+                scene,
+                take,
+                text,
+                model_id: model.id.to_owned(),
+                segments,
+            },
+        );
     });
 }
 

@@ -12,6 +12,9 @@ pub mod error;
 pub mod mix_guardian;
 mod mix_guardian_dsp;
 pub mod pdf_extract;
+pub mod pdf_layout;
+mod pdf_layout_lines;
+mod sides_blocks;
 pub mod sides_fdx;
 pub mod sides_model;
 pub mod sides_parser;
@@ -19,6 +22,7 @@ pub mod sides_sync;
 pub mod time_machine;
 pub mod transcript;
 pub mod whisper;
+pub mod whisper_json;
 
 pub use callsheet::{parse_callsheet_csv, suggest_lav_tracks};
 pub use error::{IntelligenceError, Result};
@@ -49,6 +53,7 @@ pub use whisper::{
     TranscriptOutcome, TranscriptWorker, TranscriptionBackend, TranscriptionJob, WhisperCliBackend,
     DPC_PAUSE_THRESHOLD_US,
 };
+pub use whisper_json::parse_whisper_full_json;
 
 /// Return the canonical crate identifier.
 pub fn crate_name() -> &'static str {

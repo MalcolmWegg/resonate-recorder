@@ -63,6 +63,7 @@ pub fn stop_record(
                 latest.roll.clone(),
                 latest.scene.clone(),
                 latest.take,
+                latest.tc_start.clone(),
                 app,
             );
         }

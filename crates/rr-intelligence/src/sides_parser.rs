@@ -3,9 +3,11 @@
 
 use std::collections::HashMap;
 
-use crate::error::Result;
+use crate::error::{IntelligenceError, Result};
 use crate::pdf_extract::extract_pdf_text;
-use crate::sides_model::{DialogueBlock, RevisionColor, ScriptElement, SidesDocument, SidesScene};
+use crate::pdf_layout::read_pdf_layout;
+use crate::sides_blocks::{continues_previous, strip_revision_asterisk, Reader};
+use crate::sides_model::{RevisionColor, ScriptElement, SidesDocument, SidesScene};
 
 /// Known production watermark phrases stripped automatically (`SIDES_INTEGRATION.md` §1).
 const WATERMARK_PHRASES: &[&str] = &[
@@ -20,6 +22,22 @@ const WATERMARK_PHRASES: &[&str] = &[
 /// Parse either raw PDF bytes (`%PDF-...`) or plain Courier screenplay text into a `SidesDocument`.
 pub fn parse_sides_bytes(title: impl Into<String>, bytes: &[u8]) -> Result<SidesDocument> {
     if bytes.starts_with(b"%PDF") {
+        if let Some(layout) = read_pdf_layout(bytes) {
+            if !layout.pages.is_empty() {
+                let mut doc = parse_sides_pages(title, &layout.pages, layout.two_up);
+                doc.watermarks_stripped += layout.non_script_pages_skipped
+                    + usize::from(layout.rotated_glyphs_dropped > 0);
+                doc.raw_pdf_available = true;
+                return Ok(doc);
+            }
+            return Err(IntelligenceError::Parser(if layout.glyph_count == 0 {
+                "this PDF has no text layer (it looks like a scan). Import the script as FDX, \
+                 Fountain or a text-based PDF instead"
+                    .into()
+            } else {
+                "no screenplay pages found in this PDF (no scene headings or character cues)".into()
+            }));
+        }
         let extracted = extract_pdf_text(bytes)?;
         let mut doc = parse_sides_pages(title, &extracted.pages, extracted.two_up_detected);
         doc.raw_pdf_available = true;
@@ -101,15 +119,20 @@ fn parse_sides_pages(title: impl Into<String>, pages: &[String], two_up: bool) -
     };
     let mut has_explicit_scene = false;
     let mut elem_counter = 0usize;
+    let mut next_id = || {
+        elem_counter += 1;
+        format!("el-{elem_counter:04}")
+    };
 
-    let mut idx = 0usize;
-    while idx < cleaned_lines.len() {
-        let (line, revised) = strip_revision_asterisk(&cleaned_lines[idx]);
+    let mut rd = Reader::new(&cleaned_lines);
+    while rd.idx < cleaned_lines.len() {
+        let (line, revised) = strip_revision_asterisk(&cleaned_lines[rd.idx]);
         let trimmed = line.trim();
         if trimmed.is_empty() {
-            idx += 1;
+            rd.idx += 1;
             continue;
         }
+        rd.idx += 1;
 
         if let Some((scene_num, heading)) = parse_scene_heading(trimmed) {
             if has_explicit_scene || !current_scene.elements.is_empty() {
@@ -122,108 +145,47 @@ fn parse_sides_pages(title: impl Into<String>, pages: &[String], two_up: bool) -
                 revised,
                 elements: Vec::new(),
             };
-            idx += 1;
             continue;
         }
 
-        // Q51 Dual Dialogue marker syntax: `CHARACTER A  //  CHARACTER B` or `CHARACTER A ^`
+        // Q51 Dual Dialogue: `CHARACTER A  //  CHARACTER B` (PDF layout emits this form).
         if let Some((left_char, right_char)) = parse_dual_character_header(trimmed) {
-            idx += 1;
-            let mut left_lines = Vec::new();
-            let mut right_lines = Vec::new();
-            let mut any_rev = revised;
-            while idx < cleaned_lines.len() {
-                let (dl, drev) = strip_revision_asterisk(&cleaned_lines[idx]);
-                let dt = dl.trim();
-                if dt.is_empty() || parse_scene_heading(dt).is_some() {
-                    break;
-                }
-                if drev {
-                    any_rev = true;
-                }
-                if let Some((l, r)) = dt.split_once("//") {
-                    if !l.trim().is_empty() {
-                        left_lines.push(l.trim().to_owned());
-                    }
-                    if !r.trim().is_empty() {
-                        right_lines.push(r.trim().to_owned());
-                    }
-                } else {
-                    left_lines.push(dt.to_owned());
-                }
-                idx += 1;
+            let mut el = rd.read_dual(left_char, right_char, revised);
+            if let ScriptElement::DualDialogue { id, .. } = &mut el {
+                *id = next_id();
             }
-            elem_counter += 1;
-            current_scene.elements.push(ScriptElement::DualDialogue {
-                id: format!("el-{elem_counter:04}"),
-                left: DialogueBlock {
-                    character: left_char,
-                    parenthetical: None,
-                    lines: left_lines,
-                    revised: any_rev,
-                    take_links: Vec::new(),
-                },
-                right: DialogueBlock {
-                    character: right_char,
-                    parenthetical: None,
-                    lines: right_lines,
-                    revised: any_rev,
-                    take_links: Vec::new(),
-                },
-                revised: any_rev,
+            current_scene.elements.push(el);
+            continue;
+        }
+
+        if rd.is_cue(&line) {
+            let character = clean_character_name(trimmed);
+            let block = rd.read_dialogue(character.clone(), revised);
+            if block.lines.is_empty() {
+                continue;
+            }
+            if continues_previous(&current_scene.elements, trimmed, &character) {
+                if let Some(ScriptElement::Dialogue { block: prev, .. }) =
+                    current_scene.elements.last_mut()
+                {
+                    prev.lines.extend(block.lines);
+                    prev.revised |= block.revised;
+                }
+                continue;
+            }
+            current_scene.elements.push(ScriptElement::Dialogue {
+                id: next_id(),
+                block,
             });
             continue;
         }
 
-        if is_character_cue(trimmed) {
-            let character = clean_character_name(trimmed);
-            let mut parenthetical = None;
-            let mut dlines = Vec::new();
-            let mut any_rev = revised;
-            idx += 1;
-            while idx < cleaned_lines.len() {
-                let (dl, drev) = strip_revision_asterisk(&cleaned_lines[idx]);
-                let dt = dl.trim();
-                if dt.is_empty() {
-                    idx += 1;
-                    break;
-                }
-                if parse_scene_heading(dt).is_some() || is_character_cue(dt) {
-                    break;
-                }
-                if drev {
-                    any_rev = true;
-                }
-                if dt.starts_with('(') && dt.ends_with(')') && dlines.is_empty() {
-                    parenthetical = Some(dt.to_owned());
-                } else {
-                    dlines.push(dt.to_owned());
-                }
-                idx += 1;
-            }
-            if !dlines.is_empty() {
-                elem_counter += 1;
-                current_scene.elements.push(ScriptElement::Dialogue {
-                    id: format!("el-{elem_counter:04}"),
-                    block: DialogueBlock {
-                        character,
-                        parenthetical,
-                        lines: dlines,
-                        revised: any_rev,
-                        take_links: Vec::new(),
-                    },
-                });
-                continue;
-            }
-        }
-
-        elem_counter += 1;
+        let (text, revised) = rd.read_action(trimmed, revised);
         current_scene.elements.push(ScriptElement::Action {
-            id: format!("el-{elem_counter:04}"),
-            text: trimmed.to_owned(),
+            id: next_id(),
+            text,
             revised,
         });
-        idx += 1;
     }
 
     if !current_scene.elements.is_empty() || has_explicit_scene {
@@ -300,18 +262,7 @@ fn is_page_marker(up: &str) -> bool {
     !no_dot.is_empty() && no_dot.len() <= 4 && no_dot.chars().all(|c| c.is_ascii_digit())
 }
 
-fn strip_revision_asterisk(line: &str) -> (String, bool) {
-    let trimmed_end = line.trim_end();
-    if let Some(without) = trimmed_end.strip_suffix('*') {
-        (without.trim_end().to_owned(), true)
-    } else if let Some(without) = line.trim_start().strip_prefix("* ") {
-        (without.to_owned(), true)
-    } else {
-        (line.to_owned(), false)
-    }
-}
-
-fn parse_scene_heading(line: &str) -> Option<(String, String)> {
+pub(crate) fn parse_scene_heading(line: &str) -> Option<(String, String)> {
     let up = line.to_uppercase();
     let tokens: Vec<&str> = up.split_whitespace().collect();
     if tokens.len() < 2 {
@@ -359,7 +310,7 @@ fn parse_dual_character_header(line: &str) -> Option<(String, String)> {
     }
 }
 
-fn is_character_cue(line: &str) -> bool {
+pub(crate) fn is_character_cue(line: &str) -> bool {
     let t = line.trim();
     if t.is_empty() || t.len() > 36 || t.ends_with(':') || t.ends_with('.') {
         return false;
@@ -375,7 +326,7 @@ fn is_character_cue(line: &str) -> bool {
             .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || " .'-".contains(c))
 }
 
-fn clean_character_name(raw: &str) -> String {
+pub(crate) fn clean_character_name(raw: &str) -> String {
     let without_paren = raw.split('(').next().unwrap_or(raw);
     without_paren
         .trim()

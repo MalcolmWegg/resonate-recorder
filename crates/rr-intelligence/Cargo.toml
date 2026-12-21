@@ -6,6 +6,7 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+pdf-extract = "0.12.1"
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 quick-xml = "0.37"
 rr-bwf = { path = "../rr-bwf" }

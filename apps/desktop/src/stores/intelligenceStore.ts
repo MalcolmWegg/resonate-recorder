@@ -19,6 +19,7 @@ import type {
   TakeTranscriptItem,
   TimeMachineState,
   TranscriptHitItem,
+  WorkerTranscriptEvent,
 } from '../ipc/intelligenceTypes';
 import { useSlateStore } from './slateStore';
 import { useTakesStore } from './takesStore';
@@ -76,7 +77,7 @@ interface IntelligenceStoreState {
   saveTimeMachineRehearsal: (isRecording: boolean) => boolean;
   searchTranscripts: (query: string, activeRoll: string, allRolls: boolean) => TranscriptHitItem[];
   exportTakeSrtLocal: (takeId: string) => string | null;
-  upsertWorkerTranscript: (ev: { takeId: string; roll: string; scene: string; take: number; text: string; modelId: string }) => void;
+  upsertWorkerTranscript: (ev: WorkerTranscriptEvent) => void;
 }
 export const useIntelligenceStore = create<IntelligenceStoreState>((set, get) => ({
   sidesDrawerOpen: initialSidesPrefs.sidesDrawerOpen ?? false,
@@ -157,7 +158,13 @@ export const useIntelligenceStore = create<IntelligenceStoreState>((set, get) =>
         ? URL.createObjectURL(file)
         : null;
     const bytes = Array.from(new Uint8Array(await file.arrayBuffer()));
-    const ipcDoc = await cmdImportSidesPdfBytes(file.name, bytes).catch(() => null);
+    let ipcDoc: Awaited<ReturnType<typeof cmdImportSidesPdfBytes>> | null = null;
+    let reason = 'no scenes found';
+    try {
+      ipcDoc = await cmdImportSidesPdfBytes(file.name, bytes);
+    } catch (err) {
+      reason = String(err).replace(/^(Error: )?parser error: /, '');
+    }
     if (ipcDoc && ipcDoc.scenes.length > 0) {
       const parsed = adaptRustSidesDoc(ipcDoc);
       set({
@@ -169,13 +176,9 @@ export const useIntelligenceStore = create<IntelligenceStoreState>((set, get) =>
       });
       return { ok: true, message: `Extracted ${parsed.scenes.length} scene(s) from ${file.name}.` };
     }
-    set((st) => ({
-      rawPdfUrl: nextUrl,
-      rawPdfFallback: true,
-      sidesDoc: { ...st.sidesDoc, title: file.name },
-      sidesImportOpen: false,
-    }));
-    return { ok: true, message: `Loaded ${file.name} in RAW PDF viewer.` };
+    // Keep the current script; the original pages stay available behind RAW PDF.
+    set({ rawPdfUrl: nextUrl });
+    return { ok: false, message: `Could not read ${file.name}: ${reason}.` };
   },
   importCallSheet: async (csvText, applyToTracks = true) => {
     const ipcRes = await cmdImportCallSheetCsv(csvText, 5).catch(() => null);
@@ -267,7 +270,7 @@ export const useIntelligenceStore = create<IntelligenceStoreState>((set, get) =>
   upsertWorkerTranscript: (ev) =>
     set((s) => ({
       transcripts: [
-        { takeId: ev.takeId, roll: ev.roll, scene: ev.scene, take: ev.take, modelId: ev.modelId, language: 'en', segments: [{ startSec: 0, endSec: 5, timecode: '00:00:00:00', text: ev.text, confidence: 0.95 }] },
+        { takeId: ev.takeId, roll: ev.roll, scene: ev.scene, take: ev.take, modelId: ev.modelId, language: 'en', segments: ev.segments },
         ...s.transcripts.filter((t) => t.takeId !== ev.takeId),
       ],
     })),

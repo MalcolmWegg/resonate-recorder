@@ -48,6 +48,17 @@ export interface TranscriptSegmentItem {
   confidence: number;
 }
 
+/** `transcript-ready` payload from the post-take Whisper worker. */
+export interface WorkerTranscriptEvent {
+  takeId: string;
+  roll: string;
+  scene: string;
+  take: number;
+  text: string;
+  modelId: string;
+  segments: TranscriptSegmentItem[];
+}
+
 export interface TakeTranscriptItem {
   takeId: string;
   roll: string;

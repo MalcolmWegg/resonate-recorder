@@ -5,6 +5,7 @@ import { isTauriRuntime, subscribeTauriMeters } from '../ipc/daemonClient';
 import { publishMeterFrame, subscribeMeterFrames } from '../ipc/meterBus';
 import { stepVirtualMeters } from '../ipc/virtualSim';
 import { cuePositionSec } from '../ipc/showPlayer';
+import type { WorkerTranscriptEvent } from '../ipc/intelligenceTypes';
 import { useDiagnosticsStore } from '../stores/diagnosticsStore';
 import { useIntelligenceStore } from '../stores/intelligenceStore';
 import { useLayoutStore } from '../stores/layoutStore';
@@ -27,7 +28,7 @@ export function useMeterLoop(): void {
         if (cancelled) fn();
         else unlisten = fn;
       });
-      void listen<{ takeId: string; roll: string; scene: string; take: number; text: string; modelId: string }>(
+      void listen<WorkerTranscriptEvent>(
         'transcript-ready',
         (ev) => {
           useIntelligenceStore.getState().upsertWorkerTranscript(ev.payload);
@@ -62,7 +63,6 @@ export function useMeterLoop(): void {
         }
       }
       const diag = useDiagnosticsStore.getState();
-      useIntelligenceStore.getState().setAutoFollowDpcPaused(diag.dpcPeakUs > 1000);
       if (diag.showPlaying) {
         // Playhead comes from the real Web Audio player; null means the cue ended.
         const pos = cuePositionSec();

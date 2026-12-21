@@ -91,6 +91,7 @@ export function SidesToolbar({
         <button
           type="button"
           onClick={onToggleAutoFollow}
+          title="Follows the speaker from the lav meters. Name each lav after its character (e.g. LAV JUNE)."
           className={`hw-key px-2 py-0.5 text-[10px] font-bold ${
             autoFollowDpcPaused
               ? 'border-status-warn text-status-warn bg-bg-panel'

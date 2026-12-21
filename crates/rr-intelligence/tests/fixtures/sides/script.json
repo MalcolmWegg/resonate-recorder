@@ -1,0 +1,36 @@
+{
+ "title": "LOW TIDE",
+ "revision": "BLUE",
+ "scenes": [
+  {"num": "12", "heading": "INT. HARBOR MASTER'S OFFICE - NIGHT", "elements": [
+   {"t": "action", "text": "Rain hammers the window. JUNE OKAFOR (40s, oilskin coat, no patience left) shoulders through the door, dripping onto a chart table buried in tide tables."},
+   {"t": "dialogue", "char": "JUNE", "lines": ["Tell me the Marigold came back.", "Tell me she's tied up at pier four and I'm being dramatic."]},
+   {"t": "action", "text": "THEO VANCE (60s, cardigan, reading glasses on a cord) does not look up from the radio."},
+   {"t": "dialogue", "char": "THEO", "paren": "(quietly)", "lines": ["Last call was twenty past nine. Engine trouble off the north light."]},
+   {"t": "dialogue", "char": "JUNE", "lines": ["And you didn't think to ring me?"], "revised": true},
+   {"t": "dialogue", "char": "THEO", "lines": ["I rang the coast guard. They outrank you."]},
+   {"t": "action", "text": "The radio SPITS static. Both of them freeze."},
+   {"t": "dialogue", "char": "RADIO VOICE", "ext": "(V.O.)", "lines": ["Harbor, this is Marigold. Do you copy? Over."]}
+  ]},
+  {"num": "12A", "heading": "EXT. PIER FOUR - CONTINUOUS", "elements": [
+   {"t": "action", "text": "June runs the length of the pier, flashlight beam bouncing across black water. Theo follows, slower, clutching a handheld radio."},
+   {"t": "dual", "left": {"char": "JUNE", "lines": ["Where are they?"]}, "right": {"char": "THEO", "lines": ["Give them a minute."]}},
+   {"t": "dialogue", "char": "MARA", "ext": "(O.S.)", "lines": ["June! Over here! Throw me the line!"]},
+   {"t": "action", "text": "A small boat noses out of the dark, running lights dead. MARA ELLIS (20s) stands at the bow, soaked to the bone, grinning like an idiot."},
+   {"t": "dialogue", "char": "JUNE", "paren": "(furious, relieved)", "lines": ["You absolute fool. You were supposed to turn back at the buoy.", "Do you know what I've been imagining for the last two hours? Do you have any idea at all what that does to a person?"], "more": true},
+   {"t": "dialogue", "char": "MARA", "lines": ["The buoy was gone, June. Somebody cut it loose."], "revised": true}
+  ]},
+  {"num": "14", "heading": "INT. JUNE'S TRUCK - LATER", "elements": [
+   {"t": "action", "text": "Heater roaring. Mara wrapped in a foil blanket. June grips the wheel and stares straight ahead."},
+   {"t": "dialogue", "char": "MARA", "lines": ["You're going to say it."]},
+   {"t": "dialogue", "char": "JUNE", "lines": ["I'm not going to say anything."]},
+   {"t": "dialogue", "char": "MARA", "lines": ["You're saying it with your face."]},
+   {"t": "dialogue", "char": "JUNE", "paren": "(beat)", "lines": ["Somebody cut the buoy. Out there. In this."]},
+   {"t": "dialogue", "char": "MARA", "lines": ["That's what I said."]},
+   {"t": "dialogue", "char": "JUNE", "lines": ["Then somebody wanted a boat on those rocks tonight. And it wasn't supposed to be yours."]}
+  ]}
+ ],
+ "cover": ["LOW TIDE", "SIDES - SHOOT DAY 14", "Sc. 12, 12A, 14", "BLUE REVISION - 12/18/26"],
+ "callsheet": ["CALL SHEET - DAY 14 OF 32", "GENERAL CREW CALL 6:00P", "CAST  CHARACTER  CALL  H/MU  SET", "1  JUNE OKAFOR  4:30P  4:45P  6:30P", "2  THEO VANCE  5:00P  5:15P  6:30P", "3  MARA ELLIS  5:30P  5:45P  7:15P", "NEAREST HOSPITAL: HARBOR GENERAL, 220 QUAY ST", "WEATHER: RAIN, WIND 25 KTS, SUNSET 4:52P"],
+ "watermark": "CAST COPY 07 - J. RIVERA"
+}

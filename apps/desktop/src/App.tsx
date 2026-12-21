@@ -19,11 +19,13 @@ import { TakeBrowserTable } from './components/takes/TakeBrowserTable';
 import { TitleBar } from './components/top-bar/TitleBar';
 import { useHotkeys } from './hooks/useHotkeys';
 import { useMeterLoop } from './hooks/useMeterLoop';
+import { useSidesAutoFollow } from './hooks/useSidesAutoFollow';
 import { useLayoutStore } from './stores/layoutStore';
 
 export function App() {
   useHotkeys();
   useMeterLoop();
+  useSidesAutoFollow();
 
   const { activeView, uiScale, takeBrowserOpen, guestLocked, guestPin, toggleGuestLock } =
     useLayoutStore();

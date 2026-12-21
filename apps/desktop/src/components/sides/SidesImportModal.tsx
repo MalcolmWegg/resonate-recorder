@@ -50,7 +50,7 @@ export function SidesImportModal() {
       const lower = file.name.toLowerCase();
       if (lower.endsWith('.pdf') || file.type === 'application/pdf') {
         const res = await importSidesPdfFile(file);
-        setStatus(res.message);
+        setStatus(res.ok ? res.message : `Import error: ${res.message}`);
       } else {
         const text = await file.text();
         setTitle(file.name);
@@ -207,7 +207,14 @@ export function SidesImportModal() {
           </>
         )}
 
-        {status && <div className="text-[11px] text-status-ok">{status}</div>}
+        {status && (
+          <div
+            role="status"
+            className={`text-[11px] ${status.startsWith('Import error') ? 'text-status-rec' : 'text-status-ok'}`}
+          >
+            {status}
+          </div>
+        )}
       </div>
     </div>
   );

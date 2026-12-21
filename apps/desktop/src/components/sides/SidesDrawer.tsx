@@ -179,7 +179,7 @@ export function SidesDrawer({ mode = 'drawer' }: { mode?: 'drawer' | 'full' }) {
         rawPdfUrl ? (
           <div className="flex-1 flex flex-col min-h-0 bg-bg-inset">
             <div className="px-2 py-1 bg-bg-panel border-b border-border-soft font-mono text-[10px] text-status-warn font-bold">
-              RAW PDF VIEW — {sidesDoc.title}
+              RAW PDF VIEW — original pages
             </div>
             <iframe src={rawPdfUrl} title={`Raw PDF Sides - ${sidesDoc.title}`} className="flex-1 w-full border-0 bg-white" />
           </div>
