@@ -24,6 +24,8 @@ pub struct CompanionServerInfoDto {
     pub pin: String,
     pub qr_uri: String,
     pub running: bool,
+    /// LAN devices may view sides / status and pin cues without the PIN.
+    pub view_without_pin: bool,
     /// Last start error (port busy ...), if any.
     pub error: Option<String>,
 }
@@ -32,6 +34,7 @@ pub struct CompanionServerInfoDto {
 pub struct CompanionRuntime {
     pub info: CompanionServerInfoDto,
     stop: Option<Arc<AtomicBool>>,
+    worker: Option<std::thread::JoinHandle<()>>,
     /// Latest Sides snapshot from the main window (`push_companion_sides`).
     sides: Arc<Mutex<Option<CompanionSidesSync>>>,
 }
@@ -58,6 +61,15 @@ pub fn start_companion(
     engine: Arc<Mutex<DesktopEngine>>,
     rt: &Arc<Mutex<CompanionRuntime>>,
 ) -> Result<CompanionServerInfoDto, String> {
+    start_with_pin(engine, rt, None)
+}
+
+fn start_with_pin(
+    engine: Arc<Mutex<DesktopEngine>>,
+    rt: &Arc<Mutex<CompanionRuntime>>,
+    pin: Option<String>,
+) -> Result<CompanionServerInfoDto, String> {
+    let view_without_pin = crate::app_settings::load().companion_view_without_pin;
     let mut guard = rt
         .lock()
         .map_err(|_| "companion lock poisoned".to_owned())?;
@@ -69,8 +81,8 @@ pub fn start_companion(
         HttpServerConfig {
             bind_mode: BindMode::LanOptIn,
             port: COMPANION_PORT,
-            read_only_companion: false,
-            initial_pin: None,
+            read_only_companion: view_without_pin,
+            initial_pin: pin,
         },
         tx,
     )
@@ -88,6 +100,7 @@ pub fn start_companion(
         pin: server.current_pin(),
         qr_uri: server.qr_pairing_uri_for(&host),
         running: true,
+        view_without_pin,
         error: None,
     };
     let stop = Arc::new(AtomicBool::new(false));
@@ -96,7 +109,7 @@ pub fn start_companion(
     let sides = guard.sides_slot();
     drop(guard);
 
-    std::thread::spawn(move || {
+    let worker = std::thread::spawn(move || {
         let mut relay = crate::companion_sides::SidesRelay::default();
         while !stop.load(Ordering::SeqCst) {
             while let Ok(ev) = rx.try_recv() {
@@ -118,16 +131,32 @@ pub fn start_companion(
         }
         server.shutdown();
     });
+    if let Ok(mut g) = rt.lock() {
+        g.worker = Some(worker);
+    }
     Ok(info)
 }
 
-/// Stop the server and close its port.
+/// Stop the server and wait until its port is closed (so it can be reopened at once).
 pub fn stop_companion(rt: &Arc<Mutex<CompanionRuntime>>) {
-    if let Ok(mut g) = rt.lock() {
+    let worker = if let Ok(mut g) = rt.lock() {
         if let Some(stop) = g.stop.take() {
             stop.store(true, Ordering::SeqCst);
         }
         g.info = CompanionServerInfoDto::default();
+        g.worker.take()
+    } else {
+        None
+    };
+    if let Some(w) = worker {
+        let _ = w.join();
+    }
+}
+
+fn idle_info() -> CompanionServerInfoDto {
+    CompanionServerInfoDto {
+        view_without_pin: crate::app_settings::load().companion_view_without_pin,
+        ..CompanionServerInfoDto::default()
     }
 }
 
@@ -135,10 +164,12 @@ pub fn stop_companion(rt: &Arc<Mutex<CompanionRuntime>>) {
 pub fn get_companion_info(
     info: State<'_, SharedCompanionInfo>,
 ) -> Result<CompanionServerInfoDto, String> {
-    info.0
+    let live = info
+        .0
         .lock()
         .map(|g| g.info.clone())
-        .map_err(|_| "companion info lock poisoned".into())
+        .map_err(|_| "companion info lock poisoned".to_owned())?;
+    Ok(if live.running { live } else { idle_info() })
 }
 
 /// Turn the LAN Companion on/off and remember the choice across restarts.
@@ -152,8 +183,30 @@ pub fn set_companion_enabled(
         start_companion(Arc::clone(&engine.0), &info.0)
     } else {
         stop_companion(&info.0);
-        Ok(CompanionServerInfoDto::default())
+        Ok(idle_info())
     };
     crate::app_settings::update(|s| s.companion_enabled = enabled)?;
     res
+}
+
+/// Let LAN devices view sides / status and pin cues without the PIN (REC / STOP / slate
+/// still need it). A running server restarts with the same PIN, which drops every open
+/// connection, so turning it off really cuts viewers off.
+#[tauri::command]
+pub fn set_companion_view_without_pin(
+    engine: State<'_, SharedEngine>,
+    info: State<'_, SharedCompanionInfo>,
+    enabled: bool,
+) -> Result<CompanionServerInfoDto, String> {
+    crate::app_settings::update(|s| s.companion_view_without_pin = enabled)?;
+    let (running, pin) = info
+        .0
+        .lock()
+        .map(|g| (g.info.running, g.info.pin.clone()))
+        .map_err(|_| "companion lock poisoned".to_owned())?;
+    if !running {
+        return Ok(idle_info());
+    }
+    stop_companion(&info.0);
+    start_with_pin(Arc::clone(&engine.0), &info.0, Some(pin))
 }

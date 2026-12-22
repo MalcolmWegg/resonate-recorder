@@ -147,6 +147,7 @@ pub fn run() {
             waveform_popout_bridge::open_popout_window,
             companion_bridge::get_companion_info,
             companion_bridge::set_companion_enabled,
+            companion_bridge::set_companion_view_without_pin,
             companion_sides::push_companion_sides,
             control_playback_bridge::detect_wav_bpm,
             control_playback_bridge::save_live_time_machine,

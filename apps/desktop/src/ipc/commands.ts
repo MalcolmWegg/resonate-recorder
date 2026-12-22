@@ -150,6 +150,8 @@ export interface CompanionServerInfo {
   pin: string;
   qrUri: string;
   running: boolean;
+  /** LAN devices may view sides / status and pin cues without the PIN. */
+  viewWithoutPin: boolean;
   /** Last start error (port busy …), if any. */
   error?: string | null;
 }
@@ -158,6 +160,9 @@ export const cmdGetCompanionInfo = () =>
 /** Start/stop the LAN Companion (off by default; the choice is remembered). */
 export const cmdSetCompanionEnabled = (enabled: boolean) =>
   invokeBridge<CompanionServerInfo>('set_companion_enabled', { enabled });
+/** Let the LAN view sides / status without the PIN (REC / STOP still need it). */
+export const cmdSetCompanionViewWithoutPin = (enabled: boolean) =>
+  invokeBridge<CompanionServerInfo>('set_companion_view_without_pin', { enabled });
 export const cmdDetectWavBpm = (filePath: string) =>
   invokeBridge<number>('detect_wav_bpm', { filePath });
 export const cmdSaveLiveTimeMachine = (durationSecs = 30) =>

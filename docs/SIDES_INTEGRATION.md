@@ -17,6 +17,7 @@
   3. **Live LAN Web Companion Sync:** Streams active Scene, color-coded Sides, and live auto-follow cursor to the Boom Operator's iPad/phone over cart Wi-Fi.
      - The main window pushes the live scene (heading, lines with dual dialogue, lav colours and `CH ##` pills, current line, next-speaker label, pinned cues) whenever the scene, script, line or cues change. Cues pinned on the tablet appear in the desktop drawer.
      - Page at `http://<cart-ip>:8787/`: screenplay layout in large type, sticky timecode / REC / scene / take header, auto-scroll to the current line with the next speaker marked, landscape layout, bright-light theme, Add to Home Screen (manifest + Apple meta tags), and a reconnecting banner with auto-reconnect. Self-contained, no CDN.
+     - Optional "View sides without PIN" (Settings, off by default) lets the Boom Op / Script Sup view and pin cues without it; REC / STOP / slate always need the PIN.
      - LAN only, behind the 6-digit PIN (the WebSocket carries the session token as the `rr-token.<token>` subprotocol). Not exposed through the Cloudflare tunnel.
      - Script text from an imported PDF is always rendered as text (`textContent`), and only `#RGB` / `#RRGGBB` colours are used. Tapping a line only picks where a cue is pinned; it never touches a track.
 

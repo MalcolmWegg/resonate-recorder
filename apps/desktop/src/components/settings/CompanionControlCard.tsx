@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { cmdGetCompanionInfo, cmdSetCompanionEnabled, type CompanionServerInfo } from '../../ipc/commands';
+import { cmdGetCompanionInfo, cmdSetCompanionEnabled, cmdSetCompanionViewWithoutPin, type CompanionServerInfo } from '../../ipc/commands';
 
 const errText = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
@@ -16,11 +16,11 @@ export function CompanionControlCard() {
       .catch((err: unknown) => setError(errText(err)));
   };
 
-  const setEnabled = async (enabled: boolean) => {
+  const apply = async (call: () => Promise<CompanionServerInfo | null>) => {
     setBusy(true);
     setError(null);
     try {
-      const res = await cmdSetCompanionEnabled(enabled);
+      const res = await call();
       if (res) setInfo(res);
     } catch (err) {
       setError(errText(err));
@@ -35,6 +35,7 @@ export function CompanionControlCard() {
   }, []);
 
   const running = Boolean(info?.running);
+  const viewWithoutPin = Boolean(info?.viewWithoutPin);
   const shownError = error ?? info?.error ?? null;
 
   return (
@@ -50,7 +51,7 @@ export function CompanionControlCard() {
             aria-checked={running}
             aria-label="LAN Companion"
             disabled={busy || info === null}
-            onClick={() => void setEnabled(!running)}
+            onClick={() => void apply(() => cmdSetCompanionEnabled(!running))}
             className={`hw-key px-2 py-0.5 text-[10px] ${running ? 'border-status-ok text-status-ok' : 'text-text-muted'}`}
           >
             {running ? 'ON' : 'OFF'}
@@ -59,6 +60,21 @@ export function CompanionControlCard() {
             REFRESH
           </button>
         </div>
+      </div>
+
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-text-secondary">VIEW SIDES WITHOUT PIN (BOOM OP / SCRIPT SUP)</span>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={viewWithoutPin}
+          aria-label="View Sides Without PIN"
+          disabled={busy || info === null}
+          onClick={() => void apply(() => cmdSetCompanionViewWithoutPin(!viewWithoutPin))}
+          className={`hw-key px-2 py-0.5 text-[10px] ${viewWithoutPin ? 'border-status-warn text-status-warn' : 'text-text-muted'}`}
+        >
+          {viewWithoutPin ? 'ON' : 'OFF'}
+        </button>
       </div>
 
       {shownError && (
@@ -81,6 +97,12 @@ export function CompanionControlCard() {
           <div className="text-[10px] text-text-muted">
             Anyone on this network with the PIN can control the recorder. Wrong PINs lock out after 5 tries.
           </div>
+          {viewWithoutPin && (
+            <div data-testid="companion-view-warning" className="text-[10px] text-status-warn">
+              Anyone on this network can see the script, timecode and take, and pin cues, without the PIN.
+              REC / STOP / slate still need the PIN.
+            </div>
+          )}
         </div>
       ) : (
         <div className="bg-bg-inset border border-border-soft p-2 text-text-secondary">

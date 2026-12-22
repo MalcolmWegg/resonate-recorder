@@ -18,6 +18,9 @@ pub struct AppSettings {
     pub audio_output_id: Option<String>,
     /// LAN Companion / Stream Deck HTTP server — off unless the operator turns it on.
     pub companion_enabled: bool,
+    /// Let devices on the LAN view sides / status and pin cues without the PIN.
+    /// REC / STOP / slate still need it. Off unless the operator turns it on.
+    pub companion_view_without_pin: bool,
 }
 
 fn settings_path() -> PathBuf {
@@ -68,10 +71,18 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         assert_eq!(load_from(&path), AppSettings::default());
         assert!(!AppSettings::default().companion_enabled);
+        assert!(!AppSettings::default().companion_view_without_pin);
+        // Files written before the setting existed load with it off.
+        assert!(
+            !serde_json::from_str::<AppSettings>(r#"{"companionEnabled":true}"#)
+                .unwrap_or_default()
+                .companion_view_without_pin
+        );
         let s = AppSettings {
             audio_input_id: Some("hw:CARD=US16x08".into()),
             audio_output_id: Some("default".into()),
             companion_enabled: true,
+            companion_view_without_pin: true,
         };
         assert!(save_to(&path, &s).is_ok());
         assert_eq!(load_from(&path), s);
