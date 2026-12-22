@@ -355,4 +355,4 @@ One clock feeds the display, the WAV TimeReference and LTC OUT. It counts captur
 
 **User bits.** Sources: Auto (copy from LTC, else shoot date), Date (`MMDDYY`, `DDMMYY` or `YYMMDD` plus two free digits), Roll, or Custom. They go to iXML `UBITS`, LTC OUT, the CSV report (per take) and the PDF header. The first digit shown is binary group 8 and the last is group 1, matching libltc.
 
-**LTC OUT** is steered inside the output callback, including the reported output latency. Speed is trimmed by at most 0.2 %; an error over half a frame restarts the generator on a frame edge. Input converter delay is not compensated.
+**LTC OUT** is steered inside the output callback, including the reported output latency. Speed is trimmed by at most 0.2 %; a change of the timecode itself restarts the generator on the next frame edge. With no such change, an error over half a frame must last 12 frames first, because sound cards briefly report a wrong latency when another program opens them. Capture block times are smoothed for the same reason (`block_clock.rs`): late, bunched blocks must not move LTC OUT. Input converter delay is not compensated.

@@ -13,6 +13,10 @@ const LEVEL: f32 = 0.35;
 const JUMP_FRAMES: f64 = 0.5;
 /// Largest speed trim while pulling back into line.
 const MAX_TRIM: f64 = 0.002;
+/// Sound cards briefly report a wrong latency (another program opening the device is
+/// enough), so with no TC change the output must look wrong for this many frames in a row
+/// before it is re-started.
+const JUMP_HOLD_FRAMES: u32 = 12;
 
 /// Where the cart's timecode is, published by the engine tick.
 #[derive(Debug, Clone, Copy)]
@@ -27,6 +31,28 @@ pub struct LtcTarget {
     pub running: bool,
 }
 
+impl LtcTarget {
+    /// The timecode itself moved (set, nudged, re-jammed, started or stopped), rather than
+    /// simply counting on from `self`.
+    fn jumps_to(&self, new: &LtcTarget) -> bool {
+        if self.running != new.running || self.rate != new.rate {
+            return true;
+        }
+        let secs = |t: &LtcTarget| t.tr / f64::from(t.sample_rate.max(1));
+        let ran = if !new.running {
+            0.0
+        } else if new.at >= self.at {
+            (new.at - self.at).as_secs_f64()
+        } else {
+            -(self.at - new.at).as_secs_f64()
+        };
+        let fps = self.rate.exact_fps_f64();
+        let day = self.rate.frames_per_day() as f64;
+        let off = (secs(new) - secs(self) - ran) * fps;
+        ((off + day / 2.0).rem_euclid(day) - day / 2.0).abs() > JUMP_FRAMES
+    }
+}
+
 pub struct LtcOut {
     synth: Option<LtcSynth>,
     sample_rate: u32,
@@ -39,6 +65,8 @@ pub struct LtcOut {
     silence: u64,
     /// Smoothed position error in frames.
     err: f64,
+    /// Frames in a row that looked like a jump although the TC itself did not jump.
+    off_frames: u32,
     target: Option<LtcTarget>,
     /// TC position (frames) of sample `sent` = 0 of the current block.
     block_pos: f64,
@@ -58,6 +86,7 @@ impl LtcOut {
             next_frame: None,
             silence: 0,
             err: 0.0,
+            off_frames: 0,
             target: None,
             block_pos: 0.0,
             sent: 0,
@@ -87,6 +116,9 @@ impl LtcOut {
         if let Some(s) = self.synth.as_mut() {
             s.set_user_bits(target.user_bits);
         }
+        if self.target.is_some_and(|old| old.jumps_to(&target)) {
+            self.next_frame = None;
+        }
         self.target = Some(target);
     }
 
@@ -96,6 +128,7 @@ impl LtcOut {
         self.len = 0;
         self.silence = 0;
         self.next_frame = None;
+        self.off_frames = 0;
     }
 
     /// Call once per output block. `latency` = callback to converter.
@@ -141,11 +174,16 @@ impl LtcOut {
                 let half = day as f64 / 2.0;
                 let off = self
                     .next_frame
-                    .map(|f| (want - f as f64 + half).rem_euclid(day as f64) - half)
-                    .filter(|e| e.abs() <= JUMP_FRAMES);
+                    .map(|f| (want - f as f64 + half).rem_euclid(day as f64) - half);
+                self.off_frames = match off {
+                    Some(e) if e.abs() > JUMP_FRAMES => self.off_frames + 1,
+                    _ => 0,
+                };
                 match (off, self.next_frame) {
-                    (Some(e), Some(f)) => {
-                        self.err += 0.1 * (e - self.err);
+                    (Some(e), Some(f)) if self.off_frames < JUMP_HOLD_FRAMES => {
+                        if self.off_frames == 0 {
+                            self.err += 0.1 * (e - self.err);
+                        }
                         trim = (self.err * 0.02).clamp(-MAX_TRIM, MAX_TRIM);
                         f
                     }
@@ -153,6 +191,7 @@ impl LtcOut {
                         // Jump: stay silent up to the next frame edge, then start on it.
                         let edge = (want - 1e-6).ceil();
                         self.err = 0.0;
+                        self.off_frames = 0;
                         self.pos = 0;
                         self.len = 0;
                         self.next_frame = Some(edge.rem_euclid(day as f64) as u64);

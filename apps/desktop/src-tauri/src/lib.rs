@@ -5,6 +5,7 @@ pub mod always_record_rescue;
 pub mod app_settings;
 pub mod audio_io;
 pub mod audio_output;
+pub mod block_clock;
 pub mod bus_matrix;
 pub mod bus_matrix_types;
 pub mod commands;

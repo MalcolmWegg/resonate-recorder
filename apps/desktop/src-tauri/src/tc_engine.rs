@@ -29,7 +29,7 @@ pub struct TapPos {
     pub generation: u32,
     /// Absolute capture frames pushed so far.
     pub abs: u64,
-    /// When the last block arrived.
+    /// When `abs` was reached (delivery hiccups smoothed out).
     pub at: Instant,
     pub sample_rate: u32,
 }

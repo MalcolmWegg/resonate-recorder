@@ -105,3 +105,33 @@ fn jumps_land_on_the_new_timecode_and_stopped_tc_holds_still() {
     assert!(got.len() > 15);
     assert!(got.iter().all(|f| f.frame.tc == held));
 }
+
+/// Seen live: another program opens the sound card and the reported latency is wrong for a
+/// moment. A lasting change is followed, once.
+#[test]
+fn a_brief_latency_glitch_is_ignored_and_a_lasting_change_is_followed_once() {
+    let rate = FrameRate::Fps23_976;
+    let ms = Duration::from_millis;
+    let t0 = Instant::now();
+    let mut out = LtcOut::new(SR, rate);
+    out.set_target(target(Timecode::new(1, 0, 0, 0), rate, t0, true));
+    let mut s = render(&mut out, t0, 0, 200, 0.0, ms(20));
+    s.extend(render(&mut out, t0, 200, 15, 0.0, ms(190)));
+    s.extend(render(&mut out, t0, 215, 5, 0.0, ms(0)));
+    s.extend(render(&mut out, t0, 220, 15, 0.0, ms(250)));
+    s.extend(render(&mut out, t0, 235, 200, 0.0, ms(20)));
+    let breaks = |s: &[f32]| {
+        decode(rate, s)
+            .windows(2)
+            .filter(|w| w[0].frame.tc.next_frame(rate).expect("next") != w[1].frame.tc)
+            .count()
+    };
+    assert_eq!(breaks(&s), 0);
+
+    s.extend(render(&mut out, t0, 435, 300, 0.0, ms(120)));
+    assert_eq!(breaks(&s), 1);
+    let last = *decode(rate, &s).last().expect("frames");
+    let real = last.frame_start_sample as f64 / f64::from(SR) + 0.12;
+    let have = last.frame.tc.to_frame_count(rate).expect("fc") as f64 - 86_400.0;
+    assert!((real * rate.exact_fps_f64() - have).abs() < 0.2);
+}

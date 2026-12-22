@@ -10,6 +10,7 @@ use std::time::Instant;
 
 use rr_timecode::{FrameRate, LtcDecoder, Timecode, UserBits};
 
+use crate::block_clock::BlockClock;
 use crate::tc_engine::TapPos;
 
 const MAX_RING_SECS: usize = 60;
@@ -54,7 +55,7 @@ struct LiveDspInner {
     /// garbled frame while a cable is pulled can never move the clock.
     prev_ltc: Option<Timecode>,
     generation: u32,
-    last_push_at: Option<Instant>,
+    clock: BlockClock,
 }
 
 impl LiveDspInner {
@@ -96,7 +97,7 @@ impl LiveDspTap {
                 last_ltc_at: None,
                 prev_ltc: None,
                 generation: 0,
-                last_push_at: None,
+                clock: BlockClock::default(),
             }),
         }
     }
@@ -110,7 +111,7 @@ impl LiveDspTap {
             g.ring = VecDeque::with_capacity(g.ring_cap);
             g.abs_frames = 0;
             g.generation = g.generation.wrapping_add(1);
-            g.last_push_at = None;
+            g.clock = BlockClock::default();
             g.rebuild_decoder();
         }
     }
@@ -191,7 +192,8 @@ impl LiveDspTap {
             }
         }
         g.abs_frames = block_start_abs + frames as u64;
-        g.last_push_at = Some(Instant::now());
+        let secs = frames as f64 / f64::from(g.sample_rate);
+        g.clock.push(secs, Instant::now());
     }
 
     /// Snapshot the last `secs` of interleaved audio from the rolling ring (frame-aligned).
@@ -251,7 +253,7 @@ impl LiveDspTap {
             live: true,
             generation: g.generation,
             abs: g.abs_frames,
-            at: g.last_push_at?,
+            at: g.clock.at()?,
             sample_rate: g.sample_rate,
         })
     }
