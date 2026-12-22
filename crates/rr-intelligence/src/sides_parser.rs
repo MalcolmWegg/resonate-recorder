@@ -49,7 +49,16 @@ pub fn parse_sides_bytes(title: impl Into<String>, bytes: &[u8]) -> Result<Sides
 
 /// Parse plain-text Courier screenplay sides (auto-detecting 2-up `||` or wide-gutter columns).
 pub fn parse_sides_text(title: impl Into<String>, text: &str) -> SidesDocument {
-    let (pages, two_up) = split_two_up_plain_text(text);
+    if crate::sides_fountain::looks_like_fountain(text) {
+        return crate::sides_fountain::parse_fountain(title, text);
+    }
+    let (mut pages, two_up) = split_two_up_plain_text(text);
+    if !two_up {
+        pages = pages
+            .iter()
+            .map(|p| crate::sides_text_dual::normalize_side_by_side_dual(p))
+            .collect();
+    }
     parse_sides_pages(title, &pages, two_up)
 }
 
@@ -96,7 +105,8 @@ fn split_two_up_line(line: &str) -> Option<(String, String)> {
                     let cut = start + idx + 1 - run;
                     let left = line[..cut].trim_end();
                     let right = line[cut..].trim_start();
-                    if !left.is_empty() && !right.is_empty() {
+                    let words = right.chars().filter(char::is_ascii_alphabetic).count();
+                    if !left.is_empty() && words >= 3 {
                         return Some((left.to_owned(), right.to_owned()));
                     }
                 }

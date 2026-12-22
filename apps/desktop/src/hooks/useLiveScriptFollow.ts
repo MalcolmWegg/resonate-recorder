@@ -3,6 +3,7 @@ import { useEffect, useRef } from 'react';
 import { buildFollowSteps, nextSpeakerLabel } from '../ipc/autoFollow';
 import { isTauriRuntime } from '../ipc/daemonClient';
 import type { SidesSceneItem } from '../ipc/intelligenceTypes';
+import { WINDOW_ORIGIN } from '../ipc/sidesSession';
 import { cmdLiveFollowNewTake, cmdStartLiveFollow, cmdStopLiveFollow, useLiveFollowStore, type ScriptFollowEvent } from '../stores/liveFollowStore';
 import { useIntelligenceStore } from '../stores/intelligenceStore';
 import { useSlateStore } from '../stores/slateStore';
@@ -29,7 +30,9 @@ function spokenLines(scene: SidesSceneItem) {
 export function useLiveScriptFollow(): void {
   const enabled = useIntelligenceStore((s) => s.autoFollowEnabled && !s.autoFollowManualPaused);
   const sidesDoc = useIntelligenceStore((s) => s.sidesDoc);
-  const scene = useSlateStore((s) => s.scene);
+  const slateScene = useSlateStore((s) => s.scene);
+  const manualScene = useIntelligenceStore((s) => s.sidesManualScene);
+  const scene = manualScene ?? slateScene;
   const recording = useTransportStore((s) => s.transport === 'recording');
   const installed = useLiveFollowStore((s) => Boolean(s.pack?.installed));
 
@@ -40,12 +43,12 @@ export function useLiveScriptFollow(): void {
   }, []);
 
   useEffect(() => {
-    if (recording && !wasRecording.current && isTauriRuntime() && enabled && installed) void cmdLiveFollowNewTake();
+    if (recording && !wasRecording.current && isTauriRuntime() && enabled && installed && WINDOW_ORIGIN === 'main') void cmdLiveFollowNewTake();
     wasRecording.current = recording;
   }, [recording, enabled, installed]);
 
   useEffect(() => {
-    if (!isTauriRuntime() || !enabled || !installed) return undefined;
+    if (!isTauriRuntime() || !enabled || !installed || WINDOW_ORIGIN !== 'main') return undefined;
     const active =
       sidesDoc.scenes.find((sc) => sc.sceneNumber.toUpperCase() === scene.toUpperCase()) ?? sidesDoc.scenes[0] ?? null;
     if (!active) return undefined;

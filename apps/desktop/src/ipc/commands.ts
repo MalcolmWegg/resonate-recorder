@@ -79,7 +79,7 @@ export interface SavedRehearsalDto {
 export const cmdImportSidesDocument = (
   title: string,
   content: string,
-  format?: 'text' | 'fdx',
+  format?: 'text' | 'fdx' | 'fountain',
 ) => invokeBridge<RustSidesDocDto>('import_sides_document', { title, content, format });
 
 export const cmdImportCallSheetCsv = (csvText: string, firstLavChannel = 5) =>

@@ -1,41 +1,11 @@
 //! Drive-resident SQLite (`take_log.sqlite`) + `project.json` persistence (`rr-storage`)
-//! and offline background post-take Whisper transcription worker (`whisper-cli` + GGML models).
+//! (post-take Whisper lives in `transcribe_queue`).
 
-use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::path::Path;
 
-use rr_intelligence::parse_whisper_full_json;
-use rr_storage::{
-    list_whisper_models, resolve_current_exe_paths, ProjectManifest, ProjectTakeDb, TakeRecord,
-};
-use serde::Serialize;
-use tauri::{AppHandle, Emitter};
+use rr_storage::{ProjectManifest, ProjectTakeDb, TakeRecord};
 
 use crate::types::{FullStateDto, TakeDto};
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct TranscriptReadyEvent {
-    pub take_id: String,
-    pub roll: String,
-    pub scene: String,
-    pub take: u32,
-    pub text: String,
-    pub model_id: String,
-    /// Sentence-level segments with real times from whisper's token offsets.
-    pub segments: Vec<WorkerSegment>,
-}
-
-/// One transcript segment as the frontend stores it.
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct WorkerSegment {
-    pub start_sec: f64,
-    pub end_sec: f64,
-    pub timecode: String,
-    pub text: String,
-    pub confidence: f32,
-}
 
 /// Load persisted `project.json` and SQLite takes from `primary_dir` if present.
 pub fn load_session_from_disk(state: &mut FullStateDto, primary_dir: &Path) {
@@ -66,8 +36,10 @@ pub fn load_session_from_disk(state: &mut FullStateDto, primary_dir: &Path) {
         if let Ok(db) = ProjectTakeDb::open(primary_dir) {
             if let Ok(records) = db.search_takes("", None) {
                 if !records.is_empty() {
+                    // The log is in recording order; the app keeps the newest take first.
                     state.takes = records
                         .into_iter()
+                        .rev()
                         .map(|r| take_record_to_dto(r, primary_dir))
                         .collect();
                 }
@@ -175,76 +147,6 @@ fn take_record_to_dto(r: TakeRecord, primary_dir: &Path) -> TakeDto {
     }
 }
 
-/// Spawn a non-blocking offline Whisper transcription worker if a GGML model + `whisper-cli` exist.
-pub fn spawn_post_take_whisper_worker(
-    wav_path: PathBuf,
-    take_id: String,
-    roll: String,
-    scene: String,
-    take: u32,
-    tc_start: String,
-    app: AppHandle,
-) {
-    std::thread::spawn(move || {
-        let paths = resolve_current_exe_paths(None, false);
-        let installed = list_whisper_models(&paths.models_dir)
-            .into_iter()
-            .find(|m| m.installed);
-        let Some(model) = installed else {
-            return;
-        };
-        let model_path = paths.models_dir.join(&model.filename);
-        let json_base = std::env::temp_dir().join(format!("rr-whisper-{take_id}"));
-        let out = Command::new("whisper-cli")
-            .arg("-m")
-            .arg(&model_path)
-            .arg("-f")
-            .arg(&wav_path)
-            .args(["-np", "-ojf", "-of"])
-            .arg(&json_base)
-            .output();
-        let json_path = json_base.with_extension("json");
-        let json = std::fs::read_to_string(&json_path).unwrap_or_default();
-        let _ = std::fs::remove_file(&json_path);
-        let Ok(res) = out else {
-            return;
-        };
-        if !res.status.success() {
-            return;
-        }
-        let segments: Vec<WorkerSegment> = parse_whisper_full_json(&json, &tc_start)
-            .into_iter()
-            .map(|s| WorkerSegment {
-                start_sec: s.start_sec,
-                end_sec: s.end_sec,
-                timecode: s.timecode,
-                text: s.text,
-                confidence: s.confidence,
-            })
-            .collect();
-        let text = segments
-            .iter()
-            .map(|s| s.text.as_str())
-            .collect::<Vec<_>>()
-            .join(" ");
-        if text.is_empty() {
-            return;
-        }
-        let _ = app.emit(
-            "transcript-ready",
-            TranscriptReadyEvent {
-                take_id,
-                roll,
-                scene,
-                take,
-                text,
-                model_id: model.id.to_owned(),
-                segments,
-            },
-        );
-    });
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -264,14 +166,27 @@ mod tests {
         engine.state.takes.insert(0, crate::seed::test_take());
         let sample_take = engine.state.takes[0].clone();
         persist_take_and_manifest(&sample_take, &engine.state, &dir);
+        let mut newer = sample_take.clone();
+        newer.id = "newer-take".into();
+        newer.take += 1;
+        persist_take_and_manifest(&newer, &engine.state, &dir);
+        // Updating an older take (circling it) must not move it to the top.
+        let mut circled = sample_take.clone();
+        circled.circled = true;
+        persist_take_and_manifest(&circled, &engine.state, &dir);
 
         let mut reloaded = DesktopEngine::new();
         load_session_from_disk(&mut reloaded.state, &dir);
         assert_eq!(reloaded.state.project, "PERSIST_TEST");
         assert_eq!(reloaded.state.scene, "44B");
         assert_eq!(reloaded.state.take, 9);
-        assert_eq!(reloaded.state.takes.len(), 1);
-        assert_eq!(reloaded.state.takes[0].id, sample_take.id);
+        assert_eq!(reloaded.state.takes.len(), 2);
+        assert_eq!(
+            reloaded.state.takes[0].id, "newer-take",
+            "newest take first after a restart"
+        );
+        assert_eq!(reloaded.state.takes[1].id, sample_take.id);
+        assert!(reloaded.state.takes[1].circled);
 
         let _ = fs::remove_dir_all(&dir);
     }

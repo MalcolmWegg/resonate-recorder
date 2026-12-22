@@ -7,6 +7,7 @@ import { stepVirtualMeters } from '../ipc/virtualSim';
 import { cuePositionSec } from '../ipc/showPlayer';
 import type { WorkerTranscriptEvent } from '../ipc/intelligenceTypes';
 import { useDiagnosticsStore } from '../stores/diagnosticsStore';
+import { WINDOW_ORIGIN } from '../ipc/sidesSession';
 import { useIntelligenceStore } from '../stores/intelligenceStore';
 import { useLayoutStore } from '../stores/layoutStore';
 import { useTakesStore } from '../stores/takesStore';
@@ -31,7 +32,7 @@ export function useMeterLoop(): void {
       void listen<WorkerTranscriptEvent>(
         'transcript-ready',
         (ev) => {
-          useIntelligenceStore.getState().upsertWorkerTranscript(ev.payload);
+          if (WINDOW_ORIGIN === 'main') useIntelligenceStore.getState().upsertWorkerTranscript(ev.payload);
           useLayoutStore.getState().setStatusMessage(`Whisper transcript ready: ${ev.payload.scene}_T${String(ev.payload.take).padStart(2, '0')}`);
         },
       ).then((fn) => {

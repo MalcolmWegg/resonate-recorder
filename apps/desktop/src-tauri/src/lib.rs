@@ -24,9 +24,11 @@ pub mod recorder_meta;
 pub mod report_bridge;
 pub mod runtime_bridge;
 pub mod seed;
+pub mod sides_session;
 pub mod take_ops_bridge;
 pub mod take_verify;
 pub mod tc_clock;
+pub mod transcribe_queue;
 pub mod types;
 pub mod waveform_popout_bridge;
 
@@ -167,6 +169,11 @@ pub fn run() {
             m7_bridge::import_sides_pdf_bytes,
             m7_bridge::import_callsheet_csv,
             m7_bridge::export_take_transcript_srt,
+            transcribe_queue::load_take_transcripts,
+            sides_session::save_sides_session,
+            sides_session::load_sides_session,
+            sides_session::save_sides_pdf,
+            sides_session::load_sides_pdf,
             m7_bridge::save_time_machine_rehearsal,
         ]);
 

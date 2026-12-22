@@ -21,11 +21,13 @@ import { useHotkeys } from './hooks/useHotkeys';
 import { useMeterLoop } from './hooks/useMeterLoop';
 import { useLiveScriptFollow } from './hooks/useLiveScriptFollow';
 import { useSidesAutoFollow } from './hooks/useSidesAutoFollow';
+import { useSidesSession } from './hooks/useSidesSession';
 import { useLayoutStore } from './stores/layoutStore';
 
 export function App() {
   useHotkeys();
   useMeterLoop();
+  useSidesSession();
   useSidesAutoFollow();
   useLiveScriptFollow();
 

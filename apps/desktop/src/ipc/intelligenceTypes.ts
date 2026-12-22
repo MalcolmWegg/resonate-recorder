@@ -127,6 +127,8 @@ export interface PinnedCueItem {
   text: string;
   color: string;
   author: string;
+  /** Speaker + first words of the line, used to keep the cue on its line across revisions. */
+  anchorText?: string;
 }
 
 export interface TimeMachineState {

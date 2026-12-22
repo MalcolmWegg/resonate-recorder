@@ -24,7 +24,7 @@ export function SidesDrawer({ mode = 'drawer' }: { mode?: 'drawer' | 'full' }) {
   const slateScene = useSlateStore((s) => s.scene);
   const isRecording = useTransportStore((s) => s.transport === 'recording');
   const tracks = useTracksStore((s) => s.tracks);
-  const { takes, startTakePlayback, jumpToTakeAtOffset } = useTakesStore();
+  const { takes, startTakePlayback, jumpToTakeAtOffset, playingTakeId, stopTakePlayback } = useTakesStore();
   const {
     sidesDrawerOpen, sidesZoomPct, sidesPopOut, rawPdfFallback, rawPdfUrl, sidesDoc,
     pinnedCues, autoFollowEnabled, autoFollowManualPaused, autoFollowDpcPaused,
@@ -34,7 +34,10 @@ export function SidesDrawer({ mode = 'drawer' }: { mode?: 'drawer' | 'full' }) {
   } = useIntelligenceStore();
 
   const liveFollow = useLiveFollowStore();
-  const [manualScene, setManualScene] = useState<string | null>(null);
+  const manualScene = useIntelligenceStore((s) => s.sidesManualScene);
+  const setManualScene = useIntelligenceStore((s) => s.setSidesManualScene);
+  // A new slate scene takes the drawer back to following the slate.
+  useEffect(() => setManualScene(null), [slateScene, setManualScene]);
   const [markupTool, setMarkupTool] = useState<MarkupTool>('read');
   const [strokesByScene, setStrokesByScene] = useState<Record<string, MarkupStroke[]>>(() => loadSidesMarkup<MarkupStroke>());
   const elementRefs = useRef<Record<string, HTMLDivElement | null>>({});
@@ -49,7 +52,7 @@ export function SidesDrawer({ mode = 'drawer' }: { mode?: 'drawer' | 'full' }) {
     null;
 
   useEffect(() => { saveSidesMarkup(strokesByScene); }, [strokesByScene]);
-  const sceneKey = activeScene?.sceneNumber ?? 'default';
+  const sceneKey = `${sidesDoc.title}::${activeScene?.sceneNumber ?? 'default'}`;
   const sceneStrokes = strokesByScene[sceneKey] ?? [];
 
   const latestSceneTake = useMemo(() => {
@@ -106,12 +109,15 @@ export function SidesDrawer({ mode = 'drawer' }: { mode?: 'drawer' | 'full' }) {
         <div className="flex items-center gap-1">
           <button
             type="button"
-            disabled={isRecording || !latestSceneTake}
-            onClick={() => latestSceneTake && startTakePlayback(latestSceneTake.id, isRecording)}
+            disabled={isRecording || (!latestSceneTake && !playingTakeId)}
+            onClick={() => {
+              if (playingTakeId) stopTakePlayback();
+              else if (latestSceneTake) startTakePlayback(latestSceneTake.id, isRecording);
+            }}
             className="hw-key px-1.5 py-0.5 text-[10px] font-mono border-status-ok text-status-ok font-bold disabled:opacity-40"
             title={latestTakeLabel ? `Play latest take (${latestTakeLabel})` : 'No recorded takes yet'}
           >
-            ▶ LISTEN LAST
+            {playingTakeId ? '■ STOP LISTEN' : '▶ LISTEN LAST'}
           </button>
           <button
             type="button"

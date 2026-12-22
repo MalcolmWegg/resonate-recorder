@@ -1,13 +1,15 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useIntelligenceStore } from '../../stores/intelligenceStore';
 import { useTransportStore } from '../../stores/transportStore';
 
-const SAMPLE_CALLSHEET = `Type,Scene/Character,Actor
-Scene,12A,
-Scene,12B,
-Cast,ALEX,Jordan Lee
-Cast,SARAH,Maya Chen
-Cast,MARCUS,Devon Brooks`;
+const SAMPLE_CALLSHEET = `Shoot Date: 12/22/26
+Scene,Set,D/N,Pages
+12A,EXT. LOADING DOCK,N,1 2/8
+12B,INT. CATWALK,N,6/8
+Cast #,Character,Actor,Call
+1,ALEX,Jordan Lee,6:00A
+2,SARAH,Maya Chen,6:30A
+3,MARCUS,Devon Brooks,7:00A`;
 
 const SAMPLE_SIDES = `42A INT. SOUND STAGE - NIGHT *
 ALEX
@@ -40,6 +42,14 @@ export function SidesImportModal() {
   const [busy, setBusy] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
+  // Every time the window opens: start on the Sides tab with no leftover status line.
+  useEffect(() => {
+    if (sidesImportOpen) {
+      setTab('sides');
+      setStatus(null);
+    }
+  }, [sidesImportOpen]);
+
   if (!sidesImportOpen || isRecording) return null;
 
   const handleSelectedFile = async (file: File | undefined) => {
@@ -55,7 +65,7 @@ export function SidesImportModal() {
         const text = await file.text();
         setTitle(file.name);
         setSidesText(text);
-        const fmt = lower.endsWith('.fdx') || text.trimStart().startsWith('<?xml') ? 'fdx' : 'text';
+        const fmt = lower.endsWith('.fdx') || text.trimStart().startsWith('<?xml') ? 'fdx' : lower.endsWith('.fountain') ? 'fountain' : 'text';
         await importSidesContent(file.name, text, fmt);
         setStatus(`Imported ${file.name}.`);
       }
@@ -102,7 +112,10 @@ export function SidesImportModal() {
         <div className="flex gap-1.5">
           <button
             type="button"
-            onClick={() => setTab('sides')}
+            onClick={() => {
+              setTab('sides');
+              setStatus(null);
+            }}
             className={`hw-key px-2.5 py-1 text-[11px] ${
               tab === 'sides' ? 'border-border-active text-border-active' : 'text-text-secondary'
             }`}
@@ -111,7 +124,10 @@ export function SidesImportModal() {
           </button>
           <button
             type="button"
-            onClick={() => setTab('callsheet')}
+            onClick={() => {
+              setTab('callsheet');
+              setStatus(null);
+            }}
             className={`hw-key px-2.5 py-1 text-[11px] ${
               tab === 'callsheet' ? 'border-border-active text-border-active' : 'text-text-secondary'
             }`}

@@ -89,13 +89,41 @@ export function parseCallSheetFallback(csvText: string, firstLavChannel = 5): Pa
   const shootOrder: string[] = [];
   const cast: Array<{ character: string; actor: string }> = [];
 
+  // Sectioned sheets: a `Scene,...` header row, then a `Cast #,Character,Actor,...` header row.
+  let mode: 'typed' | 'scenes' | 'cast' | null = null;
+  let sceneCol = 0;
+  let charCol = 1;
+  let actorCol = 2;
   for (const rawLine of csvText.split(/\r?\n/)) {
     const line = rawLine.trim();
-    if (!line || line.startsWith('#')) continue;
+    if (!line || line.startsWith('#') || /^(shoot date|date):/i.test(line)) continue;
     const cols = line.split(',').map((c) => c.trim().replace(/^"|"$/g, ''));
     if (cols.length < 2) continue;
-    const head = cols[0].toUpperCase();
-    if (head === 'TYPE' || head === 'KIND') continue;
+    const up = cols.map((c) => c.toUpperCase());
+    const head = up[0];
+    if (head === 'TYPE' || head === 'KIND') {
+      mode = 'typed';
+      continue;
+    }
+    if (mode !== 'typed') {
+      if (up.some((c) => c.includes('CHARACTER')) && up.some((c) => c.includes('ACTOR') || c.includes('TALENT'))) {
+        mode = 'cast';
+        charCol = up.findIndex((c) => c.includes('CHARACTER'));
+        actorCol = up.findIndex((c) => c.includes('ACTOR') || c.includes('TALENT'));
+        continue;
+      }
+      if (up.some((c) => c === 'SCENE' || c.startsWith('SCENE'))) {
+        mode = 'scenes';
+        sceneCol = up.findIndex((c) => c === 'SCENE' || c.startsWith('SCENE'));
+        continue;
+      }
+    }
+    if (mode === 'scenes' || mode === 'cast') {
+      const value = (mode === 'scenes' ? cols[sceneCol] : cols[charCol] ?? '').toUpperCase();
+      if (mode === 'scenes' && value && !shootOrder.includes(value)) shootOrder.push(value);
+      if (mode === 'cast' && value && !cast.some((c) => c.character === value)) cast.push({ character: value, actor: cols[actorCol] ?? '' });
+      continue;
+    }
     if (head === 'SCENE' || head === 'SHOOT') {
       const sc = cols[1].toUpperCase();
       if (sc && !shootOrder.includes(sc)) shootOrder.push(sc);

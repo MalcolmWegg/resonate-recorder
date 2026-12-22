@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { buildFollowSteps, initialFollowState, nextSpeakerLabel, stepFollow, type FollowState } from '../ipc/autoFollow';
 import { subscribeMeterFrames } from '../ipc/meterBus';
+import { WINDOW_ORIGIN } from '../ipc/sidesSession';
 import { useIntelligenceStore } from '../stores/intelligenceStore';
 import { useLiveFollowStore } from '../stores/liveFollowStore';
 import { useSlateStore } from '../stores/slateStore';
@@ -17,14 +18,16 @@ const SAMPLE_MS = 50;
 export function useSidesAutoFollow(): void {
   const enabled = useIntelligenceStore((s) => s.autoFollowEnabled && !s.autoFollowManualPaused);
   const sidesDoc = useIntelligenceStore((s) => s.sidesDoc);
-  const scene = useSlateStore((s) => s.scene);
+  const slateScene = useSlateStore((s) => s.scene);
+  const manualScene = useIntelligenceStore((s) => s.sidesManualScene);
+  const scene = manualScene ?? slateScene;
   const tracks = useTracksStore((s) => s.tracks);
   const recording = useTransportStore((s) => s.transport === 'recording');
   // Word-based live follow takes over when its pack is installed and working.
   const liveActive = useLiveFollowStore((s) => Boolean(s.pack?.installed) && s.state !== 'error');
 
   useEffect(() => {
-    if (!enabled || liveActive) return undefined;
+    if (!enabled || liveActive || WINDOW_ORIGIN !== 'main') return undefined;
     const active =
       sidesDoc.scenes.find((sc) => sc.sceneNumber.toUpperCase() === scene.toUpperCase()) ?? sidesDoc.scenes[0] ?? null;
     const steps = buildFollowSteps(active, tracks);

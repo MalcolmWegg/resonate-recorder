@@ -1,15 +1,7 @@
 import { loadSidesPrefs, saveSidesPrefs } from './sidesPrefs';
 import { create } from 'zustand';
-import {
-  cmdExportTakeTranscriptSrt,
-  cmdImportCallSheetCsv,
-  cmdImportSidesDocument,
-  cmdImportSidesPdfBytes,
-  cmdSaveLiveTimeMachine,
-  cmdSaveTimeMachineRehearsal,
-} from '../ipc/commands';
-import { adaptRustCallSheet, adaptRustSidesDoc } from '../ipc/intelligenceAdapters';
-import { formatDurationTc, parseCallSheetFallback, parseSidesFallback, type ParsedCallSheet } from '../ipc/intelligenceParsers';
+import { cmdSaveLiveTimeMachine, cmdSaveTimeMachineRehearsal } from '../ipc/commands';
+import { formatDurationTc, type ParsedCallSheet } from '../ipc/intelligenceParsers';
 import { SEED_PINNED_CUES, SEED_QC_MARKERS, SEED_RF_OVERLAY, SEED_SIDES_DOC, SEED_TRANSCRIPTS } from '../ipc/intelligenceSeed';
 import type {
   PinnedCueItem,
@@ -21,19 +13,22 @@ import type {
   TranscriptHitItem,
   WorkerTranscriptEvent,
 } from '../ipc/intelligenceTypes';
+import { createSidesActions, type SidesFormat } from './sidesActions';
 import { useSlateStore } from './slateStore';
 import { useTakesStore } from './takesStore';
 import { useTracksStore } from './tracksStore';
 
 const initialSidesPrefs = loadSidesPrefs();
 
-interface IntelligenceStoreState {
+export interface IntelligenceStoreState {
   sidesDrawerOpen: boolean;
   sidesZoomPct: number;
   sidesPopOut: boolean;
   rawPdfFallback: boolean;
   rawPdfUrl: string | null;
   sidesImportOpen: boolean;
+  /** Scene picked by hand in the drawer (cleared when the slate scene changes). */
+  sidesManualScene: string | null;
   sidesDoc: SidesDocumentItem;
   callSheet: ParsedCallSheet | null;
   pinnedCues: PinnedCueItem[];
@@ -56,6 +51,7 @@ interface IntelligenceStoreState {
   toggleSidesPopOut: () => void;
   toggleRawPdfFallback: () => void;
   setSidesImportOpen: (open: boolean) => void;
+  setSidesManualScene: (scene: string | null) => void;
   toggleAutoFollow: () => void;
   pauseAutoFollowFromScroll: () => void;
   resumeAutoFollow: () => void;
@@ -69,7 +65,7 @@ interface IntelligenceStoreState {
   pinScriptCue: (sceneNumber: string, elementId: string, text: string, author?: string) => void;
   removeScriptCue: (cueId: string) => void;
   setSidesDocument: (doc: SidesDocumentItem) => void;
-  importSidesContent: (title: string, content: string, format?: 'text' | 'fdx') => Promise<void>;
+  importSidesContent: (title: string, content: string, format?: SidesFormat) => Promise<void>;
   importSidesPdfFile: (file: File) => Promise<{ ok: boolean; message: string }>;
   importCallSheet: (csvText: string, applyToTracks?: boolean) => Promise<ParsedCallSheet>;
   dismissQcMarker: (id: string) => void;
@@ -86,6 +82,7 @@ export const useIntelligenceStore = create<IntelligenceStoreState>((set, get) =>
   rawPdfFallback: false,
   rawPdfUrl: null,
   sidesImportOpen: false,
+  sidesManualScene: null,
   sidesDoc: (typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window) ? { title: 'No Script Loaded', revisionColor: 'White', twoUpDetected: false, watermarksStripped: 0, rawPdfAvailable: false, scenes: [] } : SEED_SIDES_DOC,
   callSheet: null,
   pinnedCues: (typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window) ? [] : SEED_PINNED_CUES,
@@ -126,77 +123,6 @@ export const useIntelligenceStore = create<IntelligenceStoreState>((set, get) =>
     set((s) => (s.autoFollowDpcPaused === autoFollowDpcPaused ? s : { autoFollowDpcPaused })),
   setActiveElement: (activeElementId, activeSpeakerTracks, nextSpeakerTracks, nextSpeakerLabel) =>
     set({ activeElementId, activeSpeakerTracks, nextSpeakerTracks, nextSpeakerLabel }),
-  pinScriptCue: (sceneNumber, elementId, text, author = 'Mixer') => {
-    const clean = text.trim();
-    if (!clean) return;
-    const cue: PinnedCueItem = {
-      id: `cue-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
-      sceneNumber,
-      elementId,
-      text: clean,
-      color: '#FFB000',
-      author,
-    };
-    set((s) => ({ pinnedCues: [...s.pinnedCues, cue] }));
-  },
-  removeScriptCue: (cueId) =>
-    set((s) => ({ pinnedCues: s.pinnedCues.filter((c) => c.id !== cueId) })),
-  setSidesDocument: (sidesDoc) => set({ sidesDoc }),
-  importSidesContent: async (title, content, format) => {
-    const ipcDoc = await cmdImportSidesDocument(title, content, format).catch(() => null);
-    const parsed = ipcDoc ? adaptRustSidesDoc(ipcDoc) : parseSidesFallback(title, content);
-    const firstEl = parsed.scenes[0]?.elements[0]?.id ?? null;
-    set({ sidesDoc: parsed, activeElementId: firstEl, sidesImportOpen: false });
-  },
-  importSidesPdfFile: async (file) => {
-    const prevUrl = get().rawPdfUrl;
-    if (prevUrl && typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
-      URL.revokeObjectURL(prevUrl);
-    }
-    const nextUrl =
-      typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function'
-        ? URL.createObjectURL(file)
-        : null;
-    const bytes = Array.from(new Uint8Array(await file.arrayBuffer()));
-    let ipcDoc: Awaited<ReturnType<typeof cmdImportSidesPdfBytes>> | null = null;
-    let reason = 'no scenes found';
-    try {
-      ipcDoc = await cmdImportSidesPdfBytes(file.name, bytes);
-    } catch (err) {
-      reason = String(err).replace(/^(Error: )?parser error: /, '');
-    }
-    if (ipcDoc && ipcDoc.scenes.length > 0) {
-      const parsed = adaptRustSidesDoc(ipcDoc);
-      set({
-        sidesDoc: parsed,
-        rawPdfUrl: nextUrl,
-        rawPdfFallback: false,
-        activeElementId: parsed.scenes[0]?.elements[0]?.id ?? null,
-        sidesImportOpen: false,
-      });
-      return { ok: true, message: `Extracted ${parsed.scenes.length} scene(s) from ${file.name}.` };
-    }
-    // Keep the current script; the original pages stay available behind RAW PDF.
-    set({ rawPdfUrl: nextUrl });
-    return { ok: false, message: `Could not read ${file.name}: ${reason}.` };
-  },
-  importCallSheet: async (csvText, applyToTracks = true) => {
-    const ipcRes = await cmdImportCallSheetCsv(csvText, 5).catch(() => null);
-    const parsed: ParsedCallSheet = ipcRes ? adaptRustCallSheet(ipcRes) : parseCallSheetFallback(csvText, 5);
-    set({ callSheet: parsed });
-    if (applyToTracks) {
-      const tracksState = useTracksStore.getState();
-      for (const s of parsed.suggestions) {
-        const idx = s.channel - 1;
-        const current = tracksState.tracks[idx];
-        // Q42 safety: only fill empty/default tracks automatically.
-        if (current && (!current.name.trim() || /^Track\s+\d+$/i.test(current.name))) {
-          tracksState.setTrackName(idx, s.trackName);
-        }
-      }
-    }
-    return parsed;
-  },
   dismissQcMarker: (id) =>
     set((s) => ({ qcMarkers: s.qcMarkers.filter((m) => m.id !== id) })),
   setTimeMachineWindow: (captureWindowSecs) =>
@@ -267,31 +193,5 @@ export const useIntelligenceStore = create<IntelligenceStoreState>((set, get) =>
     }
     return hits;
   },
-  upsertWorkerTranscript: (ev) =>
-    set((s) => ({
-      transcripts: [
-        { takeId: ev.takeId, roll: ev.roll, scene: ev.scene, take: ev.take, modelId: ev.modelId, language: 'en', segments: ev.segments },
-        ...s.transcripts.filter((t) => t.takeId !== ev.takeId),
-      ],
-    })),
-  exportTakeSrtLocal: (takeId) => {
-    const tr = get().transcripts.find((t) => t.takeId === takeId);
-    if (!tr) return null;
-    const msg = `EXPORTED ${tr.scene}_T${String(tr.take).padStart(2, '0')}.srt (${tr.segments.length} lines)`;
-    set({ lastSrtExportMessage: msg });
-    void cmdExportTakeTranscriptSrt({
-      takeId: tr.takeId,
-      roll: tr.roll,
-      scene: tr.scene,
-      take: tr.take,
-      segments: tr.segments.map((seg) => ({
-        start_sec: seg.startSec,
-        end_sec: seg.endSec,
-        timecode: seg.timecode,
-        text: seg.text,
-        confidence: seg.confidence,
-      })),
-    }).catch(() => null);
-    return msg;
-  },
+  ...createSidesActions(set, get),
 }));

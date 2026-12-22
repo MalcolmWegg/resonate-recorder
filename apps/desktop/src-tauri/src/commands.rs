@@ -57,13 +57,16 @@ pub fn stop_record(
     spawn_verify_if_new(&engine, &guard, before);
     if let Some(latest) = guard.state.takes.first() {
         if let Some(ref fp) = latest.file_path {
-            crate::persistence_bridge::spawn_post_take_whisper_worker(
-                std::path::PathBuf::from(fp),
-                latest.id.clone(),
-                latest.roll.clone(),
-                latest.scene.clone(),
-                latest.take,
-                latest.tc_start.clone(),
+            crate::transcribe_queue::enqueue(
+                crate::transcribe_queue::TranscribeJob {
+                    wav: std::path::PathBuf::from(fp),
+                    take_id: latest.id.clone(),
+                    roll: latest.roll.clone(),
+                    scene: latest.scene.clone(),
+                    take: latest.take,
+                    tc_start: latest.tc_start.clone(),
+                },
+                std::sync::Arc::clone(&engine.0),
                 app,
             );
         }

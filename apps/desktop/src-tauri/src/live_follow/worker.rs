@@ -24,6 +24,8 @@ use crate::engine_bridge::DesktopEngine;
 use crate::live_follow::ffi::{ModelFiles, Recognizer};
 use crate::types::FullStateDto;
 
+/// Words in an unmatched utterance before the listener says the scene looks wrong.
+const MISMATCH_WORDS: usize = 6;
 const TICK: Duration = Duration::from_millis(100);
 const SPEC_REFRESH: Duration = Duration::from_secs(1);
 const DROPOUT_BACKOFF: Duration = Duration::from_secs(30);
@@ -243,11 +245,13 @@ fn run(ctx: Ctx, lines: Vec<ScriptLine>, pack: LiveFollowPackStatus, flags: Flag
     let mut last_text = String::new();
     let mut last_emitted: Option<(String, usize)> = None;
     let mut mono = Vec::new();
+    let mut utterance_matched = false;
 
     while !flags.stop.load(Ordering::Relaxed) {
         std::thread::sleep(TICK);
         if flags.new_take.swap(false, Ordering::Relaxed) {
             follower.reset();
+            utterance_matched = false;
             last_emitted = None;
             last_text.clear();
         }
@@ -298,6 +302,7 @@ fn run(ctx: Ctx, lines: Vec<ScriptLine>, pack: LiveFollowPackStatus, flags: Flag
         let text = rec.text();
         if text != last_text {
             if let Some(pos) = follower.feed_partial(&text) {
+                utterance_matched = true;
                 let key = (pos.element_id.clone(), pos.word_index);
                 if last_emitted.as_ref() != Some(&key) {
                     ctx.emit("following", Some(&pos), &text, None);
@@ -307,6 +312,21 @@ fn run(ctx: Ctx, lines: Vec<ScriptLine>, pack: LiveFollowPackStatus, flags: Flag
             last_text = text;
         }
         if rec.is_endpoint() {
+            if !utterance_matched
+                && rr_intelligence::spoken_words(&last_text).len() >= MISMATCH_WORDS
+            {
+                let msg = format!(
+                    "Hearing lines that aren't in scene {} - check the scene",
+                    ctx.scene
+                );
+                ctx.emit(
+                    "listening",
+                    follower.position().as_ref(),
+                    &last_text,
+                    Some(msg),
+                );
+            }
+            utterance_matched = false;
             follower.end_utterance();
             rec.reset();
             last_text.clear();

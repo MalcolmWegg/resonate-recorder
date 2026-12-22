@@ -17,9 +17,11 @@ mod pdf_layout_lines;
 pub mod script_follow;
 mod sides_blocks;
 pub mod sides_fdx;
+pub mod sides_fountain;
 pub mod sides_model;
 pub mod sides_parser;
 pub mod sides_sync;
+mod sides_text_dual;
 pub mod time_machine;
 pub mod transcript;
 pub mod whisper;
@@ -31,6 +33,7 @@ pub use mix_guardian::{MixGuardianAnalyzer, MixGuardianConfig, QcIssueKind, QcMa
 pub use pdf_extract::{extract_pdf_text, ExtractedPdfText};
 pub use script_follow::{spoken_words, FollowPosition, ScriptFollower, ScriptLine};
 pub use sides_fdx::parse_fdx;
+pub use sides_fountain::{looks_like_fountain, parse_fountain};
 pub use sides_model::{
     normalize_scene_key, CallSheetData, CastEntry, CharacterTrackMap, DialogueBlock, LineTakeBadge,
     PinnedScriptCue, RevisionColor, ScriptElement, SidesDocument, SidesScene, TrackBinding,

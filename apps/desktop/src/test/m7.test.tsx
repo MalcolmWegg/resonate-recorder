@@ -120,7 +120,7 @@ describe('Milestone 7 Signature Differentiators UI', () => {
     expect(screen.getByRole('button', { name: 'DOCK' })).toBeInTheDocument();
   });
 
-  it('supports Q55 roll-scoped Whisper transcript search, jump playback, and .SRT export', () => {
+  it('supports Q55 roll-scoped Whisper transcript search, jump playback, and .SRT export', async () => {
     render(<App />);
 
     fireEvent.click(screen.getByRole('button', { name: /TAKES/i }));
@@ -140,7 +140,7 @@ describe('Milestone 7 Signature Differentiators UI', () => {
 
     // Export .SRT for selected take
     fireEvent.click(screen.getByRole('button', { name: 'EXPORT .SRT' }));
-    expect(screen.getByText(/EXPORTED 12A_T01\.srt/i)).toBeInTheDocument();
+    expect(await screen.findByText(/EXPORTED 12A_T01\.srt/i)).toBeInTheDocument();
   });
 
   it('renders Mix Guardian QC Radar, RF/TX battery overlays, Time-Machine rehearsal save, and Call Sheet import', async () => {

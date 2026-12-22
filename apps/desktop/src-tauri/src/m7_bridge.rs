@@ -52,6 +52,11 @@ pub fn import_sides_document(
         || content.contains("<FinalDraft");
     if is_fdx {
         parse_fdx(title, &content).map_err(|e| e.to_string())
+    } else if format
+        .as_deref()
+        .is_some_and(|f| f.eq_ignore_ascii_case("fountain"))
+    {
+        Ok(rr_intelligence::parse_fountain(title, &content))
     } else {
         Ok(parse_sides_text(title, &content))
     }
@@ -74,15 +79,30 @@ pub fn import_callsheet_csv(
     CallSheetImportResult { data, suggestions }
 }
 
-/// Export a take transcript as `.srt` and `.txt` into the roll folder (or temp dir in dry-run).
+/// Export a take transcript as `.srt` and `.txt` beside the take's audio (the roll folder).
 #[tauri::command]
 pub fn export_take_transcript_srt(
+    engine: tauri::State<'_, crate::commands::SharedEngine>,
     req: ExportTranscriptReq,
 ) -> Result<ExportTranscriptResult, String> {
+    // Default: the folder the take's audio is in (the roll folder).
+    let take_dir = engine.0.lock().ok().and_then(|g| {
+        g.state
+            .takes
+            .iter()
+            .find(|t| t.id == req.take_id)
+            .and_then(|t| t.file_path.as_deref())
+            .and_then(|fp| {
+                std::path::Path::new(fp)
+                    .parent()
+                    .map(std::path::Path::to_path_buf)
+            })
+    });
     let out_dir = req
         .output_dir
         .map(PathBuf::from)
-        .unwrap_or_else(|| std::env::temp_dir().join("resonate-recorder-transcripts"));
+        .or(take_dir)
+        .ok_or_else(|| "this take has no audio file to put the transcript beside".to_owned())?;
     let stem = format!("{}_T{:02}", req.scene, req.take);
     let tr = TakeTranscript::from_segments(
         req.take_id,

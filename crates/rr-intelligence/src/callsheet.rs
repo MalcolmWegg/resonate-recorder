@@ -37,6 +37,15 @@ pub fn parse_callsheet_csv(csv_text: &str) -> CallSheetData {
         let cols = split_csv_row(line);
         let lower_cols: Vec<String> = cols.iter().map(|c| c.to_lowercase()).collect();
 
+        // `Type,Scene/Character,Actor` rows: `Scene,12A,` and `Cast,ALEX,Jordan Lee`.
+        if lower_cols.first().is_some_and(|c| c == "type") {
+            mode = CsvSection::Typed;
+            continue;
+        }
+        if mode == CsvSection::Typed {
+            parse_typed_row(&cols, &lower_cols, &mut data);
+            continue;
+        }
         if lower_cols.iter().any(|c| c.contains("character"))
             && lower_cols
                 .iter()
@@ -57,6 +66,7 @@ pub fn parse_callsheet_csv(csv_text: &str) -> CallSheetData {
         }
 
         match mode {
+            CsvSection::Typed => {}
             CsvSection::Cast => {
                 if let Some(entry) = parse_cast_row(&cols, &header_cols) {
                     if !data
@@ -127,6 +137,7 @@ pub fn suggest_lav_tracks(
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum CsvSection {
     Auto,
+    Typed,
     Scenes,
     Cast,
 }
@@ -157,6 +168,32 @@ fn extract_col<'a>(cols: &'a [String], headers: &[String], keys: &[&str]) -> Opt
         }
     }
     None
+}
+
+fn parse_typed_row(cols: &[String], lower_cols: &[String], data: &mut CallSheetData) {
+    match lower_cols.first().map(String::as_str) {
+        Some("scene") => {
+            if let Some(sc) = cols.get(1) {
+                push_unique_scene(&mut data.shoot_order, sc);
+            }
+        }
+        Some("cast") => {
+            let character = cols
+                .get(1)
+                .map(|c| c.trim().to_uppercase())
+                .unwrap_or_default();
+            let actor = cols.get(2).map(|a| a.trim().to_owned()).unwrap_or_default();
+            if !character.is_empty() && !actor.is_empty() {
+                data.cast.push(CastEntry {
+                    cast_number: None,
+                    character,
+                    actor,
+                    call_time: cols.get(3).cloned().filter(|s| !s.is_empty()),
+                });
+            }
+        }
+        _ => {}
+    }
 }
 
 fn push_unique_scene(list: &mut Vec<String>, raw: &str) {
@@ -190,4 +227,21 @@ fn split_csv_row(line: &str) -> Vec<String> {
     }
     out.push(cur.trim().to_owned());
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn typed_rows_and_sectioned_call_sheets() {
+        let typed = parse_callsheet_csv("Type,Scene/Character,Actor\nScene,12A,\nScene,12B,\nCast,ALEX,Jordan Lee\nCast,SARAH,Maya Chen");
+        assert_eq!(typed.shoot_order, ["12A", "12B"]);
+        assert_eq!(typed.cast.len(), 2);
+        let sectioned = parse_callsheet_csv("Shoot Date: 12/22/26\nScene,Set,D/N,Pages\n12A,EXT. PIER,N,6/8\n14,INT. TRUCK,N,4/8\nCast #,Character,Actor,Call\n1,ALEX,Jordan Lee,6:00A\n2,SARAH,Maya Chen,6:30A");
+        assert_eq!(sectioned.shoot_order, ["12A", "14"]);
+        assert_eq!(sectioned.cast.len(), 2);
+        assert_eq!(sectioned.cast[0].cast_number, Some(1));
+        assert_eq!(sectioned.shoot_date.as_deref(), Some("12/22/26"));
+    }
 }
