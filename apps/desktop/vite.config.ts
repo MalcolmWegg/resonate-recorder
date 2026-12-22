@@ -14,5 +14,7 @@ export default defineConfig({
     environment: 'jsdom',
     globals: true,
     setupFiles: ['./src/test/setup.ts'],
+    // Full-app renders take 2-7 s on the shared CI box; the 5 s default fails under load.
+    testTimeout: 30_000,
   },
 });

@@ -10,6 +10,10 @@ jobs:
   quality-gate:
     name: Linux 6-Stage Quality Gate + Desktop + Portable Dry-Run
     runs-on: ct111-win64
+    env:
+      # One-off builds on a 40 GB box: skip incremental caches and full debug info.
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
     steps:
       - uses: actions/checkout@v4
 
