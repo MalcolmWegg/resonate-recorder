@@ -15,7 +15,7 @@ use rr_storage::query_disk_space;
 use serde::{Deserialize, Serialize};
 
 use crate::audio_io::ArChunk;
-use crate::tc_clock::SECS_PER_DAY;
+use crate::tc_clock::{parse_frame_rate, tc_day_samples};
 use crate::types::FullStateDto;
 
 const MIN_FREE_GB_SAFETY_FLOOR: f64 = 20.0;
@@ -158,7 +158,7 @@ impl AlwaysRecordEngine {
         // `tr_anchor` = (absolute capture frame, its TimeReference); every segment's BEXT
         // TimeReference is derived from it so dropped blocks never shift timecode.
         let (anchor_abs, anchor_tr) = tr_anchor;
-        let day = i128::from(SECS_PER_DAY * u64::from(sr));
+        let day = i128::from(tc_day_samples(parse_frame_rate(&state.fps), sr));
         let tr_at = move |abs: u64| -> u64 {
             (i128::from(anchor_tr) + i128::from(abs) - i128::from(anchor_abs)).rem_euclid(day)
                 as u64

@@ -172,13 +172,17 @@ pub fn save_live_time_machine(
         scene: guard.state.scene.clone(),
         take: format!("{:02}", guard.state.take),
         tape: guard.state.roll.clone(),
+        ubits: guard.state.user_bits.clone(),
         wild_track: true,
         note: "Time-Machine Rehearsal Capture".into(),
         tracks: crate::always_record_rescue::input_tracks(channels),
         ..IxmlMetadata::default()
     };
     let frames = (samples.len() / usize::from(channels.max(1))) as u64;
-    let day = crate::tc_clock::SECS_PER_DAY * u64::from(sample_rate.max(1));
+    let day = crate::tc_clock::tc_day_samples(
+        crate::tc_clock::parse_frame_rate(&guard.state.fps),
+        sample_rate,
+    );
     let end_tr = guard.capture_time_reference(end_abs);
     let bext = BextChunk {
         time_reference: (end_tr + day - frames % day) % day,

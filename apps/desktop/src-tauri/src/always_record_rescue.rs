@@ -15,7 +15,7 @@ use rr_bwf::{
 };
 
 use crate::always_record_bridge::list_ar_segments_sorted;
-use crate::tc_clock::{format_duration_hms, parse_frame_rate, samples_to_tc_str};
+use crate::tc_clock::{format_duration_hms, parse_frame_rate, samples_to_tc_str, tc_day_samples};
 use crate::types::{FullStateDto, TakeDto};
 
 /// Frames read per block while streaming a rescue to disk.
@@ -121,6 +121,7 @@ impl RescueFile {
             scene: state.scene.clone(),
             take: format!("{:02}", state.take),
             tape: state.roll.clone(),
+            ubits: state.user_bits.clone(),
             wild_track: true,
             note: note.to_owned(),
             tracks: input_tracks(channels),
@@ -337,7 +338,7 @@ pub fn rescue_last_secs_to_roll(
         if !live || seg.sample_rate != ram.sample_rate {
             return true;
         }
-        let day = crate::tc_clock::SECS_PER_DAY * u64::from(seg.sample_rate);
+        let day = tc_day_samples(parse_frame_rate(&state.fps), seg.sample_rate);
         let end = seg.start.saturating_add(seg.frames) % day;
         let behind = (ram.end_time_reference + day - end) % day;
         behind <= AR_STALE_SECS * u64::from(seg.sample_rate)
@@ -369,7 +370,7 @@ pub fn rescue_last_secs_to_roll(
         );
     }
     let channels = u16::try_from(ch).map_err(|_| "too many input channels".to_string())?;
-    let day = crate::tc_clock::SECS_PER_DAY * u64::from(ram.sample_rate);
+    let day = tc_day_samples(parse_frame_rate(&state.fps), ram.sample_rate);
     let start_tr = (ram.end_time_reference + day - frames % day) % day;
     let mut file = RescueFile::create(
         state,

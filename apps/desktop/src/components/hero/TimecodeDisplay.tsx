@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { getLatestMeterFrame, subscribeMeterFrames } from '../../ipc/meterBus';
 import { useLayoutStore } from '../../stores/layoutStore';
+import { useTcStore } from '../../stores/tcStore';
 import { useTransportStore } from '../../stores/transportStore';
 
 function formatElapsed(frames: number, sampleRate: number): string {
@@ -18,6 +19,9 @@ export function TimecodeDisplay() {
   const sampleRate = useTransportStore((s) => s.sampleRate);
   const tcSource = useTransportStore((s) => s.tcSource);
   const tcLocked = useTransportStore((s) => s.tcLocked);
+  const tcStatus = useTcStore((s) => s.status);
+  const userBits = useTcStore((s) => s.userBits);
+  const openPanel = useTcStore((s) => s.setPanelOpen);
   const tcFontSize = useLayoutStore((s) => s.tcFontSize);
 
   useEffect(() => {
@@ -41,7 +45,13 @@ export function TimecodeDisplay() {
         : 'text-status-ok';
 
   return (
-    <div className="flex flex-1 items-center gap-3 px-3 py-1 bg-bg-inset border border-border-hard whitespace-nowrap">
+    <button
+      type="button"
+      aria-label="Timecode settings"
+      title="Set timecode, mode and user bits"
+      onClick={() => openPanel(true)}
+      className="flex flex-1 items-center gap-3 px-3 py-1 bg-bg-inset border border-border-hard whitespace-nowrap text-left cursor-pointer hover:border-border-active"
+    >
       <div className="flex flex-col justify-center">
         <div
           ref={tcRef}
@@ -70,12 +80,15 @@ export function TimecodeDisplay() {
               : 'border-status-warn text-status-warn'
           }`}
         >
-          {tcLocked ? 'TC LOCKED' : 'FREE-RUN'}
+          {tcStatus || (tcLocked ? 'TC LOCKED' : 'FREE-RUN')}
         </span>
         <span className="font-mono text-[11px] text-text-secondary tabular-nums">
           {fps} FPS • {tcSource}
         </span>
+        {userBits && (
+          <span className="font-mono text-[11px] text-text-muted tabular-nums">UB {userBits}</span>
+        )}
       </div>
-    </div>
+    </button>
   );
 }

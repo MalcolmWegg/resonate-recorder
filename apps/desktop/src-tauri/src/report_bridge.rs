@@ -12,6 +12,14 @@ use rr_reports::{
 
 use crate::types::{FullStateDto, ReportExportResultDto};
 
+/// User bits as stamped in the take's own WAV (empty if the file is gone).
+fn file_user_bits(path: Option<&str>) -> String {
+    path.and_then(|p| rr_bwf::read_metadata(p).ok())
+        .and_then(|m| m.ixml)
+        .map(|ix| ix.ubits)
+        .unwrap_or_default()
+}
+
 pub fn export_roll_report(
     state: &FullStateDto,
     format: &str,
@@ -41,6 +49,7 @@ pub fn export_roll_report(
                 take: format!("{:02}", t.take),
                 tc_start: t.tc_start.clone(),
                 tc_end: tc_end_str(&t.tc_start, &state.fps, sr, duration_frames),
+                user_bits: file_user_bits(t.file_path.as_deref()),
                 duration_secs: t.duration_secs,
                 duration_tc: format_duration_tc(t.duration_secs, fps),
                 time_reference_samples: tc_str_to_samples(&t.tc_start, &state.fps, sr).unwrap_or(0),
@@ -48,7 +57,7 @@ pub fn export_roll_report(
                 circled: t.circled,
                 wild_track: t.wild_track,
                 false_take: t.false_take,
-                ltc_free_run: false,
+                ltc_free_run: t.notes.contains(crate::tc_engine::LTC_LOST_NOTE),
                 driver_auto_reset: false,
                 notes: t.notes.clone(),
                 file_uid: t.id.clone(),

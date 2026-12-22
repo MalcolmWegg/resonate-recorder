@@ -39,6 +39,7 @@ fn ale_export_conforms_to_avid_media_composer_structure() {
             take: "T01".into(),
             tc_start: "10:00:00;00".into(),
             tc_end: "10:01:00;00".into(),
+            user_bits: "12 22 26 00".into(),
             duration_secs: 60.0,
             duration_tc: "00:01:00;00".into(),
             time_reference_samples: 1_728_000_000,

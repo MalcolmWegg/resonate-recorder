@@ -1,3 +1,5 @@
+import type { TcReadout, TcSettingsFields } from './tcTypes';
+
 /** Track input sentinel: crosspoint link broken, track receives no hardware input. */
 export const UNPATCHED_INPUT = -1;
 
@@ -10,6 +12,8 @@ export type DuganMode = 'AUTO' | 'MANUAL' | 'OFF';
 export type MeterTap = 'PRE_FADER' | 'POST_FADER';
 export type SoloMode = 'EXCLUSIVE' | 'ADDITIVE';
 export type ReportFormat = 'PDF' | 'CSV' | 'ALE' | 'RPP';
+
+export type { TcAction, TcMode, UbitsConfig } from './tcTypes';
 
 export interface TrackInfo {
   index: number;
@@ -89,7 +93,7 @@ export interface MonitorState {
   levelPct: number;
 }
 
-export interface MeterFrame {
+export interface MeterFrame extends TcReadout {
   timecode: string;
   framesRecorded: number;
   peaksDbfs: number[];
@@ -117,7 +121,7 @@ export interface StatusBanner {
   message: string;
 }
 
-export interface FullStateSnapshot {
+export interface FullStateSnapshot extends TcReadout, TcSettingsFields {
   project: string;
   roll: string;
   scene: string;

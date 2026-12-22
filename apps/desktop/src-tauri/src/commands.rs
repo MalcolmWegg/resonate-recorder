@@ -288,7 +288,7 @@ fn always_record_anchor(guard: &mut DesktopEngine) -> (u64, u64) {
 }
 
 /// Re-arm Always-Record for the current stream layout (channel count / rate may have changed).
-fn reconfigure_always_record(guard: &mut DesktopEngine) {
+pub(crate) fn reconfigure_always_record(guard: &mut DesktopEngine) {
     guard.audio.set_always_rec_sink(None);
     if !guard.always_record.config.enabled || !guard.audio.live_active {
         return;

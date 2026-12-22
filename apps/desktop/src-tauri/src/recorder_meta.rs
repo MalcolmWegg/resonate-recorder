@@ -70,6 +70,7 @@ pub fn build_bwf_metadata(
         scene: params.scene.clone(),
         take: format!("{:02}", params.take),
         tape: params.roll.clone(),
+        ubits: params.user_bits.clone(),
         wild_track: params.wild_track,
         note: params.notes.clone(),
         speed: SpeedInfo {

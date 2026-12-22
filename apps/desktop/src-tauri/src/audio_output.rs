@@ -7,7 +7,7 @@
 
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::SampleFormat;
@@ -38,25 +38,26 @@ struct RtRender {
 }
 
 impl RtRender {
-    fn render_f32(&mut self, dst: &mut [f32]) {
+    fn render_f32(&mut self, dst: &mut [f32], latency: Duration) {
         if let Ok(mut g) = self.mixer.try_lock() {
             if let Some(ref rx) = self.rx {
                 for (chunk, in_ch, in_sr) in rx.try_iter() {
                     g.push_live_input_at(&chunk, in_ch, in_sr);
                 }
             }
+            g.begin_ltc_block(Instant::now(), latency);
             g.render_live_block(dst, self.channels, self.sample_rate);
         } else {
             dst.fill(0.0);
         }
     }
 
-    fn render_into<T: Copy>(&mut self, data: &mut [T], conv: fn(f32) -> T) {
+    fn render_into<T: Copy>(&mut self, data: &mut [T], latency: Duration, conv: fn(f32) -> T) {
         if self.scratch.len() < data.len() {
             self.scratch.resize(data.len(), 0.0);
         }
         let mut tmp = std::mem::take(&mut self.scratch);
-        self.render_f32(&mut tmp[..data.len()]);
+        self.render_f32(&mut tmp[..data.len()], latency);
         for (d, &s) in data.iter_mut().zip(tmp.iter()) {
             *d = conv(s);
         }
@@ -91,7 +92,11 @@ where
 {
     dev.build_output_stream(
         cfg,
-        move |data: &mut [T], _| rt.render_into(data, conv),
+        move |data: &mut [T], info: &cpal::OutputCallbackInfo| {
+            let ts = info.timestamp();
+            let latency = ts.playback.duration_since(&ts.callback).unwrap_or_default();
+            rt.render_into(data, latency, conv);
+        },
         |err| eprintln!("resonate-desktop audio output stream error: {err}"),
         None,
     )

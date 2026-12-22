@@ -130,6 +130,13 @@ fn format_parse_and_user_bits_shoot_date() {
     assert_eq!(ub.to_spaced_hex(), "12 13 26 00");
     assert_eq!(ub.to_compact_hex(), "12132600");
     assert_eq!(UserBits::from_nibbles(ub.nibbles()), ub);
+    // Binary group 8 is the first digit shown, group 1 the last (libltc / slate order).
+    let typed = UserBits::parse_hex("12 34 56 78").unwrap();
+    assert_eq!(typed.nibbles(), [8, 7, 6, 5, 4, 3, 2, 1]);
+    assert_eq!(typed.to_compact_hex(), "12345678");
+    assert!(UserBits::parse_hex("1234567").is_none());
+    assert!(UserBits::parse_hex("123456789").is_none());
+    assert!(UserBits::parse_hex("1234567G").is_none());
     assert!(UserBits::from_shoot_date(13, 1, 26).is_err());
 
     assert_eq!(

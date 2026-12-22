@@ -71,6 +71,23 @@ impl LtcSynth {
         self
     }
 
+    /// Change the user bits without restarting the waveform.
+    pub fn set_user_bits(&mut self, user_bits: UserBits) {
+        self.user_bits = user_bits;
+    }
+
+    /// User bits embedded in rendered frames.
+    pub const fn user_bits(&self) -> UserBits {
+        self.user_bits
+    }
+
+    /// Change the speed multiplier without restarting the waveform.
+    pub fn set_speed_ratio(&mut self, speed_ratio: f64) {
+        if speed_ratio.is_finite() && speed_ratio > 0.1 {
+            self.speed_ratio = speed_ratio;
+        }
+    }
+
     /// Configured audio sample rate in Hz.
     pub const fn sample_rate(&self) -> u32 {
         self.sample_rate

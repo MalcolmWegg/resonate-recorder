@@ -16,6 +16,7 @@ pub mod input_route;
 pub mod live_dsp_bridge;
 pub mod live_follow;
 pub mod live_monitor_dsp;
+pub mod ltc_out;
 pub mod m7_bridge;
 pub mod meter_engine;
 pub mod persistence_bridge;
@@ -29,6 +30,9 @@ pub mod sides_session;
 pub mod take_ops_bridge;
 pub mod take_verify;
 pub mod tc_clock;
+pub mod tc_commands;
+pub mod tc_engine;
+pub mod tc_settings;
 pub mod transcribe_queue;
 pub mod types;
 pub mod waveform_popout_bridge;
@@ -47,6 +51,9 @@ pub fn run() {
     let emitter_engine = Arc::clone(&shared);
     let restore_engine = Arc::clone(&shared);
     let settings = app_settings::load();
+    if let Ok(mut g) = shared.lock() {
+        g.restore_tc(settings.tc.clone());
+    }
     let companion = Arc::new(Mutex::new(companion_bridge::CompanionRuntime::default()));
     // LAN Companion binds every interface, so it only starts if the operator turned it on.
     if settings.companion_enabled {
@@ -92,6 +99,10 @@ pub fn run() {
                 std::thread::sleep(Duration::from_millis(16));
                 if let Ok(mut guard) = eng.lock() {
                     let frame = guard.tick_meters();
+                    if guard.take_tc_moved() {
+                        // Always-Record stamps its files from the clock it was armed with.
+                        commands::reconfigure_always_record(&mut guard);
+                    }
                     let _ = handle.emit("meter-frame", frame);
                 }
             });
@@ -159,6 +170,8 @@ pub fn run() {
             commands::list_audio_devices,
             commands::select_audio_device,
             commands::set_audio_format,
+            tc_commands::set_tc_config,
+            tc_commands::tc_action,
             commands::set_meter_ballistics,
             commands::get_storage_paths,
             commands::set_storage_paths,

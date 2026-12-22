@@ -16,6 +16,7 @@ import { SidesImportModal } from './components/sides/SidesImportModal';
 import { SlateBar } from './components/slate/SlateBar';
 import { SlateKeypadModal } from './components/slate/SlateKeypadModal';
 import { TakeBrowserTable } from './components/takes/TakeBrowserTable';
+import { TimecodePanel } from './components/timecode/TimecodePanel';
 import { TitleBar } from './components/top-bar/TitleBar';
 import { useHotkeys } from './hooks/useHotkeys';
 import { useMeterLoop } from './hooks/useMeterLoop';
@@ -82,6 +83,7 @@ export function App() {
       <StatusFooterBar />
 
       <SlateKeypadModal />
+      <TimecodePanel />
       <SoundReportModal />
       <SidesImportModal />
       <ShortcutsOverlayModal />

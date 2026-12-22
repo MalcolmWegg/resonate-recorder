@@ -51,6 +51,7 @@ fn sample_roll(take_count: usize) -> RollReportData {
             take: format!("T{:02}", (i % 4) + 1),
             tc_start: format!("01:{:02}:00:00", i % 60),
             tc_end: format!("01:{:02}:30:00", i % 60),
+            user_bits: "12 22 26 00".into(),
             duration_secs: 30.0,
             duration_tc: "00:00:30:00".into(),
             time_reference_samples: (3600 + i as u64 * 60) * 48_000,

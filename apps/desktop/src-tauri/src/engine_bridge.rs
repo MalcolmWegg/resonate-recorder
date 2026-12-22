@@ -19,9 +19,10 @@ use crate::playback_bridge::{AudioPlaybackEngine, PlaybackStatusDto};
 use crate::recorder_bridge::{build_start_params, bytes_per_sec, DiskRecorder, StoragePathsDto};
 use crate::seed::{build_default_monitor, build_default_tracks, DEFAULT_TRACK_COUNT};
 use crate::tc_clock::{
-    format_duration_hms, is_valid_fps_label, ltc_time_reference_at, parse_frame_rate,
-    samples_to_tc_str, TimecodeClock, SECS_PER_DAY,
+    format_duration_hms, is_valid_fps_label, parse_frame_rate, samples_to_tc_str, TimecodeClock,
 };
+use crate::tc_engine::{TcEngine, LTC_LOST_NOTE};
+use crate::tc_settings::TcSettings;
 use crate::types::{BannerDto, FullStateDto, MeterFrameDto, TakeDto, UiTransportState};
 
 /// Banner codes owned by the backend health monitor (raised and cleared automatically).
@@ -32,6 +33,7 @@ pub const BANNER_BACKUP_FAIL: &str = "BACKUP_FAIL";
 pub const BANNER_UNPATCHED: &str = "UNPATCHED";
 pub const BANNER_NO_INPUT: &str = "NO_INPUT";
 pub const BANNER_PREROLL_SHORT: &str = "PREROLL_SHORT";
+pub const BANNER_LTC_LOST: &str = "LTC_LOST";
 
 pub struct DesktopEngine {
     pub state: FullStateDto,
@@ -43,7 +45,11 @@ pub struct DesktopEngine {
     pub monitor_dsp: LiveMonitorDsp,
     meters: MeterProcessor,
     tone: ToneGenerator,
-    clock: TimecodeClock,
+    pub(crate) clock: TimecodeClock,
+    pub(crate) tc: TcEngine,
+    /// Write the running clock to the settings file (off in tests).
+    pub(crate) persist_tc: bool,
+    pub(crate) tc_saved_at: Option<std::time::Instant>,
     frame_counter: u64,
     rec_start_tc: String,
     /// True when the current take is fed by a live capture stream (detach on stop).
@@ -68,9 +74,9 @@ impl DesktopEngine {
     pub fn new() -> Self {
         let (bus_tx, bus_rx) = crossbeam_channel::bounded::<(Vec<f32>, usize, u32)>(16);
         let recorder = DiskRecorder::new();
-        let mut clock = TimecodeClock::default();
+        let clock = TimecodeClock::default();
         let fps = "23.976".to_owned();
-        let tod = clock.reading(parse_frame_rate(&fps), 48_000, None);
+        let tc = TcEngine::new(TcSettings::default(), parse_frame_rate(&fps));
         let mut engine = Self {
             state: FullStateDto {
                 project: "UNTITLED_SHOW".into(),
@@ -83,9 +89,13 @@ impl DesktopEngine {
                 bit_depth: 24,
                 pre_roll_secs: 5,
                 transport: UiTransportState::Idle,
-                timecode: tod.timecode.clone(),
-                tc_source: tod.source,
-                tc_locked: tod.locked,
+                timecode: "00:00:00:00".into(),
+                tc_source: String::new(),
+                tc_locked: false,
+                tc_status: String::new(),
+                user_bits: String::new(),
+                tc_mode: tc.settings.mode,
+                ubits_config: tc.settings.ubits.clone(),
                 tone_active: false,
                 hold_tone_on_rec: false,
                 wild_armed: false,
@@ -116,8 +126,11 @@ impl DesktopEngine {
             meters: MeterProcessor::new(DEFAULT_TRACK_COUNT),
             tone: ToneGenerator::new(48_000, ToneConfig::default()),
             clock,
+            tc,
+            persist_tc: false,
+            tc_saved_at: None,
             frame_counter: 0,
-            rec_start_tc: tod.timecode,
+            rec_start_tc: "00:00:00:00".into(),
             rec_live: false,
             allow_offline_record: false,
             rec_sample_rate: 48_000,
@@ -129,6 +142,7 @@ impl DesktopEngine {
         load_session_from_disk(&mut engine.state, &pdir);
         engine.next_take_seq = engine.state.takes.len() as u64 + 1;
         engine.refresh_drives();
+        engine.update_tc();
         engine
     }
 
@@ -313,7 +327,7 @@ impl DesktopEngine {
     }
 
     /// LTC channel = hardware input patched to the track flagged as LTC.
-    fn ltc_input_channel(&self) -> Option<usize> {
+    pub(crate) fn ltc_input_channel(&self) -> Option<usize> {
         self.state
             .tracks
             .iter()
@@ -363,6 +377,7 @@ impl DesktopEngine {
             .audio
             .live_active
             .then_some((self.audio.active_channels, self.audio.active_sample_rate));
+        self.update_tc();
         let params = build_start_params(&self.state, live, self.clock.utc_offset_secs());
         let sample_rate = params.sample_rate;
         let unpatched: Vec<String> = if live.is_some() {
@@ -396,21 +411,12 @@ impl DesktopEngine {
             } else {
                 self.clear_banner(BANNER_PREROLL_SHORT);
             }
-            match info
-                .ltc_anchor
-                .as_ref()
-                .and_then(|a| ltc_time_reference_at(a, info.start_abs_frame, sample_rate))
-            {
-                Some(tr) => tr,
-                None => {
-                    let back = info.now_abs_frame.saturating_sub(info.start_abs_frame);
-                    let day = SECS_PER_DAY * u64::from(sample_rate);
-                    (self.clock.tod_samples_since_midnight(sample_rate) + day - back % day) % day
-                }
-            }
+            self.update_tc();
+            self.tc.take_started(info.start_abs_frame)
         } else {
             drop(sink_tx);
-            self.clock.tod_samples_since_midnight(sample_rate)
+            let now_abs = self.audio.live_dsp.abs_frames();
+            self.tc.take_started(now_abs)
         };
         self.recorder.set_time_reference(time_reference);
 
@@ -453,6 +459,14 @@ impl DesktopEngine {
             self.audio.detach_record();
         }
         let summary = self.recorder.stop();
+        let recorded = match &summary {
+            Ok(Some(s)) => (s.duration_secs * f64::from(s.sample_rate)).round() as u64,
+            _ => 0,
+        };
+        self.update_tc();
+        self.tc.take_ended(recorded);
+        self.tc_saved_at = None;
+        self.clear_banner(BANNER_LTC_LOST);
         self.state.transport = UiTransportState::Idle;
         self.clear_banner("CLOSE_GUARD");
         let summary = match summary {
@@ -489,6 +503,14 @@ impl DesktopEngine {
             let ms = dropped / ch * 1000 / u64::from(self.rec_sample_rate.max(1));
             let msg = format!("AUDIO DROPOUT in this take: ~{ms} ms lost ({dropped} samples)");
             self.push_banner("CRITICAL", BANNER_DROPOUT, &msg);
+            notes = if notes.trim().is_empty() {
+                msg
+            } else {
+                format!("{notes}; {msg}")
+            };
+        }
+        if self.tc.lost_in_take {
+            let msg = format!("{LTC_LOST_NOTE} (LTC lost during take)");
             notes = if notes.trim().is_empty() {
                 msg
             } else {
@@ -706,36 +728,9 @@ impl DesktopEngine {
 
     pub fn tick_meters(&mut self) -> MeterFrameDto {
         self.frame_counter += 1;
-        let rate = parse_frame_rate(&self.state.fps);
-        let sample_rate = self.effective_sample_rate();
-
         let telemetry = self.audio.live_active.then(|| self.audio.telemetry());
-        if self.audio.live_active {
-            self.audio.live_dsp.set_frame_rate(rate);
-            self.audio
-                .live_dsp
-                .set_ltc_channel(self.ltc_input_channel());
-        }
-        let now_abs = self.audio.live_dsp.abs_frames();
-        let reading = match telemetry
-            .as_ref()
-            .and_then(|t| t.ltc.anchor.as_ref().map(|a| (a, t)))
-        {
-            Some((anchor, t)) => self.clock.reading(
-                rate,
-                sample_rate,
-                Some((anchor, now_abs, t.ltc.channel_index)),
-            ),
-            None => self.clock.reading(rate, sample_rate, None),
-        };
-        self.state.timecode = reading.timecode.clone();
-        self.state.tc_source = reading.source.clone();
-        self.state.tc_locked = reading.locked;
-        if let Ok(tc) = rr_timecode::Timecode::parse(&reading.timecode, rate) {
-            if let Ok(mut mixer) = self.audio_out.mixer.try_lock() {
-                mixer.jam_ltc_out(tc, rate);
-            }
-        }
+        let reading = self.update_tc();
+        self.publish_tc(&reading);
 
         let (dpc_peak, dpc_p99, dpc_sev) = telemetry
             .as_ref()
@@ -764,6 +759,8 @@ impl DesktopEngine {
         frame.dpc_severity = self.state.dpc_severity.clone();
         frame.tc_source = reading.source;
         frame.tc_locked = reading.locked;
+        frame.tc_status = reading.status.to_owned();
+        frame.user_bits = self.state.user_bits.clone();
         frame.banners = self.state.banners.clone();
         frame.state_rev = self.state_rev;
         frame
@@ -783,22 +780,11 @@ impl DesktopEngine {
         });
     }
 
-    /// BEXT TimeReference (samples since midnight) of absolute capture frame `abs`: extrapolated
-    /// from live LTC when locked, otherwise the system Time-of-Day clock.
+    /// BEXT TimeReference (samples since midnight) of absolute capture frame `abs`, from the
+    /// cart's master timecode clock.
     pub fn capture_time_reference(&mut self, abs: u64) -> u64 {
-        let sr = self.audio.active_sample_rate.max(1);
-        let snap = self.audio.live_dsp.ltc_snapshot();
-        if let Some(tr) = snap
-            .anchor
-            .as_ref()
-            .and_then(|a| ltc_time_reference_at(a, abs, sr))
-        {
-            return tr;
-        }
-        let now_abs = self.audio.live_dsp.abs_frames();
-        let day = i128::from(SECS_PER_DAY * u64::from(sr));
-        let tod = i128::from(self.clock.tod_samples_since_midnight(sr));
-        (tod - (i128::from(now_abs) - i128::from(abs))).rem_euclid(day) as u64
+        self.update_tc();
+        self.tc.position_at(abs)
     }
 
     pub fn clear_banner(&mut self, code: &str) {

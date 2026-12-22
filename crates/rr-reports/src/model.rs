@@ -103,6 +103,8 @@ pub struct ReportTakeEntry {
     pub take: String,
     pub tc_start: String,
     pub tc_end: String,
+    /// SMPTE user bits stamped in the file (`"12 22 26 00"`, empty = unknown).
+    pub user_bits: String,
     pub duration_secs: f64,
     pub duration_tc: String,
     pub time_reference_samples: u64,
@@ -173,6 +175,7 @@ impl RollReportData {
                     take: r.take.clone(),
                     tc_start: r.tc_start.clone(),
                     tc_end: r.tc_end.clone(),
+                    user_bits: String::new(),
                     duration_secs: dur_secs,
                     duration_tc: dur_tc,
                     time_reference_samples: time_ref,
@@ -302,6 +305,11 @@ impl RollReportData {
                 take,
                 tc_start,
                 tc_end,
+                user_bits: meta
+                    .ixml
+                    .as_ref()
+                    .map(|ix| ix.ubits.clone())
+                    .unwrap_or_default(),
                 duration_secs: dur_secs,
                 duration_tc: dur_tc,
                 time_reference_samples: time_ref,

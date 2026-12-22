@@ -5,10 +5,15 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
 
+use crate::tc_settings::TcSettings;
+
 const SETTINGS_FILE: &str = "desktop-settings.json";
+/// Serialises load-modify-save (the timecode clock saves from its own thread).
+static UPDATE_LOCK: Mutex<()> = Mutex::new(());
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -21,6 +26,8 @@ pub struct AppSettings {
     /// Let devices on the LAN view sides / status and pin cues without the PIN.
     /// REC / STOP / slate still need it. Off unless the operator turns it on.
     pub companion_view_without_pin: bool,
+    /// Timecode mode, user bits and the running clock.
+    pub tc: TcSettings,
 }
 
 fn settings_path() -> PathBuf {
@@ -54,6 +61,7 @@ pub fn load() -> AppSettings {
 
 /// Load, modify and save the settings file.
 pub fn update(f: impl FnOnce(&mut AppSettings)) -> Result<(), String> {
+    let _guard = UPDATE_LOCK.lock();
     let path = settings_path();
     let mut s = load_from(&path);
     f(&mut s);
@@ -83,6 +91,16 @@ mod tests {
             audio_output_id: Some("default".into()),
             companion_enabled: true,
             companion_view_without_pin: true,
+            tc: TcSettings {
+                mode: crate::tc_settings::TcMode::FreeRun,
+                saved: Some(crate::tc_settings::SavedTc {
+                    tc_us: 86_486_000_000,
+                    unix_us: 1_798_000_000_000_000,
+                    fps: "23.976".into(),
+                    from_ltc: false,
+                }),
+                ..TcSettings::default()
+            },
         };
         assert!(save_to(&path, &s).is_ok());
         assert_eq!(load_from(&path), s);

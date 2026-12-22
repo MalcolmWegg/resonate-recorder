@@ -263,6 +263,8 @@ impl MeterProcessor {
             dpc_severity: "GREEN".into(),
             tc_source: String::new(),
             tc_locked: false,
+            tc_status: String::new(),
+            user_bits: String::new(),
             banners: Vec::new(),
             state_rev: 0,
         }

@@ -191,16 +191,3 @@ fn resamples_44k1_input_to_48k_output_without_fifo_runaway() {
         "drift servo keeps FIFO near target, got {fill}"
     );
 }
-
-#[test]
-fn ltc_out_jams_to_cart_timecode_and_rate() {
-    let mut m = OutputBusMixer::new(16);
-    m.jam_ltc_out(Timecode::new(10, 0, 0, 0), FrameRate::Fps25);
-    assert_eq!(m.ltc_rate, FrameRate::Fps25);
-    assert_eq!(m.ltc_frame_tc, Timecode::new(10, 0, 0, 0));
-    // Within one frame: no re-jam.
-    m.jam_ltc_out(Timecode::new(10, 0, 0, 1), FrameRate::Fps25);
-    assert_eq!(m.ltc_frame_tc, Timecode::new(10, 0, 0, 0));
-    m.jam_ltc_out(Timecode::new(11, 0, 0, 0), FrameRate::Fps25);
-    assert_eq!(m.ltc_frame_tc, Timecode::new(11, 0, 0, 0));
-}

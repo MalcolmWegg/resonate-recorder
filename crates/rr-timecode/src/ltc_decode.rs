@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::{Result, TimecodeError};
 use crate::framerate::FrameRate;
-use crate::ltc_frame::{LtcFrame, LTC_SYNC_WORD, LTC_SYNC_WORD_INVERTED};
+use crate::ltc_frame::{LtcFrame, LTC_SYNC_WORD};
 use crate::types::{TimecodeFrame, TimecodeSource};
 
 /// Internal state of the LTC biphase-mark decoder (`docs/TIMECODE_AND_ROLL.md` §1.2).
@@ -33,8 +33,6 @@ pub struct DecodedLtcFrame {
     pub measured_fps: f64,
     /// Best-fit SMPTE framerate inferred from measured bit period + DF flag.
     pub detected_rate: Option<FrameRate>,
-    /// True if bitwise-inverted sync (`0xC002`) was detected.
-    pub bit_inverted: bool,
 }
 
 impl DecodedLtcFrame {
@@ -80,7 +78,6 @@ pub struct LtcDecoder {
     ring_head: usize,
     bits_buffered: u32,
     bits_since_sync: u32,
-    bit_inverted: bool,
     frames_decoded: u64,
 }
 
@@ -116,7 +113,6 @@ impl LtcDecoder {
             ring_head: 0,
             bits_buffered: 0,
             bits_since_sync: 0,
-            bit_inverted: false,
             frames_decoded: 0,
         })
     }
@@ -144,7 +140,6 @@ impl LtcDecoder {
         self.sync_shift = 0;
         self.bits_buffered = 0;
         self.bits_since_sync = 0;
-        self.bit_inverted = false;
     }
 
     /// Feed a single mono `f32` audio sample into the decoder (zero-alloc, O(1)).
@@ -300,20 +295,18 @@ impl LtcDecoder {
         self.bits_since_sync = self.bits_since_sync.saturating_add(1);
         self.sync_shift = (self.sync_shift << 1) | u16::from(bit & 1);
 
-        let sync_normal = self.sync_shift == LTC_SYNC_WORD;
-        let sync_inverted = self.sync_shift == LTC_SYNC_WORD_INVERTED;
-
-        if sync_normal || sync_inverted {
-            let inverted = sync_inverted;
+        // Only the true sync word counts. Biphase-mark data does not change when the cable's
+        // polarity is flipped, and the inverted word (two 1s, twelve 0s, `10`) does turn up in
+        // ordinary time + user-bit data, where matching it used to drop good frames.
+        if self.sync_shift == LTC_SYNC_WORD {
             let have_full_frame = self.bits_buffered >= 80
                 && (self.state != DecoderState::BitRead || self.bits_since_sync == 80);
 
-            self.bit_inverted = inverted;
             self.bits_since_sync = 0;
 
             if have_full_frame {
                 self.state = DecoderState::FrameValidate;
-                if let Some(decoded) = self.validate_buffered_frame(inverted, cross_t) {
+                if let Some(decoded) = self.validate_buffered_frame(cross_t) {
                     self.state = DecoderState::BitRead;
                     self.frames_decoded = self.frames_decoded.saturating_add(1);
                     return Some(decoded);
@@ -331,12 +324,10 @@ impl LtcDecoder {
         None
     }
 
-    fn validate_buffered_frame(&self, inverted: bool, end_t: f64) -> Option<DecodedLtcFrame> {
+    fn validate_buffered_frame(&self, end_t: f64) -> Option<DecodedLtcFrame> {
         let mut packed = [0u8; 10];
         for i in 0..80 {
-            let raw = self.bit_ring[(self.ring_head + i) % 80];
-            let bit = if inverted { raw ^ 1 } else { raw };
-            if bit != 0 {
+            if self.bit_ring[(self.ring_head + i) % 80] != 0 {
                 packed[i / 8] |= 1 << (i % 8);
             }
         }
@@ -359,7 +350,6 @@ impl LtcDecoder {
             frame_end_sample,
             measured_fps,
             detected_rate,
-            bit_inverted: inverted,
         })
     }
 }

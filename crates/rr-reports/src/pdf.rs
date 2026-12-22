@@ -203,9 +203,10 @@ fn draw_header(
         MARGIN_X + 12.0,
         header_y + 10.0,
         &format!(
-            "Location: {}   |   Notes: {}",
+            "Location: {}   |   User Bits: {}   |   Notes: {}",
             non_empty(&p.location, "-"),
-            truncate(non_empty(&p.notes, "-"), 68)
+            roll_user_bits(&data.takes),
+            truncate(non_empty(&p.notes, "-"), 48)
         ),
     );
 
@@ -376,6 +377,19 @@ fn draw_footer(
         MARGIN_BOTTOM - 5.0,
         &format!("Page {page_num} of {total_pages}"),
     );
+}
+
+/// The roll's user bits for the header: one value, or "various" (the CSV lists every take).
+fn roll_user_bits(takes: &[ReportTakeEntry]) -> &str {
+    let mut all = takes
+        .iter()
+        .map(|t| t.user_bits.as_str())
+        .filter(|u| !u.is_empty());
+    match all.next() {
+        None => "-",
+        Some(first) if all.all(|u| u == first) => first,
+        Some(_) => "various",
+    }
 }
 
 fn write_flags_into(take: &ReportTakeEntry, buf: &mut String) {

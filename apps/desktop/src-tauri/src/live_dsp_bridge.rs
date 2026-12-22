@@ -8,7 +8,9 @@ use std::collections::VecDeque;
 use std::sync::Mutex;
 use std::time::Instant;
 
-use rr_timecode::{FrameRate, LtcDecoder, Timecode};
+use rr_timecode::{FrameRate, LtcDecoder, Timecode, UserBits};
+
+use crate::tc_engine::TapPos;
 
 const MAX_RING_SECS: usize = 60;
 /// Hard cap on RAM used by the rolling ring (64 Mi samples = 256 MiB of `f32`).
@@ -23,6 +25,7 @@ pub struct LtcAnchor {
     pub rate: FrameRate,
     /// Absolute capture frame index (since stream open) at which this LTC frame began.
     pub abs_frame: u64,
+    pub user_bits: UserBits,
 }
 
 #[derive(Debug, Clone)]
@@ -47,6 +50,11 @@ struct LiveDspInner {
     abs_frames: u64,
     last_ltc: Option<LtcAnchor>,
     last_ltc_at: Option<Instant>,
+    /// Previous decoded frame: a frame only counts once it follows on from this one, so a
+    /// garbled frame while a cable is pulled can never move the clock.
+    prev_ltc: Option<Timecode>,
+    generation: u32,
+    last_push_at: Option<Instant>,
 }
 
 impl LiveDspInner {
@@ -55,6 +63,7 @@ impl LiveDspInner {
         self.decoder_base_abs = self.abs_frames;
         self.last_ltc = None;
         self.last_ltc_at = None;
+        self.prev_ltc = None;
     }
 }
 
@@ -85,6 +94,9 @@ impl LiveDspTap {
                 abs_frames: 0,
                 last_ltc: None,
                 last_ltc_at: None,
+                prev_ltc: None,
+                generation: 0,
+                last_push_at: None,
             }),
         }
     }
@@ -97,6 +109,8 @@ impl LiveDspTap {
             g.ring_cap = ring_capacity(g.sample_rate, g.channels);
             g.ring = VecDeque::with_capacity(g.ring_cap);
             g.abs_frames = 0;
+            g.generation = g.generation.wrapping_add(1);
+            g.last_push_at = None;
             g.rebuild_decoder();
         }
     }
@@ -153,23 +167,31 @@ impl LiveDspTap {
             let base = g.decoder_base_abs;
             let rate = g.ltc_rate;
             let mut found: Option<LtcAnchor> = None;
+            let mut prev = g.prev_ltc;
             if let Some(ref mut dec) = g.ltc_decoder {
                 for frame in used.chunks_exact(ch) {
                     if let Some(f) = dec.process_sample(frame[ltc_ch]) {
-                        found = Some(LtcAnchor {
-                            tc: f.frame.tc,
-                            rate,
-                            abs_frame: base.saturating_add(f.frame_start_sample),
-                        });
+                        let tc = f.frame.tc;
+                        if prev.and_then(|p| p.next_frame(rate).ok()) == Some(tc) {
+                            found = Some(LtcAnchor {
+                                tc,
+                                rate,
+                                abs_frame: base.saturating_add(f.frame_start_sample),
+                                user_bits: f.frame.user_bits,
+                            });
+                        }
+                        prev = Some(tc);
                     }
                 }
             }
+            g.prev_ltc = prev;
             if let Some(a) = found {
                 g.last_ltc = Some(a);
                 g.last_ltc_at = Some(Instant::now());
             }
         }
         g.abs_frames = block_start_abs + frames as u64;
+        g.last_push_at = Some(Instant::now());
     }
 
     /// Snapshot the last `secs` of interleaved audio from the rolling ring (frame-aligned).
@@ -220,6 +242,18 @@ impl LiveDspTap {
     /// Absolute capture frames pushed so far.
     pub fn abs_frames(&self) -> u64 {
         self.inner.lock().map(|g| g.abs_frames).unwrap_or(0)
+    }
+
+    /// Capture position and when it was reached (`None` until the first block arrives).
+    pub fn position(&self) -> Option<TapPos> {
+        let g = self.inner.lock().ok()?;
+        Some(TapPos {
+            live: true,
+            generation: g.generation,
+            abs: g.abs_frames,
+            at: g.last_push_at?,
+            sample_rate: g.sample_rate,
+        })
     }
 
     /// Current LTC lock state and last anchor.

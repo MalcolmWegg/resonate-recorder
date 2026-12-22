@@ -62,6 +62,8 @@ pub struct RecordStartParams {
     /// `(track number, name, role, source channel)`; source `UNPATCHED_SRC` = silence.
     pub armed_tracks: Vec<(u16, String, String, usize)>,
     pub utc_offset_secs: i64,
+    /// User bits for iXML `UBITS` (`"12 22 26 00"`).
+    pub user_bits: String,
 }
 
 /// Live health of the active (or last) recording, shared with the writer thread.
@@ -566,6 +568,7 @@ pub fn build_start_params(
         input_channels,
         armed_tracks: armed,
         utc_offset_secs,
+        user_bits: state.user_bits.clone(),
     }
 }
 
@@ -659,6 +662,7 @@ mod tests {
                 (2, "B".into(), "ISO".into(), 1),
             ],
             utc_offset_secs: 0,
+            user_bits: "12 22 26 00".into(),
         };
         let tx = rec.start(params).expect("start");
         rec.set_time_reference(4_800_000);
@@ -690,6 +694,7 @@ mod tests {
             input_channels: 2,
             armed_tracks: vec![],
             utc_offset_secs: 0,
+            user_bits: "12 22 26 00".into(),
         };
         assert!(rec.start(params).is_err());
     }

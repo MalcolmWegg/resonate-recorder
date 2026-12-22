@@ -6,8 +6,11 @@
 
 use std::collections::VecDeque;
 use std::f32::consts::TAU;
+use std::time::{Duration, Instant};
 
-use rr_timecode::{FrameRate, LtcSynth, Timecode};
+use rr_timecode::FrameRate;
+
+use crate::ltc_out::{LtcOut, LtcTarget};
 
 pub use crate::bus_matrix_types::*;
 
@@ -34,9 +37,7 @@ struct BlockSend {
 /// Real-time audio bus mixer driven by the hardware `cpal` output callback.
 pub struct OutputBusMixer {
     pub state: OutputMatrixStateDto,
-    ltc_synth: Option<LtcSynth>,
-    ltc_fifo: VecDeque<f32>,
-    ltc_frame_tc: Timecode,
+    ltc: LtcOut,
     thumper_phase: f32,
     slate_phase: f32,
     /// Per-track hardware input routing (`None` = unpatched → silent on every bus).
@@ -50,7 +51,6 @@ pub struct OutputBusMixer {
     res_b: [f32; MAX_LIVE_IN_CHANNELS],
     res_primed: bool,
     block_sends: Vec<BlockSend>,
-    ltc_rate: FrameRate,
     hp_gain: f32,
 }
 
@@ -74,9 +74,7 @@ impl OutputBusMixer {
                 bus_peaks_dbfs: [-96.0; OUTPUT_BUS_COUNT],
                 status_message: "Hardware outputs OFF (safe boot — click HW OUT to enable)".into(),
             },
-            ltc_synth: LtcSynth::new(48_000, FrameRate::Fps23_976).ok(),
-            ltc_fifo: VecDeque::with_capacity(4096),
-            ltc_frame_tc: Timecode::new(1, 0, 0, 0),
+            ltc: LtcOut::new(48_000, FrameRate::Fps23_976),
             thumper_phase: 0.0,
             slate_phase: 0.0,
             input_sources: (0..track_count).map(Some).collect(),
@@ -88,7 +86,6 @@ impl OutputBusMixer {
             res_b: [0.0; MAX_LIVE_IN_CHANNELS],
             res_primed: false,
             block_sends: Vec::with_capacity(track_count.max(64)),
-            ltc_rate: FrameRate::Fps23_976,
             hp_gain: 0.78,
         }
     }
@@ -96,8 +93,7 @@ impl OutputBusMixer {
     pub fn configure_sample_rate(&mut self, sample_rate: u32) {
         let sr = sample_rate.max(8_000);
         self.state.sample_rate = sr;
-        self.ltc_synth = LtcSynth::new(sr, self.ltc_rate).ok();
-        self.ltc_fifo.clear();
+        self.ltc.set_sample_rate(sr);
         self.reset_resampler();
     }
 
@@ -108,20 +104,14 @@ impl OutputBusMixer {
         self.res_b = [0.0; MAX_LIVE_IN_CHANNELS];
     }
 
-    /// Keep LTC OUT locked to the cart's real timecode: re-jam when it drifts by more
-    /// than one frame or the project frame rate changes. Called from the UI tick.
-    pub fn jam_ltc_out(&mut self, tc: Timecode, rate: FrameRate) {
-        if rate != self.ltc_rate {
-            self.ltc_rate = rate;
-            self.ltc_synth = LtcSynth::new(self.state.sample_rate, rate).ok();
-            self.ltc_fifo.clear();
-            self.ltc_frame_tc = tc;
-            return;
-        }
-        let drift = Timecode::signed_frame_delta(self.ltc_frame_tc, tc, rate).unwrap_or(i64::MAX);
-        if drift.unsigned_abs() > 1 {
-            self.ltc_frame_tc = tc;
-        }
+    /// Publish where the cart's timecode is; LTC OUT steers itself onto it.
+    pub fn set_ltc_target(&mut self, target: LtcTarget) {
+        self.ltc.set_target(target);
+    }
+
+    /// Call at the top of every hardware output block (`latency` = callback to converter).
+    pub fn begin_ltc_block(&mut self, now: Instant, latency: Duration) {
+        self.ltc.begin_block(now, latency);
     }
 
     pub fn set_bus_route(&mut self, bus_index: usize, physical_channel: u16) {
@@ -136,6 +126,7 @@ impl OutputBusMixer {
         }
         if let Some(v) = patch.ltc_out_enabled {
             self.state.ltc_out_enabled = v;
+            self.ltc.idle();
         }
         if let Some(v) = patch.thumper_out_enabled {
             self.state.thumper_out_enabled = v;
@@ -507,18 +498,7 @@ impl OutputBusMixer {
     }
 
     fn next_ltc_sample(&mut self) -> f32 {
-        if self.ltc_fifo.is_empty() {
-            if let Some(synth) = self.ltc_synth.as_mut() {
-                if let Ok(samples) = synth.render_frame(self.ltc_frame_tc, 0.35) {
-                    self.ltc_fifo.extend(samples);
-                }
-                self.ltc_frame_tc = self
-                    .ltc_frame_tc
-                    .next_frame(self.ltc_rate)
-                    .unwrap_or(Timecode::ZERO);
-            }
-        }
-        self.ltc_fifo.pop_front().unwrap_or(0.0)
+        self.ltc.next_sample()
     }
 }
 

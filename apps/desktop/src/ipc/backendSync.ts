@@ -12,6 +12,7 @@ import type { FullStateSnapshot, MeterFrame, StatusBanner } from './types';
 import { useDiagnosticsStore } from '../stores/diagnosticsStore';
 import { useSlateStore } from '../stores/slateStore';
 import { useTakesStore } from '../stores/takesStore';
+import { tcFields, useTcStore } from '../stores/tcStore';
 import { useTracksStore } from '../stores/tracksStore';
 import { useTransportStore } from '../stores/transportStore';
 
@@ -28,6 +29,7 @@ export const BACKEND_BANNER_CODES = [
   'NO_INPUT',
   'PREROLL_SHORT',
   'MIRROR_VERIFY',
+  'LTC_LOST',
 ] as const;
 
 const SYNC_ERROR_CODE = 'BACKEND_SYNC';
@@ -97,6 +99,7 @@ export function applySnapshot(snap: FullStateSnapshot): void {
       tcLocked: snap.tcLocked,
       toneActive: snap.toneActive,
     });
+    useTcStore.setState(tcFields(snap));
     useTracksStore.setState((s) => ({
       tracks: s.tracks.map((t) => {
         const b = snap.tracks.find((bt) => bt.index === t.index);
@@ -193,6 +196,10 @@ export function handleMeterFrame(frame: MeterFrame): void {
   const t = useTransportStore.getState();
   if (frame.tcSource !== undefined && (t.tcSource !== frame.tcSource || t.tcLocked !== frame.tcLocked)) {
     useTransportStore.setState({ tcSource: frame.tcSource, tcLocked: !!frame.tcLocked });
+  }
+  const tc = useTcStore.getState();
+  if (frame.tcStatus !== undefined && (tc.status !== frame.tcStatus || tc.userBits !== frame.userBits)) {
+    useTcStore.setState({ status: frame.tcStatus, userBits: frame.userBits ?? '' });
   }
   if (frame.banners) applyBackendBanners(frame.banners);
   const d = useDiagnosticsStore.getState();

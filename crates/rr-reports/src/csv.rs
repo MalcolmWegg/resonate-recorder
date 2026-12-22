@@ -10,7 +10,7 @@ use crate::model::{validate_report_data, RollReportData};
 /// Standard CSV header matching `SPEC.md` §2.2.5 plus verification & diagnostic columns.
 pub const CSV_HEADER: &str = "Project,Roll,Scene,Take,Timecode Start,Timecode End,Duration,\
 Circled,Wild Track,False Take,LTC Free-Run,Driver Auto-Reset,Notes,File UID,\
-Sample Rate,Bit Depth,Channel Count,Filename,SHA-256,Verified Mirror";
+Sample Rate,Bit Depth,Channel Count,Filename,SHA-256,Verified Mirror,User Bits";
 
 /// Render a `RollReportData` into an RFC 4180 CSV string (CRLF line endings).
 pub fn render_sound_report_csv(data: &RollReportData) -> Result<String> {
@@ -41,6 +41,7 @@ pub fn render_sound_report_csv(data: &RollReportData) -> Result<String> {
             csv_escape(&take.filename),
             csv_escape(&take.sha256_hex),
             bool_str(take.verified_mirror).to_owned(),
+            csv_escape(&take.user_bits),
         ];
         let _ = writeln!(out, "{}\r", fields.join(","));
     }

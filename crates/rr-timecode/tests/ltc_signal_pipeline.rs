@@ -183,3 +183,30 @@ fn fps_mismatch_detection_per_q8() {
     assert_eq!(mismatch.project_rate, FrameRate::Fps23_976);
     assert_eq!(mismatch.detected_rate, FrameRate::Fps25);
 }
+
+#[test]
+fn no_user_bits_value_makes_the_decoder_drop_frames() {
+    // 12 22 26 07 with seconds ending in 8 contains the bit pattern of an inverted sync word.
+    let mut values = vec![
+        UserBits([0x12, 0x22, 0x26, 0x07]),
+        UserBits([0xFF; 4]),
+        UserBits::ZERO,
+    ];
+    let mut x = 0x2545_F491_u32;
+    for _ in 0..24 {
+        x ^= x << 13;
+        x ^= x >> 17;
+        x ^= x << 5;
+        values.push(UserBits(x.to_be_bytes()));
+    }
+    let rate = FrameRate::Fps23_976;
+    for ub in values {
+        let mut synth = LtcSynth::new(48_000, rate).unwrap().with_user_bits(ub);
+        let audio = synth
+            .render_sequence(Timecode::new(10, 0, 0, 0), 264, 0.5)
+            .unwrap();
+        let decoded = LtcDecoder::new(48_000, rate).unwrap().decode_buffer(&audio);
+        assert!(decoded.len() >= 262, "{ub}: {} of 264", decoded.len());
+        assert!(decoded.iter().all(|f| f.frame.user_bits == ub), "{ub}");
+    }
+}

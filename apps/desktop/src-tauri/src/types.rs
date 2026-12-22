@@ -114,6 +114,10 @@ pub struct MeterFrameDto {
     pub dpc_severity: String,
     pub tc_source: String,
     pub tc_locked: bool,
+    /// Badge text: `TC LOCKED`, `JAMMED`, `LTC LOST`, `FREE-RUN`, `REC RUN`, ...
+    pub tc_status: String,
+    /// User bits being stamped and sent right now (`"12 22 26 00"`).
+    pub user_bits: String,
     /// Backend-raised health banners (device loss, dropouts, write/mirror failures).
     pub banners: Vec<BannerDto>,
     /// Changes when backend state was modified outside a UI command; UI re-reads state.
@@ -145,6 +149,12 @@ pub struct FullStateDto {
     pub timecode: String,
     pub tc_source: String,
     pub tc_locked: bool,
+    /// Badge text: `TC LOCKED`, `JAMMED`, `LTC LOST`, `FREE-RUN`, `REC RUN`, ...
+    pub tc_status: String,
+    /// User bits being stamped and sent right now (`"12 22 26 00"`).
+    pub user_bits: String,
+    pub tc_mode: crate::tc_settings::TcMode,
+    pub ubits_config: crate::tc_settings::UbitsConfig,
     pub tone_active: bool,
     pub hold_tone_on_rec: bool,
     pub wild_armed: bool,

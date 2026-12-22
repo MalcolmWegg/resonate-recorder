@@ -9,6 +9,9 @@ import type {
   ReportExportResult,
   ReportFormat,
   RuntimeEnvInfo,
+  TcAction,
+  TcMode,
+  UbitsConfig,
   UpdateStatusInfo,
   WhisperModelItem,
 } from './types';
@@ -219,3 +222,7 @@ export const cmdSetMonitorState = (patch: {
 /** Rejects (with the backend's reason) if refused, e.g. while recording. */
 export const cmdSetAudioFormat = (sampleRate: number, bitDepth: number, fps: string) =>
   invokeBridge<FullStateSnapshot>('set_audio_format', { sampleRate, bitDepth, fps });
+
+export const cmdSetTcConfig = (mode: TcMode, ubits: UbitsConfig) =>
+  invokeBridge<FullStateSnapshot>('set_tc_config', { mode, ubits });
+export const cmdTcAction = (action: TcAction) => invokeBridge<FullStateSnapshot>('tc_action', { action });

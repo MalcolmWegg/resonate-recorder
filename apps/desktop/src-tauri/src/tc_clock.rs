@@ -44,8 +44,13 @@ pub fn is_valid_fps_label(fps: &str) -> bool {
     )
 }
 
-fn day_samples(sample_rate: u32) -> u64 {
-    SECS_PER_DAY * u64::from(sample_rate)
+/// Samples in one 24-hour *timecode* day. At 23.976 and 29.97 NDF that is 86.4 s longer than
+/// a real day, so wrapping at 86,400 s would roll the display over before 23:59:59.
+pub fn tc_day_samples(rate: FrameRate, sample_rate: u32) -> u64 {
+    let sr = sample_rate.max(1);
+    rate.samples_for_frame_count(rate.frames_per_day(), sr)
+        .unwrap_or(SECS_PER_DAY * u64::from(sr))
+        .max(1)
 }
 
 /// `HH:MM:SS:FF` -> BEXT samples since midnight (exact, frame-accurate, NTSC/DF aware).
@@ -59,7 +64,7 @@ pub fn tc_str_to_samples(tc: &str, fps: &str, sample_rate: u32) -> Result<u64, S
 
 /// BEXT samples since midnight -> `HH:MM:SS:FF` (or `;FF` for drop-frame).
 pub fn samples_to_tc_str(samples: u64, rate: FrameRate, sample_rate: u32) -> String {
-    let wrapped = samples % day_samples(sample_rate.max(1));
+    let wrapped = samples % tc_day_samples(rate, sample_rate);
     Timecode::from_time_reference(wrapped, rate, sample_rate)
         .map(|tc| tc.format(rate))
         .unwrap_or_else(|_| "00:00:00:00".into())
@@ -68,7 +73,7 @@ pub fn samples_to_tc_str(samples: u64, rate: FrameRate, sample_rate: u32) -> Str
 /// Samples-since-midnight at absolute capture frame `abs_frame`, extrapolated from an LTC anchor.
 pub fn ltc_time_reference_at(anchor: &LtcAnchor, abs_frame: u64, sample_rate: u32) -> Option<u64> {
     let base = anchor.tc.to_time_reference(anchor.rate, sample_rate).ok()?;
-    let day = day_samples(sample_rate.max(1)) as i128;
+    let day = i128::from(tc_day_samples(anchor.rate, sample_rate));
     let delta = abs_frame as i128 - anchor.abs_frame as i128;
     Some(((base as i128 + delta).rem_euclid(day)) as u64)
 }
@@ -100,14 +105,6 @@ pub fn local_date_time_strings(utc_offset_secs: i64) -> (String, String) {
             local.second()
         ),
     )
-}
-
-/// What the cart currently displays as timecode.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TcReading {
-    pub timecode: String,
-    pub source: String,
-    pub locked: bool,
 }
 
 /// Time-of-Day clock in local time, used whenever LTC is absent.
@@ -144,35 +141,8 @@ impl TimecodeClock {
     }
 
     /// Time-of-Day samples since local midnight.
-    pub fn tod_samples_since_midnight(&mut self, sample_rate: u32) -> u64 {
-        (self.local_secs_since_midnight() * f64::from(sample_rate)).floor() as u64
-    }
-
-    /// Current display reading: LTC (extrapolated to `now_abs_frame`) if locked, else ToD.
-    pub fn reading(
-        &mut self,
-        rate: FrameRate,
-        sample_rate: u32,
-        ltc: Option<(&LtcAnchor, u64, Option<usize>)>,
-    ) -> TcReading {
-        if let Some((anchor, now_abs, ch)) = ltc {
-            if let Some(tr) = ltc_time_reference_at(anchor, now_abs, sample_rate) {
-                return TcReading {
-                    timecode: samples_to_tc_str(tr, rate, sample_rate),
-                    source: match ch {
-                        Some(c) => format!("LTC IN {}", c + 1),
-                        None => "LTC".into(),
-                    },
-                    locked: true,
-                };
-            }
-        }
-        let tr = self.tod_samples_since_midnight(sample_rate);
-        TcReading {
-            timecode: samples_to_tc_str(tr, rate, sample_rate),
-            source: "TOD (system clock)".into(),
-            locked: false,
-        }
+    pub fn tod_samples_since_midnight(&mut self, sample_rate: u32) -> f64 {
+        self.local_secs_since_midnight() * f64::from(sample_rate)
     }
 }
 
@@ -214,6 +184,7 @@ mod tests {
             tc: Timecode::new(23, 59, 59, 23),
             rate: FrameRate::Fps24,
             abs_frame: 10_000,
+            user_bits: rr_timecode::UserBits::ZERO,
         };
         let at_anchor = ltc_time_reference_at(&anchor, 10_000, 48_000).expect("tr");
         assert_eq!(
@@ -230,11 +201,26 @@ mod tests {
     }
 
     #[test]
-    fn tod_reading_is_unlocked_and_well_formed() {
+    fn last_minutes_before_midnight_do_not_wrap_early() {
+        for fps in ["23.976", "24", "25", "29.97 DF", "29.97 NDF", "30"] {
+            let rate = parse_frame_rate(fps);
+            let sep = if rate.is_drop_frame() { ';' } else { ':' };
+            for sr in [44_100, 48_000, 96_000] {
+                let tc = format!("23:59:59{sep}20");
+                let tr = tc_str_to_samples(&tc, fps, sr).expect("parse");
+                assert_eq!(samples_to_tc_str(tr, rate, sr), tc, "{fps} @ {sr}");
+                let next = tr + tc_str_to_samples(&format!("00:00:01{sep}00"), fps, sr).expect("s");
+                assert_eq!(
+                    samples_to_tc_str(next, rate, sr),
+                    format!("00:00:00{sep}20")
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn tod_is_within_a_real_day() {
         let mut clk = TimecodeClock::new(0);
-        let r = clk.reading(FrameRate::Fps25, 48_000, None);
-        assert!(!r.locked);
-        assert_eq!(r.timecode.len(), 11);
-        assert!(r.source.starts_with("TOD"));
+        assert!((0.0..86_400.0 * 48_000.0).contains(&clk.tod_samples_since_midnight(48_000)));
     }
 }

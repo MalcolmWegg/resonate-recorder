@@ -330,3 +330,29 @@ The synthesizer is used in the following unit tests:
 ## 6. Midnight Rollover & Exact `1000/1001` Pull-Down Math (Mandatory Unit Tests)
 - **Midnight Wrap-Around (`23:59:59:FF -> 00:00:00:00`):** Auto-Roll and TC Drift MUST treat `23:59:59 -> 00:00:00` as forward `+1` frame progression (never a negative 24-hour jump). BEXT `TimeReference` stays anchored at the take start sample count since midnight.
 - **Exact Integer Pull-Down Ratios:** For `23.976` (`24000/1001`) and `29.97` (`30000/1001`), compute `TimeReference` and frame durations using exact rational/u128 integer arithmetic (`48000 * 1001 / 24000 = 2002` samples/frame at 48 kHz) — zero floating-point drift over 12-hour rolls.
+
+---
+
+## 7. Desktop Master Clock, Timecode Panel and User Bits
+
+Code: `apps/desktop/src-tauri/src/tc_engine.rs` (clock), `tc_settings.rs` (saved settings, user bits), `tc_commands.rs` (commands and engine glue), `ltc_out.rs` (LTC OUT). UI: `components/timecode/`, opened from the big timecode readout.
+
+One clock feeds the display, the WAV TimeReference and LTC OUT. It counts captured samples while an interface is open and uses the OS clock only across a gap (interface reopened, unplugged or stalled).
+
+| Mode | Behaviour |
+|------|-----------|
+| Follow LTC (default) | Follows the LTC input. On loss it keeps counting from the last good frame (Q7). Time of day is used only if LTC was never seen. |
+| Jam Once | Takes one good LTC frame, then ignores the input. A pending jam waits until the take is cut. |
+| Time of Day | Computer clock. |
+| Free Run | Runs from the TC the operator set. |
+| Rec Run | Advances only by recorded audio; the next take starts on the next whole frame. Always-Record and rescue files keep time of day. |
+
+- An LTC frame counts only if it follows on from the frame before it, so a garbled frame cannot move the clock.
+- Mode, TC and user bits are locked while recording.
+- The clock is saved every 30 s and on each change. After a restart, Free Run carries on from the computer clock, so it is close but not frame accurate. A held LTC clock comes back as `RE-JAM`, and only if it is under 12 hours old.
+- LTC lost during a take adds `LTC FREE-RUN` to the take notes and sets the Sound Report flag.
+- A timecode day at 23.976 and 29.97 NDF is 86,486.4 s of real time. All wrapping uses `tc_day_samples`, never 86,400 s.
+
+**User bits.** Sources: Auto (copy from LTC, else shoot date), Date (`MMDDYY`, `DDMMYY` or `YYMMDD` plus two free digits), Roll, or Custom. They go to iXML `UBITS`, LTC OUT, the CSV report (per take) and the PDF header. The first digit shown is binary group 8 and the last is group 1, matching libltc.
+
+**LTC OUT** is steered inside the output callback, including the reported output latency. Speed is trimmed by at most 0.2 %; an error over half a frame restarts the generator on a frame edge. Input converter delay is not compensated.
