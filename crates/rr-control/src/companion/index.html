@@ -1,0 +1,361 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0e1014">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="RR Sides">
+<meta name="format-detection" content="telephone=no">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/icon-256.png">
+<link rel="icon" type="image/png" href="/icon-256.png">
+<title>Resonate Recorder — Companion</title>
+<style>
+:root{--bg:#0e1014;--card:#161920;--line:#11141a;--border:#2b313c;--fg:#eceff4;--muted:#9aa4b2;--rec:#d93025;--ok:#1f9d55;--warn:#d97706;--pl:#7c3aed;--active:#16202c;--focus:#38bdf8;--next:#4ade80;--nextbg:#1c251e;--cuebg:#221c12;--cuefg:#fbbf24;--fs:22px;}
+body.bright{--bg:#ffffff;--card:#f3f4f6;--line:#ffffff;--border:#9ca3af;--fg:#000000;--muted:#374151;--active:#fff7c2;--focus:#0047ab;--next:#065f46;--nextbg:#d1fae5;--cuebg:#fff1d6;--cuefg:#7a4100;}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent;}
+html,body{margin:0;background:var(--bg);color:var(--fg);}
+body{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;padding:0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);}
+.hidden{display:none !important;}
+header{position:sticky;top:0;z-index:5;background:var(--card);border-bottom:1px solid var(--border);padding:calc(6px + env(safe-area-inset-top)) 12px 6px;display:flex;gap:10px;align-items:center;flex-wrap:wrap;}
+.tc{font-size:2rem;font-weight:700;letter-spacing:1px;min-width:9.5ch;}
+.badge{padding:4px 10px;font-weight:700;border:1px solid var(--border);}
+.badge.rec{background:var(--rec);color:#fff;border-color:var(--rec);animation:pulse 1.2s infinite;}
+.badge.idle{color:var(--ok);}
+@keyframes pulse{50%{opacity:.6}}
+.kv{display:flex;flex-direction:column;min-width:64px;}
+.kv .lbl{font-size:.7rem;color:var(--muted);}
+.kv .val{font-size:1.25rem;font-weight:700;}
+.grow{flex:1;}
+button,input{min-height:44px;background:var(--card);color:var(--fg);border:1px solid var(--border);padding:8px 12px;font:inherit;font-size:.95rem;}
+button:active{filter:brightness(1.3);}
+button.rec{background:var(--rec);color:#fff;font-weight:700;}
+button.pl{border-color:var(--pl);}
+.conn{width:12px;height:12px;border-radius:50%;background:var(--ok);display:inline-block;}
+.conn.down{background:var(--rec);}
+#reconnect{position:sticky;top:0;z-index:6;background:var(--warn);color:#000;text-align:center;font-weight:700;padding:6px;}
+#locked{background:var(--cuebg);color:var(--cuefg);padding:10px 12px;font-weight:700;border-bottom:1px solid var(--border);}
+main{display:block;}
+.script{padding:10px 12px 120px;font-size:var(--fs);line-height:1.45;}
+.scene-head{font-weight:700;text-transform:uppercase;margin:6px 0 14px;padding:6px 0;border-bottom:1px solid var(--border);}
+.next-bar{flex-basis:100%;background:var(--nextbg);border:1px solid var(--next);color:var(--next);padding:4px 10px;font-weight:700;font-size:1.05rem;}
+.el{padding:6px 10px;margin:6px 0;border-left:5px solid transparent;background:var(--line);scroll-margin-top:30vh;}
+.el.active{background:var(--active);outline:2px solid var(--focus);}
+.el.next{border-left-color:var(--next) !important;}
+.el.next .who::after{content:" ◀ NEXT";color:var(--next);font-size:.65em;}
+.el.target{box-shadow:inset 0 0 0 2px var(--cuefg);}
+.action{max-width:42em;}
+.dlg{max-width:34em;margin-left:auto;margin-right:auto;}
+.who{text-align:center;font-weight:700;text-transform:uppercase;}
+.paren{text-align:center;font-style:italic;color:var(--muted);}
+.say{white-space:pre-wrap;margin-top:2px;}
+.dual{display:grid;grid-template-columns:1fr 1fr;gap:14px;}
+.pill{display:inline-block;padding:0 6px;font-size:.6em;border:1px solid currentColor;margin-left:8px;vertical-align:middle;}
+.rev{color:var(--warn);font-weight:700;}
+.cue{font-size:.7em;padding:4px 8px;margin-top:6px;border-left:3px solid var(--warn);background:var(--cuebg);color:var(--cuefg);}
+.empty{color:var(--muted);text-align:center;padding:40px 10px;}
+aside{padding:10px 12px;}
+.panel{background:var(--card);border:1px solid var(--border);padding:10px;margin-bottom:10px;}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;}
+.plbl{font-size:.72rem;color:var(--muted);margin-bottom:4px;}
+#follow{position:fixed;right:calc(14px + env(safe-area-inset-right));bottom:calc(14px + env(safe-area-inset-bottom));z-index:7;background:var(--focus);color:#fff;font-weight:700;}
+@media (orientation:landscape) and (min-width:900px){
+  main{display:grid;grid-template-columns:minmax(0,1fr) 340px;align-items:start;}
+  aside{position:sticky;top:64px;max-height:calc(100vh - 70px);overflow:auto;border-left:1px solid var(--border);}
+  .script{padding-bottom:40vh;}
+}
+</style>
+</head>
+<body>
+<div id="reconnect" class="hidden">RECONNECTING TO CART…</div>
+<header>
+  <span id="conn" class="conn down" title="Connection"></span>
+  <div id="tc" class="tc">--:--:--:--</div>
+  <div id="recBadge" class="badge idle">IDLE</div>
+  <div class="kv"><span class="lbl">SCENE</span><span id="scene" class="val">-</span></div>
+  <div class="kv"><span class="lbl">TAKE</span><span id="take" class="val">-</span></div>
+  <div class="kv"><span class="lbl">ROLL</span><span id="roll" class="val">-</span></div>
+  <span class="grow"></span>
+  <button id="fontDown" aria-label="Smaller text">A−</button>
+  <button id="fontUp" aria-label="Larger text">A+</button>
+  <button id="themeBtn" aria-label="Bright theme">☀</button>
+  <div id="nextSpeaker" class="next-bar hidden"></div>
+</header>
+<div id="locked" class="hidden">LOCKED: enter the 6-digit PIN shown on the cart to see the script and status.</div>
+<main>
+  <section class="script" id="script">
+    <div id="sidesHeading" class="scene-head">NO SIDES LOADED</div>
+    <div id="sidesLines"></div>
+  </section>
+  <aside>
+    <div class="panel">
+      <div class="plbl">PIN A CUE TO <span id="cueTarget">THE CURRENT LINE</span></div>
+      <div class="row">
+        <input id="cueText" type="text" maxlength="200" placeholder="e.g. Cue Boom 2 — door slam" style="flex:1;min-width:0;">
+        <button id="pinBtn">PIN CUE</button>
+      </div>
+    </div>
+    <div class="panel">
+      <div class="plbl">NOTES · ARMED <span id="armed">0</span></div>
+      <div id="notes">-</div>
+    </div>
+    <div class="panel">
+      <div class="row" id="pinRow">
+        <input id="pin" type="password" inputmode="numeric" maxlength="6" placeholder="6-digit PIN" style="width:9em;">
+        <button id="unlockBtn">UNLOCK MIXER MODE</button>
+      </div>
+      <div id="mixerControls" class="hidden" style="margin-top:10px;">
+        <div class="row">
+          <button class="rec" data-post="/api/record">REC</button>
+          <button data-post="/api/stop">STOP</button>
+          <button data-post="/api/false-take">FALSE TAKE</button>
+          <button data-post="/api/wild-track">WILD</button>
+          <button data-post="/api/slate">SLATE</button>
+          <button class="pl" data-post="/api/private-line">PL (BOOM)</button>
+          <button id="lockBtn">LOCK</button>
+        </div>
+      </div>
+    </div>
+  </aside>
+</main>
+<button id="follow" class="hidden">⤓ FOLLOW LINE</button>
+<script>
+(function(){
+'use strict';
+var $ = function(id){ return document.getElementById(id); };
+var store = {
+  get: function(k){ try { return window.localStorage.getItem(k); } catch (_) { return null; } },
+  set: function(k, v){ try { if (v === null) window.localStorage.removeItem(k); else window.localStorage.setItem(k, v); } catch (_) {} }
+};
+var token = store.get('rr.token');
+var lastSides = null;
+var cueTarget = null;
+var ws = null;
+var retryMs = 1000;
+var userScrollUntil = 0;
+var fontPx = Number(store.get('rr.fs')) || 22;
+
+/** Only #RGB / #RRGGBB colours from the cart are used; anything else is ignored. */
+function safeColor(c){ return (typeof c === 'string' && /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(c)) ? c : null; }
+function str(v){ return (v === null || v === undefined) ? '' : String(v); }
+function el(tag, cls, text){
+  var n = document.createElement(tag);
+  if (cls) n.className = cls;
+  if (text !== undefined && text !== null && text !== '') n.textContent = String(text);
+  return n;
+}
+
+function authHeaders(json){
+  var h = {};
+  if (json) h['Content-Type'] = 'application/json';
+  if (token) h['Authorization'] = 'Bearer ' + token;
+  return h;
+}
+function setLocked(locked){
+  $('locked').classList.toggle('hidden', !locked);
+  if (locked) $('reconnect').classList.add('hidden');
+}
+function setToken(t){
+  token = t; store.set('rr.token', t);
+  $('mixerControls').classList.toggle('hidden', !t);
+  $('pinRow').classList.toggle('hidden', !!t);
+  if (lastStatus) applyStatus(lastStatus);
+  connect();
+}
+
+var lastStatus = null;
+function applyStatus(s){
+  lastStatus = s;
+  $('tc').textContent = str(s.timecode) || '--:--:--:--';
+  $('roll').textContent = str(s.roll) || '-';
+  $('scene').textContent = str(s.scene) || '-';
+  $('take').textContent = 'T' + String(Number(s.take) || 1).padStart(2, '0');
+  $('armed').textContent = String(Number(s.armed_tracks) || 0);
+  $('notes').textContent = str(s.notes) || '-';
+  var b = $('recBadge');
+  b.className = s.recording ? 'badge rec' : 'badge idle';
+  b.textContent = s.recording ? '● REC' : (token ? 'IDLE · MIXER' : 'IDLE');
+}
+
+/** One dialogue block: character (track colour + channel pill), parenthetical, speech. */
+function dialogueBlock(character, pill, color, paren, text, revised){
+  var box = el('div', 'dlg');
+  var col = safeColor(color);
+  var who = el('div', 'who', character);
+  if (col) who.style.color = col;
+  if (pill) { var p = el('span', 'pill', pill); who.appendChild(p); }
+  if (revised) who.appendChild(el('span', 'rev', ' *'));
+  box.appendChild(who);
+  if (paren) box.appendChild(el('div', 'paren', paren));
+  box.appendChild(el('div', 'say', text));
+  return { box: box, color: col };
+}
+
+function nextSpeakerId(lines, activeId){
+  var i = -1;
+  for (var k = 0; k < lines.length; k++) if (lines[k].id === activeId) { i = k; break; }
+  for (var j = i + 1; j < lines.length; j++) if (lines[j].kind !== 'action') return lines[j].id;
+  return null;
+}
+
+function applySides(sd){
+  lastSides = sd || {};
+  var lines = Array.isArray(lastSides.lines) ? lastSides.lines : [];
+  var head = $('sidesHeading');
+  head.textContent = lastSides.scene_number ? ('SC ' + str(lastSides.scene_number) + '  ' + str(lastSides.heading)) : 'NO SIDES LOADED';
+  var nxt = $('nextSpeaker');
+  if (lastSides.next_speaker_label) { nxt.textContent = str(lastSides.next_speaker_label); nxt.classList.remove('hidden'); }
+  else nxt.classList.add('hidden');
+  if (cueTarget && !lines.some(function(l){ return l.id === cueTarget; })) cueTarget = null;
+  var nextId = nextSpeakerId(lines, lastSides.active_element_id);
+  var cues = Array.isArray(lastSides.cues) ? lastSides.cues : [];
+  var host = $('sidesLines');
+  host.replaceChildren();
+  if (!lines.length && lastSides.scene_number) host.appendChild(el('div', 'empty', 'No lines in this scene.'));
+  lines.forEach(function(ln){
+    var row = el('div', 'el');
+    row.dataset.id = str(ln.id);
+    if (ln.id === lastSides.active_element_id) row.classList.add('active');
+    if (ln.id === nextId) row.classList.add('next');
+    if (ln.id === cueTarget) row.classList.add('target');
+    if (ln.kind === 'dual_dialogue') {
+      var dual = el('div', 'dual');
+      var a = dialogueBlock(ln.character, ln.channel_pill, ln.color_hex, ln.parenthetical, ln.text, ln.revised);
+      var b = dialogueBlock(ln.secondary_character, ln.secondary_channel_pill, ln.secondary_color_hex, ln.secondary_parenthetical, ln.secondary_text, false);
+      dual.appendChild(a.box); dual.appendChild(b.box);
+      row.appendChild(dual);
+      if (a.color) row.style.borderLeftColor = a.color;
+    } else if (ln.kind === 'dialogue') {
+      var d = dialogueBlock(ln.character, ln.channel_pill, ln.color_hex, ln.parenthetical, ln.text, ln.revised);
+      row.appendChild(d.box);
+      if (d.color) row.style.borderLeftColor = d.color;
+    } else {
+      var act = el('div', 'action say', ln.text);
+      if (ln.revised) act.appendChild(el('span', 'rev', ' *'));
+      row.appendChild(act);
+    }
+    cues.filter(function(c){ return c.element_id === ln.id; }).forEach(function(c){
+      var cd = el('div', 'cue', '[' + str(c.author) + '] ' + str(c.text));
+      var cc = safeColor(c.color);
+      if (cc) cd.style.borderLeftColor = cc;
+      row.appendChild(cd);
+    });
+    // Tapping a line only picks where the next cue is pinned. It never touches a track.
+    row.addEventListener('click', function(){ cueTarget = (cueTarget === ln.id) ? null : ln.id; applySides(lastSides); });
+    host.appendChild(row);
+  });
+  $('cueTarget').textContent = cueTarget ? 'THE TAPPED LINE' : 'THE CURRENT LINE';
+  followActive(false);
+}
+
+function followActive(force){
+  if (!force && Date.now() < userScrollUntil) { $('follow').classList.remove('hidden'); return; }
+  $('follow').classList.add('hidden');
+  var id = lastSides && lastSides.active_element_id;
+  if (!id) return;
+  var rows = $('sidesLines').children;
+  for (var i = 0; i < rows.length; i++) {
+    if (rows[i].dataset.id === id) { rows[i].scrollIntoView({ block: 'center', behavior: 'smooth' }); return; }
+  }
+}
+function userScrolled(){ userScrollUntil = Date.now() + 8000; }
+window.addEventListener('wheel', userScrolled, { passive: true });
+window.addEventListener('touchmove', userScrolled, { passive: true });
+$('follow').addEventListener('click', function(){ userScrollUntil = 0; followActive(true); });
+
+function loadSides(){
+  return fetch('/api/sides', { headers: authHeaders(false) }).then(function(r){
+    if (r.status === 403) {
+      // An expired session: drop it so the next reconnect asks without it.
+      if (token) { token = null; store.set('rr.token', null); $('mixerControls').classList.add('hidden'); $('pinRow').classList.remove('hidden'); }
+      setLocked(true);
+      return null;
+    }
+    setLocked(false);
+    return r.ok ? r.json() : null;
+  }).then(function(s){ if (s) applySides(s); }).catch(function(){});
+}
+
+function setConnected(up){
+  $('conn').classList.toggle('down', !up);
+  $('reconnect').classList.toggle('hidden', up || !$('locked').classList.contains('hidden'));
+}
+
+function connect(){
+  if (ws) { ws.onclose = null; try { ws.close(); } catch (_) {} }
+  // Browsers can't add an Authorization header to a WebSocket, so the session token
+  // rides in the subprotocol list and the cart echoes it back.
+  var url = (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws';
+  var sock = token ? new WebSocket(url, ['rr-token.' + token]) : new WebSocket(url);
+  ws = sock;
+  sock.onopen = function(){ retryMs = 1000; setConnected(true); loadSides(); };
+  sock.onmessage = function(e){
+    try {
+      var d = JSON.parse(e.data);
+      if (d && d.type === 'sides_sync' && d.sides) applySides(d.sides);
+      else if (d) applyStatus(d);
+    } catch (_) {}
+  };
+  sock.onclose = function(){
+    if (ws !== sock) return;
+    setConnected(false);
+    loadSides();
+    setTimeout(connect, retryMs);
+    retryMs = Math.min(retryMs * 2, 5000);
+  };
+}
+
+function pinCue(){
+  var input = $('cueText');
+  var txt = input.value.trim();
+  var lines = lastSides && lastSides.lines;
+  if (!txt || !lines || !lines.length) return;
+  var target = cueTarget || lastSides.active_element_id || lines[0].id;
+  fetch('/api/sides/cues', { method: 'POST', headers: authHeaders(true), body: JSON.stringify({ scene_number: str(lastSides.scene_number), element_id: target, text: txt, author: 'Boom Op' }) })
+    .then(function(r){ if (r.ok) { input.value = ''; cueTarget = null; } else if (r.status === 403) setLocked(true); })
+    .catch(function(){});
+}
+$('pinBtn').addEventListener('click', pinCue);
+$('cueText').addEventListener('keydown', function(e){ if (e.key === 'Enter') pinCue(); });
+
+$('unlockBtn').addEventListener('click', function(){
+  var pin = $('pin').value.trim();
+  fetch('/api/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pin: pin }) })
+    .then(function(r){ return r.ok ? r.json() : null; })
+    .then(function(j){ $('pin').value = ''; if (j && j.token) setToken(String(j.token)); })
+    .catch(function(){});
+});
+$('lockBtn').addEventListener('click', function(){ setToken(null); });
+Array.prototype.forEach.call(document.querySelectorAll('[data-post]'), function(btn){
+  btn.addEventListener('click', function(){
+    fetch(btn.getAttribute('data-post'), { method: 'POST', headers: authHeaders(true), body: '{}' })
+      .then(function(r){ if (r.status === 401 || r.status === 403) setToken(null); })
+      .catch(function(){});
+  });
+});
+
+function applyFont(){ document.documentElement.style.setProperty('--fs', fontPx + 'px'); store.set('rr.fs', String(fontPx)); }
+$('fontUp').addEventListener('click', function(){ fontPx = Math.min(44, fontPx + 2); applyFont(); });
+$('fontDown').addEventListener('click', function(){ fontPx = Math.max(14, fontPx - 2); applyFont(); });
+function applyTheme(bright){
+  document.body.classList.toggle('bright', bright);
+  store.set('rr.theme', bright ? 'bright' : 'dark');
+  var meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.setAttribute('content', bright ? '#ffffff' : '#0e1014');
+}
+$('themeBtn').addEventListener('click', function(){ applyTheme(!document.body.classList.contains('bright')); });
+
+applyFont();
+applyTheme(store.get('rr.theme') === 'bright');
+$('mixerControls').classList.toggle('hidden', !token);
+$('pinRow').classList.toggle('hidden', !!token);
+window.rrCompanion = { applySides: applySides, applyStatus: applyStatus, safeColor: safeColor };
+loadSides();
+connect();
+})();
+</script>
+</body>
+</html>

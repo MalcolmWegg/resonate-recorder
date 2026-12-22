@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use crossbeam_channel::unbounded;
-use rr_control::{BindMode, HttpControlServer, HttpServerConfig};
+use rr_control::{BindMode, CompanionSidesSync, HttpControlServer, HttpServerConfig};
 use serde::Serialize;
 use tauri::State;
 
@@ -32,6 +32,14 @@ pub struct CompanionServerInfoDto {
 pub struct CompanionRuntime {
     pub info: CompanionServerInfoDto,
     stop: Option<Arc<AtomicBool>>,
+    /// Latest Sides snapshot from the main window (`push_companion_sides`).
+    sides: Arc<Mutex<Option<CompanionSidesSync>>>,
+}
+
+impl CompanionRuntime {
+    pub fn sides_slot(&self) -> Arc<Mutex<Option<CompanionSidesSync>>> {
+        Arc::clone(&self.sides)
+    }
 }
 
 pub struct SharedCompanionInfo(pub Arc<Mutex<CompanionRuntime>>);
@@ -85,9 +93,11 @@ pub fn start_companion(
     let stop = Arc::new(AtomicBool::new(false));
     guard.stop = Some(Arc::clone(&stop));
     let info = guard.info.clone();
+    let sides = guard.sides_slot();
     drop(guard);
 
     std::thread::spawn(move || {
+        let mut relay = crate::companion_sides::SidesRelay::default();
         while !stop.load(Ordering::SeqCst) {
             while let Ok(ev) = rx.try_recv() {
                 let stopped_take = if let Ok(mut g) = engine.lock() {
@@ -102,6 +112,8 @@ pub fn start_companion(
             if let Ok(g) = engine.lock() {
                 let _ = server.update_status(build_control_status(&g));
             }
+            let desktop = sides.lock().ok().and_then(|s| s.clone());
+            crate::companion_sides::relay_step(&mut relay, desktop, &server);
             std::thread::sleep(Duration::from_millis(200));
         }
         server.shutdown();

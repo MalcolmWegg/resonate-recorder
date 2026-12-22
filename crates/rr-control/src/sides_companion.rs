@@ -22,11 +22,16 @@ pub struct CompanionSidesLine {
     pub character: Option<String>,
     pub channel_pill: Option<String>,
     pub color_hex: Option<String>,
+    #[serde(default)]
+    pub parenthetical: Option<String>,
     pub text: String,
     pub secondary_character: Option<String>,
     pub secondary_channel_pill: Option<String>,
     pub secondary_color_hex: Option<String>,
+    #[serde(default)]
+    pub secondary_parenthetical: Option<String>,
     pub secondary_text: Option<String>,
+    #[serde(default)]
     pub revised: bool,
 }
 
@@ -43,6 +48,7 @@ pub struct CompanionPinnedCue {
 
 /// Live Sides snapshot broadcast to Boom Op & Script Supervisor companions.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(default)]
 pub struct CompanionSidesSync {
     pub scene_number: String,
     pub heading: String,
@@ -71,6 +77,21 @@ fn default_cue_color() -> String {
 
 fn default_cue_author() -> String {
     "Boom Op".to_owned()
+}
+
+const MAX_CUE_CHARS: usize = 200;
+const MAX_AUTHOR_CHARS: usize = 32;
+
+/// `true` for `#RGB` / `#RRGGBB` only.
+pub fn is_hex_color(c: &str) -> bool {
+    let Some(hex) = c.strip_prefix('#') else {
+        return false;
+    };
+    matches!(hex.len(), 3 | 6) && hex.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+fn clip(s: &str, max: usize) -> String {
+    s.trim().chars().take(max).collect()
 }
 
 /// Envelope pushed over `/ws` when Sides state or pinned cues change.
@@ -150,8 +171,16 @@ pub(crate) fn handle_post_sides_cue(
         let _ = write_json(stream, 400, r#"{"error":"invalid cue json"}"#);
         return;
     };
-    if req.text.trim().is_empty() || req.element_id.trim().is_empty() {
-        let _ = write_json(stream, 400, r#"{"error":"element_id and text required"}"#);
+    let known_line = shared
+        .sides
+        .lock()
+        .is_ok_and(|s| s.lines.iter().any(|l| l.id == req.element_id));
+    if req.text.trim().is_empty() || !known_line {
+        let _ = write_json(
+            stream,
+            400,
+            r#"{"error":"text and a line of the current scene required"}"#,
+        );
         return;
     }
 
@@ -159,9 +188,16 @@ pub(crate) fn handle_post_sides_cue(
         id: format!("cue-{}", uuid::Uuid::new_v4().simple()),
         scene_number: req.scene_number,
         element_id: req.element_id,
-        text: req.text.trim().to_owned(),
-        color: req.color,
-        author: req.author,
+        text: clip(&req.text, MAX_CUE_CHARS),
+        color: if is_hex_color(&req.color) {
+            req.color
+        } else {
+            default_cue_color()
+        },
+        author: match clip(&req.author, MAX_AUTHOR_CHARS) {
+            a if a.is_empty() => default_cue_author(),
+            a => a,
+        },
     };
 
     let snapshot = if let Ok(mut guard) = shared.sides.lock() {

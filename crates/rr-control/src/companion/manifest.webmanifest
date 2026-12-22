@@ -1,0 +1,14 @@
+{
+  "name": "Resonate Recorder Companion",
+  "short_name": "RR Sides",
+  "description": "Live sides, timecode and cues from the Resonate Recorder cart.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0e1014",
+  "theme_color": "#0e1014",
+  "icons": [
+    { "src": "/icon-256.png", "sizes": "256x256", "type": "image/png", "purpose": "any" }
+  ]
+}

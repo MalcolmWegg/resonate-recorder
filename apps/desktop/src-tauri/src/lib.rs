@@ -9,6 +9,7 @@ pub mod bus_matrix;
 pub mod bus_matrix_types;
 pub mod commands;
 pub mod companion_bridge;
+mod companion_sides;
 pub mod control_playback_bridge;
 pub mod engine_bridge;
 pub mod input_route;
@@ -61,6 +62,7 @@ pub fn run() {
         .manage(live_follow::LiveFollowState::default())
         .manage(companion_bridge::SharedCompanionInfo(companion))
         .setup(move |app| {
+            companion_sides::install_app_handle(app.handle().clone());
             // Re-open the interface the operator last used, so a restarted cart is live again.
             if let Some(input) = settings.audio_input_id.clone() {
                 let output = settings
@@ -145,6 +147,7 @@ pub fn run() {
             waveform_popout_bridge::open_popout_window,
             companion_bridge::get_companion_info,
             companion_bridge::set_companion_enabled,
+            companion_sides::push_companion_sides,
             control_playback_bridge::detect_wav_bpm,
             control_playback_bridge::save_live_time_machine,
             commands::clear_all_clips,

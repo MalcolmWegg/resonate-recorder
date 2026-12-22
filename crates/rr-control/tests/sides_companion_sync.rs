@@ -43,10 +43,12 @@ fn boom_op_lan_sides_get_and_pin_cue_sync() {
                 character: Some("ALEX".into()),
                 channel_pill: Some("CH 05".into()),
                 color_hex: Some("#00C853".into()),
+                parenthetical: None,
                 text: "Keep the generator quiet.".into(),
                 secondary_character: None,
                 secondary_channel_pill: None,
                 secondary_color_hex: None,
+                secondary_parenthetical: None,
                 secondary_text: None,
                 revised: true,
             }],
@@ -57,7 +59,7 @@ fn boom_op_lan_sides_get_and_pin_cue_sync() {
     // 1. Companion HTML includes Boom Op Sides section.
     let html = http_req(addr, "GET /companion HTTP/1.1\r\nHost: localhost\r\n\r\n");
     assert!(html.contains("200 OK"));
-    assert!(html.contains("BOOM OP SIDES"));
+    assert!(html.contains("PIN A CUE"));
 
     // 2. GET /api/sides returns active scene, color-coded lines, and NEXT speaker hint.
     let sides_resp = http_req(addr, "GET /api/sides HTTP/1.1\r\nHost: localhost\r\n\r\n");

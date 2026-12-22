@@ -7,6 +7,8 @@ export default defineConfig({
   server: {
     port: 1420,
     strictPort: true,
+    // The LAN companion page lives in rr-control; its tests load it from there.
+    fs: { allow: ['.', '../../crates/rr-control/src/companion'] },
   },
   test: {
     environment: 'jsdom',

@@ -1,8 +1,7 @@
 import { useState } from 'react';
 import type { PinnedCueItem, SidesDialogueBlock, SidesElementItem } from '../../ipc/intelligenceTypes';
 import type { TrackInfo } from '../../ipc/types';
-
-const TRACK_PALETTE = ['#00838F', '#2E7D32', '#E65100', '#1565C0', '#6A1B9A', '#AD1457'];
+import { channelPill, trackColor, trackForCharacter } from '../../ipc/sidesTrackColor';
 
 interface SidesElementViewProps {
   sceneNumber: string;
@@ -50,10 +49,8 @@ export function SidesElementView({
   };
 
   const renderDialogueBlock = (block: SidesDialogueBlock, compact = false) => {
-    const track = tracks.find((t) =>
-      t.name.toUpperCase().includes(block.character.toUpperCase()),
-    );
-    const color = track ? TRACK_PALETTE[track.index % TRACK_PALETTE.length] : '#555555';
+    const track = trackForCharacter(block.character, tracks);
+    const color = trackColor(track);
     const latestLink = block.takeLinks[block.takeLinks.length - 1] ?? null;
     const canPlayLast = Boolean(latestLink || latestSceneTakeId);
 
@@ -83,7 +80,7 @@ export function SidesElementView({
             </span>
             {track && (
               <span className="font-mono text-[0.72em] px-1 py-0.5 bg-[#ECE8DD] text-[#333333] border border-[#C8C2B4]">
-                CH {String(track.number).padStart(2, '0')}
+                {channelPill(track)}
               </span>
             )}
             {block.revised && (

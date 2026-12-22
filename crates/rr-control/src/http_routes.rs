@@ -15,7 +15,7 @@ use crate::command::{ControlAction, ControlEvent, ControlSource, MetadataPatch};
 use crate::error::{ControlError, Result};
 use crate::http_api::SharedHttpState;
 use crate::sides_companion::{handle_get_sides, handle_post_sides_cue};
-use crate::web_companion::COMPANION_HTML;
+use crate::web_companion::companion_asset;
 use crate::ws::{compute_ws_accept_key, read_ws_frame, write_ws_server_frame, WsFrame};
 
 #[derive(Deserialize)]
@@ -132,9 +132,11 @@ fn dispatch_http(
     stream: &mut TcpStream,
     shared: &SharedHttpState,
 ) {
-    if method == "GET" && (path == "/" || path == "/companion") {
-        let _ = write_http(stream, 200, "text/html; charset=utf-8", COMPANION_HTML);
-        return;
+    if method == "GET" {
+        if let Some((content_type, bytes)) = companion_asset(path) {
+            let _ = write_http_bytes(stream, 200, content_type, bytes);
+            return;
+        }
     }
 
     if method == "POST" && path == "/api/auth/login" {
@@ -280,7 +282,10 @@ fn handle_websocket(
         let _ = write_http(&mut stream, 400, "text/plain", "missing Sec-WebSocket-Key");
         return;
     };
-    let bearer = extract_bearer(headers);
+    // Browsers can't set headers on a WebSocket, so the page offers its token as the
+    // `rr-token.<token>` subprotocol; the handshake must echo the protocol it accepts.
+    let protocol_token = ws_protocol_token(headers);
+    let bearer = extract_bearer(headers).or(protocol_token);
     let is_loopback = peer.ip().is_loopback();
     let Some(role) = shared
         .auth
@@ -293,11 +298,14 @@ fn handle_websocket(
     };
 
     let accept = compute_ws_accept_key(key);
+    let protocol = protocol_token
+        .map(|t| format!("Sec-WebSocket-Protocol: {WS_TOKEN_PREFIX}{t}\r\n"))
+        .unwrap_or_default();
     let handshake = format!(
         "HTTP/1.1 101 Switching Protocols\r\n\
          Upgrade: websocket\r\n\
          Connection: Upgrade\r\n\
-         Sec-WebSocket-Accept: {accept}\r\n\r\n"
+         {protocol}Sec-WebSocket-Accept: {accept}\r\n\r\n"
     );
     if stream.write_all(handshake.as_bytes()).is_err() || stream.flush().is_err() {
         return;
@@ -355,7 +363,28 @@ fn extract_bearer(headers: &HashMap<String, String>) -> Option<&str> {
     })
 }
 
+const WS_TOKEN_PREFIX: &str = "rr-token.";
+
+/// Session token offered as a `rr-token.<token>` WebSocket subprotocol, if any.
+fn ws_protocol_token(headers: &HashMap<String, String>) -> Option<&str> {
+    headers
+        .get("sec-websocket-protocol")?
+        .split(',')
+        .map(str::trim)
+        .find_map(|p| p.strip_prefix(WS_TOKEN_PREFIX))
+        .filter(|t| !t.is_empty() && t.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'))
+}
+
 fn write_http(stream: &mut TcpStream, status: u16, content_type: &str, body: &str) -> Result<()> {
+    write_http_bytes(stream, status, content_type, body.as_bytes())
+}
+
+fn write_http_bytes(
+    stream: &mut TcpStream,
+    status: u16,
+    content_type: &str,
+    body: &[u8],
+) -> Result<()> {
     let reason = match status {
         200 => "OK",
         400 => "Bad Request",
@@ -364,14 +393,16 @@ fn write_http(stream: &mut TcpStream, status: u16, content_type: &str, body: &st
         404 => "Not Found",
         _ => "Error",
     };
-    let resp = format!(
+    let head = format!(
         "HTTP/1.1 {status} {reason}\r\n\
          Content-Type: {content_type}\r\n\
          Content-Length: {}\r\n\
-         Connection: close\r\n\r\n{body}",
+         Cache-Control: no-store\r\n\
+         Connection: close\r\n\r\n",
         body.len()
     );
-    stream.write_all(resp.as_bytes())?;
+    stream.write_all(head.as_bytes())?;
+    stream.write_all(body)?;
     stream.flush()?;
     Ok(())
 }
