@@ -130,6 +130,7 @@ struct ActiveRecording {
 struct LateFile {
     main: bool,
     path: PathBuf,
+    sample_rate: u32,
     status: Arc<DriveStatus>,
     since: Instant,
 }
@@ -437,6 +438,7 @@ impl DiskRecorder {
                 self.late.push(LateFile {
                     main,
                     path: d.path.clone(),
+                    sample_rate: rec.sample_rate,
                     status: Arc::clone(&d.status),
                     since: Instant::now(),
                 });
@@ -484,15 +486,9 @@ impl DiskRecorder {
             backup_path: second
                 .filter(|_| backup_ok || backup_late)
                 .map(|b| b.path.display().to_string()),
-            backup_failed: rec.status.backup.is_some() && (use_backup || !(backup_ok || backup_late)),
-            primary_error: rec.status.primary_error().or_else(|| {
-                main_late.then(|| {
-                    format!(
-                        "MAIN DRIVE DOES NOT ANSWER. {:.0} s of the take still have to be written: keep the drive connected",
-                        secs(rec.status.main.waiting())
-                    )
-                })
-            }),
+            backup_failed: rec.status.backup.is_some()
+                && (use_backup || !(backup_ok || backup_late)),
+            primary_error: rec.status.primary_error(),
             backup_error: rec.status.backup_error(),
             note,
         }))
@@ -523,10 +519,15 @@ impl DiskRecorder {
             ));
         }
         let l = self.late.iter().find(|l| l.status.error().is_none())?;
-        let drive = if l.main { "main" } else { "backup" };
+        let (severity, drive) = if l.main {
+            ("CRITICAL", "MAIN")
+        } else {
+            ("WARNING", "BACKUP")
+        };
+        let secs = l.status.waiting() / u64::from(l.sample_rate.max(1));
         Some((
-            "WARNING",
-            format!("Still writing the last take to the {drive} drive. Keep it connected and the app open"),
+            severity,
+            format!("{drive} DRIVE IS STILL WRITING THE LAST TAKE ({secs} s to go). Keep it connected and the app open"),
         ))
     }
 

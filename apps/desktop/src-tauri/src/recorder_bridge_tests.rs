@@ -198,16 +198,20 @@ fn stop_does_not_wait_for_a_backup_that_hangs() {
 fn stop_uses_the_backup_if_the_main_drive_hangs() {
     let (mut rec, base) = recorder("mainhangs");
     roll(&mut rec, 0);
-    let _memory = hang(&mut rec, true);
+    let memory = hang(&mut rec, true);
     for _ in 0..10 {
         rec.try_push_frames(vec![0.1; 2 * 4_800]);
     }
     let s = stop(&mut rec);
     assert!(Path::new(&s.file_path).starts_with(base.join("backup")));
     assert_eq!((s.verified, s.frames_written), (true, 10 * 4_800));
-    assert!(s
-        .primary_error
-        .is_some_and(|e| e.contains("keep the drive connected")));
+    let (severity, msg) = rec.behind().expect("told to keep it connected");
+    assert!(
+        severity == "CRITICAL" && msg.starts_with("MAIN DRIVE IS STILL WRITING"),
+        "{msg}"
+    );
+    drop(memory); // it caught up
+    assert!(rec.behind().is_none());
     let _ = std::fs::remove_dir_all(&base);
 }
 
