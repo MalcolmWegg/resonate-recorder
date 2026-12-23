@@ -79,4 +79,19 @@ describe('Routing matrix unpatch + HW OUT auto-enable', () => {
     fireEvent.change(select, { target: { value: 'none' } });
     await waitFor(() => expect(useOutputMatrixStore.getState().matrix.enabled).toBe(false));
   });
+
+  it('a chosen device that the system does not list while it is open stays visible in the pickers', async () => {
+    useOutputMatrixStore.setState((s) => ({
+      matrix: { ...s.matrix, enabled: true, selectedDeviceId: 'out:hw:CARD=Dante,DEV=0' },
+    }));
+    render(<OutputMatrixPanel />);
+    const out = await screen.findByRole('combobox', { name: 'Hardware Output Device' });
+    expect(out).toHaveDisplayValue('hw:CARD=Dante,DEV=0 [Current]');
+
+    Object.assign(DEVICES, { activeInput: 'hw:CARD=Dante,DEV=0' });
+    render(<AudioEngineTab />);
+    const input = await screen.findByRole('combobox', { name: /INPUT AUDIO INTERFACE/ });
+    await waitFor(() => expect(input).toHaveDisplayValue('hw:CARD=Dante,DEV=0 [Current]'));
+    Object.assign(DEVICES, { activeInput: 'none' });
+  });
 });

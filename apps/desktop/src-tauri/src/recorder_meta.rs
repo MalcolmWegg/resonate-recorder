@@ -1,10 +1,7 @@
 //! BEXT v2 & iXML 2.10 metadata construction helpers for `recorder_bridge`.
 
-use std::path::{Path, PathBuf};
-
 use rr_bwf::{
-    resolve_collision, sanitize_component, BextChunk, IxmlMetadata, SpeedInfo, TrackFunction,
-    TrackInfo, WavFormat,
+    sanitize_component, BextChunk, IxmlMetadata, SpeedInfo, TrackFunction, TrackInfo, WavFormat,
 };
 
 use crate::recorder_bridge::RecordStartParams;
@@ -13,15 +10,16 @@ use crate::tc_clock::{local_date_time_strings, parse_frame_rate};
 /// Folder/file layout the desktop recorder actually writes (recorded in `project.json`).
 pub const DESKTOP_PATH_TEMPLATE: &str = "{ROLL}/{SCENE}_T{TAKE}.WAV";
 
-pub fn build_roll_take_path(base_dir: &Path, params: &RecordStartParams) -> PathBuf {
-    let roll = sanitize_component(&params.roll);
+/// The take's file name, numbered on if `taken` says that a drive already has it. Both copies
+/// get the same name: it is also written inside the file, so they can be compared byte by byte.
+pub fn take_file_name(params: &RecordStartParams, taken: impl Fn(&str) -> bool) -> String {
     let scene = sanitize_component(&params.scene);
     let suffix = if params.wild_track { "_WILD" } else { "" };
-    resolve_collision(
-        &base_dir
-            .join(roll)
-            .join(format!("{scene}{suffix}_T{:02}.WAV", params.take)),
-    )
+    let stem = format!("{scene}{suffix}_T{:02}", params.take);
+    std::iter::once(format!("{stem}.WAV"))
+        .chain((1u32..).map(|n| format!("{stem}_{n:02}.WAV")))
+        .find(|name| !taken(&name.to_uppercase()))
+        .unwrap_or_default()
 }
 
 pub fn build_bwf_metadata(

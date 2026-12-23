@@ -1,0 +1,223 @@
+use super::*;
+use crate::drive_writer::Memory;
+
+fn params() -> RecordStartParams {
+    RecordStartParams {
+        project: "P".into(),
+        roll: "R1".into(),
+        scene: "1".into(),
+        take: 1,
+        wild_track: false,
+        notes: String::new(),
+        fps: "25".into(),
+        sample_rate: 48_000,
+        bit_depth: 24,
+        input_channels: 2,
+        armed_tracks: vec![
+            (1, "A".into(), "ISO".into(), 0),
+            (2, "B".into(), "ISO".into(), 1),
+        ],
+        utc_offset_secs: 0,
+        user_bits: "12 22 26 00".into(),
+    }
+}
+
+/// A recorder with a main and a backup folder of its own.
+fn recorder(name: &str) -> (DiskRecorder, PathBuf) {
+    let base = std::env::temp_dir().join(format!("rr-rec-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).expect("mkdir");
+    let mut rec = DiskRecorder::new();
+    rec.primary_dir = base.join("main");
+    rec.backup_dir = Some(base.join("backup"));
+    (rec, base)
+}
+
+/// A folder that cannot be used: a regular file is in its place.
+fn broken(dir: &Path) {
+    let _ = std::fs::remove_dir_all(dir);
+    std::fs::write(dir, b"x").expect("write");
+}
+
+fn roll(rec: &mut DiskRecorder, blocks: usize) {
+    let feed = rec.start(params()).expect("rolls");
+    rec.set_time_reference(4_800_000);
+    rec.keep_feed(feed);
+    for _ in 0..blocks {
+        rec.try_push_frames(vec![0.1; 2 * 4_800]);
+    }
+}
+
+fn stop(rec: &mut DiskRecorder) -> RecordedTakeSummary {
+    rec.stop().expect("stops").expect("summary")
+}
+
+#[test]
+fn both_copies_are_the_same_file_under_the_same_name() {
+    let (mut rec, base) = recorder("same");
+    // Yesterday's take is still on the backup drive (in lower case, as some systems do).
+    std::fs::create_dir_all(base.join("backup/R1")).expect("mkdir");
+    std::fs::write(base.join("backup/R1/1_t01.wav"), b"old").expect("old");
+    roll(&mut rec, 3);
+    let s = stop(&mut rec);
+    assert_eq!(s.filename, "1_T01_01.WAV");
+    let copy = s.backup_path.expect("backup");
+    assert!(copy.ends_with("1_T01_01.WAV"), "{copy}");
+    let whole = std::fs::read(&s.file_path).expect("main");
+    assert!(whole == std::fs::read(copy).expect("backup"));
+    assert!(s.verified && !s.backup_failed && s.note.is_none());
+    assert_eq!(s.frames_written, 3 * 4_800);
+    let old = std::fs::read(base.join("backup/R1/1_t01.wav")).expect("old");
+    assert_eq!(old, b"old", "never overwritten");
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn a_broken_backup_is_reported_and_the_take_rolls() {
+    let (mut rec, base) = recorder("nobackup");
+    broken(&base.join("backup"));
+    roll(&mut rec, 1);
+    let e = rec.active_status().and_then(|s| s.backup_error());
+    assert!(e.is_some_and(|e| e.contains("goes on on the main drive")));
+    let s = stop(&mut rec);
+    assert!(s.verified && s.backup_failed && s.backup_path.is_none());
+    assert_eq!(s.frames_written, 4_800);
+    let meta = rr_bwf::read_metadata(&s.file_path).expect("meta");
+    assert_eq!(meta.bext.map(|b| b.time_reference), Some(4_800_000));
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn a_broken_main_drive_does_not_stop_the_take() {
+    let (mut rec, base) = recorder("nomain");
+    broken(&base.join("main"));
+    roll(&mut rec, 2);
+    assert!(!rec.main_is_open());
+    let e = rec.active_status().and_then(|s| s.primary_error());
+    assert!(e.is_some_and(|e| e.contains("goes on on the backup drive")));
+    let s = stop(&mut rec);
+    assert!(Path::new(&s.file_path).starts_with(base.join("backup")));
+    assert_eq!(
+        (s.verified, s.backup_failed, s.frames_written),
+        (true, true, 9_600)
+    );
+    assert!(s
+        .note
+        .is_some_and(|n| n.contains("this is the backup copy")));
+
+    broken(&base.join("backup"));
+    let e = rec.start(params()).err().expect("nowhere to record");
+    assert!(
+        e.contains("Cannot record") && e.contains("Backup drive"),
+        "{e}"
+    );
+    assert!(!rec.is_active());
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn a_main_drive_that_dies_mid_take_leaves_the_backup_as_the_take() {
+    let (mut rec, base) = recorder("dies");
+    roll(&mut rec, 5);
+    let status = rec.active_status().expect("rolling");
+    status.main.fail("unplugged".into());
+    for _ in 0..5 {
+        rec.try_push_frames(vec![0.1; 2 * 4_800]);
+    }
+    let s = stop(&mut rec);
+    assert!(Path::new(&s.file_path).starts_with(base.join("backup")));
+    assert_eq!(s.frames_written, 10 * 4_800);
+    assert!(s.primary_error.is_some_and(|e| e.contains("unplugged")));
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// Swap one drive of the rolling take for one that hangs.
+fn hang(rec: &mut DiskRecorder, main: bool) -> Memory {
+    let a = rec.active.as_mut().expect("rolling");
+    let slot = if main { &mut a.main } else { &mut a.backup };
+    let (d, memory) = DriveWriter::hung(slot.as_ref().expect("open").path.clone(), 2);
+    let status = Arc::clone(&d.status);
+    *slot = Some(d);
+    let old = &a.status;
+    a.status = Arc::new(RecorderStatus {
+        main: if main {
+            Arc::clone(&status)
+        } else {
+            Arc::clone(&old.main)
+        },
+        backup: if main {
+            old.backup.clone()
+        } else {
+            Some(status)
+        },
+    });
+    a.feed = Some(TakeFeed::new(a.main.iter().chain(&a.backup), 48_000));
+    memory
+}
+
+#[test]
+fn stop_does_not_wait_for_a_backup_that_hangs() {
+    let (mut rec, base) = recorder("hangs");
+    roll(&mut rec, 0);
+    let memory = hang(&mut rec, false);
+    for _ in 0..60 {
+        rec.try_push_frames(vec![0.1; 2 * 4_800]);
+    }
+    let status = rec.active_status().expect("rolling");
+    while status.main.waiting() > 0 {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert!(
+        rec.behind().is_none(),
+        "not while the pre-roll is on its way"
+    );
+    let long_ago = Instant::now()
+        .checked_sub(Duration::from_secs(9))
+        .expect("up a while");
+    rec.active.as_mut().expect("rolling").started = long_ago;
+    let (severity, msg) = rec.behind().expect("warned");
+    assert!(
+        severity == "WARNING" && msg.contains("BACKUP") && msg.contains("6 s"),
+        "{msg}"
+    );
+
+    let began = Instant::now();
+    let s = stop(&mut rec);
+    assert!(began.elapsed() < Duration::from_secs(3));
+    assert!(s.verified && !s.backup_failed, "it may still finish");
+    assert_eq!(s.frames_written, 60 * 4_800);
+    let copy = s.backup_path.expect("on its way");
+    assert_eq!(rec.still_writing(&[&copy]).len(), 1);
+    assert!(rec.must_stay_open() && rec.behind().is_some());
+    drop(memory); // it is done
+    assert!(!rec.must_stay_open() && rec.behind().is_none());
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn stop_uses_the_backup_if_the_main_drive_hangs() {
+    let (mut rec, base) = recorder("mainhangs");
+    roll(&mut rec, 0);
+    let _memory = hang(&mut rec, true);
+    for _ in 0..10 {
+        rec.try_push_frames(vec![0.1; 2 * 4_800]);
+    }
+    let s = stop(&mut rec);
+    assert!(Path::new(&s.file_path).starts_with(base.join("backup")));
+    assert_eq!((s.verified, s.frames_written), (true, 10 * 4_800));
+    assert!(s
+        .primary_error
+        .is_some_and(|e| e.contains("keep the drive connected")));
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn refuses_to_record_with_nothing_armed() {
+    let (mut rec, base) = recorder("unarmed");
+    let p = RecordStartParams {
+        armed_tracks: Vec::new(),
+        ..params()
+    };
+    assert!(rec.start(p).is_err());
+    let _ = std::fs::remove_dir_all(&base);
+}

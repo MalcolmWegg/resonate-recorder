@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { InUseOption } from '../common/InUseOption';
 import { useOutputMatrixStore } from '../../stores/outputMatrixStore';
 
 const OUT_CHANNELS = Array.from({ length: 16 }, (_, i) => i + 1);
@@ -50,6 +51,7 @@ export function OutputMatrixPanel() {
             }}
             className="bg-bg-inset border border-border-hard text-text-primary font-mono text-xs px-2 py-1.5 min-h-[36px] max-w-[280px]"
           >
+            <InUseOption id={matrix.selectedDeviceId} listed={devices} />
             {devices.map((d) => (
               <option key={d.id} value={d.id}>
                 {d.name} ({d.channels}ch · {d.sampleRate / 1000}k)

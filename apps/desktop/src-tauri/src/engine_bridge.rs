@@ -12,12 +12,12 @@ use crate::audio_io::LiveAudioSession;
 use crate::audio_output::LiveAudioOutput;
 use crate::meter_engine::MeterProcessor;
 use crate::persistence_bridge::{
-    load_session_from_disk, persist_take_and_manifest, save_manifest_to_disk,
+    load_session_from_disk, persist_take_and_manifest, save_error, save_manifest_to_disk,
 };
 use crate::playback_bridge::{AudioPlaybackEngine, PlaybackStatusDto};
 use crate::recorder_bridge::{build_start_params, bytes_per_sec, DiskRecorder, StoragePathsDto};
 use crate::seed::{build_default_monitor, build_default_tracks, DEFAULT_TRACK_COUNT};
-use crate::take_journal::{TakeJournal, BANNER_FOLDER, BANNER_TAKE_RECOVERED};
+use crate::take_journal::{join_notes, TakeJournal, BANNER_FOLDER, BANNER_TAKE_RECOVERED};
 use crate::tc_clock::{
     format_duration_hms, is_valid_fps_label, parse_frame_rate, samples_to_tc_str, TimecodeClock,
 };
@@ -36,6 +36,7 @@ pub const BANNER_UNPATCHED: &str = "UNPATCHED";
 pub const BANNER_NO_INPUT: &str = "NO_INPUT";
 pub const BANNER_PREROLL_SHORT: &str = "PREROLL_SHORT";
 pub const BANNER_LTC_LOST: &str = "LTC_LOST";
+pub const BANNER_TAKE_LOG: &str = "TAKE_LOG";
 
 pub struct DesktopEngine {
     pub state: FullStateDto,
@@ -66,7 +67,7 @@ pub struct DesktopEngine {
     /// A take that was repaired after an interruption and still has to be hashed.
     pub(crate) recovered_take: Option<String>,
     /// Incremented whenever backend state changes outside a UI command (remote control).
-    state_rev: u64,
+    pub(crate) state_rev: u64,
 }
 
 impl Default for DesktopEngine {
@@ -192,12 +193,17 @@ impl DesktopEngine {
             .count()
     }
 
-    pub fn refresh_drives(&mut self) {
-        let bps = bytes_per_sec(
+    /// What a take takes up per second on each drive with the present settings.
+    pub(crate) fn recording_bytes_per_sec(&self) -> u64 {
+        bytes_per_sec(
             self.effective_sample_rate(),
             self.state.bit_depth,
             self.armed_count(),
-        );
+        )
+    }
+
+    pub fn refresh_drives(&mut self) {
+        let bps = self.recording_bytes_per_sec();
         let verified = self.state.takes.iter().filter(|t| t.verified).count();
         self.state.drives = self.recorder.build_drive_dtos(verified, bps);
     }
@@ -414,13 +420,13 @@ impl DesktopEngine {
         } else {
             Vec::new()
         };
-        let sink_tx = self.recorder.start(params)?;
+        let feed = self.recorder.start(params)?;
         let rate = parse_frame_rate(&self.state.fps);
 
         let time_reference = if live.is_some() {
             let pre = u32::from(self.state.pre_roll_secs);
             self.audio.live_dsp.set_frame_rate(rate);
-            let Some(info) = self.audio.attach_record(sink_tx, pre) else {
+            let Some(info) = self.audio.attach_record(feed, pre) else {
                 let _ = self.recorder.stop();
                 return Err("Audio capture is not responding — reselect the interface".into());
             };
@@ -438,7 +444,7 @@ impl DesktopEngine {
             self.update_tc();
             self.tc.take_started(info.start_abs_frame)
         } else {
-            drop(sink_tx);
+            self.recorder.keep_feed(feed);
             let now_abs = self.audio.live_dsp.abs_frames();
             self.tc.take_started(now_abs)
         };
@@ -459,9 +465,7 @@ impl DesktopEngine {
         self.clear_banner(BANNER_DROPOUT);
         self.clear_banner(BANNER_REC_FAIL);
         self.clear_banner(BANNER_BACKUP_FAIL);
-        if let Some(err) = self.recorder.active_status().and_then(|s| s.backup_error()) {
-            self.push_banner("WARNING", BANNER_BACKUP_FAIL, &err);
-        }
+        self.warn_about_failed_drives();
         if unpatched.is_empty() {
             self.clear_banner(BANNER_UNPATCHED);
         } else {
@@ -521,6 +525,9 @@ impl DesktopEngine {
         let Some((file, backup, name, tracks)) = self.recorder.active_files() else {
             return;
         };
+        if !self.recorder.main_is_open() {
+            return; // It goes on the main drive, which is not working. The operator knows.
+        }
         let take = self.take_entry(file, backup, name, tracks);
         let dir = std::path::PathBuf::from(self.recorder_primary_dir());
         match TakeJournal::begin(&dir, &take) {
@@ -575,23 +582,17 @@ impl DesktopEngine {
             .saturating_sub(self.rec_drop_base);
         let wild = self.state.wild_armed;
         let mut notes = self.state.notes.clone();
+        if let Some(n) = &summary.note {
+            notes = join_notes(&notes, n);
+        }
         if dropped > 0 {
             let ms = self.dropped_ms(dropped);
             let msg = format!("AUDIO DROPOUT in this take: ~{ms} ms lost, replaced with silence");
             self.push_banner("CRITICAL", BANNER_DROPOUT, &msg);
-            notes = if notes.trim().is_empty() {
-                msg
-            } else {
-                format!("{notes}; {msg}")
-            };
+            notes = join_notes(&notes, &msg);
         }
         if self.tc.lost_in_take {
-            let msg = format!("{LTC_LOST_NOTE} (LTC lost during take)");
-            notes = if notes.trim().is_empty() {
-                msg
-            } else {
-                format!("{notes}; {msg}")
-            };
+            notes = join_notes(&notes, &format!("{LTC_LOST_NOTE} (LTC lost during take)"));
         }
         if let Some(ref e) = summary.primary_error {
             self.push_banner("CRITICAL", BANNER_REC_FAIL, e);
@@ -600,7 +601,6 @@ impl DesktopEngine {
             self.push_banner("WARNING", BANNER_BACKUP_FAIL, e);
         }
 
-        let mirror_failed = summary.backup_path.is_some() && !summary.backup_ok;
         let entry = TakeDto {
             id: self.next_take_id(),
             duration_secs: summary.duration_secs,
@@ -608,10 +608,10 @@ impl DesktopEngine {
             notes,
             verified: summary.verified,
             sample_rate: Some(summary.sample_rate),
-            mirror_verified: mirror_failed.then_some(false),
+            mirror_verified: summary.backup_failed.then_some(false),
             ..self.take_entry(
                 summary.file_path,
-                summary.backup_path.filter(|_| summary.backup_ok),
+                summary.backup_path,
                 summary.filename,
                 summary.track_count,
             )
@@ -732,12 +732,40 @@ impl DesktopEngine {
     }
 
     pub fn check_ui_close(&mut self) -> Result<(), String> {
-        if self.is_recording() {
-            let msg = "RECORDING ACTIVE — STOP BEFORE CLOSING";
-            self.push_banner("CRITICAL", "CLOSE_GUARD", msg);
-            return Err(msg.into());
+        let msg = if self.is_recording() {
+            "RECORDING ACTIVE — STOP BEFORE CLOSING"
+        } else if self.recorder.must_stay_open() {
+            "STILL WRITING THE LAST TAKE TO A SLOW DRIVE — TRY AGAIN IN A MINUTE"
+        } else {
+            return Ok(());
+        };
+        self.push_banner("CRITICAL", "CLOSE_GUARD", msg);
+        Err(msg.into())
+    }
+
+    /// A drive that let the rolling take down.
+    fn warn_about_failed_drives(&mut self) {
+        let Some(status) = self.recorder.active_status() else {
+            return;
+        };
+        if let Some(e) = status.primary_error() {
+            self.push_banner("CRITICAL", BANNER_REC_FAIL, &e);
         }
-        Ok(())
+        if let Some(e) = status.backup_error() {
+            self.push_banner("WARNING", BANNER_BACKUP_FAIL, &e);
+        }
+    }
+
+    /// The take log is only a list, but losing it silently would be bad.
+    fn warn_about_saving(&mut self) {
+        match save_error() {
+            Some(e) => self.push_banner(
+                "WARNING",
+                BANNER_TAKE_LOG,
+                &format!("TAKE LOG NOT SAVED: {e}. The recordings themselves are not affected"),
+            ),
+            None => self.clear_banner(BANNER_TAKE_LOG),
+        }
     }
 
     pub fn clear_all_clips(&mut self) {
@@ -782,27 +810,10 @@ impl DesktopEngine {
                     ),
                 );
             }
-            if let Some(status) = self.recorder.active_status() {
-                if let Some(e) = status.primary_error() {
-                    self.push_banner("CRITICAL", BANNER_REC_FAIL, &e);
-                }
-                if let Some(e) = status.backup_error() {
-                    self.push_banner("WARNING", BANNER_BACKUP_FAIL, &e);
-                }
-            }
-            if self
-                .audio
-                .health
-                .record_sink_lost
-                .load(std::sync::atomic::Ordering::Relaxed)
-            {
-                self.push_banner(
-                    "CRITICAL",
-                    BANNER_REC_FAIL,
-                    "Disk writer stopped accepting audio — check the recording drive",
-                );
-            }
+            self.warn_about_failed_drives();
         }
+        self.warn_about_slow_drives();
+        self.warn_about_saving();
     }
 
     pub fn tick_meters(&mut self) -> MeterFrameDto {
@@ -832,7 +843,7 @@ impl DesktopEngine {
         frame.frames_recorded = self
             .recorder
             .active_status()
-            .map(|s| s.frames_written.load(std::sync::atomic::Ordering::Relaxed))
+            .map(|s| s.frames_written())
             .unwrap_or(0);
         frame.dpc_peak_us = self.state.dpc_peak_us;
         frame.dpc_p99_us = self.state.dpc_p99_us;

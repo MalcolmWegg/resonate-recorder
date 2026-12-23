@@ -1,27 +1,36 @@
-//! Dedicated disk-writer bridge streaming live `cpal` or Virtual/Tone frames into crash-safe
-//! Polyphonic BWF `.WAV` files (`rr-bwf`) with an optional backup mirror.
+//! The take on disk: crash-safe polyphonic BWF `.WAV` files (`rr-bwf`) on the main drive and,
+//! if there is one, the backup drive. Each drive works on its own (`drive_writer`), so either
+//! can fail without hurting the other copy.
 //!
-//! Every failure is surfaced through [`RecorderStatus`] (primary write errors, backup mirror
-//! creation/write errors) so the UI can raise banners while the take is still rolling.
+//! Every failure is surfaced through [`RecorderStatus`] so the UI can raise banners while the
+//! take is still rolling.
 
-use rr_bwf::{resolve_collision, PolyBwfWriter, SampleFormat, WavFormat, WriterConfig};
+use rr_bwf::{sanitize_component, SampleFormat, WavFormat, WriterConfig};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::mpsc::{self, SyncSender};
-use std::sync::{Arc, Mutex};
-use std::thread::JoinHandle;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
+use crate::drive_space::{drive_dto, room_on, Room};
+use crate::drive_writer::{ChannelMap, DriveStatus, DriveWriter, OpeningDrive, TakeFeed};
 use crate::input_route::UNPATCHED_SRC;
-use crate::recorder_meta::{build_bwf_metadata, build_roll_take_path};
+use crate::recorder_meta::{build_bwf_metadata, take_file_name};
 use crate::types::{DriveDto, FullStateDto};
 
-/// Queue depth between capture worker and disk writer. Chunks are ~10 ms of live audio or
-/// 4096-frame pre-roll chunks, so this absorbs a full 15 s pre-roll without blocking.
-const CHANNEL_CAPACITY: usize = 1024;
-/// Drive WARN thresholds.
-const MIN_FREE_GB_WARN: f64 = 20.0;
-const MIN_REMAINING_SECS_WARN: u64 = 3600;
+/// How long STOP waits for a drive before it leaves the drive to finish on its own.
+const STOP_PATIENCE: Duration = Duration::from_secs(4);
+/// … and for the backup once the main file is closed.
+const BACKUP_PATIENCE: Duration = Duration::from_secs(1);
+/// How long REC waits for a drive that does not answer while the other one does. A take that
+/// starts late is worse than one without a backup.
+const START_PATIENCE: Duration = Duration::from_secs(3);
+/// … and if there is no other drive (a sleeping hard disk needs a while to spin up).
+const ONLY_DRIVE_PATIENCE: Duration = Duration::from_secs(15);
+/// Sound waiting in memory before the operator is told that a drive is slow.
+const SLOW_SECS: u64 = 3;
+/// Closing the app is refused for this long while a drive still has sound to write.
+const CLOSE_PATIENCE: Duration = Duration::from_secs(60);
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -32,6 +41,7 @@ pub struct StoragePathsDto {
 
 #[derive(Debug, Clone)]
 pub struct RecordedTakeSummary {
+    /// The copy to use: the main file, or the backup if the main drive let the take down.
     pub file_path: String,
     pub filename: String,
     pub frames_written: u64,
@@ -39,12 +49,16 @@ pub struct RecordedTakeSummary {
     pub track_count: usize,
     pub sample_rate: u32,
     pub time_reference: u64,
-    /// Primary file exists and was finalized without error.
+    /// That copy is complete and closed.
     pub verified: bool,
+    /// The second copy, if it is complete (or still being written without trouble).
     pub backup_path: Option<String>,
-    pub backup_ok: bool,
+    /// There should have been a second complete copy, but there is not.
+    pub backup_failed: bool,
     pub primary_error: Option<String>,
     pub backup_error: Option<String>,
+    /// For the take's notes: what a drive did to it.
+    pub note: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -66,59 +80,68 @@ pub struct RecordStartParams {
     pub user_bits: String,
 }
 
-/// Live health of the active (or last) recording, shared with the writer thread.
-#[derive(Default)]
+/// Live health of the active recording.
 pub struct RecorderStatus {
-    pub frames_written: AtomicU64,
-    primary_error: Mutex<Option<String>>,
-    backup_error: Mutex<Option<String>>,
-    pending_time_ref: AtomicU64,
-    time_ref_pending: AtomicBool,
+    main: Arc<DriveStatus>,
+    backup: Option<Arc<DriveStatus>>,
 }
 
 impl RecorderStatus {
-    fn set(slot: &Mutex<Option<String>>, msg: String) {
-        if let Ok(mut g) = slot.lock() {
-            if g.is_none() {
-                *g = Some(msg);
-            }
-        }
-    }
-    fn get(slot: &Mutex<Option<String>>) -> Option<String> {
-        slot.lock().ok().and_then(|g| g.clone())
+    /// Frames safely handed to a drive.
+    pub fn frames_written(&self) -> u64 {
+        let backup = self.backup.as_ref().map_or(0, |b| b.written());
+        self.main.written().max(backup)
     }
     pub fn primary_error(&self) -> Option<String> {
-        Self::get(&self.primary_error)
+        let e = self.main.error()?;
+        Some(match &self.backup {
+            Some(b) if b.error().is_none() => {
+                format!("MAIN DRIVE STOPPED RECORDING ({e}). The take goes on on the backup drive")
+            }
+            _ => format!("MAIN DRIVE STOPPED RECORDING ({e}) and there is no backup"),
+        })
     }
     pub fn backup_error(&self) -> Option<String> {
-        Self::get(&self.backup_error)
-    }
-    fn take_pending_time_ref(&self) -> Option<u64> {
-        if self.time_ref_pending.swap(false, Ordering::AcqRel) {
-            Some(self.pending_time_ref.load(Ordering::Acquire))
-        } else {
-            None
-        }
+        let e = self.backup.as_ref()?.error()?;
+        Some(match self.main.error() {
+            None => {
+                format!("BACKUP DRIVE STOPPED RECORDING ({e}). The take goes on on the main drive")
+            }
+            Some(_) => format!("BACKUP DRIVE STOPPED RECORDING ({e})"),
+        })
     }
 }
 
 struct ActiveRecording {
-    primary_path: PathBuf,
-    backup_path: Option<PathBuf>,
+    main_path: PathBuf,
+    main: Option<DriveWriter>,
+    backup: Option<DriveWriter>,
+    /// Virtual/demo signal path only (live, the capture worker has it).
+    feed: Option<TakeFeed>,
     filename: String,
     sample_rate: u32,
     track_count: usize,
-    tx: SyncSender<Vec<f32>>,
-    handle: JoinHandle<u64>,
     status: Arc<RecorderStatus>,
     time_reference: u64,
+    started: Instant,
 }
 
-/// Manages configured recording directories and active Poly BWF disk-writer threads.
+/// A file its drive had not finished when the take was stopped.
+struct LateFile {
+    main: bool,
+    path: PathBuf,
+    status: Arc<DriveStatus>,
+    since: Instant,
+}
+
+/// Manages the recording folders and the files of the take that is rolling.
 pub struct DiskRecorder {
     primary_dir: PathBuf,
     backup_dir: Option<PathBuf>,
+    /// What each folder's drive last said about its free space.
+    rooms: Vec<(PathBuf, Room)>,
     active: Option<ActiveRecording>,
+    late: Vec<LateFile>,
 }
 
 impl Default for DiskRecorder {
@@ -127,61 +150,14 @@ impl Default for DiskRecorder {
     }
 }
 
-/// Source-channel mapping from the capture layout to the file's track layout.
-struct ChannelMap {
-    in_ch: usize,
-    /// One entry per output track; `None` = silence (unpatched / beyond device channels).
-    sources: Vec<Option<usize>>,
-    identity: bool,
-    clamp: bool,
-}
-
-impl ChannelMap {
-    fn new(in_ch: usize, sources: &[usize], float_output: bool) -> Self {
-        let in_ch = in_ch.max(1);
-        let mapped: Vec<Option<usize>> = if sources.is_empty() {
-            vec![None]
-        } else {
-            sources
-                .iter()
-                .map(|&s| (s != UNPATCHED_SRC && s < in_ch).then_some(s))
-                .collect()
-        };
-        let identity =
-            mapped.len() == in_ch && mapped.iter().enumerate().all(|(i, &s)| s == Some(i));
-        Self {
-            in_ch,
-            sources: mapped,
-            identity,
-            // 32-bit float keeps its headroom; integer PCM is clamped to full scale.
-            clamp: !float_output,
-        }
-    }
-
-    fn map<'a>(&self, chunk: &'a [f32], out: &'a mut Vec<f32>) -> (&'a [f32], usize) {
-        let frames = chunk.len() / self.in_ch;
-        let used = &chunk[..frames * self.in_ch];
-        if self.identity && !self.clamp {
-            return (used, frames);
-        }
-        out.clear();
-        out.reserve(frames * self.sources.len());
-        for frame in used.chunks_exact(self.in_ch) {
-            for src in &self.sources {
-                let s = src.map(|c| frame[c]).unwrap_or(0.0);
-                out.push(if self.clamp { s.clamp(-1.0, 1.0) } else { s });
-            }
-        }
-        (out.as_slice(), frames)
-    }
-}
-
 impl DiskRecorder {
     pub fn new() -> Self {
         Self {
             primary_dir: default_primary_dir(),
             backup_dir: None,
+            rooms: Vec::new(),
             active: None,
+            late: Vec::new(),
         }
     }
 
@@ -222,47 +198,79 @@ impl DiskRecorder {
         };
         self.primary_dir = primary;
         self.backup_dir = backup;
+        self.rooms.clear();
         Ok(self.storage_paths())
     }
 
-    /// Real drive status: free space from the OS and record time remaining at `bytes_per_sec`.
-    pub fn build_drive_dtos(&self, verified_count: usize, bytes_per_sec: u64) -> Vec<DriveDto> {
-        let status = self.active.as_ref().map(|a| Arc::clone(&a.status));
-        let primary_err = status.as_ref().and_then(|s| s.primary_error());
-        let backup_err = status.as_ref().and_then(|s| s.backup_error());
-        let mut drives = vec![make_drive_dto(
-            "drv-primary",
-            "PRIMARY",
-            "PRIMARY REC",
-            &self.primary_dir,
-            verified_count,
-            bytes_per_sec,
-            primary_err.is_some(),
-        )];
-        if let Some(ref backup) = self.backup_dir {
-            drives.push(make_drive_dto(
-                "drv-backup",
-                "BACKUP",
-                "MIRROR BACKUP",
-                backup,
-                verified_count,
-                bytes_per_sec,
-                backup_err.is_some(),
-            ));
-        }
-        drives
+    /// The recording folders, main first.
+    pub fn folders(&self) -> Vec<PathBuf> {
+        let main = std::iter::once(&self.primary_dir);
+        main.chain(self.backup_dir.as_ref()).cloned().collect()
+    }
+
+    pub fn set_rooms(&mut self, rooms: Vec<(PathBuf, Room)>) {
+        self.rooms = rooms;
+    }
+
+    /// Free space per folder, main first. Asks the drive only if nobody has yet.
+    pub fn rooms(&mut self) -> Vec<(PathBuf, Room)> {
+        let known = |f: &PathBuf| self.rooms.iter().find(|(k, _)| k == f).map(|(_, r)| *r);
+        self.rooms = self
+            .folders()
+            .into_iter()
+            .map(|f| {
+                let room = known(&f).unwrap_or_else(|| room_on(&f));
+                (f, room)
+            })
+            .collect();
+        self.rooms.clone()
+    }
+
+    /// Free space and record time left at `bytes_per_sec`, per drive.
+    pub fn build_drive_dtos(&mut self, verified_count: usize, bytes_per_sec: u64) -> Vec<DriveDto> {
+        let status = self.active_status();
+        let failed = |main: bool| {
+            status.as_ref().is_some_and(|s| {
+                let drive = if main {
+                    Some(&s.main)
+                } else {
+                    s.backup.as_ref()
+                };
+                drive.is_some_and(|d| d.error().is_some())
+            })
+        };
+        self.rooms()
+            .iter()
+            .enumerate()
+            .map(|(i, (folder, room))| {
+                let main = i == 0;
+                drive_dto(
+                    main,
+                    folder,
+                    *room,
+                    verified_count,
+                    bytes_per_sec,
+                    failed(main),
+                )
+            })
+            .collect()
     }
 
     /// `(primary, backup, file name, track count)` of the active recording.
     pub fn active_files(&self) -> Option<(String, Option<String>, String, usize)> {
         self.active.as_ref().map(|a| {
             (
-                a.primary_path.display().to_string(),
-                a.backup_path.as_ref().map(|p| p.display().to_string()),
+                a.main_path.display().to_string(),
+                a.backup.as_ref().map(|b| b.path.display().to_string()),
                 a.filename.clone(),
                 a.track_count,
             )
         })
+    }
+
+    /// The main drive took the rolling take's file.
+    pub fn main_is_open(&self) -> bool {
+        self.active.as_ref().is_some_and(|a| a.main.is_some())
     }
 
     /// Health of the active recording (`None` when idle).
@@ -270,19 +278,19 @@ impl DiskRecorder {
         self.active.as_ref().map(|a| Arc::clone(&a.status))
     }
 
-    /// Set the BEXT `TimeReference` of the active take (applied by the writer thread).
+    /// Set the BEXT `TimeReference` of the active take (applied by the drives' own threads).
     pub fn set_time_reference(&mut self, samples_since_midnight: u64) {
         if let Some(ref mut a) = self.active {
             a.time_reference = samples_since_midnight;
-            a.status
-                .pending_time_ref
-                .store(samples_since_midnight, Ordering::Release);
-            a.status.time_ref_pending.store(true, Ordering::Release);
+            for d in [&a.main, &a.backup].into_iter().flatten() {
+                d.set_time_reference(samples_since_midnight);
+            }
         }
     }
 
-    /// Open Primary (and optional Backup) Poly BWF `.WAV` writers on a dedicated disk thread.
-    pub fn start(&mut self, params: RecordStartParams) -> Result<SyncSender<Vec<f32>>, String> {
+    /// Open the take's file on the main and the backup drive, under one name that is free on
+    /// both. Returns the feed for the live sound. One working drive is enough to roll.
+    pub fn start(&mut self, params: RecordStartParams) -> Result<TakeFeed, String> {
         if self.active.is_some() {
             return Err("Disk recorder is already active".into());
         }
@@ -298,248 +306,245 @@ impl DiskRecorder {
         };
         let wav_format = WavFormat::new(track_count as u16, sample_rate, sample_fmt)
             .map_err(|e| format!("Invalid WAV format: {e}"))?;
-        let primary_path = build_roll_take_path(&self.primary_dir, &params);
-        let filename = primary_path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("TAKE.WAV")
-            .to_owned();
-        // Mirror keeps the primary's exact file name (only renamed if it already exists there).
-        let backup_path = self.backup_dir.as_ref().map(|dir| {
-            let roll_dir = primary_path
-                .parent()
-                .and_then(|p| p.file_name())
-                .map(|r| dir.join(r))
-                .unwrap_or_else(|| dir.clone());
-            resolve_collision(&roll_dir.join(&filename))
-        });
-
         let (bext, ixml) = build_bwf_metadata(&params, sample_rate, &wav_format);
-        let primary_writer = PolyBwfWriter::create(
-            &primary_path,
-            WriterConfig::new(wav_format, bext.clone(), ixml.clone()),
-        )
-        .map_err(|e| format!("Failed to create '{}': {e}", primary_path.display()))?;
-
-        let status = Arc::new(RecorderStatus::default());
-        let backup_writer = match backup_path.as_ref() {
-            Some(bp) => {
-                match PolyBwfWriter::create(bp, WriterConfig::new(wav_format, bext, ixml)) {
-                    Ok(w) => Some(w),
-                    Err(e) => {
-                        RecorderStatus::set(
-                            &status.backup_error,
-                            format!("Backup mirror not recording ('{}'): {e}", bp.display()),
-                        );
-                        None
-                    }
-                }
-            }
-            None => None,
-        };
-
-        let (tx, rx) = mpsc::sync_channel::<Vec<f32>>(CHANNEL_CAPACITY);
-        let sink_tx = tx.clone();
+        let config = WriterConfig::new(wav_format, bext, ixml);
         let sources: Vec<usize> = params.armed_tracks.iter().map(|t| t.3).collect();
         let map = ChannelMap::new(
             params.input_channels,
             &sources,
             sample_fmt == SampleFormat::Float32,
         );
-        let thread_status = Arc::clone(&status);
-        let handle = std::thread::spawn(move || {
-            run_writer_loop(primary_writer, backup_writer, rx, map, &thread_status)
-        });
+
+        let roll = sanitize_component(&params.roll);
+        let open =
+            |dir: &PathBuf| OpeningDrive::begin(dir.join(&roll), config.clone(), map.clone());
+        let started = Instant::now();
+        let soon = started + START_PATIENCE;
+        let main = open(&self.primary_dir);
+        let backup = self.backup_dir.as_ref().map(open);
+        let backup = backup.map(|d| d.names(soon).map(|taken| (d, taken)));
+        // With no other drive to fall back on, give the main one time to wake up.
+        let until = match backup {
+            Some(Ok(_)) => soon,
+            _ => started + ONLY_DRIVE_PATIENCE,
+        };
+        let main = main.names(until).map(|taken| (main, taken));
+
+        let taken = [
+            main.as_ref().ok(),
+            backup.as_ref().and_then(|b| b.as_ref().ok()),
+        ];
+        let taken: Vec<_> = taken
+            .into_iter()
+            .flatten()
+            .map(|(_, names)| names)
+            .collect();
+        let filename = take_file_name(&params, |n| taken.iter().any(|t| t.contains(n)));
+        let until = until.max(Instant::now() + BACKUP_PATIENCE);
+        let main = main.and_then(|(d, _)| d.create(&filename, until));
+        let until = soon.max(Instant::now() + BACKUP_PATIENCE);
+        let backup = backup.map(|b| b.and_then(|(d, _)| d.create(&filename, until)));
+
+        let main_path = self.primary_dir.join(&roll).join(&filename);
+        if let (Err(e), None | Some(Err(_))) = (&main, &backup) {
+            let and_backup = backup
+                .as_ref()
+                .and_then(|b| b.as_ref().err())
+                .map(|b| format!(" Backup drive: {b}."))
+                .unwrap_or_default();
+            return Err(format!(
+                "Cannot record to '{}': {e}.{and_backup} Pick another folder in Settings, Storage",
+                main_path.display()
+            ));
+        }
+        let status_of = |d: &Result<DriveWriter, String>| match d {
+            Ok(d) => Arc::clone(&d.status),
+            Err(e) => {
+                let s = DriveStatus::default();
+                s.fail(e.clone());
+                Arc::new(s)
+            }
+        };
+        let status = RecorderStatus {
+            main: status_of(&main),
+            backup: backup.as_ref().map(status_of),
+        };
+        let (main, backup) = (main.ok(), backup.and_then(Result::ok));
+        let feed = TakeFeed::new(main.iter().chain(&backup), sample_rate);
         self.active = Some(ActiveRecording {
-            primary_path,
-            backup_path,
+            main_path,
+            main,
+            backup,
+            feed: None,
             filename,
             sample_rate,
             track_count,
-            tx,
-            handle,
-            status,
+            status: Arc::new(status),
             time_reference: 0,
+            started,
         });
-        Ok(sink_tx)
+        Ok(feed)
     }
 
-    /// Virtual/demo signal path only (the live path is fed by the capture worker).
-    pub fn try_push_frames(&self, frames: Vec<f32>) {
-        if let Some(ref rec) = self.active {
-            let _ = rec.tx.try_send(frames);
+    /// Virtual/demo signal path only: frames come from [`Self::try_push_frames`].
+    pub fn keep_feed(&mut self, feed: TakeFeed) {
+        if let Some(a) = self.active.as_mut() {
+            a.feed = Some(feed);
         }
     }
 
-    /// Finalize active Poly BWF file(s). Caller MUST detach the live capture sink first.
-    /// Write errors do not abort the stop: they are reported in the summary so the take
-    /// is still logged (unverified) and the operator is warned.
+    pub fn try_push_frames(&mut self, frames: Vec<f32>) {
+        if let Some(feed) = self.active.as_mut().and_then(|a| a.feed.as_mut()) {
+            feed.push(frames);
+        }
+    }
+
+    /// Close the take's files. Caller MUST detach the live capture feed first.
+    ///
+    /// Never waits long for a drive that hangs: the other copy is used, and the drive finishes
+    /// on its own if it comes back. Write errors do not abort the stop: they are reported in
+    /// the summary so the take is still logged and the operator is warned.
     pub fn stop(&mut self) -> Result<Option<RecordedTakeSummary>, String> {
         let Some(rec) = self.active.take() else {
             return Ok(None);
         };
-        drop(rec.tx);
-        let frames_written = rec
-            .handle
-            .join()
-            .map_err(|_| "Disk writer thread terminated unexpectedly".to_owned())?;
-        let primary_error = rec.status.primary_error();
-        let backup_error = rec.status.backup_error();
-        let duration_secs = frames_written as f64 / f64::from(rec.sample_rate.max(1));
-        let backup_ok =
-            rec.backup_path.as_ref().is_some_and(|p| p.exists()) && backup_error.is_none();
+        drop(rec.feed);
+        for d in [&rec.main, &rec.backup].into_iter().flatten() {
+            d.end();
+        }
+        let until = Instant::now() + STOP_PATIENCE;
+        let whole = |d: &Option<DriveWriter>, until: Instant| {
+            d.as_ref().is_some_and(|d| {
+                let left = until.saturating_duration_since(Instant::now());
+                d.status.wait_closed(left) && d.status.error().is_none()
+            })
+        };
+        let main_ok = whole(&rec.main, until);
+        let until = if main_ok {
+            until.min(Instant::now() + BACKUP_PATIENCE)
+        } else {
+            until
+        };
+        let backup_ok = whole(&rec.backup, until);
+
+        let late = |d: &Option<DriveWriter>| {
+            d.as_ref()
+                .is_some_and(|d| d.status.error().is_none() && !d.status.is_closed())
+        };
+        let (main_late, backup_late) = (late(&rec.main), late(&rec.backup));
+        for (main, d) in [(true, &rec.main), (false, &rec.backup)] {
+            if let Some(d) = d.as_ref().filter(|d| !d.status.is_closed()) {
+                self.late.push(LateFile {
+                    main,
+                    path: d.path.clone(),
+                    status: Arc::clone(&d.status),
+                    since: Instant::now(),
+                });
+            }
+        }
+
+        let frames = |d: &Option<DriveWriter>, late: bool| {
+            d.as_ref().map_or(0, |d| {
+                d.status.written() + if late { d.status.waiting() } else { 0 }
+            })
+        };
+        let main_frames = frames(&rec.main, main_late);
+        let backup_frames = frames(&rec.backup, backup_late);
+        let secs = |n: u64| n as f64 / f64::from(rec.sample_rate.max(1));
+        let use_backup = !main_ok && (backup_ok || backup_frames > main_frames);
+        let main_error = rec.status.main.error();
+        let why = main_error.as_deref().unwrap_or("it does not answer");
+        let note = if use_backup {
+            Some(format!(
+                "MAIN DRIVE FAILED after {:.1} s ({why}), this is the backup copy",
+                secs(rec.status.main.written())
+            ))
+        } else {
+            main_error.as_ref().map(|e| {
+                format!(
+                    "RECORDING STOPPED EARLY after {:.1} s ({e})",
+                    secs(main_frames)
+                )
+            })
+        };
+        let (path, frames_written) = match &rec.backup {
+            Some(b) if use_backup => (b.path.clone(), backup_frames),
+            _ => (rec.main_path.clone(), main_frames),
+        };
+        let second = rec.backup.as_ref().filter(|_| !use_backup);
         Ok(Some(RecordedTakeSummary {
-            file_path: rec.primary_path.display().to_string(),
+            file_path: path.display().to_string(),
             filename: rec.filename,
             frames_written,
-            duration_secs,
+            duration_secs: secs(frames_written),
             track_count: rec.track_count,
             sample_rate: rec.sample_rate,
             time_reference: rec.time_reference,
-            verified: primary_error.is_none() && rec.primary_path.exists(),
-            backup_path: rec.backup_path.map(|p| p.display().to_string()),
-            backup_ok,
-            primary_error,
-            backup_error,
+            verified: if use_backup { backup_ok } else { main_ok },
+            backup_path: second
+                .filter(|_| backup_ok || backup_late)
+                .map(|b| b.path.display().to_string()),
+            backup_failed: rec.status.backup.is_some() && (use_backup || !(backup_ok || backup_late)),
+            primary_error: rec.status.primary_error().or_else(|| {
+                main_late.then(|| {
+                    format!(
+                        "MAIN DRIVE DOES NOT ANSWER. {:.0} s of the take still have to be written: keep the drive connected",
+                        secs(rec.status.main.waiting())
+                    )
+                })
+            }),
+            backup_error: rec.status.backup_error(),
+            note,
         }))
     }
-}
 
-fn format_remaining(secs: u64) -> String {
-    format!("{}h {:02}m", secs / 3600, (secs / 60) % 60)
-}
-
-fn make_drive_dto(
-    id: &str,
-    role: &str,
-    label: &str,
-    path: &Path,
-    verified_count: usize,
-    bytes_per_sec: u64,
-    write_failed: bool,
-) -> DriveDto {
-    let accessible = path.exists() || std::fs::create_dir_all(path).is_ok();
-    let space = if accessible {
-        rr_storage::query_disk_space(path).ok()
-    } else {
-        None
-    };
-    let (free_gb, remaining_secs) = match space {
-        Some((free, _total)) => (
-            free as f64 / (1024.0 * 1024.0 * 1024.0),
-            Some(free / bytes_per_sec.max(1)),
-        ),
-        None => (0.0, None),
-    };
-    let status = if write_failed || !accessible || space.is_none() {
-        "FAIL"
-    } else if free_gb < MIN_FREE_GB_WARN
-        || remaining_secs.is_some_and(|s| s < MIN_REMAINING_SECS_WARN)
-    {
-        "WARN"
-    } else {
-        "OK"
-    };
-    DriveDto {
-        id: id.into(),
-        role: role.into(),
-        label: label.into(),
-        path: path.display().to_string(),
-        volume_guid: format!("LOCAL-{role}"),
-        free_gb: (free_gb * 10.0).round() / 10.0,
-        remaining_hhmm: remaining_secs
-            .map(format_remaining)
-            .unwrap_or_else(|| "--".into()),
-        status: status.into(),
-        queue_pct: 0,
-        verified_count,
-    }
-}
-
-fn run_writer_loop(
-    primary: PolyBwfWriter,
-    backup: Option<PolyBwfWriter>,
-    rx: mpsc::Receiver<Vec<f32>>,
-    map: ChannelMap,
-    status: &RecorderStatus,
-) -> u64 {
-    let mut primary = Some(primary);
-    let mut backup = backup;
-    let mut mapped = Vec::<f32>::new();
-    let mut total_frames = 0u64;
-
-    let apply_tr = |primary: &mut Option<PolyBwfWriter>, backup: &mut Option<PolyBwfWriter>| {
-        if let Some(tr) = status.take_pending_time_ref() {
-            if let Some(p) = primary.as_mut() {
-                if let Err(e) = p.set_time_reference(tr) {
-                    RecorderStatus::set(
-                        &status.primary_error,
-                        format!("Primary TimeReference: {e}"),
-                    );
-                }
+    /// The drive that is not keeping up, as an alert: `(severity, message)`.
+    pub fn behind(&mut self) -> Option<(&'static str, String)> {
+        self.late.retain(|l| !l.status.is_closed());
+        if let Some(a) = &self.active {
+            // Right after REC the pre-roll is still on its way to the drives.
+            if a.started.elapsed() < Duration::from_secs(5) {
+                return None;
             }
-            if let Some(b) = backup.as_mut() {
-                if let Err(e) = b.set_time_reference(tr) {
-                    RecorderStatus::set(&status.backup_error, format!("Backup TimeReference: {e}"));
-                }
-            }
+            let secs = |d: &Option<DriveWriter>| {
+                let s = &d.as_ref()?.status;
+                let secs = s.waiting() / u64::from(a.sample_rate.max(1));
+                (secs >= SLOW_SECS && s.error().is_none()).then_some(secs)
+            };
+            let (severity, drive, secs, other) = match (secs(&a.main), secs(&a.backup)) {
+                (Some(m), Some(b)) => ("CRITICAL", "BOTH DRIVES ARE", m.max(b), ""),
+                (Some(m), None) => ("CRITICAL", "MAIN DRIVE IS", m, ""),
+                (None, Some(b)) => ("WARNING", "BACKUP DRIVE IS", b, " The main drive is fine."),
+                (None, None) => return None,
+            };
+            return Some((
+                severity,
+                format!("{drive} SLOW OR NOT ANSWERING: {secs} s of sound waiting in memory, nothing is lost so far.{other}"),
+            ));
         }
-    };
+        let l = self.late.iter().find(|l| l.status.error().is_none())?;
+        let drive = if l.main { "main" } else { "backup" };
+        Some((
+            "WARNING",
+            format!("Still writing the last take to the {drive} drive. Keep it connected and the app open"),
+        ))
+    }
 
-    // Keep draining even after a primary failure so the capture worker never blocks.
-    while let Ok(chunk) = rx.recv() {
-        apply_tr(&mut primary, &mut backup);
-        let (samples, frames) = map.map(&chunk, &mut mapped);
-        if frames == 0 {
-            continue;
-        }
-        if let Some(p) = primary.as_mut() {
-            match p.write_interleaved_f32(samples) {
-                Ok(()) => {
-                    total_frames += frames as u64;
-                    status.frames_written.store(total_frames, Ordering::Relaxed);
-                }
-                Err(e) => {
-                    RecorderStatus::set(
-                        &status.primary_error,
-                        format!("Primary BWF write error: {e}"),
-                    );
-                    if let Some(p) = primary.take() {
-                        let _ = p.finalize();
-                    }
-                }
-            }
-        }
-        if let Some(b) = backup.as_mut() {
-            if let Err(e) = b.write_interleaved_f32(samples) {
-                RecorderStatus::set(
-                    &status.backup_error,
-                    format!("Backup mirror write error: {e}"),
-                );
-                if let Some(b) = backup.take() {
-                    let _ = b.finalize();
-                }
-            }
-        }
+    /// Files of `paths` that their drives are still working on.
+    pub fn still_writing(&self, paths: &[&str]) -> Vec<Arc<DriveStatus>> {
+        self.late
+            .iter()
+            .filter(|l| paths.iter().any(|p| Path::new(p) == l.path))
+            .map(|l| Arc::clone(&l.status))
+            .collect()
     }
-    apply_tr(&mut primary, &mut backup);
-    if let Some(p) = primary {
-        if let Err(e) = p.finalize() {
-            RecorderStatus::set(
-                &status.primary_error,
-                format!("Primary BWF finalize error: {e}"),
-            );
-        }
+
+    /// Closing the app now would cut off a file. Not forever: the drive may be dead.
+    pub fn must_stay_open(&self) -> bool {
+        self.late
+            .iter()
+            .any(|l| !l.status.is_closed() && l.since.elapsed() < CLOSE_PATIENCE)
     }
-    if let Some(b) = backup {
-        if let Err(e) = b.finalize() {
-            RecorderStatus::set(
-                &status.backup_error,
-                format!("Backup mirror finalize error: {e}"),
-            );
-        }
-    }
-    total_frames
 }
 
 /// Build recording parameters from the cart state. `live` = Some((channels, sample_rate))
@@ -626,91 +631,5 @@ fn default_primary_dir() -> PathBuf {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn channel_map_routes_unpatched_and_out_of_range_to_silence() {
-        let map = ChannelMap::new(2, &[1, UNPATCHED_SRC, 5], false);
-        let mut out = Vec::new();
-        let (s, frames) = map.map(&[0.1, 0.2, 0.3, 2.0], &mut out);
-        assert_eq!(frames, 2);
-        assert_eq!(s, &[0.2, 0.0, 0.0, 1.0, 0.0, 0.0]);
-    }
-
-    #[test]
-    fn float_output_keeps_headroom() {
-        let map = ChannelMap::new(1, &[0], true);
-        let mut out = Vec::new();
-        let (s, _) = map.map(&[1.5, -2.0], &mut out);
-        assert_eq!(s, &[1.5, -2.0]);
-        let map16 = ChannelMap::new(1, &[0], false);
-        let (s, _) = map16.map(&[1.5, -2.0], &mut out);
-        assert_eq!(s, &[1.0, -1.0]);
-    }
-
-    #[test]
-    fn backup_failure_is_reported_and_names_match() {
-        let base = std::env::temp_dir().join(format!("rr-rec-test-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&base);
-        let mut rec = DiskRecorder::new();
-        // Backup "dir" is a regular file -> mirror creation fails and must be reported.
-        let primary = base.join("primary");
-        std::fs::create_dir_all(&primary).expect("mkdir");
-        let blocker = base.join("blocker");
-        std::fs::write(&blocker, b"x").expect("write");
-        rec.primary_dir = primary.clone();
-        rec.backup_dir = Some(blocker.clone());
-        let params = RecordStartParams {
-            project: "P".into(),
-            roll: "R1".into(),
-            scene: "1".into(),
-            take: 1,
-            wild_track: false,
-            notes: String::new(),
-            fps: "25".into(),
-            sample_rate: 48_000,
-            bit_depth: 24,
-            input_channels: 2,
-            armed_tracks: vec![
-                (1, "A".into(), "ISO".into(), 0),
-                (2, "B".into(), "ISO".into(), 1),
-            ],
-            utc_offset_secs: 0,
-            user_bits: "12 22 26 00".into(),
-        };
-        let tx = rec.start(params).expect("start");
-        rec.set_time_reference(4_800_000);
-        tx.send(vec![0.1; 2 * 4800]).expect("send");
-        drop(tx);
-        let s = rec.stop().expect("stop").expect("summary");
-        assert!(s.verified);
-        assert_eq!(s.frames_written, 4800);
-        assert!(!s.backup_ok);
-        assert!(s.backup_error.is_some());
-        let meta = rr_bwf::read_metadata(&s.file_path).expect("meta");
-        assert_eq!(meta.bext.map(|b| b.time_reference), Some(4_800_000));
-        let _ = std::fs::remove_dir_all(&base);
-    }
-
-    #[test]
-    fn refuses_to_record_with_nothing_armed() {
-        let mut rec = DiskRecorder::new();
-        let params = RecordStartParams {
-            project: "P".into(),
-            roll: "R1".into(),
-            scene: "1".into(),
-            take: 1,
-            wild_track: false,
-            notes: String::new(),
-            fps: "25".into(),
-            sample_rate: 48_000,
-            bit_depth: 24,
-            input_channels: 2,
-            armed_tracks: vec![],
-            utc_offset_secs: 0,
-            user_bits: "12 22 26 00".into(),
-        };
-        assert!(rec.start(params).is_err());
-    }
-}
+#[path = "recorder_bridge_tests.rs"]
+mod tests;

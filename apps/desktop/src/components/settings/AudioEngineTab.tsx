@@ -1,4 +1,5 @@
 import { CanvasMeter } from '../meters/CanvasMeter';
+import { InUseOption } from '../common/InUseOption';
 import { useEffect, useState } from 'react';
 import { cmdListAudioDevices, cmdSelectAudioDevice, cmdSetAudioFormat, cmdSetMeterBallistics } from '../../ipc/commands';
 import { useLayoutStore } from '../../stores/layoutStore';
@@ -123,6 +124,7 @@ export function AudioEngineTab() {
             className="bg-bg-inset border border-border-hard px-2 py-2 text-text-primary"
           >
             <option value="none">-- Select Audio Input Interface --</option>
+            <InUseOption id={selectedIn} listed={devices?.inputs ?? []} />
             {(devices?.inputs ?? []).map((dev) => (
               <option key={dev.id} value={dev.id}>
                 {dev.name} ({dev.channels}ch · {dev.sampleRate} Hz · {dev.backend})
@@ -141,6 +143,7 @@ export function AudioEngineTab() {
             className="bg-bg-inset border border-border-hard px-2 py-2 text-text-primary"
           >
             <option value="none">-- None (HW OUT OFF · tone uses system default) --</option>
+            <InUseOption id={selectedOut} listed={devices?.outputs ?? []} />
             {(devices?.outputs ?? []).map((dev) => (
               <option key={dev.id} value={dev.id}>
                 {dev.name} ({dev.channels}ch · {dev.sampleRate} Hz · {dev.backend})

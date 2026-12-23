@@ -252,7 +252,7 @@ fn drain_ring(cons: &mut rtrb::Consumer<f32>, ch: usize, block: &mut Vec<f32>) -
 }
 
 struct WorkerSinks {
-    record_tx: Option<SyncSender<Vec<f32>>>,
+    take: Option<TakeFeed>,
     ar_sink: RecordSinkSlot,
     bus_slot: BusMonitorSlot,
     health: Arc<CaptureHealth>,
@@ -281,11 +281,14 @@ impl WorkerSinks {
         }
         let start_abs = live_dsp.abs_frames();
         live_dsp.push_block(block);
-        if let Some(tx) = self.record_tx.as_ref() {
-            // Blocking: back-pressure lands in the capture ring where overflow is counted.
-            if tx.send(block.to_vec()).is_err() {
-                self.record_tx = None;
-                self.health.record_sink_lost.store(true, Ordering::Relaxed);
+        if let Some(take) = self.take.as_mut() {
+            // Never waits for a drive, so a bad one cannot hold up timecode or headphones.
+            let fed = take.push(block.to_vec());
+            self.health
+                .dropped_samples
+                .fetch_add(fed.lost * ch as u64, Ordering::Relaxed);
+            if !fed.recording {
+                self.take = None;
             }
         }
         if let Ok(g) = self.ar_sink.lock() {
@@ -322,7 +325,7 @@ fn run_capture_worker(
 ) {
     let mut block: Vec<f32> = Vec::with_capacity(ch * 8192);
     let mut sinks = WorkerSinks {
-        record_tx: None,
+        take: None,
         ar_sink,
         bus_slot,
         health,
@@ -353,23 +356,17 @@ fn run_capture_worker(
         while let Ok(cmd) = cmd_rx.try_recv() {
             match cmd {
                 WorkerCmd::AttachRecord {
-                    tx,
+                    mut feed,
                     preroll_secs,
                     reply,
                 } => {
                     let (pre, _, _) = live_dsp.snapshot_last_secs(preroll_secs);
                     let preroll_frames = (pre.len() / ch) as u64;
                     let now_abs = live_dsp.abs_frames();
-                    let mut ok = true;
                     for chunk in pre.chunks(ch * PREROLL_CHUNK_FRAMES) {
-                        if tx.send(chunk.to_vec()).is_err() {
-                            ok = false;
-                            break;
-                        }
+                        feed.push(chunk.to_vec());
                     }
-                    if ok {
-                        sinks.record_tx = Some(tx);
-                    }
+                    sinks.take = Some(feed);
                     let _ = reply.send(RecordAttachInfo {
                         preroll_frames,
                         start_abs_frame: now_abs.saturating_sub(preroll_frames),
@@ -381,7 +378,7 @@ fn run_capture_worker(
                 WorkerCmd::DetachRecord { reply } => {
                     // Flush everything already captured into the take before detaching.
                     pump(&mut cons, &mut sinks);
-                    sinks.record_tx = None;
+                    sinks.take = None;
                     let _ = reply.send(());
                 }
             }
@@ -457,11 +454,11 @@ mod tests {
             while dsp.abs_frames() < 30_000 {
                 std::thread::sleep(Duration::from_millis(1));
             }
-            let (tx, rx) = mpsc::sync_channel::<Vec<f32>>(1024);
+            let (feed, rx) = TakeFeed::into_memory(ch);
             let (reply, reply_rx) = mpsc::channel();
             cmd_tx
                 .send(WorkerCmd::AttachRecord {
-                    tx,
+                    feed,
                     preroll_secs: 1,
                     reply,
                 })
@@ -479,7 +476,7 @@ mod tests {
                 .send(WorkerCmd::DetachRecord { reply: dreply })
                 .expect("detach");
             dreply_rx.recv().expect("detached");
-            let got: Vec<f32> = rx.try_iter().flatten().collect();
+            let got = rx.samples(ch);
             assert_eq!(got.len() % ch, 0, "ch={ch}");
             assert_eq!(got.len() / ch, 30_000 + 7 * 777, "ch={ch}");
             for (i, frame) in got.chunks_exact(ch).enumerate() {
@@ -498,11 +495,11 @@ mod tests {
     #[test]
     fn lost_audio_becomes_silence_in_the_file() {
         let (mut prod, mut holes, cmd_tx, _dsp, h) = worker_fixture(2);
-        let (tx, rx) = mpsc::sync_channel::<Vec<f32>>(1024);
+        let (feed, rx) = TakeFeed::into_memory(2);
         let (reply, reply_rx) = mpsc::channel();
         cmd_tx
             .send(WorkerCmd::AttachRecord {
-                tx,
+                feed,
                 preroll_secs: 0,
                 reply,
             })
@@ -520,7 +517,7 @@ mod tests {
             .send(WorkerCmd::DetachRecord { reply: dreply })
             .expect("detach");
         dreply_rx.recv().expect("detached");
-        let got: Vec<f32> = rx.try_iter().flatten().collect();
+        let got = rx.samples(2);
         let mut want = Vec::new();
         for (value, n) in [
             (1.0, 2_000),

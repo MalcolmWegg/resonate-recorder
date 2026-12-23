@@ -20,6 +20,7 @@ pub use devices::{
     AudioDeviceDto, AudioDeviceListDto, OpenDevice, NONE_DEVICE_ID,
 };
 
+use crate::drive_writer::TakeFeed;
 use crate::live_dsp_bridge::{LiveDspTap, LiveLtcSnapshot, LtcAnchor};
 
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
@@ -245,8 +246,6 @@ pub struct CaptureHealth {
     /// Set when the stream reports an error (device unplugged, driver reset ...).
     pub stream_failed: AtomicBool,
     pub stream_error: Mutex<Option<String>>,
-    /// Set when the disk writer disappeared while the worker was still feeding it.
-    pub record_sink_lost: AtomicBool,
     /// Frames delivered by the driver since the stream was opened (0 = not flowing yet).
     pub frames_captured: AtomicU64,
     /// Frames in the most recent driver callback (actual buffer size).
@@ -258,7 +257,6 @@ impl CaptureHealth {
     pub fn reset(&self) {
         self.dropped_samples.store(0, Ordering::Relaxed);
         self.stream_failed.store(false, Ordering::Relaxed);
-        self.record_sink_lost.store(false, Ordering::Relaxed);
         self.frames_captured.store(0, Ordering::Relaxed);
         self.last_buffer_frames.store(0, Ordering::Relaxed);
         if let Ok(mut g) = self.stream_error.lock() {
@@ -290,7 +288,6 @@ pub struct AudioTelemetry {
     pub dpc_severity: &'static str,
     pub dropped_samples: u64,
     pub stream_error: Option<String>,
-    pub record_sink_lost: bool,
     pub ltc: LiveLtcSnapshot,
 }
 
@@ -309,7 +306,7 @@ pub struct RecordAttachInfo {
 
 enum WorkerCmd {
     AttachRecord {
-        tx: SyncSender<Vec<f32>>,
+        feed: TakeFeed,
         preroll_secs: u32,
         reply: Sender<RecordAttachInfo>,
     },
@@ -398,16 +395,12 @@ impl LiveAudioSession {
     /// Attach the disk writer: the worker first hands over `preroll_secs` of buffered audio,
     /// then forwards every subsequent block — seamless, frame-aligned, no gap or overlap.
     /// Returns `None` if no live stream is running.
-    pub fn attach_record(
-        &self,
-        tx: SyncSender<Vec<f32>>,
-        preroll_secs: u32,
-    ) -> Option<RecordAttachInfo> {
+    pub fn attach_record(&self, feed: TakeFeed, preroll_secs: u32) -> Option<RecordAttachInfo> {
         let cmd_tx = self.cmd_tx.as_ref()?;
         let (reply, reply_rx) = mpsc::channel();
         cmd_tx
             .send(WorkerCmd::AttachRecord {
-                tx,
+                feed,
                 preroll_secs,
                 reply,
             })
@@ -552,7 +545,6 @@ impl LiveAudioSession {
             } else {
                 None
             },
-            record_sink_lost: self.health.record_sink_lost.load(Ordering::Relaxed),
             ltc: self.live_dsp.ltc_snapshot(),
         }
     }

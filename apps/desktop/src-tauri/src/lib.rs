@@ -13,6 +13,8 @@ pub mod commands;
 pub mod companion_bridge;
 mod companion_sides;
 pub mod control_playback_bridge;
+pub mod drive_space;
+pub mod drive_writer;
 pub mod engine_bridge;
 pub mod input_route;
 pub mod live_bridge;
@@ -98,6 +100,7 @@ pub fn run() {
                 ));
             }
             cart_setup::keep_saved(Arc::clone(&restore_engine), settings.cart.clone());
+            drive_space::watch(Arc::clone(&restore_engine));
             let handle = app.handle().clone();
             let eng = Arc::clone(&emitter_engine);
             std::thread::spawn(move || loop {
@@ -199,7 +202,12 @@ pub fn run() {
             m7_bridge::save_time_machine_rehearsal,
         ]);
 
-    if let Err(err) = builder.run(tauri::generate_context!()) {
-        eprintln!("resonate-desktop runtime error: {err}");
+    match builder.build(tauri::generate_context!()) {
+        Ok(app) => app.run(|_, event| {
+            if let tauri::RunEvent::Exit = event {
+                persistence_bridge::finish_saving(Duration::from_secs(10));
+            }
+        }),
+        Err(err) => eprintln!("resonate-desktop runtime error: {err}"),
     }
 }

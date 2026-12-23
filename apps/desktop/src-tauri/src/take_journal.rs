@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use rr_bwf::{needs_recovery, read_metadata, recover_file, RecoveryOptions};
 
 use crate::engine_bridge::DesktopEngine;
-use crate::persistence_bridge::persist_take_and_manifest;
+use crate::persistence_bridge::{persist_take_and_manifest, save_later};
 use crate::tc_clock::{format_duration_hms, local_date_time_strings, local_utc_offset_secs};
 use crate::types::TakeDto;
 
@@ -51,10 +51,12 @@ impl TakeJournal {
         Ok(Self { file, path })
     }
 
-    /// The take is finished and logged.
+    /// The take is finished. The description goes once the take is in the log.
     pub fn finish(self) {
-        drop(self.file);
-        let _ = fs::remove_file(&self.path);
+        save_later(move || {
+            drop(self.file);
+            let _ = fs::remove_file(&self.path);
+        });
     }
 
     /// The description left behind by a take that never finished. `None` = nothing was cut off

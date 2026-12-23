@@ -4,12 +4,15 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use rr_storage::hash_file_readback;
 
 use crate::engine_bridge::DesktopEngine;
 
 pub const BANNER_MIRROR: &str = "MIRROR_VERIFY";
+/// How long to wait for a drive that had not finished when the take was stopped.
+const LATE_PATIENCE: Duration = Duration::from_secs(600);
 
 /// Result of verifying one take on disk.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -59,22 +62,38 @@ pub fn verify_take_files(primary: &Path, backup: Option<&Path>) -> TakeVerificat
 pub fn spawn_take_verification(shared: Arc<Mutex<DesktopEngine>>, take_id: String) {
     std::thread::spawn(move || {
         let paths = shared.lock().ok().and_then(|g| {
-            g.state
-                .takes
-                .iter()
-                .find(|t| t.id == take_id)
-                .and_then(|t| t.file_path.clone().map(|p| (p, t.backup_path.clone())))
+            let t = g.state.takes.iter().find(|t| t.id == take_id)?;
+            let (p, b) = (t.file_path.clone()?, t.backup_path.clone());
+            let main = g.recorder.still_writing(&[&p]).pop();
+            let copy = b
+                .as_ref()
+                .and_then(|b| g.recorder.still_writing(&[b]).pop());
+            Some((p, b, main, copy))
         });
-        let Some((primary, backup)) = paths else {
+        let Some((primary, backup, main, copy)) = paths else {
             return;
         };
-        let res = verify_take_files(Path::new(&primary), backup.as_deref().map(Path::new));
+        // A slow drive may still be busy with the end of the take.
+        let late: Vec<_> = main.iter().chain(&copy).collect();
+        for drive in &late {
+            drive.wait_closed(LATE_PATIENCE);
+        }
+        let failed = late.iter().find_map(|d| match d.error() {
+            None if !d.is_closed() => Some("the drive never answered".to_owned()),
+            e => e,
+        });
+        let mut res = verify_take_files(Path::new(&primary), backup.as_deref().map(Path::new));
+        if let Some(e) = failed {
+            res.error = Some(format!("the end of the take is missing on one drive ({e})"));
+        }
+        let main_done = main.is_some_and(|d| d.is_closed() && d.error().is_none());
         let Ok(mut g) = shared.lock() else {
             return;
         };
         let pdir = PathBuf::from(g.recorder_primary_dir());
         if let Some(t) = g.state.takes.iter_mut().find(|t| t.id == take_id) {
             t.sha256 = res.sha256.clone();
+            t.verified |= main_done;
             if res.mirror_ok.is_some() {
                 t.mirror_verified = res.mirror_ok;
             }

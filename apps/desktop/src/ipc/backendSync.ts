@@ -36,6 +36,10 @@ export const BACKEND_BANNER_CODES = [
   'AUDIO_OPEN',
   'TAKE_RECOVERED',
   'REC_FOLDER',
+  'DRIVE_GONE',
+  'DRIVE_SPACE',
+  'DRIVE_SLOW',
+  'TAKE_LOG',
 ] as const;
 
 const SYNC_ERROR_CODE = 'BACKEND_SYNC';

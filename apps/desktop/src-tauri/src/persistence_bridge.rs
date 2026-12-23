@@ -2,13 +2,63 @@
 //! (post-take Whisper lives in `transcribe_queue`).
 
 use std::path::Path;
+use std::sync::mpsc::{self, Sender};
+use std::sync::{Mutex, OnceLock};
+use std::time::Duration;
 
 use rr_storage::{ProjectManifest, ProjectTakeDb, TakeRecord};
 
 use crate::types::{FullStateDto, TakeDto};
 
+type Job = Box<dyn FnOnce() + Send>;
+
+/// Why the last attempt to save the take log failed. `None` = it is safely on the drive.
+static SAVE_ERROR: Mutex<Option<String>> = Mutex::new(None);
+
+/// Do disk housekeeping one job after another on a thread of its own, so that a drive that
+/// hangs never holds up the recorder or the screen.
+pub fn save_later(job: impl FnOnce() + Send + 'static) {
+    static SAVER: OnceLock<Mutex<Sender<Job>>> = OnceLock::new();
+    if cfg!(test) {
+        return job();
+    }
+    let saver = SAVER.get_or_init(|| {
+        let (tx, jobs) = mpsc::channel::<Job>();
+        std::thread::spawn(move || jobs.into_iter().for_each(|job| job()));
+        Mutex::new(tx)
+    });
+    if let Ok(tx) = saver.lock() {
+        let _ = tx.send(Box::new(job));
+    }
+}
+
+/// Wait until everything handed to [`save_later`] so far is done.
+pub fn finish_saving(patience: Duration) -> bool {
+    let (tx, done) = mpsc::channel();
+    save_later(move || {
+        let _ = tx.send(());
+    });
+    done.recv_timeout(patience).is_ok()
+}
+
+pub fn save_error() -> Option<String> {
+    if cfg!(test) {
+        return None; // Shared by all tests of the process.
+    }
+    SAVE_ERROR.lock().ok()?.clone()
+}
+
+fn saved<T, E: std::fmt::Display>(dir: &Path, result: Result<T, E>) {
+    if let Ok(mut e) = SAVE_ERROR.lock() {
+        *e = result
+            .err()
+            .map(|e| format!("could not write to {}: {e}", dir.display()));
+    }
+}
+
 /// Load persisted `project.json` and SQLite takes from `primary_dir` if present.
 pub fn load_session_from_disk(state: &mut FullStateDto, primary_dir: &Path) {
+    finish_saving(Duration::from_secs(5));
     if let Ok(manifest) = ProjectManifest::load(primary_dir) {
         if !manifest.project_name.trim().is_empty() {
             state.project = manifest.project_name;
@@ -50,7 +100,13 @@ pub fn load_session_from_disk(state: &mut FullStateDto, primary_dir: &Path) {
 
 /// Persist `project.json` atomically to `primary_dir`.
 pub fn save_manifest_to_disk(state: &FullStateDto, primary_dir: &Path) {
-    let manifest = ProjectManifest {
+    let manifest = manifest_of(state);
+    let dir = primary_dir.to_path_buf();
+    save_later(move || saved(&dir, manifest.save_atomic(&dir)));
+}
+
+fn manifest_of(state: &FullStateDto) -> ProjectManifest {
+    ProjectManifest {
         project_name: state.project.clone(),
         production_company: String::new(),
         sound_mixer: String::new(),
@@ -63,12 +119,12 @@ pub fn save_manifest_to_disk(state: &FullStateDto, primary_dir: &Path) {
         frame_rate: state.fps.clone(),
         path_template: crate::recorder_meta::DESKTOP_PATH_TEMPLATE.into(),
         track_names: state.tracks.iter().map(|t| t.name.clone()).collect(),
-    };
-    let _ = manifest.save_atomic(primary_dir);
+    }
 }
 
 /// Remove a take's row from `take_log.sqlite` (the WAV itself is archived, never deleted).
 pub fn forget_take(take_id: &str, primary_dir: &Path) -> Result<(), String> {
+    finish_saving(Duration::from_secs(5));
     let db = ProjectTakeDb::open(primary_dir).map_err(|e| format!("open take log: {e}"))?;
     db.delete_take(take_id)
         .map_err(|e| format!("remove take from log: {e}"))
@@ -76,10 +132,6 @@ pub fn forget_take(take_id: &str, primary_dir: &Path) -> Result<(), String> {
 
 /// Upsert one recorded or updated take into `take_log.sqlite` + refresh `project.json`.
 pub fn persist_take_and_manifest(take: &TakeDto, state: &FullStateDto, primary_dir: &Path) {
-    save_manifest_to_disk(state, primary_dir);
-    let Ok(db) = ProjectTakeDb::open(primary_dir) else {
-        return;
-    };
     let sr = take.sample_rate.unwrap_or(state.sample_rate).max(1);
     let duration_frames = (take.duration_secs.max(0.0) * f64::from(sr)).round() as u64;
     let rec = TakeRecord {
@@ -103,7 +155,13 @@ pub fn persist_take_and_manifest(take: &TakeDto, state: &FullStateDto, primary_d
         sha256_hex: take.sha256.clone().unwrap_or_default(),
         verified_mirror: take.mirror_verified == Some(true),
     };
-    let _ = db.upsert_take(&rec);
+    let manifest = manifest_of(state);
+    let dir = primary_dir.to_path_buf();
+    save_later(move || {
+        let logged = ProjectTakeDb::open(&dir).and_then(|db| db.upsert_take(&rec));
+        let project = manifest.save_atomic(&dir);
+        saved(&dir, logged.map(|_| ()).and(project.map(|_| ())));
+    });
 }
 
 fn take_record_to_dto(r: TakeRecord, primary_dir: &Path) -> TakeDto {
