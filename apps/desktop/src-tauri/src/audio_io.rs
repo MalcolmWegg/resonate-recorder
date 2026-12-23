@@ -8,6 +8,7 @@
 //! on the worker. Ring overflow is counted in [`CaptureHealth`] — never silently dropped.
 
 mod capture;
+mod device_gap;
 mod devices;
 
 pub use capture::open_capture;
@@ -236,7 +237,7 @@ impl CallbackTiming {
 /// Health counters shared by the callback, the worker, the stream error handler and the UI.
 #[derive(Default)]
 pub struct CaptureHealth {
-    /// Samples discarded because the callback->worker ring was full.
+    /// Samples lost: thrown away by Windows, or because the callback->worker ring was full.
     pub dropped_samples: AtomicU64,
     /// Set when the stream reports an error (device unplugged, driver reset ...).
     pub stream_failed: AtomicBool,

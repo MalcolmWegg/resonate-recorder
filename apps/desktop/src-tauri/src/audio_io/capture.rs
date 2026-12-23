@@ -2,7 +2,12 @@
 //! The callback never allocates or locks; the worker feeds the pre-roll/LTC ring, the disk
 //! sink, Always-Record and the bus monitor.
 
+use super::device_gap::DeviceGap;
 use super::*;
+
+/// WASAPI keeps only about 20 ms by default and silently discards audio when the computer
+/// stalls longer than that. A larger buffer costs nothing: packets still arrive every 10 ms.
+const WASAPI_BUFFER_SECS: f64 = 0.5;
 
 /// Real-time capture state owned by the `cpal` callback closure.
 struct RtCapture {
@@ -12,9 +17,26 @@ struct RtCapture {
     health: Arc<CaptureHealth>,
     channels: usize,
     sample_rate: u32,
+    /// WASAPI only: spots audio the driver discarded.
+    gap: Option<(DeviceGap, Option<cpal::StreamInstant>)>,
 }
 
 impl RtCapture {
+    fn check_gap(&mut self, samples: usize, at: cpal::StreamInstant) {
+        let ch = self.channels.max(1);
+        if let Some((gap, first)) = self.gap.as_mut() {
+            let t = at
+                .duration_since(first.get_or_insert(at))
+                .unwrap_or_default();
+            let lost = gap.packet(t.as_secs_f64(), samples / ch, self.sample_rate);
+            if lost > 0 {
+                self.health
+                    .dropped_samples
+                    .fetch_add(lost * ch as u64, Ordering::Relaxed);
+            }
+        }
+    }
+
     #[inline]
     fn process<T: Copy>(&mut self, data: &[T], conv: fn(T) -> f32) {
         let ch = self.channels.max(1);
@@ -62,7 +84,10 @@ where
 {
     dev.build_input_stream(
         cfg,
-        move |data: &[T], _| rt.process(data, conv),
+        move |data: &[T], info: &cpal::InputCallbackInfo| {
+            rt.check_gap(data.len(), info.timestamp().capture);
+            rt.process(data, conv);
+        },
         move |err| {
             eprintln!("resonate-desktop audio input error: {err}");
             health.report_stream_error(err.to_string());
@@ -147,6 +172,7 @@ pub fn open_capture(req: OpenRequest) -> Result<OpenedStream, String> {
 
     std::thread::spawn(move || {
         let host = active_cpal_host();
+        let wasapi = host.id().name() == "WASAPI";
         let Some(dev) = find_device(&host, &target_id, true) else {
             let _ = ready_tx.send(Err(format!("Input device not found: {target_id}")));
             return;
@@ -171,8 +197,13 @@ pub fn open_capture(req: OpenRequest) -> Result<OpenedStream, String> {
             health: Arc::clone(&health),
             channels: ch,
             sample_rate: sr,
+            gap: wasapi.then(Default::default),
         };
-        let stream_cfg: cpal::StreamConfig = cfg.clone().into();
+        let mut stream_cfg: cpal::StreamConfig = cfg.clone().into();
+        if wasapi {
+            let frames = (f64::from(sr) * WASAPI_BUFFER_SECS) as u32;
+            stream_cfg.buffer_size = cpal::BufferSize::Fixed(frames);
+        }
         let h = Arc::clone(&health);
         let stream_res = match cfg.sample_format() {
             cpal::SampleFormat::F32 => build_capture_stream(&dev, &stream_cfg, rt, conv_f32, h),
