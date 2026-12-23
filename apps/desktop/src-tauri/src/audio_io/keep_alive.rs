@@ -147,7 +147,7 @@ fn restart(
     health: &Arc<CaptureHealth>,
     (back_tx, back_rx): &(Sender<RtCapture>, Receiver<RtCapture>),
 ) -> Result<cpal::Stream, String> {
-    let (cfg, _) = pick_input_config(dev, sr)?;
+    let (cfg, _) = pick_config(dev, true, sr)?;
     if (usize::from(cfg.channels()), cfg.sample_rate().0) != (ch, sr) {
         return Err("it came back with other settings, select it again".to_owned());
     }

@@ -15,7 +15,7 @@ use cpal::SampleFormat;
 use tauri::State;
 
 use crate::audio_io::keep_alive::{Look, StallWatch, WATCH_EVERY};
-use crate::audio_io::{enumerate_devices, find_device, AudioDeviceDto, OpenDevice};
+use crate::audio_io::{enumerate_devices, find_device, pick_config, AudioDeviceDto, OpenDevice};
 use crate::bus_matrix::{
     OutputBusMixer, OutputBusOptionsPatchDto, OutputMatrixStateDto, TrackMixSendPatchDto,
 };
@@ -138,6 +138,7 @@ struct Opened {
 fn open_output(
     wanted: Option<&str>,
     known: Option<OpenDevice>,
+    session_rate: u32,
     mixer: &Arc<Mutex<OutputBusMixer>>,
     rx: &Option<LiveBusRx>,
     pulse: &Arc<Pulse>,
@@ -155,9 +156,8 @@ fn open_output(
         Some(id) => id.to_owned(),
         None => dev.name().unwrap_or_else(|_| "Output".into()),
     };
-    let cfg = dev
-        .default_output_config()
-        .map_err(|e| format!("Could not query output config: {e}"))?;
+    // At the rate of the inputs: an interface usually has one clock for both directions.
+    let (cfg, _) = pick_config(&dev, false, session_rate)?;
     let channels = cfg.channels() as usize;
     let sample_rate = cfg.sample_rate().0;
     if let Ok(mut g) = mixer.lock() {
@@ -237,6 +237,7 @@ impl LiveAudioOutput {
         &mut self,
         enabled: bool,
         device_id: Option<String>,
+        session_rate: u32,
     ) -> OutputMatrixStateDto {
         self.stop_stream();
 
@@ -260,13 +261,14 @@ impl LiveAudioOutput {
 
         std::thread::spawn(move || {
             let pulse = Arc::new(Pulse::default());
-            let first = match open_output(wanted.as_deref(), None, &mixer, &rx, &pulse) {
-                Ok(o) => o,
-                Err(e) => {
-                    let _ = ready_tx.send(Err(e));
-                    return;
-                }
-            };
+            let first =
+                match open_output(wanted.as_deref(), None, session_rate, &mixer, &rx, &pulse) {
+                    Ok(o) => o,
+                    Err(e) => {
+                        let _ = ready_tx.send(Err(e));
+                        return;
+                    }
+                };
             let name = first.name.clone();
             if ready_tx
                 .send(Ok((name.clone(), first.channels, first.sample_rate)))
@@ -289,7 +291,7 @@ impl LiveAudioOutput {
                 let dev = open.take().map(|o| o.dev);
                 pulse.failed.store(false, Ordering::Relaxed);
                 let again = dev.filter(|_| look == Look::Stopped);
-                let msg = match open_output(Some(&name), again, &mixer, &rx, &pulse) {
+                let msg = match open_output(Some(&name), again, session_rate, &mixer, &rx, &pulse) {
                     Ok(o) => {
                         let msg = live_message(&name, o.channels, o.sample_rate);
                         open = Some(o);
@@ -367,7 +369,12 @@ pub async fn set_hardware_output_enabled(
     let eng = Arc::clone(&engine.0);
     tauri::async_runtime::spawn_blocking(move || {
         let mut g = eng.lock().map_err(|_| "engine lock poisoned".to_owned())?;
-        Ok(g.audio_out.set_enabled(enabled, device_id))
+        let rate = if g.audio.live_active {
+            g.audio.active_sample_rate
+        } else {
+            g.state.sample_rate
+        };
+        Ok(g.audio_out.set_enabled(enabled, device_id, rate))
     })
     .await
     .map_err(|e| format!("set_hardware_output_enabled join error: {e}"))?

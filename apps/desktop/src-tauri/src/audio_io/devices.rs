@@ -120,6 +120,53 @@ pub fn find_device(id: &str, input: bool) -> Result<OpenDevice, String> {
         .ok_or_else(|| format!("Device not found: {id}"))
 }
 
+/// Choose an input (or output) config at `desired_sr` if the device has it, else its default.
+pub fn pick_config(
+    dev: &cpal::Device,
+    input: bool,
+    desired_sr: u32,
+) -> Result<(cpal::SupportedStreamConfig, Option<String>), String> {
+    let default = if input {
+        dev.default_input_config()
+    } else {
+        dev.default_output_config()
+    }
+    .map_err(|e| format!("Could not query the device: {e}"))?;
+    if default.sample_rate().0 == desired_sr {
+        return Ok((default, None));
+    }
+    let ranges: Vec<cpal::SupportedStreamConfigRange> = if input {
+        dev.supported_input_configs().map(Iterator::collect)
+    } else {
+        dev.supported_output_configs().map(Iterator::collect)
+    }
+    .unwrap_or_default();
+    let default_fmt = default.sample_format();
+    let best = ranges
+        .into_iter()
+        .filter(|r| r.min_sample_rate().0 <= desired_sr && desired_sr <= r.max_sample_rate().0)
+        // Prefer the device's own channel count (what the device list reports). Sound-server
+        // plugins (PulseAudio/PipeWire "pulse"/"default") accept up to 32 channels and would
+        // otherwise upmix a stereo source onto fake extra inputs.
+        .max_by_key(|r| {
+            (
+                r.channels() == default.channels(),
+                r.sample_format() == default_fmt,
+                r.channels(),
+            )
+        });
+    if let Some(r) = best {
+        return Ok((r.with_sample_rate(cpal::SampleRate(desired_sr)), None));
+    }
+    let actual = default.sample_rate().0;
+    Ok((
+        default,
+        Some(format!(
+            "device does not offer {desired_sr} Hz, running at {actual} Hz"
+        )),
+    ))
+}
+
 pub(super) fn describe_device(
     dev: &cpal::Device,
     id: String,

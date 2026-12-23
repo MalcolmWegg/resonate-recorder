@@ -127,44 +127,6 @@ pub(super) fn conv_f64(s: f64) -> f32 {
     s as f32
 }
 
-/// Choose a capture config at `desired_sr` if the device supports it, else the default.
-pub(super) fn pick_input_config(
-    dev: &cpal::Device,
-    desired_sr: u32,
-) -> Result<(cpal::SupportedStreamConfig, Option<String>), String> {
-    let default = dev
-        .default_input_config()
-        .map_err(|e| format!("Default input config error: {e}"))?;
-    if default.sample_rate().0 == desired_sr {
-        return Ok((default, None));
-    }
-    if let Ok(ranges) = dev.supported_input_configs() {
-        let default_fmt = default.sample_format();
-        let best = ranges
-            .filter(|r| r.min_sample_rate().0 <= desired_sr && desired_sr <= r.max_sample_rate().0)
-            // Prefer the device's own channel count (what the device list reports). Sound-server
-            // plugins (PulseAudio/PipeWire "pulse"/"default") accept up to 32 channels and would
-            // otherwise upmix a stereo source onto fake extra inputs.
-            .max_by_key(|r| {
-                (
-                    r.channels() == default.channels(),
-                    r.sample_format() == default_fmt,
-                    r.channels(),
-                )
-            });
-        if let Some(r) = best {
-            return Ok((r.with_sample_rate(cpal::SampleRate(desired_sr)), None));
-        }
-    }
-    let actual = default.sample_rate().0;
-    Ok((
-        default,
-        Some(format!(
-            "device does not offer {desired_sr} Hz, running at {actual} Hz"
-        )),
-    ))
-}
-
 /// Open a capture stream (blocking up to 3 s). Must NOT be called with the engine lock held.
 pub fn open_capture(req: OpenRequest) -> Result<OpenedStream, String> {
     let (ready_tx, ready_rx) = mpsc::channel::<Result<(usize, u32, Option<String>), String>>();
@@ -190,7 +152,7 @@ pub fn open_capture(req: OpenRequest) -> Result<OpenedStream, String> {
                 return;
             }
         };
-        let (cfg, warning) = match pick_input_config(&dev, desired_sample_rate) {
+        let (cfg, warning) = match pick_config(&dev, true, desired_sample_rate) {
             Ok(v) => v,
             Err(e) => {
                 let _ = ready_tx.send(Err(e));

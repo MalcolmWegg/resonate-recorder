@@ -16,8 +16,8 @@ pub(crate) mod keep_alive;
 
 pub use capture::open_capture;
 pub use devices::{
-    enumerate_cpal_devices, enumerate_devices, find_device, unique_device_ids, AudioDeviceDto,
-    AudioDeviceListDto, OpenDevice, NONE_DEVICE_ID,
+    enumerate_cpal_devices, enumerate_devices, find_device, pick_config, unique_device_ids,
+    AudioDeviceDto, AudioDeviceListDto, OpenDevice, NONE_DEVICE_ID,
 };
 
 use crate::live_dsp_bridge::{LiveDspTap, LiveLtcSnapshot, LtcAnchor};
