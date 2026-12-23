@@ -31,6 +31,9 @@ export const BACKEND_BANNER_CODES = [
   'PREROLL_SHORT',
   'MIRROR_VERIFY',
   'LTC_LOST',
+  'AUDIO_OPEN',
+  'TAKE_RECOVERED',
+  'REC_FOLDER',
 ] as const;
 
 const SYNC_ERROR_CODE = 'BACKEND_SYNC';

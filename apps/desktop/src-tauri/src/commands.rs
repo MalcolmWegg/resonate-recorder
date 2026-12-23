@@ -242,6 +242,9 @@ pub(crate) async fn reopen_audio_device(
         (a, b, c, d, result)
     };
     result?;
+    if let Ok(mut g) = shared.lock() {
+        g.clear_banner(crate::engine_bridge::BANNER_AUDIO_OPEN);
+    }
     if live {
         wait_for_first_audio(Arc::clone(&shared)).await;
     }
@@ -274,7 +277,7 @@ async fn wait_for_first_audio(shared: Arc<Mutex<DesktopEngine>>) {
         if let Ok(mut g) = shared.lock() {
             g.push_banner(
                 "WARNING",
-                crate::engine_bridge::BANNER_AUDIO_DEVICE,
+                crate::engine_bridge::BANNER_AUDIO_OPEN,
                 "Audio interface opened but no audio has arrived after 3 s — check the device",
             );
         }
@@ -383,7 +386,17 @@ pub fn set_storage_paths(
     primary_dir: String,
     backup_dir: Option<String>,
 ) -> Result<StoragePathsDto, String> {
-    lock_engine(&engine)?.set_storage_paths(primary_dir, backup_dir)
+    let mut guard = lock_engine(&engine)?;
+    let paths = guard.set_storage_paths(primary_dir, backup_dir)?;
+    if let Some(id) = guard.recovered_take.take() {
+        crate::take_verify::spawn_take_verification(Arc::clone(&engine.0), id);
+    }
+    // Come back to the same drives after a restart.
+    crate::app_settings::update(|s| {
+        s.primary_dir = Some(paths.primary_dir.clone());
+        s.backup_dir = paths.backup_dir.clone();
+    })?;
+    Ok(paths)
 }
 
 #[tauri::command]

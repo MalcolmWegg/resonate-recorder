@@ -8,6 +8,7 @@ pub mod audio_output;
 pub mod block_clock;
 pub mod bus_matrix;
 pub mod bus_matrix_types;
+pub mod cart_setup;
 pub mod commands;
 pub mod companion_bridge;
 mod companion_sides;
@@ -28,6 +29,7 @@ pub mod report_bridge;
 pub mod runtime_bridge;
 pub mod seed;
 pub mod sides_session;
+pub mod take_journal;
 pub mod take_ops_bridge;
 pub mod take_verify;
 pub mod tc_clock;
@@ -49,12 +51,21 @@ use crate::engine_bridge::DesktopEngine;
 
 /// Launch the Tauri v2 application wired to `DesktopEngine` and the 60fps meter emitter.
 pub fn run() {
-    let shared = Arc::new(Mutex::new(DesktopEngine::new()));
+    let settings = app_settings::load();
+    let shared = Arc::new(Mutex::new(DesktopEngine::with_folders(
+        settings.primary_dir.as_deref(),
+        settings.backup_dir.as_deref(),
+    )));
     let emitter_engine = Arc::clone(&shared);
     let restore_engine = Arc::clone(&shared);
-    let settings = app_settings::load();
     if let Ok(mut g) = shared.lock() {
+        if let Some(cart) = &settings.cart {
+            g.restore_cart(cart);
+        }
         g.restore_tc(settings.tc.clone());
+        if let Some(id) = g.recovered_take.take() {
+            take_verify::spawn_take_verification(Arc::clone(&shared), id);
+        }
     }
     let companion = Arc::new(Mutex::new(companion_bridge::CompanionRuntime::default()));
     // LAN Companion binds every interface, so it only starts if the operator turned it on.
@@ -78,23 +89,13 @@ pub fn run() {
                     .audio_output_id
                     .clone()
                     .unwrap_or_else(|| audio_io::NONE_DEVICE_ID.to_owned());
-                let eng = Arc::clone(&restore_engine);
-                tauri::async_runtime::spawn(async move {
-                    let res =
-                        commands::reopen_audio_device(Arc::clone(&eng), input.clone(), output, None)
-                            .await;
-                    if let Ok(mut g) = eng.lock() {
-                        if let Err(e) = res {
-                            g.push_banner(
-                                "WARNING",
-                                engine_bridge::BANNER_AUDIO_DEVICE,
-                                &format!("Saved audio interface '{input}' could not be opened ({e}) — select one in Settings"),
-                            );
-                        }
-                        g.bump_state_rev();
-                    }
-                });
+                tauri::async_runtime::spawn(cart_setup::reopen_last_interface(
+                    Arc::clone(&restore_engine),
+                    input,
+                    output,
+                ));
             }
+            cart_setup::keep_saved(Arc::clone(&restore_engine), settings.cart.clone());
             let handle = app.handle().clone();
             let eng = Arc::clone(&emitter_engine);
             std::thread::spawn(move || loop {

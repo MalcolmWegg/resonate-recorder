@@ -1,0 +1,224 @@
+//! The cart as the operator left it: format, tracks, patching, pre-roll and output routing.
+//! Saved within a second of any change and put back at launch, so a restart in the middle of
+//! the day comes up ready to roll (decision Q108). The hardware output itself still starts
+//! OFF by design; its device and routing are remembered, so one click brings it back.
+//!
+//! Scene, take and roll belong to the show and live in `project.json` in the recording folder.
+
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
+
+use crate::app_settings;
+use crate::bus_matrix_types::TrackMixSendDto;
+use crate::commands::reopen_audio_device;
+use crate::engine_bridge::{DesktopEngine, BANNER_AUDIO_OPEN};
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct CartSetup {
+    pub fps: String,
+    pub sample_rate: u32,
+    pub bit_depth: u16,
+    pub pre_roll_secs: u8,
+    pub tracks: Vec<TrackSetup>,
+    pub outputs: OutputSetup,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct TrackSetup {
+    pub name: String,
+    pub armed: bool,
+    #[serde(with = "crate::input_route::serde_opt_source")]
+    pub input_source: Option<usize>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct OutputSetup {
+    pub device_id: Option<String>,
+    /// Physical channel of each bus (0 = unpatched).
+    pub routes: Vec<u16>,
+    pub sends: Vec<TrackMixSendDto>,
+    pub ltc_out: bool,
+    pub thumper_out: bool,
+    pub master_mix_db: f32,
+}
+
+impl DesktopEngine {
+    pub fn cart_setup(&self) -> CartSetup {
+        let s = &self.state;
+        let out = self.audio_out.snapshot();
+        CartSetup {
+            fps: s.fps.clone(),
+            sample_rate: s.sample_rate,
+            bit_depth: s.bit_depth,
+            pre_roll_secs: s.pre_roll_secs,
+            tracks: s
+                .tracks
+                .iter()
+                .map(|t| TrackSetup {
+                    name: t.name.clone(),
+                    armed: t.armed,
+                    input_source: t.input_source,
+                })
+                .collect(),
+            outputs: OutputSetup {
+                device_id: out.selected_device_id,
+                routes: out.bus_routes.iter().map(|r| r.physical_channel).collect(),
+                sends: out.track_sends,
+                ltc_out: out.ltc_out_enabled,
+                thumper_out: out.thumper_out_enabled,
+                master_mix_db: out.master_mix_db,
+            },
+        }
+    }
+
+    pub fn restore_cart(&mut self, cart: &CartSetup) {
+        // Refused values (an edited or damaged file) leave the defaults in place.
+        let _ = self.set_audio_format(cart.sample_rate, cart.bit_depth, &cart.fps);
+        self.state.pre_roll_secs = cart.pre_roll_secs.min(15);
+        for (t, saved) in self.state.tracks.iter_mut().zip(&cart.tracks) {
+            if !saved.name.trim().is_empty() {
+                t.name = saved.name.clone();
+            }
+            t.armed = saved.armed && !t.ltc_channel;
+            t.input_source = saved.input_source;
+        }
+        let Ok(mut out) = self.audio_out.mixer.lock() else {
+            return;
+        };
+        for (i, t) in self.state.tracks.iter().enumerate() {
+            out.set_track_input_source(i, t.input_source);
+        }
+        for (bus, channel) in cart.outputs.routes.iter().enumerate() {
+            out.set_bus_route(bus, *channel);
+        }
+        for send in &cart.outputs.sends {
+            if let Some(s) = out.state.track_sends.get_mut(send.index) {
+                *s = send.clone();
+            }
+        }
+        out.state.selected_device_id = cart.outputs.device_id.clone();
+        out.state.ltc_out_enabled = cart.outputs.ltc_out;
+        out.state.thumper_out_enabled = cart.outputs.thumper_out;
+        out.state.master_mix_db = cart.outputs.master_mix_db;
+    }
+}
+
+/// Save the cart whenever it has changed.
+pub fn keep_saved(engine: Arc<Mutex<DesktopEngine>>, mut saved: Option<CartSetup>) {
+    std::thread::spawn(move || loop {
+        std::thread::sleep(Duration::from_secs(1));
+        let Ok(now) = engine.lock().map(|g| g.cart_setup()) else {
+            return;
+        };
+        if saved.as_ref() != Some(&now)
+            && app_settings::update(|s| s.cart = Some(now.clone())).is_ok()
+        {
+            saved = Some(now);
+        }
+    });
+}
+
+/// Open the interface the operator last used, and keep trying while it is missing: on a cart
+/// the sound card (or a network driver like Dante) is often ready later than the computer.
+/// Stops when something is live, or when the operator has chosen something else.
+pub async fn reopen_last_interface(
+    engine: Arc<Mutex<DesktopEngine>>,
+    input: String,
+    output: String,
+) {
+    loop {
+        let res =
+            reopen_audio_device(Arc::clone(&engine), input.clone(), output.clone(), None).await;
+        if let Ok(mut g) = engine.lock() {
+            if let Err(e) = &res {
+                g.push_banner(
+                    "CRITICAL",
+                    BANNER_AUDIO_OPEN,
+                    &format!("NO AUDIO INPUT: {input} did not open ({e}). Trying again every 3 s, or pick another in Settings"),
+                );
+            }
+            g.bump_state_rev();
+        }
+        if res.is_ok() {
+            return;
+        }
+        loop {
+            let pause = || std::thread::sleep(Duration::from_secs(3));
+            if tauri::async_runtime::spawn_blocking(pause).await.is_err()
+                || app_settings::load().audio_input_id.as_ref() != Some(&input)
+            {
+                return;
+            }
+            match engine
+                .lock()
+                .map(|g| (g.audio.live_active, g.audio.opening))
+            {
+                Ok((false, false)) => break,
+                Ok((false, true)) => {}
+                _ => return,
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_restart_brings_the_cart_back_with_the_outputs_off() {
+        let dir = std::env::temp_dir().join(format!("rr-cart-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("mkdir");
+        let folder = dir.display().to_string();
+        let mut e = DesktopEngine::with_folders(Some(&folder), None);
+        e.set_audio_format(96_000, 32, "29.97 DF").expect("format");
+        e.state.pre_roll_secs = 10;
+        e.state.tracks[0].name = "BOOM A".into();
+        e.state.tracks[5].armed = false;
+        e.state.tracks[2].input_source = None;
+        let ltc = e
+            .state
+            .tracks
+            .iter()
+            .position(|t| t.ltc_channel)
+            .expect("ltc");
+        e.state.tracks[ltc].input_source = Some(3);
+        if let Ok(mut m) = e.audio_out.mixer.lock() {
+            m.set_bus_route(7, 2);
+            m.state.ltc_out_enabled = true;
+            m.state.enabled = true;
+            m.state.selected_device_id = Some("out:US16x08".into());
+            m.state.track_sends[1].fader_db = -6.0;
+        }
+        let json = serde_json::to_string(&e.cart_setup()).expect("save");
+
+        let mut e = DesktopEngine::with_folders(Some(&folder), None);
+        e.restore_cart(&serde_json::from_str(&json).expect("load"));
+        assert_eq!(serde_json::to_string(&e.cart_setup()).expect("again"), json);
+        assert_eq!(e.state.fps, "29.97 DF");
+        assert_eq!((e.state.sample_rate, e.state.bit_depth), (96_000, 32));
+        assert_eq!(e.state.tracks[0].name, "BOOM A");
+        assert!(!e.state.tracks[5].armed && e.state.tracks[6].armed);
+        assert_eq!(e.ltc_input_channel(), Some(3));
+        let m = e.audio_out.mixer.lock().expect("mixer");
+        assert_eq!(m.track_input_source(2), None);
+        assert!(m.state.ltc_out_enabled);
+        assert!(!m.state.enabled, "hardware outputs always start off");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_damaged_setup_leaves_working_defaults() {
+        let mut e = DesktopEngine::new();
+        let before = (e.state.fps.clone(), e.state.sample_rate);
+        e.restore_cart(&CartSetup::default());
+        assert_eq!((e.state.fps.clone(), e.state.sample_rate), before);
+        assert_eq!(e.state.tracks.len(), 16);
+        assert!(e.state.tracks[0].armed);
+    }
+}

@@ -14,7 +14,7 @@ pub struct OutputRouteDto {
     pub physical_channel: u16, // 1..=16, or 0 = unpatched
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TrackMixSendDto {
     pub index: usize,

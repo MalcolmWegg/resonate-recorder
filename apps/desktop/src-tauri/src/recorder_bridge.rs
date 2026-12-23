@@ -253,6 +253,18 @@ impl DiskRecorder {
         drives
     }
 
+    /// `(primary, backup, file name, track count)` of the active recording.
+    pub fn active_files(&self) -> Option<(String, Option<String>, String, usize)> {
+        self.active.as_ref().map(|a| {
+            (
+                a.primary_path.display().to_string(),
+                a.backup_path.as_ref().map(|p| p.display().to_string()),
+                a.filename.clone(),
+                a.track_count,
+            )
+        })
+    }
+
     /// Health of the active recording (`None` when idle).
     pub fn active_status(&self) -> Option<Arc<RecorderStatus>> {
         self.active.as_ref().map(|a| Arc::clone(&a.status))
@@ -586,8 +598,11 @@ pub fn bytes_per_sec(sample_rate: u32, bit_depth: u16, tracks: usize) -> u64 {
 /// builds record to the user's Documents — never into the install folder (e.g. `/usr/bin`).
 fn default_primary_dir() -> PathBuf {
     // Unit tests must never read or write the developer's real recordings folder.
+    // Each engine gets its own, so tests running side by side do not share a session.
     if cfg!(test) {
-        return std::env::temp_dir().join(format!("rr-test-default-{}", std::process::id()));
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let n = NEXT.fetch_add(1, Ordering::Relaxed);
+        return std::env::temp_dir().join(format!("rr-test-default-{}-{n}", std::process::id()));
     }
     if let Some(parent) = std::env::current_exe()
         .ok()

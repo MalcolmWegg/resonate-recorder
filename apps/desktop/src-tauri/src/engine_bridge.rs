@@ -18,6 +18,7 @@ use crate::persistence_bridge::{
 use crate::playback_bridge::{AudioPlaybackEngine, PlaybackStatusDto};
 use crate::recorder_bridge::{build_start_params, bytes_per_sec, DiskRecorder, StoragePathsDto};
 use crate::seed::{build_default_monitor, build_default_tracks, DEFAULT_TRACK_COUNT};
+use crate::take_journal::{TakeJournal, BANNER_FOLDER, BANNER_TAKE_RECOVERED};
 use crate::tc_clock::{
     format_duration_hms, is_valid_fps_label, parse_frame_rate, samples_to_tc_str, TimecodeClock,
 };
@@ -27,6 +28,8 @@ use crate::types::{BannerDto, FullStateDto, MeterFrameDto, TakeDto, UiTransportS
 
 /// Banner codes owned by the backend health monitor (raised and cleared automatically).
 pub const BANNER_AUDIO_DEVICE: &str = "AUDIO_DEVICE";
+/// The interface could not be opened, or is silent. Stays until audio arrives.
+pub const BANNER_AUDIO_OPEN: &str = "AUDIO_OPEN";
 pub const BANNER_DROPOUT: &str = "DROPOUT";
 pub const BANNER_REC_FAIL: &str = "REC_FAIL";
 pub const BANNER_BACKUP_FAIL: &str = "BACKUP_FAIL";
@@ -59,7 +62,11 @@ pub struct DesktopEngine {
     pub(crate) allow_offline_record: bool,
     rec_sample_rate: u32,
     rec_drop_base: u64,
-    next_take_seq: u64,
+    pub(crate) last_take_seq: u64,
+    /// Description of the rolling take, left on the drive if the app or computer stops.
+    journal: Option<TakeJournal>,
+    /// A take that was repaired after an interruption and still has to be hashed.
+    pub(crate) recovered_take: Option<String>,
     /// Incremented whenever backend state changes outside a UI command (remote control).
     state_rev: u64,
 }
@@ -72,6 +79,11 @@ impl Default for DesktopEngine {
 
 impl DesktopEngine {
     pub fn new() -> Self {
+        Self::with_folders(None, None)
+    }
+
+    /// Start in the given recording folders (`None` = the default folder / no backup).
+    pub fn with_folders(primary: Option<&str>, backup: Option<&str>) -> Self {
         let (bus_tx, bus_rx) = crossbeam_channel::bounded::<(Vec<f32>, usize, u32)>(16);
         let recorder = DiskRecorder::new();
         let clock = TimecodeClock::default();
@@ -135,12 +147,15 @@ impl DesktopEngine {
             allow_offline_record: false,
             rec_sample_rate: 48_000,
             rec_drop_base: 0,
-            next_take_seq: 1,
+            last_take_seq: 0,
+            journal: None,
+            recovered_take: None,
             state_rev: 0,
         };
+        engine.reopen_folders(primary, backup);
         let pdir = std::path::PathBuf::from(engine.recorder.storage_paths().primary_dir);
         load_session_from_disk(&mut engine.state, &pdir);
-        engine.next_take_seq = engine.state.takes.len() as u64 + 1;
+        engine.recovered_take = engine.recover_interrupted_take();
         engine.refresh_drives();
         engine.update_tc();
         engine
@@ -200,7 +215,9 @@ impl DesktopEngine {
         backup_dir: Option<String>,
     ) -> Result<StoragePathsDto, String> {
         let updated = self.recorder.set_storage_paths(primary_dir, backup_dir)?;
+        self.clear_banner(BANNER_FOLDER);
         load_session_from_disk(&mut self.state, std::path::Path::new(&updated.primary_dir));
+        self.recovered_take = self.recover_interrupted_take();
         self.refresh_drives();
         Ok(updated)
     }
@@ -227,6 +244,8 @@ impl DesktopEngine {
         self.state.sample_rate = sample_rate;
         self.state.bit_depth = bit_depth;
         self.state.fps = fps.trim().to_owned();
+        let pdir = std::path::PathBuf::from(self.recorder.storage_paths().primary_dir);
+        save_manifest_to_disk(&self.state, &pdir);
         self.refresh_drives();
         Ok(())
     }
@@ -428,6 +447,8 @@ impl DesktopEngine {
             .dropped_samples
             .load(std::sync::atomic::Ordering::Relaxed);
         self.rec_start_tc = samples_to_tc_str(time_reference, rate, sample_rate);
+        self.clear_banner(BANNER_TAKE_RECOVERED);
+        self.open_journal();
         self.state.transport = UiTransportState::Recording;
         self.clear_banner("CLOSE_GUARD");
         self.clear_banner(BANNER_DROPOUT);
@@ -449,6 +470,62 @@ impl DesktopEngine {
             );
         }
         Ok(&self.state)
+    }
+
+    /// The rolling (or just finished) take as the take list shows it, before its length is known.
+    fn take_entry(
+        &self,
+        file_path: String,
+        backup_path: Option<String>,
+        filename: String,
+        track_count: usize,
+    ) -> TakeDto {
+        TakeDto {
+            id: String::new(),
+            scene: self.state.scene.clone(),
+            take: self.state.take,
+            roll: self.state.roll.clone(),
+            tc_start: self.rec_start_tc.clone(),
+            duration_secs: 0.0,
+            duration_tc: format_duration_hms(0.0),
+            track_count,
+            circled: false,
+            wild_track: self.state.wild_armed,
+            false_take: false,
+            notes: self.state.notes.clone(),
+            filename,
+            file_path: Some(file_path),
+            verified: false,
+            track_names: self
+                .state
+                .tracks
+                .iter()
+                .filter(|t| t.armed && !t.ltc_channel)
+                .map(|t| t.name.clone())
+                .collect(),
+            sample_rate: Some(self.rec_sample_rate),
+            sha256: None,
+            // Decided by the read-back SHA-256 comparison in `take_verify` (never assumed).
+            mirror_verified: None,
+            backup_path,
+        }
+    }
+
+    /// Leave a description of the rolling take on the drive in case it is cut off.
+    fn open_journal(&mut self) {
+        let Some((file, backup, name, tracks)) = self.recorder.active_files() else {
+            return;
+        };
+        let take = self.take_entry(file, backup, name, tracks);
+        let dir = std::path::PathBuf::from(self.recorder_primary_dir());
+        match TakeJournal::begin(&dir, &take) {
+            Ok(j) => self.journal = Some(j),
+            Err(e) => self.push_banner(
+                "WARNING",
+                BANNER_FOLDER,
+                &format!("This take is recording, but could not be repaired automatically if the app stopped: {e}"),
+            ),
+        }
     }
 
     pub fn stop_record(&mut self) -> Result<&FullStateDto, String> {
@@ -478,6 +555,9 @@ impl DesktopEngine {
             }
             Err(e) => {
                 self.push_banner("CRITICAL", BANNER_REC_FAIL, &e);
+                // Whatever reached the drive is still a take.
+                drop(self.journal.take());
+                self.recovered_take = self.recover_interrupted_take();
                 return Err(e);
             }
         };
@@ -488,19 +568,10 @@ impl DesktopEngine {
             .dropped_samples
             .load(std::sync::atomic::Ordering::Relaxed)
             .saturating_sub(self.rec_drop_base);
-        let armed_names: Vec<String> = self
-            .state
-            .tracks
-            .iter()
-            .filter(|t| t.armed && !t.ltc_channel)
-            .map(|t| t.name.clone())
-            .collect();
         let wild = self.state.wild_armed;
-        let take_num = self.state.take;
         let mut notes = self.state.notes.clone();
         if dropped > 0 {
-            let ch = self.audio.active_channels.max(1) as u64;
-            let ms = dropped / ch * 1000 / u64::from(self.rec_sample_rate.max(1));
+            let ms = self.dropped_ms(dropped);
             let msg = format!("AUDIO DROPOUT in this take: ~{ms} ms lost, replaced with silence");
             self.push_banner("CRITICAL", BANNER_DROPOUT, &msg);
             notes = if notes.trim().is_empty() {
@@ -524,34 +595,22 @@ impl DesktopEngine {
             self.push_banner("WARNING", BANNER_BACKUP_FAIL, e);
         }
 
+        let mirror_failed = summary.backup_path.is_some() && !summary.backup_ok;
         let entry = TakeDto {
-            id: format!("tk-{:04}", self.next_take_seq),
-            scene: self.state.scene.clone(),
-            take: take_num,
-            roll: self.state.roll.clone(),
-            tc_start: self.rec_start_tc.clone(),
+            id: self.next_take_id(),
             duration_secs: summary.duration_secs,
             duration_tc: format_duration_hms(summary.duration_secs),
-            track_count: summary.track_count,
-            circled: false,
-            wild_track: wild,
-            false_take: false,
             notes,
-            filename: summary.filename,
-            file_path: Some(summary.file_path),
             verified: summary.verified,
-            track_names: armed_names,
             sample_rate: Some(summary.sample_rate),
-            sha256: None,
-            // Decided by the read-back SHA-256 comparison in `take_verify` (never assumed).
-            mirror_verified: if summary.backup_path.is_some() && !summary.backup_ok {
-                Some(false)
-            } else {
-                None
-            },
-            backup_path: summary.backup_path.clone().filter(|_| summary.backup_ok),
+            mirror_verified: mirror_failed.then_some(false),
+            ..self.take_entry(
+                summary.file_path,
+                summary.backup_path.filter(|_| summary.backup_ok),
+                summary.filename,
+                summary.track_count,
+            )
         };
-        self.next_take_seq += 1;
         let pdir = std::path::PathBuf::from(self.recorder.storage_paths().primary_dir);
         self.state.takes.insert(0, entry);
         self.state.notes.clear();
@@ -561,6 +620,9 @@ impl DesktopEngine {
         self.state.wild_armed = false;
         if let Some(t) = self.state.takes.first() {
             persist_take_and_manifest(t, &self.state, &pdir);
+        }
+        if let Some(j) = self.journal.take() {
+            j.finish();
         }
         self.refresh_drives();
         Ok(&self.state)
@@ -681,6 +743,11 @@ impl DesktopEngine {
         self.meters.set_ballistics(decay_db_per_sec, peak_hold_secs);
     }
 
+    fn dropped_ms(&self, samples: u64) -> u64 {
+        let channels = self.audio.active_channels.max(1) as u64;
+        samples / channels * 1000 / u64::from(self.rec_sample_rate.max(1))
+    }
+
     /// Raise/clear backend health banners from live telemetry.
     fn update_health_banners(&mut self, stream_error: Option<String>, dropped_total: u64) {
         match stream_error.filter(|_| self.audio.live_active) {
@@ -694,13 +761,19 @@ impl DesktopEngine {
             }
             None => self.clear_banner(BANNER_AUDIO_DEVICE),
         }
+        if self.audio.live_active && self.audio.frames_captured() > 0 {
+            self.clear_banner(BANNER_AUDIO_OPEN);
+        }
         if self.is_recording() {
             let dropped = dropped_total.saturating_sub(self.rec_drop_base);
             if dropped > 0 {
                 self.push_banner(
                     "CRITICAL",
                     BANNER_DROPOUT,
-                    &format!("AUDIO DROPOUT: {dropped} samples lost in the current take"),
+                    &format!(
+                        "AUDIO DROPOUT: ~{} ms lost in this take, replaced with silence",
+                        self.dropped_ms(dropped)
+                    ),
                 );
             }
             if let Some(status) = self.recorder.active_status() {

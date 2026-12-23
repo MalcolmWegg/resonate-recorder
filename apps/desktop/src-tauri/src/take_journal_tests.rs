@@ -1,0 +1,195 @@
+use super::*;
+
+/// An engine recording a virtual take of `secs` seconds into `dir` (and `backup`).
+fn rolling(dir: &Path, backup: Option<&Path>, secs: usize) -> DesktopEngine {
+    let mut e = DesktopEngine::new();
+    e.allow_offline_record = true;
+    e.set_storage_paths(
+        dir.display().to_string(),
+        backup.map(|b| b.display().to_string()),
+    )
+    .expect("folders");
+    e.state.scene = "12A".into();
+    e.state.take = 3;
+    e.state.notes = "plane overhead".into();
+    e.start_record().expect("roll");
+    let tracks = e
+        .state
+        .tracks
+        .iter()
+        .filter(|t| t.armed && !t.ltc_channel)
+        .count();
+    for _ in 0..secs * 10 {
+        e.recorder.try_push_frames(vec![0.25; 4_800 * tracks]);
+    }
+    // The backup is written right after the main file, so wait until both hold everything.
+    let (main, copy, ..) = e.recorder.active_files().expect("active");
+    let want = (secs * 48_000 * tracks * 3) as u64;
+    let full = |p: &String| fs::metadata(p).is_ok_and(|m| m.len() > want);
+    for _ in 0..500 {
+        if full(&main) && copy.as_ref().is_none_or(full) {
+            return e;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    panic!("writer did not keep up");
+}
+
+/// The process is gone: nothing is finalized, nothing is logged, the lock is released.
+fn pull_the_plug(dir: &Path, mut e: DesktopEngine) {
+    let j = dir.join(JOURNAL_FILE);
+    let description = fs::read(&j).expect("description of the rolling take");
+    let files: Vec<_> = e
+        .recorder
+        .active_files()
+        .map(|(p, b, ..)| [Some(p), b])
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|p| (p.clone(), fs::read(&p).expect("wav")))
+        .collect();
+    // Ending the writer finalizes the WAVs, so put back what was on the drive before.
+    e.recorder.stop().expect("writer ends");
+    drop(e);
+    for (p, bytes) in files {
+        fs::write(p, bytes).expect("restore");
+    }
+    fs::write(j, description).expect("restore");
+}
+
+fn temp(name: &str) -> PathBuf {
+    let d = std::env::temp_dir().join(format!("rr-journal-{name}-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&d);
+    fs::create_dir_all(&d).expect("mkdir");
+    d
+}
+
+fn reopen(dir: &Path, backup: Option<&Path>) -> DesktopEngine {
+    let s = |p: &Path| p.display().to_string();
+    DesktopEngine::with_folders(Some(&s(dir)), backup.map(s).as_deref())
+}
+
+#[test]
+fn a_take_cut_off_by_a_crash_is_repaired_logged_and_marked() {
+    let (dir, mirror) = (temp("cut"), temp("cut-mirror"));
+    let e = rolling(&dir, Some(&mirror), 3);
+    // While it rolls, a second copy of the app must leave the take alone.
+    let second = reopen(&dir, None);
+    assert!(second.state.takes.is_empty() && second.state.banners.is_empty());
+    assert!(dir.join(JOURNAL_FILE).is_file());
+    pull_the_plug(&dir, e);
+
+    let mut e = reopen(&dir, Some(&mirror));
+    let t = e
+        .state
+        .takes
+        .first()
+        .cloned()
+        .expect("the take is in the list");
+    assert_eq!(
+        (t.scene.as_str(), t.take, t.id.as_str()),
+        ("12A", 3, "tk-0001")
+    );
+    assert!((t.duration_secs - 3.0).abs() < 1e-6, "{}", t.duration_secs);
+    assert!(
+        t.notes.starts_with("plane overhead; TAKE CUT OFF"),
+        "{}",
+        t.notes
+    );
+    let wav = PathBuf::from(t.file_path.clone().expect("path"));
+    assert!(!needs_recovery(&wav).expect("readable"));
+    assert_eq!(read_metadata(&wav).expect("meta").frame_count, 3 * 48_000);
+    let copy = t
+        .backup_path
+        .clone()
+        .expect("backup is as long as the main file");
+    assert_eq!(
+        fs::read(&wav).expect("a"),
+        fs::read(copy).expect("b"),
+        "backup matches"
+    );
+    assert_eq!(e.recovered_take.take().as_deref(), Some("tk-0001"));
+    assert_eq!(
+        (e.state.scene.as_str(), e.state.take),
+        ("12A", 4),
+        "slate carries on"
+    );
+    assert!(e
+        .state
+        .banners
+        .iter()
+        .any(|b| b.code == BANNER_TAKE_RECOVERED));
+    assert!(!dir.join(JOURNAL_FILE).exists());
+
+    // Only once: the next start finds it in the log like any other take.
+    let e = reopen(&dir, Some(&mirror));
+    assert_eq!(e.state.takes.len(), 1);
+    assert!(e.state.banners.is_empty());
+    let _ = (fs::remove_dir_all(&dir), fs::remove_dir_all(&mirror));
+}
+
+#[test]
+fn the_backup_is_used_when_the_main_file_is_gone() {
+    let (dir, mirror) = (temp("lost"), temp("lost-mirror"));
+    let e = rolling(&dir, Some(&mirror), 1);
+    let main = e.recorder.active_files().expect("active").0;
+    pull_the_plug(&dir, e);
+    fs::remove_file(main).expect("lose the main file");
+    let e = reopen(&dir, Some(&mirror));
+    let t = e.state.takes.first().expect("take");
+    assert!(t
+        .file_path
+        .as_deref()
+        .is_some_and(|p| p.starts_with(&*mirror.to_string_lossy())));
+    assert_eq!(t.mirror_verified, Some(false));
+    assert!(t.notes.contains("using the backup"), "{}", t.notes);
+    let _ = (fs::remove_dir_all(&dir), fs::remove_dir_all(&mirror));
+}
+
+#[test]
+fn a_normal_stop_leaves_nothing_behind() {
+    let dir = temp("normal");
+    let mut e = rolling(&dir, None, 1);
+    e.stop_record().expect("stop");
+    assert!(!dir.join(JOURNAL_FILE).exists());
+    assert_eq!(e.state.takes[0].notes, "plane overhead");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn take_ids_are_never_reused() {
+    let mut e = DesktopEngine::new();
+    let mut t = crate::seed::test_take();
+    for id in ["tk-0007", "rescue-123", "tk-0003"] {
+        t.id = id.into();
+        e.state.takes.push(t.clone());
+    }
+    assert_eq!(e.next_take_id(), "tk-0008");
+    e.state.takes.clear();
+    assert_eq!(e.next_take_id(), "tk-0009");
+}
+
+#[test]
+fn a_missing_drive_is_reported_and_not_created() {
+    let (dir, gone) = (
+        temp("here"),
+        std::env::temp_dir().join("rr-journal-not-connected"),
+    );
+    let (d, g) = (dir.display().to_string(), gone.display().to_string());
+    let e = DesktopEngine::with_folders(Some(&d), Some(&g));
+    assert_eq!(e.recorder_primary_dir(), d);
+    assert!(e
+        .state
+        .banners
+        .iter()
+        .any(|b| b.code == BANNER_FOLDER && b.message.contains("ONE DRIVE")));
+    let e = DesktopEngine::with_folders(Some(&g), None);
+    assert_ne!(e.recorder_primary_dir(), g);
+    assert!(e
+        .state
+        .banners
+        .iter()
+        .any(|b| b.code == BANNER_FOLDER && b.message.contains("NO BACKUP")));
+    assert!(!gone.exists());
+    let _ = fs::remove_dir_all(&dir);
+}

@@ -26,6 +26,25 @@ struct Driver {
 /// Keeps the driver loaded; the last one dropped unloads it.
 pub struct Lease;
 
+impl Driver {
+    /// List the devices, unless one is in use: that would hide the others.
+    fn look(&mut self) {
+        let Some(devs) = self.host.as_ref().and_then(|h| h.devices().ok()) else {
+            return;
+        };
+        self.seen.clear();
+        for dev in devs {
+            let id = format!("{PREFIX}{}", dev.name().unwrap_or_default());
+            for input in [true, false] {
+                if has_channels(&dev, input) {
+                    let dto = describe_device(&dev, id.clone(), id.clone(), input, "Asio");
+                    self.seen.push((dto, input));
+                }
+            }
+        }
+    }
+}
+
 impl Drop for Lease {
     fn drop(&mut self) {
         run(|d| {
@@ -75,19 +94,7 @@ fn has_channels(dev: &cpal::Device, input: bool) -> bool {
 pub fn list(input: bool) -> Vec<AudioDeviceDto> {
     run(move |d| {
         if d.open.is_none() {
-            let Some(devs) = d.host.as_ref().and_then(|h| h.devices().ok()) else {
-                return Vec::new();
-            };
-            d.seen.clear();
-            for dev in devs {
-                let id = format!("{PREFIX}{}", dev.name().unwrap_or_default());
-                for input in [true, false] {
-                    if has_channels(&dev, input) {
-                        let dto = describe_device(&dev, id.clone(), id.clone(), input, "Asio");
-                        d.seen.push((dto, input));
-                    }
-                }
-            }
+            d.look();
         }
         let wanted = d.seen.iter().filter(|(_, i)| *i == input);
         wanted.map(|(dto, _)| dto.clone()).collect()
@@ -102,6 +109,9 @@ pub fn open(id: &str, input: bool) -> Result<(cpal::Device, Lease), String> {
         let id = id.to_owned();
         let got = run(move |d| {
             if d.open.is_none() {
+                if d.seen.is_empty() {
+                    d.look(); // the last chance to see what else there is
+                }
                 let name = id.strip_prefix(PREFIX).unwrap_or(&id).to_owned();
                 let dev = d
                     .host
