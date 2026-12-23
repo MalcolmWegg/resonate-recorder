@@ -13,6 +13,7 @@ use tauri::State;
 
 use crate::commands::SharedEngine;
 use crate::engine_bridge::DesktopEngine;
+use crate::talk_commands::TalkKey;
 use crate::types::UiTransportState;
 
 /// Below this autocorrelation confidence the file has no usable beat (e.g. a steady tone).
@@ -105,6 +106,10 @@ pub(crate) fn dispatch_control_action(
         ControlAction::SetTrackName { track, name } => {
             crate::take_ops_bridge::set_track_name_state(&mut engine.state, track, name)
         }
+        ControlAction::SlatePtt { active } => engine.set_talk(TalkKey::Slate, active),
+        ControlAction::SlateLatchToggle => engine.toggle_talk(TalkKey::Slate),
+        ControlAction::PrivateLinePtt { active } => engine.set_talk(TalkKey::PrivateLine, active),
+        ControlAction::PrivateLineLatchToggle => engine.toggle_talk(TalkKey::PrivateLine),
         _ => Ok(()),
     };
     match result {

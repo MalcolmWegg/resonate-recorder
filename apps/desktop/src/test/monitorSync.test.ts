@@ -17,6 +17,7 @@ import { createInitialSnapshot } from '../ipc/seedData';
 import { useMonitorStore } from '../stores/monitorStore';
 import { useOutputMatrixStore } from '../stores/outputMatrixStore';
 import { useTracksStore } from '../stores/tracksStore';
+import { useTransportStore } from '../stores/transportStore';
 
 const sent = (cmd: string) => invokeMock.mock.calls.filter((c) => c[0] === cmd).map((c) => c[1]);
 
@@ -29,7 +30,7 @@ describe('What is heard', () => {
     invokeMock.mockReset();
     const matrix = useOutputMatrixStore.getState().matrix;
     invokeMock.mockImplementation(async (cmd: string) =>
-      cmd.startsWith('set_track_mix') || cmd.startsWith('set_output') ? matrix : state,
+      /matrix|set_track_mix|set_output|set_hardware/.test(cmd) ? matrix : state,
     );
     state.tracks[3] = { ...state.tracks[3], mute: true, gainDb: -6, hpfHz: 80, phaseInvert: true };
     state.monitor = { ...state.monitor, levelPct: 40, dim: true };
@@ -99,10 +100,51 @@ describe('What is heard', () => {
     useTracksStore.getState().toggleMute(8);
   });
 
-  it('sends the automixer mode, and both SLATE buttons switch the same tone', () => {
+  it('sends the automixer mode and the meter tap', async () => {
     useTracksStore.getState().cycleDuganMode(4);
     expect(sent('set_track_dsp')).toEqual([{ patch: { index: 4, duganMode: 'AUTO' } }]);
-    useMonitorStore.getState().toggleSlate();
-    expect(sent('set_output_bus_options')).toEqual([{ patch: { slateActive: true } }]);
+    useMonitorStore.getState().setMeterTap('POST_FADER');
+    await flushBackendSync();
+    expect(sent('set_monitor_state')).toEqual([{ patch: { meterTap: 'POST_FADER' } }]);
+  });
+
+  it('shows a mic opened or an output started outside this screen', async () => {
+    const matrix = useOutputMatrixStore.getState().matrix;
+    invokeMock.mockImplementation(async (cmd: string) =>
+      cmd === 'get_output_matrix_state' ? { ...matrix, privateLineActive: true, ltcOnly: true } : state,
+    );
+    await refreshFromBackend();
+    expect(useOutputMatrixStore.getState().matrix).toMatchObject({ privateLineActive: true, ltcOnly: true });
+    useOutputMatrixStore.setState({ matrix });
+  });
+
+  it('never shows HW OUT live when the interface did not open', async () => {
+    const matrix = { ...useOutputMatrixStore.getState().matrix, enabled: false };
+    invokeMock.mockImplementation(async (cmd: string) => {
+      if (cmd === 'set_hardware_output_enabled') throw 'OUT 1 is in use by another program';
+      return matrix;
+    });
+    await useOutputMatrixStore.getState().setEnabled(true, 'out:Dante');
+    expect(useOutputMatrixStore.getState().matrix.enabled).toBe(false);
+    const told = () => useTransportStore.getState().banners.find((b) => b.code === 'OUTPUTS');
+    expect(told()?.message).toContain('in use by another program');
+    await useOutputMatrixStore.getState().setEnabled(false);
+    expect(told()).toBeDefined();
+    invokeMock.mockResolvedValue(matrix);
+    await useOutputMatrixStore.getState().setEnabled(false);
+    expect(told()).toBeUndefined();
+  });
+
+  it('undoes a refused patch and says why', async () => {
+    const { setInputSource } = useTracksStore.getState();
+    const before = useTracksStore.getState().tracks[5].inputSource;
+    invokeMock.mockRejectedValueOnce('IN 21 is the talkback mic, which is never recorded');
+    setInputSource(5, 20);
+    expect(useTracksStore.getState().tracks[5].inputSource).toBe(20);
+    await vi.waitFor(() => expect(useTracksStore.getState().tracks[5].inputSource).toBe(before));
+    const told = () => useTransportStore.getState().banners.find((b) => b.code === 'PATCH');
+    expect(told()).toMatchObject({ severity: 'WARNING', message: expect.stringContaining('talkback mic') });
+    setInputSource(5, before);
+    await vi.waitFor(() => expect(told()).toBeUndefined());
   });
 });

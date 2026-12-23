@@ -8,6 +8,8 @@ use crate::commands::SharedEngine;
 use crate::engine_bridge::DesktopEngine;
 use crate::monitor_bus::MonitorControls;
 
+pub const METER_POST: &str = "POST_FADER";
+
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct TrackDspPatchDto {
@@ -25,6 +27,8 @@ pub struct MonitorPatchDto {
     pub dim: Option<bool>,
     pub level_pct: Option<u8>,
     pub mix_limiter_enabled: Option<bool>,
+    /// `PRE_FADER` (what is recorded) or `POST_FADER` (what the mix gets).
+    pub meter_tap: Option<String>,
 }
 
 impl DesktopEngine {
@@ -63,17 +67,29 @@ impl DesktopEngine {
         if let Some(on) = patch.mix_limiter_enabled {
             m.mix_limiter_enabled = on;
         }
+        if let Some(tap) = patch.meter_tap {
+            m.meter_tap = tap;
+        }
     }
 
     /// Per tick: bring the output mixer up to date with every control that decides what is
     /// heard, whoever changed it (screen, companion page, restart), and read back how far the
-    /// automixer turns each track down.
+    /// automixer turns each track down and how loud every track and bus is.
     pub(crate) fn publish_monitor(&mut self) {
+        self.meters.post_fader = self.state.monitor.meter_tap == METER_POST;
         let controls = MonitorControls::of(&self.state);
         let Ok(mut mixer) = self.audio_out.mixer.try_lock() else {
             return; // next tick
         };
         mixer.monitor.apply(controls);
+        mixer.take_levels(&mut self.meters.mix);
+        let open = (mixer.state.slate_active, mixer.state.private_line_active);
+        let shown = &mut self.state.monitor;
+        if open != (shown.slate_active, shown.private_line_active) {
+            // Closed by the mixer itself (outputs off, IFB 2 shared): the keys must go dark too.
+            (shown.slate_active, shown.private_line_active) = open;
+            self.state_rev = self.state_rev.wrapping_add(1);
+        }
         let live = mixer.state.enabled;
         for (i, t) in self.state.tracks.iter_mut().enumerate() {
             t.dugan_gr_db = if live {

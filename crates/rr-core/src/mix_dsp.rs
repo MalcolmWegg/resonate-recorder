@@ -115,10 +115,7 @@ impl MixConditioningBank {
         Ok(Self {
             channels,
             sample_rate,
-            hpf_coeffs: vec![
-                BiquadCoeffs::butterworth_hpf(sample_rate, DEFAULT_HPF_HZ);
-                channels
-            ],
+            hpf_coeffs: vec![BiquadCoeffs::butterworth_hpf(sample_rate, DEFAULT_HPF_HZ); channels],
             max_delay_samples,
             delay_stride,
             delay_buf: vec![0.0; channels * delay_stride],

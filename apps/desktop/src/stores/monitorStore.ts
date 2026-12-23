@@ -1,15 +1,15 @@
 import { create } from 'zustand';
 import { createInitialSnapshot } from '../ipc/virtualSim';
 import type { MeterTap, MonitorState, SoloMode } from '../ipc/types';
-import { useOutputMatrixStore } from './outputMatrixStore';
 
-interface MonitorStoreState extends MonitorState {
+/** SLATE and PRIVATE LINE belong to the output mixer: see `outputMatrixStore`. */
+type HeadphoneState = Omit<MonitorState, 'slateActive' | 'privateLineActive'>;
+
+interface MonitorStoreState extends HeadphoneState {
   setOutputMode: (mode: MonitorState['outputMode']) => void;
   setSource: (source: MonitorState['source']) => void;
   setSoloMode: (mode: SoloMode) => void;
   toggleDim: () => void;
-  toggleSlate: () => void;
-  togglePrivateLine: () => void;
   togglePrintSlateToIsos: () => void;
   toggleMixLimiter: () => void;
   setMeterTap: (tap: MeterTap) => void;
@@ -19,24 +19,18 @@ interface MonitorStoreState extends MonitorState {
 const initial = createInitialSnapshot().monitor;
 
 export const useMonitorStore = create<MonitorStoreState>((set) => ({
-  ...initial,
+  outputMode: initial.outputMode,
+  source: initial.source,
+  soloMode: initial.soloMode,
+  dim: initial.dim,
+  printSlateToIsos: initial.printSlateToIsos,
+  mixLimiterEnabled: initial.mixLimiterEnabled,
+  meterTap: initial.meterTap,
+  levelPct: initial.levelPct,
   setOutputMode: (outputMode) => set({ outputMode }),
   setSource: (source) => set({ source }),
   setSoloMode: (soloMode) => set({ soloMode }),
   toggleDim: () => set((s) => ({ dim: !s.dim })),
-  // The slate tone belongs to the output mixer; both SLATE buttons show and switch that one.
-  toggleSlate: () => {
-    const { matrix, patchOptions } = useOutputMatrixStore.getState();
-    const slateActive = !matrix.slateActive;
-    void patchOptions({ slateActive });
-    set((s) => ({ slateActive, privateLineActive: slateActive ? false : s.privateLineActive }));
-  },
-  // Q62: Private Line (PL) routes strictly to Boom Op IFB — hard-blocked from Mix/REC
-  togglePrivateLine: () =>
-    set((s) => ({
-      privateLineActive: !s.privateLineActive,
-      slateActive: !s.privateLineActive ? false : s.slateActive,
-    })),
   togglePrintSlateToIsos: () => set((s) => ({ printSlateToIsos: !s.printSlateToIsos })),
   toggleMixLimiter: () => set((s) => ({ mixLimiterEnabled: !s.mixLimiterEnabled })),
   setMeterTap: (meterTap) => set({ meterTap }),

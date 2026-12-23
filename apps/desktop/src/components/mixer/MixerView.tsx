@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
-import { useMonitorStore } from '../../stores/monitorStore';
 import { useOutputMatrixStore } from '../../stores/outputMatrixStore';
 import { useTracksStore } from '../../stores/tracksStore';
+import { HwOutKeys } from '../common/HwOutKeys';
+import { TalkKey } from '../common/TalkKey';
 import { MasterBusSection } from './MasterBusSection';
 import { MixerFaderStrip } from './MixerFaderStrip';
 
@@ -16,8 +17,7 @@ type StripFilter = 'all' | 'armed' | 'mix_boom' | 'lavs';
 export function MixerView() {
   const [filter, setFilter] = useState<StripFilter>('all');
   const { tracks, displayOrder, clearAllSolos } = useTracksStore();
-  const { matrix, refresh, setEnabled, patchOptions } = useOutputMatrixStore();
-  const toggleSlate = useMonitorStore((s) => s.toggleSlate);
+  const refresh = useOutputMatrixStore((s) => s.refresh);
 
   useEffect(() => {
     void refresh();
@@ -72,46 +72,14 @@ export function MixerView() {
           <button
             type="button"
             onClick={clearAllSolos}
-            className="hw-key min-h-[30px] px-2 text-[10px] font-mono text-text-secondary"
+            className="hw-key min-h-[44px] px-2 text-[10px] font-mono text-text-secondary"
           >
             CLR SOLOS
           </button>
 
-          <button
-            type="button"
-            onClick={() => void setEnabled(!matrix.enabled, matrix.selectedDeviceId)}
-            className={`hw-key min-h-[30px] px-3 text-[11px] font-bold ${
-              matrix.enabled
-                ? 'bg-status-ok text-bg-base border-status-ok'
-                : 'border-status-warn text-status-warn bg-bg-inset'
-            }`}
-          >
-            {matrix.enabled ? 'HW OUT: LIVE' : 'HW OUT: OFF — TURN ON'}
-          </button>
-
-          <button
-            type="button"
-            onClick={toggleSlate}
-            className={`hw-key min-h-[30px] px-3 text-[11px] font-bold ${
-              matrix.slateActive
-                ? 'bg-status-rec text-white border-status-rec'
-                : 'text-text-secondary'
-            }`}
-          >
-            {matrix.slateActive ? 'SLATE ON (-20dB IFB)' : 'SLATE / TALKBACK'}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => void patchOptions({ ltcOutEnabled: !matrix.ltcOutEnabled })}
-            className={`hw-key min-h-[30px] px-3 text-[11px] font-bold ${
-              matrix.ltcOutEnabled
-                ? 'bg-status-accent text-bg-base border-status-accent'
-                : 'text-text-secondary'
-            }`}
-          >
-            {matrix.ltcOutEnabled ? 'LTC OUT: ON' : 'LTC OUT: OFF'}
-          </button>
+          <HwOutKeys />
+          <TalkKey talk="slate" />
+          <TalkKey talk="private_line" />
         </div>
       </div>
 

@@ -25,6 +25,7 @@ pub mod m7_bridge;
 pub mod meter_engine;
 pub mod monitor_bus;
 pub mod monitor_commands;
+pub mod output_resume;
 pub mod persistence_bridge;
 pub mod playback_bridge;
 pub mod recorder_bridge;
@@ -36,6 +37,8 @@ pub mod sides_session;
 pub mod take_journal;
 pub mod take_ops_bridge;
 pub mod take_verify;
+pub mod talk_commands;
+pub mod talkback;
 pub mod tc_clock;
 pub mod tc_commands;
 pub mod tc_engine;
@@ -99,6 +102,10 @@ pub fn run() {
                     output,
                 ));
             }
+            output_resume::resume_ltc(
+                Arc::clone(&restore_engine),
+                settings.audio_input_id.is_some(),
+            );
             cart_setup::keep_saved(Arc::clone(&restore_engine), settings.cart.clone());
             drive_space::watch(Arc::clone(&restore_engine));
             let handle = app.handle().clone();
@@ -162,6 +169,8 @@ pub fn run() {
             audio_output::set_bus_output_route,
             audio_output::set_output_bus_options,
             audio_output::set_track_mix_send,
+            talk_commands::set_talk,
+            talk_commands::set_talkback_input,
             waveform_popout_bridge::read_take_waveform,
             waveform_popout_bridge::open_popout_window,
             companion_bridge::get_companion_info,

@@ -1,4 +1,5 @@
 import type { TcReadout, TcSettingsFields } from './tcTypes';
+export type { MeterFrame } from './meterTypes';
 
 /** Track input sentinel: crosspoint link broken, track receives no hardware input. */
 export const UNPATCHED_INPUT = -1;
@@ -91,27 +92,6 @@ export interface MonitorState {
   mixLimiterEnabled: boolean;
   meterTap: MeterTap;
   levelPct: number;
-}
-
-export interface MeterFrame extends TcReadout {
-  timecode: string;
-  framesRecorded: number;
-  peaksDbfs: number[];
-  rmsDbfs: number[];
-  peakHoldDbfs: number[];
-  clipped: boolean[];
-  duganGrDb: number[];
-  spectrumBins: number[];
-  dpcPeakUs: number;
-  dpcP99Us: number;
-  dpcSeverity: 'GREEN' | 'AMBER' | 'RED';
-  /** Desktop backend only: active timecode source label (e.g. `LTC IN 16`, `TOD (system clock)`). */
-  tcSource?: string;
-  tcLocked?: boolean;
-  /** Desktop backend only: backend-raised health banners. */
-  banners?: StatusBanner[];
-  /** Desktop backend only: changes when backend state changed outside a UI command. */
-  stateRev?: number;
 }
 
 export interface StatusBanner {

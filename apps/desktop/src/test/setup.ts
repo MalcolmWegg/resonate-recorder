@@ -7,3 +7,8 @@ if (typeof HTMLCanvasElement !== 'undefined') {
     drawImage: () => {},
   })) as unknown as HTMLCanvasElement['getContext'];
 }
+
+// jsdom has no pointer events; without this a pressed key would carry no button number.
+if (typeof window !== 'undefined' && !window.PointerEvent) {
+  window.PointerEvent = class extends MouseEvent {} as unknown as typeof PointerEvent;
+}

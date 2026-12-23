@@ -13,6 +13,7 @@ import { isTauriRuntime } from './daemonClient';
 import type { FullStateSnapshot, MeterFrame, StatusBanner } from './types';
 import { useDiagnosticsStore } from '../stores/diagnosticsStore';
 import { useMonitorStore } from '../stores/monitorStore';
+import { useOutputMatrixStore } from '../stores/outputMatrixStore';
 import { useSlateStore } from '../stores/slateStore';
 import { useTakesStore } from '../stores/takesStore';
 import { tcFields, useTcStore } from '../stores/tcStore';
@@ -40,6 +41,7 @@ export const BACKEND_BANNER_CODES = [
   'DRIVE_SPACE',
   'DRIVE_SLOW',
   'TAKE_LOG',
+  'LTC_OUT',
 ] as const;
 
 const SYNC_ERROR_CODE = 'BACKEND_SYNC';
@@ -167,6 +169,7 @@ export async function refreshFromBackend(): Promise<void> {
     return;
   }
   applySnapshot(snap);
+  await useOutputMatrixStore.getState().sync().catch(() => undefined);
 }
 
 function enqueue<T>(job: () => Promise<T>): Promise<T> {

@@ -107,7 +107,7 @@ export function PatchbayInspectorPanel({
               <span className="text-[10px] text-text-secondary tabular-nums">
                 IN {String(inIdx + 1).padStart(2, '0')}
               </span>
-              <CanvasMeter channelIndex={inIdx} orientation="horizontal" armed />
+              <CanvasMeter channelIndex={inIdx} orientation="horizontal" armed source="input" />
             </div>
           ))}
         </div>

@@ -1,6 +1,8 @@
 //! Native hardware `cpal` output stream controller (`WASAPI` / `CoreAudio` / `ALSA` / `ASIO`).
 //! Always boots OFF (`enabled = false`) for cart safety; quick-enabled via Tauri command.
 //!
+//! After a restart LTC OUT alone may come back by itself (`output_resume`).
+//!
 //! The `cpal::Stream` lives on its own thread (like the input stream), so no `unsafe Send`
 //! is needed. A requested device that is missing is an error — audio is never silently
 //! re-routed to the system default output (e.g. laptop speakers on set).
@@ -20,6 +22,7 @@ use crate::bus_matrix::{
     OutputBusMixer, OutputBusOptionsPatchDto, OutputMatrixStateDto, TrackMixSendPatchDto,
 };
 use crate::commands::SharedEngine;
+use crate::engine_bridge::DesktopEngine;
 
 /// Live input blocks for the bus mixer: `(interleaved samples, channels, sample rate)`.
 pub type LiveBusRx = crossbeam_channel::Receiver<(Vec<f32>, usize, u32)>;
@@ -28,6 +31,10 @@ pub struct LiveAudioOutput {
     pub mixer: Arc<Mutex<OutputBusMixer>>,
     live_rx: Option<LiveBusRx>,
     stop_tx: Option<Sender<()>>,
+    /// Counts openings and closings, so a slow opening cannot undo a newer choice.
+    turn: u64,
+    /// LTC OUT was running when the app stopped and is not back yet (`output_resume`).
+    pub(crate) ltc_waiting: bool,
 }
 
 /// Sign of life of an output stream.
@@ -160,8 +167,12 @@ where
     )
 }
 
-fn live_message(name: &str, channels: usize, sample_rate: u32) -> String {
-    format!("LIVE HW OUT: {name} ({channels}ch @ {sample_rate} Hz)")
+fn live_message(ltc_only: bool, name: &str, channels: usize, sample_rate: u32) -> String {
+    if ltc_only {
+        format!("LTC OUT is back on {name} after the restart. Other outputs are OFF: click HW OUT")
+    } else {
+        format!("LIVE HW OUT: {name} ({channels}ch @ {sample_rate} Hz)")
+    }
 }
 
 struct Opened {
@@ -234,68 +245,40 @@ fn open_output(
     })
 }
 
-impl LiveAudioOutput {
-    pub fn new(track_count: usize) -> Self {
-        Self {
-            mixer: Arc::new(Mutex::new(OutputBusMixer::new(track_count))),
-            live_rx: None,
-            stop_tx: None,
-        }
-    }
+/// What an opened output may carry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Carry {
+    Everything,
+    /// After a restart: timecode goes out again, sound waits for the operator.
+    LtcOnly,
+}
 
-    pub fn set_live_rx(&mut self, rx: LiveBusRx) {
-        self.live_rx = Some(rx);
-    }
+struct OpenOutput {
+    name: String,
+    channels: usize,
+    sample_rate: u32,
+    /// The stream closes when this is used or dropped.
+    stop_tx: Sender<()>,
+}
 
-    pub fn snapshot(&self) -> OutputMatrixStateDto {
-        self.mixer
-            .lock()
-            .map(|g| g.state.clone())
-            .unwrap_or_else(|_| OutputBusMixer::new(16).state)
-    }
+struct OutputJob {
+    wanted: Option<String>,
+    session_rate: u32,
+    mixer: Arc<Mutex<OutputBusMixer>>,
+    rx: Option<LiveBusRx>,
+    turn: u64,
+}
 
-    pub fn list_output_devices(&self) -> Vec<AudioDeviceDto> {
-        enumerate_devices(false, "out:")
-    }
-
-    fn with_state(&self, f: impl FnOnce(&mut OutputBusMixer)) -> OutputMatrixStateDto {
-        if let Ok(mut g) = self.mixer.lock() {
-            f(&mut g);
-            return g.state.clone();
-        }
-        self.snapshot()
-    }
-
-    fn stop_stream(&mut self) {
-        if let Some(tx) = self.stop_tx.take() {
-            let _ = tx.send(());
-        }
-    }
-
-    /// Enable or disable the hardware output stream. Safe-boot starts OFF.
-    pub fn set_enabled(
-        &mut self,
-        enabled: bool,
-        device_id: Option<String>,
-        session_rate: u32,
-    ) -> OutputMatrixStateDto {
-        self.stop_stream();
-
-        if !enabled {
-            return self.with_state(|g| {
-                g.state.enabled = false;
-                g.state.live_stream_active = false;
-                g.state.selected_device_name = "OFF (Safe Boot)".into();
-                g.state.status_message =
-                    "Hardware outputs OFF (safe boot — click HW OUT to enable)".into();
-            });
-        }
-
-        let wanted = device_id
-            .as_deref()
-            .map(|id| id.strip_prefix("out:").unwrap_or(id).to_owned());
-        let mixer = Arc::clone(&self.mixer);
-        let rx = self.live_rx.clone();
+impl OutputJob {
+    /// Open the output on a thread of its own, which then keeps it running.
+    fn run(self) -> Result<OpenOutput, String> {
+        let Self {
+            wanted,
+            session_rate,
+            mixer,
+            rx,
+            ..
+        } = self;
         let (ready_tx, ready_rx) = mpsc::channel::<Result<(String, usize, u32), String>>();
         let (stop_tx, stop_rx) = mpsc::channel::<()>();
 
@@ -333,7 +316,8 @@ impl LiveAudioOutput {
                 let again = dev.filter(|_| look == Look::Stopped);
                 let msg = match open_output(Some(&name), again, session_rate, &mixer, &rx, &pulse) {
                     Ok(o) => {
-                        let msg = live_message(&name, o.channels, o.sample_rate);
+                        let ltc_only = mixer.lock().is_ok_and(|g| g.state.ltc_only);
+                        let msg = live_message(ltc_only, &name, o.channels, o.sample_rate);
                         open = Some(o);
                         msg
                     }
@@ -351,42 +335,168 @@ impl LiveAudioOutput {
         });
 
         match ready_rx.recv_timeout(Duration::from_secs(3)) {
-            Ok(Ok((name, channels, sample_rate))) => {
-                self.stop_tx = Some(stop_tx);
-                self.with_state(|g| {
-                    g.state.enabled = true;
-                    g.state.live_stream_active = true;
-                    g.state.selected_device_id = Some(format!("out:{name}"));
-                    g.state.selected_device_name = name.clone();
-                    g.state.output_channels = channels.max(2) as u16;
-                    g.state.status_message = live_message(&name, channels, sample_rate);
-                })
-            }
-            Ok(Err(msg)) => self.with_state(|g| {
-                g.state.enabled = false;
-                g.state.live_stream_active = false;
-                g.state.status_message = msg;
+            Ok(Ok((name, channels, sample_rate))) => Ok(OpenOutput {
+                name,
+                channels,
+                sample_rate,
+                stop_tx,
             }),
-            Err(_) => self.with_state(|g| {
-                g.state.enabled = false;
-                g.state.live_stream_active = false;
-                g.state.status_message = "Timed out opening output stream".into();
-            }),
+            Ok(Err(msg)) => Err(msg),
+            Err(_) => Err("Timed out opening output stream".into()),
         }
     }
 }
 
+impl LiveAudioOutput {
+    pub fn new(track_count: usize) -> Self {
+        Self {
+            mixer: Arc::new(Mutex::new(OutputBusMixer::new(track_count))),
+            live_rx: None,
+            stop_tx: None,
+            turn: 0,
+            ltc_waiting: false,
+        }
+    }
+
+    pub fn set_live_rx(&mut self, rx: LiveBusRx) {
+        self.live_rx = Some(rx);
+    }
+
+    pub fn snapshot(&self) -> OutputMatrixStateDto {
+        self.mixer
+            .lock()
+            .map(|g| g.state.clone())
+            .unwrap_or_else(|_| OutputBusMixer::new(16).state)
+    }
+
+    fn with_state(&self, f: impl FnOnce(&mut OutputBusMixer)) -> OutputMatrixStateDto {
+        if let Ok(mut g) = self.mixer.lock() {
+            f(&mut g);
+            return g.state.clone();
+        }
+        self.snapshot()
+    }
+
+    /// Close the output and forget any that is still opening.
+    fn close(&mut self, status: &str) -> OutputMatrixStateDto {
+        if let Some(tx) = self.stop_tx.take() {
+            let _ = tx.send(());
+        }
+        self.turn += 1;
+        self.with_state(|g| {
+            g.state.enabled = false;
+            g.state.ltc_only = false;
+            g.state.live_stream_active = false;
+            g.state.slate_active = false;
+            g.state.private_line_active = false;
+            g.state.status_message = status.into();
+        })
+    }
+
+    pub fn turn_off(&mut self) -> OutputMatrixStateDto {
+        self.ltc_waiting = false;
+        self.close("Hardware outputs OFF (safe boot — click HW OUT to enable)");
+        self.with_state(|g| g.state.selected_device_name = "OFF (Safe Boot)".into())
+    }
+
+    /// LTC OUT is already running on `device_id` after a restart: let the other buses join it,
+    /// without a break in the timecode.
+    fn join_ltc(&mut self, device_id: Option<&str>) -> Option<OutputMatrixStateDto> {
+        let now = self.snapshot();
+        let same = device_id.is_none() || device_id == now.selected_device_id.as_deref();
+        (now.ltc_only && same).then(|| {
+            self.with_state(|g| {
+                g.state.ltc_only = false;
+                g.state.enabled = true;
+                g.state.status_message = live_message(
+                    false,
+                    &g.state.selected_device_name,
+                    g.state.output_channels as usize,
+                    g.state.sample_rate,
+                );
+            })
+        })
+    }
+
+    /// Close what is open and say how to open `device_id` (`None` = the system default).
+    fn prepare(&mut self, device_id: Option<&str>, session_rate: u32) -> OutputJob {
+        self.close("Opening the output...");
+        OutputJob {
+            wanted: device_id.map(|id| id.strip_prefix("out:").unwrap_or(id).to_owned()),
+            session_rate,
+            mixer: Arc::clone(&self.mixer),
+            rx: self.live_rx.clone(),
+            turn: self.turn,
+        }
+    }
+
+    fn install(
+        &mut self,
+        turn: u64,
+        res: Result<OpenOutput, String>,
+        carry: Carry,
+    ) -> Result<OutputMatrixStateDto, String> {
+        if turn != self.turn {
+            // Something newer was chosen meanwhile; dropping `res` closes the stream again.
+            return Ok(self.snapshot());
+        }
+        match res {
+            Ok(o) => {
+                self.stop_tx = Some(o.stop_tx);
+                self.ltc_waiting = false;
+                Ok(self.with_state(|g| {
+                    g.state.enabled = carry == Carry::Everything;
+                    g.state.ltc_only = carry == Carry::LtcOnly;
+                    g.state.live_stream_active = true;
+                    g.state.selected_device_id = Some(format!("out:{}", o.name));
+                    g.state.selected_device_name = o.name.clone();
+                    g.state.output_channels = o.channels.max(2) as u16;
+                    g.state.status_message =
+                        live_message(g.state.ltc_only, &o.name, o.channels, o.sample_rate);
+                }))
+            }
+            Err(msg) => {
+                self.with_state(|g| g.state.status_message = msg.clone());
+                Err(msg)
+            }
+        }
+    }
+}
+
+/// Open an output while the engine keeps running: finding and starting a device takes up to
+/// 3 s, and the timecode, meters and recorder must not wait for it.
+pub(crate) fn turn_on(
+    shared: &Mutex<DesktopEngine>,
+    device_id: Option<&str>,
+    carry: Carry,
+) -> Result<OutputMatrixStateDto, String> {
+    let lock = || shared.lock().map_err(|_| "engine lock poisoned".to_owned());
+    let job = {
+        let mut g = lock()?;
+        if carry == Carry::Everything {
+            if let Some(state) = g.audio_out.join_ltc(device_id) {
+                return Ok(state);
+            }
+        }
+        let rate = if g.audio.live_active {
+            g.audio.active_sample_rate
+        } else {
+            g.state.sample_rate
+        };
+        // Until timecode is back, a second restart has to know it still is not.
+        g.audio_out.ltc_waiting &= carry == Carry::LtcOnly;
+        g.audio_out.prepare(device_id, rate)
+    };
+    let turn = job.turn;
+    let res = job.run();
+    lock()?.audio_out.install(turn, res, carry)
+}
+
 #[tauri::command]
-pub async fn list_output_devices(
-    engine: State<'_, SharedEngine>,
-) -> Result<Vec<AudioDeviceDto>, String> {
-    let eng = Arc::clone(&engine.0);
-    tauri::async_runtime::spawn_blocking(move || {
-        let g = eng.lock().map_err(|_| "engine lock poisoned".to_owned())?;
-        Ok(g.audio_out.list_output_devices())
-    })
-    .await
-    .map_err(|e| format!("list_output_devices join error: {e}"))?
+pub async fn list_output_devices() -> Result<Vec<AudioDeviceDto>, String> {
+    tauri::async_runtime::spawn_blocking(|| enumerate_devices(false, "out:"))
+        .await
+        .map_err(|e| format!("list_output_devices join error: {e}"))
 }
 
 #[tauri::command]
@@ -408,13 +518,16 @@ pub async fn set_hardware_output_enabled(
 ) -> Result<OutputMatrixStateDto, String> {
     let eng = Arc::clone(&engine.0);
     tauri::async_runtime::spawn_blocking(move || {
-        let mut g = eng.lock().map_err(|_| "engine lock poisoned".to_owned())?;
-        let rate = if g.audio.live_active {
-            g.audio.active_sample_rate
-        } else {
-            g.state.sample_rate
-        };
-        Ok(g.audio_out.set_enabled(enabled, device_id, rate))
+        let lock = || eng.lock().map_err(|_| "engine lock poisoned".to_owned());
+        lock()?.clear_banner(crate::output_resume::BANNER_LTC_OUT);
+        if !enabled {
+            return Ok(lock()?.audio_out.turn_off());
+        }
+        match turn_on(&eng, device_id.as_deref(), Carry::Everything) {
+            Ok(state) => Ok(state),
+            // Why it failed is in the status message.
+            Err(_) => Ok(lock()?.audio_out.snapshot()),
+        }
     })
     .await
     .map_err(|e| format!("set_hardware_output_enabled join error: {e}"))?
@@ -441,12 +554,15 @@ pub fn set_output_bus_options(
     engine: State<'_, SharedEngine>,
     patch: OutputBusOptionsPatchDto,
 ) -> Result<OutputMatrixStateDto, String> {
-    let eng = engine
+    let mut eng = engine
         .0
         .lock()
         .map_err(|_| "engine lock poisoned".to_owned())?;
     if let Ok(mut g) = eng.audio_out.mixer.lock() {
         g.apply_options(&patch);
+    }
+    if patch.ltc_out_enabled == Some(false) {
+        eng.stop_resumed_ltc();
     }
     Ok(eng.audio_out.snapshot())
 }

@@ -247,9 +247,9 @@ export function AudioEngineTab() {
       {/* Q105: Live mini input meter + 1 kHz 1s Headphone Test */}
       <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-border-soft">
         <div className="flex items-center gap-2 flex-1 min-w-[220px]">
-          <span className="text-text-muted text-[10px] shrink-0">LIVE INPUT CH 1</span>
+          <span className="text-text-muted text-[10px] shrink-0">LIVE INPUT 1</span>
           <div className="flex-1 max-w-[240px]">
-            <CanvasMeter channelIndex={0} orientation="horizontal" armed />
+            <CanvasMeter channelIndex={0} orientation="horizontal" armed source="input" />
           </div>
         </div>
         <button

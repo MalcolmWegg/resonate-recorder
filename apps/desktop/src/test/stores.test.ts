@@ -13,6 +13,7 @@ import {
 } from '../stores/actions';
 import { useLayoutStore } from '../stores/layoutStore';
 import { useMonitorStore } from '../stores/monitorStore';
+import { useOutputMatrixStore } from '../stores/outputMatrixStore';
 import { stepSceneLetter, stepSceneNumber, useSlateStore } from '../stores/slateStore';
 import { useTakesStore } from '../stores/takesStore';
 import { useTracksStore } from '../stores/tracksStore';
@@ -110,11 +111,19 @@ describe('Resonate Recorder Core Cart Contracts', () => {
     expect(useTracksStore.getState().tracks[1].armed).toBe(false);
 
     // Q62 Separate Slate vs hard-blocked PL comms
-    useMonitorStore.getState().toggleSlate();
-    expect(useMonitorStore.getState().slateActive).toBe(true);
-    useMonitorStore.getState().togglePrivateLine();
-    expect(useMonitorStore.getState().privateLineActive).toBe(true);
-    expect(useMonitorStore.getState().slateActive).toBe(false);
+    const { setTalk } = useOutputMatrixStore.getState();
+    const open = () => {
+      const { slateActive, privateLineActive } = useOutputMatrixStore.getState().matrix;
+      return [slateActive, privateLineActive];
+    };
+    void setTalk('slate', true);
+    expect(open()).toEqual([true, false]);
+    void setTalk('private_line', true);
+    expect(open()).toEqual([false, true]);
+    void setTalk('slate', false);
+    expect(open()).toEqual([false, true]);
+    void setTalk('private_line', false);
+    expect(open()).toEqual([false, false]);
   });
 
   it('computes scene steppers, Q25 new roll, Q13 expanded meter scale, and Q59 profile JSON', () => {

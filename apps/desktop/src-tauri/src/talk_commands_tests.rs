@@ -1,0 +1,168 @@
+//! SLATE and PRIVATE LINE through the real output mixer.
+
+use super::*;
+use crate::bus_matrix::{BUS_IFB_2, OUTPUT_BUS_COUNT};
+
+const MIC: usize = 20;
+const VOICE: f32 = 0.5;
+
+/// Outputs on, every bus on an output of its own, the mic on IN 21, no other sound.
+fn cart() -> DesktopEngine {
+    let mut e = DesktopEngine::new();
+    e.audio.live_active = true;
+    e.audio.active_channels = 24;
+    e.set_talkback_input(Some(MIC)).expect("free input");
+    if let Ok(mut m) = e.audio_out.mixer.lock() {
+        m.state.enabled = true;
+    }
+    e
+}
+
+/// Loudest sample on each of 8 outputs while the mixer talks, once everything has settled.
+fn heard(e: &DesktopEngine) -> [f32; OUTPUT_BUS_COUNT] {
+    let mut m = e.audio_out.mixer.lock().expect("mixer");
+    let mut block = vec![0.0_f32; 480 * 24];
+    for frame in block.as_chunks_mut::<24>().0 {
+        frame[MIC] = VOICE;
+    }
+    let mut out = vec![0.0_f32; 480 * 8];
+    let mut loudest = [0.0_f32; 8];
+    for round in 0..12 {
+        m.push_live_input(&block, 24);
+        m.render_live_block(&mut out, 8, 48_000);
+        if round < 6 {
+            continue;
+        }
+        for f in out.as_chunks::<8>().0 {
+            for (l, s) in loudest.iter_mut().zip(f) {
+                *l = l.max(s.abs());
+            }
+        }
+    }
+    loudest
+}
+
+/// Digital silence on every output but these.
+#[track_caller]
+fn only_on(levels: [f32; 8], outs: &[usize]) {
+    for (i, l) in levels.iter().enumerate() {
+        if outs.contains(&i) {
+            assert!(*l > 0.1, "OUT {} should carry the voice: {levels:?}", i + 1);
+        } else {
+            assert_eq!(*l, 0.0, "OUT {} must be silent: {levels:?}", i + 1);
+        }
+    }
+}
+
+#[test]
+fn a_private_line_reaches_the_boom_op_and_nobody_else() {
+    let mut e = cart();
+    only_on(heard(&e), &[]);
+    e.set_talk(TalkKey::PrivateLine, true).expect("opens");
+    only_on(heard(&e), &[BUS_IFB_2]);
+    // Not even with everything soloed and the headphones on the solo bus.
+    e.state.tracks.iter_mut().for_each(|t| t.pfl = true);
+    e.publish_monitor();
+    only_on(heard(&e), &[BUS_IFB_2]);
+    e.set_talk(TalkKey::PrivateLine, false).expect("closes");
+    only_on(heard(&e), &[]);
+}
+
+#[test]
+fn a_slate_goes_to_phones_mix_and_both_ifbs_and_takes_over_from_the_private_line() {
+    let mut e = cart();
+    e.set_talk(TalkKey::PrivateLine, true).expect("opens");
+    e.set_talk(TalkKey::Slate, true).expect("opens");
+    assert!(!e.state.monitor.private_line_active);
+    only_on(heard(&e), &[0, 1, 2, 3, 4, 5]);
+    e.toggle_talk(TalkKey::PrivateLine).expect("opens");
+    assert!(!e.state.monitor.slate_active && e.state.monitor.private_line_active);
+    only_on(heard(&e), &[BUS_IFB_2]);
+}
+
+#[test]
+fn a_private_line_is_refused_where_others_would_hear_it_or_nobody() {
+    let refused = |change: fn(&mut DesktopEngine), why: &str| {
+        let mut e = cart();
+        change(&mut e);
+        let err = e.set_talk(TalkKey::PrivateLine, true).expect_err(why);
+        assert!(err.contains(why), "{err}");
+        assert!(!e.audio_out.snapshot().private_line_active);
+    };
+    let route = |e: &mut DesktopEngine, bus, out| {
+        e.audio_out
+            .mixer
+            .lock()
+            .expect("mixer")
+            .set_bus_route(bus, out);
+    };
+    refused(|e| e.audio.live_active = false, "no audio interface");
+    refused(|e| e.audio.active_channels = 8, "has 8 inputs");
+    refused(
+        |e| e.set_talkback_input(None).expect("none"),
+        "no talkback mic",
+    );
+    refused(|e| drop(e.audio_out.turn_off()), "HW OUT is off");
+    let mut e = cart();
+    route(&mut e, BUS_IFB_2, 0);
+    assert!(e.set_talk(TalkKey::PrivateLine, true).is_err(), "unpatched");
+    route(&mut e, BUS_IFB_2, 3);
+    let err = e.set_talk(TalkKey::PrivateLine, true).expect_err("shared");
+    assert!(err.contains("MIX L"), "{err}");
+
+    // Patched together with the mix while the mic is open: it closes at once.
+    let mut e = cart();
+    e.set_talk(TalkKey::PrivateLine, true).expect("opens");
+    route(&mut e, 2, BUS_IFB_2 as u16 + 1);
+    assert!(!e.audio_out.snapshot().private_line_active);
+    // Even if the switch were still on, nothing is let through.
+    if let Ok(mut m) = e.audio_out.mixer.lock() {
+        m.state.private_line_active = true;
+    }
+    only_on(heard(&e), &[]);
+}
+
+#[test]
+fn the_mic_and_the_tracks_never_share_an_input() {
+    let mut e = cart();
+    let err = e.patch_track(4, Some(MIC)).expect_err("reserved");
+    assert!(err.contains("talkback mic"), "{err}");
+    assert_eq!(e.state.tracks[4].input_source, Some(4), "patch unchanged");
+    let err = e.set_talkback_input(Some(4)).expect_err("in use");
+    assert!(err.contains("LAV 1"), "{err}");
+    assert_eq!(e.audio.talkback.get(), Some(MIC));
+    e.patch_track(4, None).expect("unpatch");
+    e.set_talkback_input(Some(4)).expect("free now");
+    e.patch_track(4, Some(MIC)).expect("no longer reserved");
+    // Whatever a damaged setup says, the mic is not part of the programme.
+    if let Ok(mut m) = e.audio_out.mixer.lock() {
+        m.state.talkback_input = Some(MIC);
+    }
+    only_on(heard(&e), &[]);
+}
+
+#[test]
+fn a_slate_is_a_tone_without_a_mic_and_refused_when_the_chosen_mic_is_gone() {
+    let mut e = cart();
+    e.audio.live_active = false;
+    let err = e.set_talk(TalkKey::Slate, true).expect_err("mic gone");
+    assert!(err.contains("no audio interface"), "{err}");
+    e.set_talkback_input(None).expect("none");
+    e.set_talk(TalkKey::Slate, true).expect("tone");
+    let levels = heard(&e);
+    assert!(levels[2] > 0.05 && levels[5] > 0.05, "{levels:?}");
+}
+
+#[test]
+fn turning_the_outputs_off_closes_the_mic() {
+    let mut e = cart();
+    e.set_talk(TalkKey::PrivateLine, true).expect("opens");
+    e.publish_monitor();
+    let rev = e.state_rev;
+    e.publish_monitor();
+    assert_eq!(e.state_rev, rev, "nothing new to show");
+    e.audio_out.turn_off();
+    e.publish_monitor();
+    assert!(!e.state.monitor.private_line_active);
+    assert_ne!(e.state_rev, rev, "the key on screen must go dark");
+}

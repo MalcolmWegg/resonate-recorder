@@ -1,6 +1,10 @@
 import { useEffect, useState } from 'react';
+import { HwOutKeys } from '../common/HwOutKeys';
 import { InUseOption } from '../common/InUseOption';
+import { TalkKey } from '../common/TalkKey';
 import { useOutputMatrixStore } from '../../stores/outputMatrixStore';
+import { BusLevelBar } from './BusLevelBar';
+import { TalkbackMicPicker } from './TalkbackMicPicker';
 
 const OUT_CHANNELS = Array.from({ length: 16 }, (_, i) => i + 1);
 
@@ -23,18 +27,7 @@ export function OutputMatrixPanel() {
       {/* Top Safe-Boot Hardware Output Control Strip */}
       <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 bg-bg-panel border border-border-hard">
         <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => void setEnabled(!matrix.enabled, matrix.selectedDeviceId)}
-            className={`hw-key min-h-[38px] px-4 text-xs font-bold ${
-              matrix.enabled
-                ? 'bg-status-ok text-bg-base border-status-ok'
-                : 'border-status-warn text-status-warn bg-bg-inset'
-            }`}
-            aria-label="Toggle Hardware Audio Outputs"
-          >
-            {matrix.enabled ? 'HW OUT: LIVE' : 'HW OUT: OFF (SAFE BOOT) — TURN ON'}
-          </button>
+          <HwOutKeys />
 
           <select
             aria-label="Hardware Output Device"
@@ -65,36 +58,14 @@ export function OutputMatrixPanel() {
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
-          <button
-            type="button"
-            onClick={() => void patchOptions({ slateActive: !matrix.slateActive })}
-            className={`hw-key min-h-[34px] px-3 text-[11px] font-bold ${
-              matrix.slateActive
-                ? 'bg-status-rec text-white border-status-rec'
-                : 'text-text-secondary'
-            }`}
-            title="Talkback / Slate Mic — ducks IFB 1 & IFB 2 by -20 dB"
-          >
-            {matrix.slateActive ? 'SLATE ON (-20dB IFB)' : 'SLATE / TALKBACK'}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => void patchOptions({ ltcOutEnabled: !matrix.ltcOutEnabled })}
-            className={`hw-key min-h-[34px] px-3 text-[11px] font-bold ${
-              matrix.ltcOutEnabled
-                ? 'bg-status-accent text-bg-base border-status-accent'
-                : 'text-text-secondary'
-            }`}
-            title="Generate SMPTE 12M LTC audio on LTC OUT bus"
-          >
-            {matrix.ltcOutEnabled ? 'LTC OUT: ON' : 'LTC OUT: OFF'}
-          </button>
+          <TalkbackMicPicker />
+          <TalkKey talk="slate" />
+          <TalkKey talk="private_line" />
 
           <button
             type="button"
             onClick={() => void patchOptions({ thumperOutEnabled: !matrix.thumperOutEnabled })}
-            className={`hw-key min-h-[34px] px-3 text-[11px] font-bold ${
+            className={`hw-key min-h-[44px] px-3 text-[11px] font-bold ${
               matrix.thumperOutEnabled
                 ? 'bg-status-warn text-bg-base border-status-warn'
                 : 'text-text-secondary'
@@ -129,29 +100,17 @@ export function OutputMatrixPanel() {
           </thead>
           <tbody>
             {matrix.busRoutes.map((route) => {
-              const peakDb = matrix.busPeaksDbfs[route.busIndex] ?? -96;
-              const pct = Math.max(0, Math.min(100, ((peakDb + 60) / 60) * 100));
-              const isHot = peakDb >= -6;
               return (
                 <tr
                   key={route.busId}
                   className={`border-b border-border-hard/50 ${hoverRow === route.busIndex ? "bg-status-accent/10" : ""}`}
                 >
                   <td className="px-3 py-2 border-r border-border-hard">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-bold text-text-primary">{route.busLabel}</span>
-                      <span className="text-[10px] text-text-muted tabular-nums">
-                        {matrix.enabled ? `${peakDb.toFixed(0)} dB` : 'OFF'}
-                      </span>
-                    </div>
-                    <div className="w-full h-1.5 bg-bg-inset mt-1 overflow-hidden">
-                      <div
-                        className={`h-full transition-all duration-100 ${
-                          isHot ? 'bg-status-warn' : 'bg-status-ok'
-                        }`}
-                        style={{ width: `${matrix.enabled ? pct : 0}%` }}
-                      />
-                    </div>
+                    <BusLevelBar
+                      busIndex={route.busIndex}
+                      label={route.busLabel}
+                      on={matrix.enabled || (matrix.ltcOnly && route.busId === 'ltc_out')}
+                    />
                   </td>
                   <td className="p-1 text-center border-r border-border-hard">
                     <button

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { subscribeMeterFrames } from '../../ipc/meterBus';
+import { useOutputMatrixStore } from '../../stores/outputMatrixStore';
 import { useTracksStore } from '../../stores/tracksStore';
 import { useTransportStore } from '../../stores/transportStore';
 import { UNPATCHED_INPUT } from '../../ipc/types';
@@ -20,6 +21,8 @@ const BANKS = [
  */
 export function CrosspointMatrix() {
   const { tracks, setInputSource } = useTracksStore();
+  const talkbackInput = useOutputMatrixStore((s) => s.matrix.talkbackInput);
+  const syncMatrix = useOutputMatrixStore((s) => s.sync);
   const isRecording = useTransportStore((s) => s.transport === 'recording');
   const [hoverRow, setHoverRow] = useState<number | null>(null);
   const [hoverCol, setHoverCol] = useState<number | null>(null);
@@ -31,6 +34,10 @@ export function CrosspointMatrix() {
   const bank = BANKS[bankId] ?? BANKS[0];
   const inputCols = Array.from({ length: bank.end - bank.start }, (_, i) => bank.start + i);
 
+  useEffect(() => {
+    void syncMatrix().catch(() => undefined);
+  }, [syncMatrix]);
+
   // Q94: Update hardware input activity LEDs at ~6 Hz without React re-renders
   useEffect(() => {
     let last = 0;
@@ -41,7 +48,7 @@ export function CrosspointMatrix() {
       for (const ch of inputCols) {
         const el = ledRefs.current[ch];
         if (!el) continue;
-        const db = frame.peaksDbfs[ch] ?? -96;
+        const db = frame.inputPeaksDbfs?.[ch] ?? -96;
         if (db >= -6) {
           el.style.backgroundColor = 'var(--color-warn)';
         } else if (db >= -42) {
@@ -55,7 +62,10 @@ export function CrosspointMatrix() {
 
   const resetOneToOne = () => {
     if (isRecording) return;
-    tracks.forEach((t, idx) => setInputSource(t.index, idx));
+    // The talkback mic is not for tracks.
+    tracks.forEach((t, idx) =>
+      setInputSource(t.index, idx === talkbackInput ? UNPATCHED_INPUT : idx),
+    );
   };
 
   return (
@@ -153,6 +163,11 @@ export function CrosspointMatrix() {
                       title={`Q94: Live signal activity LED for HW Input ${inIdx + 1}`}
                     />
                     <span>{String(inIdx + 1).padStart(2, '0')}</span>
+                    {inIdx === talkbackInput && (
+                      <span className="text-status-info font-bold" title="Talkback mic: never recorded">
+                        TB
+                      </span>
+                    )}
                   </div>
                 </th>
               ))}
@@ -193,10 +208,16 @@ export function CrosspointMatrix() {
                     >
                       <button
                         type="button"
-                        disabled={isRecording}
+                        disabled={isRecording || colIdx === talkbackInput}
                         aria-label={`Route Input ${colIdx + 1} to Track ${track.number}`}
                         aria-pressed={patched}
-                        title={patched ? `Click to unpatch IN ${colIdx + 1} from Track ${track.number}` : undefined}
+                        title={
+                          colIdx === talkbackInput
+                            ? `IN ${colIdx + 1} is the talkback mic and is never recorded`
+                            : patched
+                              ? `Click to unpatch IN ${colIdx + 1} from Track ${track.number}`
+                              : undefined
+                        }
                         onClick={() => setInputSource(track.index, patched ? UNPATCHED_INPUT : colIdx)}
                         className={`w-[38px] h-[30px] flex items-center justify-center text-[11px] font-bold focus:outline-none cursor-pointer ${
                           patched

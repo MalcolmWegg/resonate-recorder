@@ -1,5 +1,5 @@
 import { useMonitorStore } from '../../stores/monitorStore';
-import { useOutputMatrixStore } from '../../stores/outputMatrixStore';
+import { TalkKey } from '../common/TalkKey';
 
 /**
  * Ultra-compact independent Headphone Monitor strip (Section 5 & 6: ~15% width,
@@ -10,18 +10,14 @@ export function HeadphoneMonitorPanel() {
     source,
     soloMode,
     dim,
-    privateLineActive,
     mixLimiterEnabled,
     levelPct,
     setSource,
     setSoloMode,
     toggleDim,
-    toggleSlate,
-    togglePrivateLine,
     toggleMixLimiter,
     setLevelPct,
   } = useMonitorStore();
-  const slateActive = useOutputMatrixStore((s) => s.matrix.slateActive);
 
   return (
     <aside
@@ -94,26 +90,8 @@ export function HeadphoneMonitorPanel() {
       </div>
 
       <div className="grid grid-cols-2 gap-1 pt-1 border-t border-border-soft">
-        <button
-          type="button"
-          onClick={toggleSlate}
-          className={`hw-key min-h-[36px] text-[10px] font-mono ${
-            slateActive ? 'bg-status-accent text-text-inverse border-status-accent' : ''
-          }`}
-          title="Q62: Voice Slate to Mix L/R + Video Village + HP (ISOs clean)"
-        >
-          SLATE
-        </button>
-        <button
-          type="button"
-          onClick={togglePrivateLine}
-          className={`hw-key min-h-[36px] text-[10px] font-mono ${
-            privateLineActive ? 'bg-status-info text-text-inverse border-status-info' : ''
-          }`}
-          title="Q62: Private Line strictly to Boom Op IFB — hard-blocked from Mix/REC"
-        >
-          PL IFB
-        </button>
+        <TalkKey talk="slate" />
+        <TalkKey talk="private_line" />
       </div>
     </aside>
   );

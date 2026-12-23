@@ -9,6 +9,8 @@ const EMPTY_FRAME: MeterFrame = {
   rmsDbfs: Array.from({ length: 16 }, () => -64),
   peakHoldDbfs: Array.from({ length: 16 }, () => -60),
   clipped: Array.from({ length: 16 }, () => false),
+  inputPeaksDbfs: [],
+  busPeaksDbfs: Array.from({ length: 8 }, () => -96),
   duganGrDb: Array.from({ length: 16 }, () => 0),
   spectrumBins: Array.from({ length: 64 }, () => -72),
   dpcPeakUs: 0,

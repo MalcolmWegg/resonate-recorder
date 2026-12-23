@@ -116,6 +116,8 @@ pub struct TcEngine {
     from_ltc: bool,
     jam_pending: bool,
     restored: bool,
+    /// The last session ran on LTC, and its clock could not be brought back.
+    lost_ltc: bool,
     ltc_bits: Option<UserBits>,
     /// Record Run position (samples) while stopped; `Some(clock)` while rolling.
     rec_tr: f64,
@@ -150,6 +152,7 @@ impl TcEngine {
             following: false,
             from_ltc: false,
             restored: false,
+            lost_ltc: false,
             ltc_bits: None,
             rec_tr: 0.0,
             rec_clock: None,
@@ -196,12 +199,23 @@ impl TcEngine {
                 next.rate = from;
                 next.change_rate(rate);
             }
+            next.lost_ltc = saved.from_ltc && next.clock.is_none();
         }
         *self = next;
     }
 
+    /// Time of day stands in for the LTC the last session ran on, until LTC arrives again.
+    pub fn waiting_for_ltc(&self) -> bool {
+        let wants = matches!(self.settings.mode, TcMode::FollowLtc | TcMode::JamOnce);
+        wants && self.lost_ltc && self.clock.is_none()
+    }
+
     /// Snapshot of the clock for the settings file.
     pub fn saved(&self, fps: &str, unix_us: u64) -> Option<SavedTc> {
+        if self.waiting_for_ltc() {
+            // Another restart must still know that LTC is missing.
+            return self.settings.saved.clone();
+        }
         let sr = f64::from(self.last_pos.sample_rate.max(1));
         let day = tc_day_samples(self.rate, self.last_pos.sample_rate) as f64;
         let tr = match self.settings.mode {
@@ -438,6 +452,7 @@ impl TcEngine {
         }
         self.jam_pending = mode == TcMode::JamOnce;
         self.from_ltc = false;
+        self.lost_ltc = false;
         self.following = false;
         self.moved = true;
         self.settings.mode = mode;

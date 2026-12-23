@@ -45,7 +45,7 @@ pub struct DesktopEngine {
     pub recorder: DiskRecorder,
     pub playback: AudioPlaybackEngine,
     pub always_record: AlwaysRecordEngine,
-    meters: MeterProcessor,
+    pub(crate) meters: MeterProcessor,
     tone: ToneGenerator,
     pub(crate) clock: TimecodeClock,
     pub(crate) tc: TcEngine,

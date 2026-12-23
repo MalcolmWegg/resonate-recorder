@@ -437,13 +437,7 @@ pub fn set_track_input_source(
     if guard.is_recording() && guard.state.tracks.get(index).is_some_and(|t| t.armed) {
         return Err("Live-Roll Lock: cannot re-patch an armed track while recording".into());
     }
-    crate::take_ops_bridge::set_track_input_state(&mut guard.state, index, route)?;
-    // Keep the live HW OUT bus mixer routing in lock-step with the track patch so
-    // MIX / IFB / HP feeds follow the crosspoint matrix (unpatched = silent).
-    if let Ok(mut mixer) = guard.audio_out.mixer.lock() {
-        mixer.set_track_input_source(index, route);
-    }
-    Ok(())
+    guard.patch_track(index, route)
 }
 
 #[tauri::command]

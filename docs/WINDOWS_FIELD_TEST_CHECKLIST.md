@@ -25,7 +25,8 @@ Record Date, Tester, Windows Build, Laptop/Cart CPU, and Interface Firmware for 
 - [ ] **Sound Devices USB / Scorpio / 8-Series / MixPre:** Verify multi-channel capture, pre-roll accuracy, and LTC alignment.
 - [ ] **3-Mode DVS Headphone Monitoring:** Verify independent WASAPI headphone out (laptop jack / USB DAC) while capturing ASIO, AND bidirectional DVS Ch 1–2 monitor return.
 - [ ] **Dual-ASIO (`rr-asio-worker`):** Capture simultaneously from DVS ASIO + secondary USB console ASIO; verify `AsioSharedRingHeader` lock-free transfer and zero dropped blocks.
-- [ ] **Comms Isolation (Q62):** Confirm `PRIVATE LINE (PL)` reaches Boom Op IFB ONLY and prints **digital silence (`-∞ dBFS`)** on all recorded ISOs, Mix L/R, and Video Village.
+- [ ] **Comms Isolation (Q62):** Confirm `PRIVATE LINE (PL)` reaches Boom Op IFB ONLY and prints **digital silence (`-∞ dBFS`)** on all recorded ISOs, Mix L/R, and Video Village. Set the mic at `I/O Patch → Outputs → TALKBACK MIC`; try tap (latch), hold (push-to-talk), `F7`/`F8`, and touch.
+- [ ] **Talkback Mic Refusals:** Confirm PL is refused with a reason when no mic is chosen, when IFB 2 is unpatched, and when IFB 2 shares an output with another bus.
 
 ---
 
@@ -34,6 +35,7 @@ Record Date, Tester, Windows Build, Laptop/Cart CPU, and Interface Firmware for 
 - [ ] **Hardware LTC Lock (Tentacle Sync / Ambient Lockit):** Verify continuous lock and exact `BEXT TimeReference` sample offset across `23.976`, `24`, `25`, `29.97 DF`, `29.97 NDF`, and `30` fps.
 - [ ] **Auto-Roll + 5s Pre-Roll (Q9):** Trigger recording from camera/TC generator run-start; confirm WAV starts at `TC_start - 5 s` with a valid WAV `cue ` marker at `TC_start`.
 - [ ] **Mid-Take LTC Cable Unplug (Q7):** Pull LTC cable while rolling; verify recording NEVER stops, TC badge turns amber `LTC LOST — FREE-RUN`, clock continues smoothly, and Sound Report logs the event.
+- [ ] **LTC OUT After a Restart:** With LTC OUT on, quit and reopen, then force-kill and reopen; confirm timecode returns by itself on the same output at the right time, and that headphones, mix and IFB stay silent until HW OUT is pressed.
 - [ ] **2-Hour Drift Watchdog:** Compare LTC vs audio clock over 2 hours; verify `±0.5` frame drift warning fires accurately if clocks are intentionally unsynced.
 
 ---

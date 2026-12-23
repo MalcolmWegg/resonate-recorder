@@ -4,6 +4,8 @@ const SHORTCUTS: Array<{ keys: string; action: string }> = [
   { keys: 'Space / F9', action: 'Toggle Record / Stop (Space safe while typing)' },
   { keys: 'Ctrl/⌘ + R', action: 'Force Start Record (works even while typing)' },
   { keys: 'Ctrl/⌘ + Space', action: 'Force Stop Record' },
+  { keys: 'F8', action: 'SLATE: Tap = Stays On, Hold = Talk While Held' },
+  { keys: 'F7', action: 'PRIVATE LINE to Boom Op: Tap = Stays On, Hold = Talk' },
   { keys: 'Ctrl/⌘ + P', action: 'Toggle Pre-Roll Buffer' },
   { keys: 'Ctrl/⌘ + F', action: 'Mark False Take & Decrement Take' },
   { keys: 'Ctrl/⌘ + W', action: 'Arm / Disarm Wild Track' },

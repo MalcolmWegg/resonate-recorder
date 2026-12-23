@@ -63,8 +63,11 @@ export function MeterScaleHeader() {
         <button
           type="button"
           onClick={() => setMeterTap(meterTap === 'PRE_FADER' ? 'POST_FADER' : 'PRE_FADER')}
-          className="hw-key px-2 py-1 text-[10px] font-mono text-text-secondary"
-          title="Q50: Toggle Pre-Fader ISO vs Post-Fader Mix metering"
+          aria-pressed={meterTap === 'POST_FADER'}
+          className={`hw-key min-w-[44px] px-2 py-1 text-[10px] font-mono ${
+            meterTap === 'POST_FADER' ? 'border-status-warn text-status-warn' : 'text-text-secondary'
+          }`}
+          title="Q50: PRE = the level that is recorded. POST = what the faders leave of it for the mix"
         >
           {meterTap === 'PRE_FADER' ? 'PRE' : 'POST'}
         </button>

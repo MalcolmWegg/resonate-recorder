@@ -8,8 +8,13 @@ import {
   toggleRecordAction,
 } from '../stores/actions';
 import { useLayoutStore } from '../stores/layoutStore';
+import type { TalkKeyId } from '../stores/outputMatrixStore';
 import { useSlateStore } from '../stores/slateStore';
+import { dropHeldTalk, pressTalk, releaseTalk } from '../stores/talkPress';
 import { useTransportStore } from '../stores/transportStore';
+
+/** Q62: tap = latch, hold = push-to-talk. */
+const TALK_KEYS: Record<string, TalkKeyId | undefined> = { F7: 'private_line', F8: 'slate' };
 
 function isTypingElement(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
@@ -46,6 +51,13 @@ export function useHotkeys(): void {
       if (ctrl && e.code === 'Space') {
         e.preventDefault();
         stopRecordingAction();
+        return;
+      }
+
+      const talk = TALK_KEYS[e.key];
+      if (talk) {
+        e.preventDefault();
+        pressTalk(talk);
         return;
       }
 
@@ -121,7 +133,18 @@ export function useHotkeys(): void {
       }
     };
 
+    const onKeyUp = (e: KeyboardEvent) => {
+      const talk = TALK_KEYS[e.key];
+      if (talk) releaseTalk(talk);
+    };
+
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', dropHeldTalk);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', dropHeldTalk);
+    };
   }, []);
 }

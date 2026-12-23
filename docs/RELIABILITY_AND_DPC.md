@@ -287,8 +287,13 @@ Sections 4.1 to 4.5 are the design. The desktop app (`apps/desktop/src-tauri`) w
 - **Power cut or crash** (`take_journal.rs`): files are forced onto the drive every second, so about a second
   is the most that can be lost. At the next start the cut-off take is repaired in place, on both drives, added to the take list
   and marked. Nothing is renamed and there is no dialog.
-- **After a restart** folders, format, patching, arming, timecode and headphone settings are as before.
-  Hardware outputs, including LTC OUT, always start OFF.
+- **After a restart** folders, format, patching, arming, timecode, talkback input and headphone settings are
+  as before. Headphones, mix and IFB start silent until HW OUT is pressed.
+- **LTC OUT comes back by itself** after a restart if it was on (`output_resume.rs`), alone, on the same
+  device and output. It waits up to 10 s for the audio input, and for incoming LTC if that was the timecode
+  source, so it does not send wrong timecode in between. If the device is missing it tries again every 3 s
+  and says so.
+- **SLATE and PRIVATE LINE** always start closed.
 - **Not in the app yet:** auto-split (4.2), checksums while recording and roll manifests
   (4.5).
 

@@ -11,6 +11,8 @@ import { useDiagnosticsStore } from '../stores/diagnosticsStore';
 import { WINDOW_ORIGIN } from '../ipc/sidesSession';
 import { useIntelligenceStore } from '../stores/intelligenceStore';
 import { useLayoutStore } from '../stores/layoutStore';
+import { useMonitorStore } from '../stores/monitorStore';
+import { useOutputMatrixStore } from '../stores/outputMatrixStore';
 import { useTakesStore } from '../stores/takesStore';
 import { useTracksStore } from '../stores/tracksStore';
 import { useTransportStore } from '../stores/transportStore';
@@ -48,6 +50,8 @@ export function useMeterLoop(): void {
           tracks,
           transport.toneActive,
           transport.transport === 'recording',
+          useOutputMatrixStore.getState().matrix,
+          useMonitorStore.getState().meterTap,
         );
         publishMeterFrame(frame);
       }, 16);

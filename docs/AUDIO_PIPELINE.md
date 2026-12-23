@@ -318,6 +318,10 @@ The headphone output source is **exclusive** (one at a time):
 - Every control (solo, PFL, DIM, level, source, gain, HPF, phase, automixer, limiter) lives in the engine state. The 60 Hz tick (`publish_monitor`) hands it to the mixer, so the screen, the companion page and a restart all take the same path.
 - A solo or PFL is heard at once, whatever source is selected. The LTC track is never heard, on any bus.
 - Input and output may be different devices with their own clocks. `live_bridge.rs` keeps about one input block in reserve and follows drift by at most 0.15 %; with equal clocks sound passes through untouched.
+- IFB 1 and IFB 2 take each track after its fader (`PST`, default) or before it (`PRE`), per strip. MUTE cuts both.
+- The talkback mic has an input of its own that no track can use (`talkback.rs`). The capture worker silences it in everything it hands on for keeping (takes, pre-roll, Always-Record, Time-Machine, transcripts); only the output mixer gets it.
+- `SLATE` adds the mic to Mix L/R, both IFBs and the dimmed headphones (a tone while no mic is chosen). `PRIVATE LINE` adds it to IFB 2 alone, and is refused while IFB 2 shares an output with another bus.
+- Track meters show the recorded level (`PRE`) or what the fader leaves of it (`POST`, Q50). Clip lamps always follow the recorded level.
 - The callback waits up to half a block for the mixer lock instead of playing silence, so LTC OUT has no holes.
 
 ---

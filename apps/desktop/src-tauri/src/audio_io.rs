@@ -22,6 +22,7 @@ pub use devices::{
 
 use crate::drive_writer::TakeFeed;
 use crate::live_dsp_bridge::{LiveDspTap, LiveLtcSnapshot, LtcAnchor};
+use crate::talkback::TalkbackInput;
 
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
@@ -325,6 +326,7 @@ pub struct OpenRequest {
     health: Arc<CaptureHealth>,
     ar_sink: RecordSinkSlot,
     bus_slot: BusMonitorSlot,
+    talkback: Arc<TalkbackInput>,
 }
 
 /// A successfully opened capture stream, ready to be installed into the session.
@@ -351,6 +353,8 @@ pub struct LiveAudioSession {
     pub tap: Arc<LiveMeterTap>,
     pub live_dsp: Arc<LiveDspTap>,
     pub health: Arc<CaptureHealth>,
+    /// The mixer's own mic: silenced in everything the capture worker hands on for keeping.
+    pub talkback: Arc<TalkbackInput>,
     always_rec_sink: RecordSinkSlot,
     bus_monitor_tx: BusMonitorSlot,
     stop_tx: Option<Sender<()>>,
@@ -370,6 +374,7 @@ impl LiveAudioSession {
             tap: Arc::new(LiveMeterTap::new(max_channels)),
             live_dsp: Arc::new(LiveDspTap::new(None)),
             health: Arc::new(CaptureHealth::default()),
+            talkback: Arc::default(),
             always_rec_sink: Arc::new(Mutex::new(None)),
             bus_monitor_tx: Arc::new(Mutex::new(None)),
             stop_tx: None,
@@ -455,6 +460,7 @@ impl LiveAudioSession {
             health: Arc::clone(&self.health),
             ar_sink: Arc::clone(&self.always_rec_sink),
             bus_slot: Arc::clone(&self.bus_monitor_tx),
+            talkback: Arc::clone(&self.talkback),
         })
     }
 

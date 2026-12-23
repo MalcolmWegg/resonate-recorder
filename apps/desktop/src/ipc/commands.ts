@@ -214,6 +214,7 @@ export const cmdSetMonitorState = (patch: {
   dim?: boolean;
   levelPct?: number;
   mixLimiterEnabled?: boolean;
+  meterTap?: string;
 }) => invokeBridge<void>('set_monitor_state', { patch });
 
 /** Rejects (with the backend's reason) if refused, e.g. while recording. */

@@ -1,7 +1,8 @@
 //! The cart as the operator left it: format, tracks, patching, pre-roll, headphones and output routing.
 //! Saved within a second of any change and put back at launch, so a restart in the middle of
-//! the day comes up ready to roll (decision Q108). The hardware output itself still starts
-//! OFF by design; its device and routing are remembered, so one click brings it back.
+//! the day comes up ready to roll (decision Q108). LTC OUT comes back by itself
+//! (`output_resume`). Sound outputs start OFF by design; their device and routing are
+//! remembered, so one click brings them back.
 //!
 //! Scene, take and roll belong to the show and live in `project.json` in the recording folder.
 
@@ -14,6 +15,7 @@ use crate::app_settings;
 use crate::bus_matrix_types::TrackMixSendDto;
 use crate::commands::reopen_audio_device;
 use crate::engine_bridge::{DesktopEngine, BANNER_AUDIO_OPEN};
+use crate::monitor_commands::METER_POST;
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -35,6 +37,8 @@ pub struct PhonesSetup {
     pub level_pct: u8,
     pub dim: bool,
     pub limiter: bool,
+    /// Track meters after the fader instead of on the recorded input.
+    pub meter_post: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -58,6 +62,10 @@ pub struct OutputSetup {
     pub routes: Vec<u16>,
     pub sends: Vec<TrackMixSendDto>,
     pub ltc_out: bool,
+    /// Timecode was really going out (outputs on, bus patched), so it has to come back.
+    pub ltc_running: bool,
+    /// Input of the talkback mic (0-based).
+    pub talkback_input: Option<usize>,
     pub thumper_out: bool,
     pub master_mix_db: f32,
 }
@@ -85,6 +93,8 @@ impl DesktopEngine {
                 })
                 .collect(),
             outputs: OutputSetup {
+                ltc_running: out.sending_ltc() || self.audio_out.ltc_waiting,
+                talkback_input: out.talkback_input,
                 device_id: out.selected_device_id,
                 routes: out.bus_routes.iter().map(|r| r.physical_channel).collect(),
                 sends: out.track_sends,
@@ -96,6 +106,7 @@ impl DesktopEngine {
                 level_pct: s.monitor.level_pct,
                 dim: s.monitor.dim,
                 limiter: s.monitor.mix_limiter_enabled,
+                meter_post: s.monitor.meter_tap == METER_POST,
             }),
         }
     }
@@ -121,7 +132,15 @@ impl DesktopEngine {
             self.state.monitor.level_pct = p.level_pct.min(100);
             self.state.monitor.dim = p.dim;
             self.state.monitor.mix_limiter_enabled = p.limiter;
+            if p.meter_post {
+                self.state.monitor.meter_tap = METER_POST.into();
+            }
         }
+        let mic = cart.outputs.talkback_input;
+        if mic.is_some() && self.state.tracks.iter().all(|t| t.input_source != mic) {
+            self.reserve_talkback(mic);
+        }
+        self.audio_out.ltc_waiting = cart.outputs.ltc_running && cart.outputs.device_id.is_some();
         let Ok(mut out) = self.audio_out.mixer.lock() else {
             return;
         };
@@ -209,7 +228,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_restart_brings_the_cart_back_with_the_outputs_off() {
+    fn a_restart_brings_the_cart_back_with_the_sound_outputs_off() {
         let dir = std::env::temp_dir().join(format!("rr-cart-{}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("mkdir");
         let folder = dir.display().to_string();
@@ -224,6 +243,8 @@ mod tests {
         e.state.tracks[3].phase_invert = true;
         e.state.tracks[4].dugan_mode = "AUTO".into();
         e.state.monitor.level_pct = 40;
+        e.state.monitor.meter_tap = METER_POST.into();
+        e.set_talkback_input(Some(20)).expect("free input");
         let ltc = e
             .state
             .tracks
@@ -235,6 +256,8 @@ mod tests {
             m.set_bus_route(7, 2);
             m.state.ltc_out_enabled = true;
             m.state.enabled = true;
+            m.state.track_sends[3].ifb_pre = true;
+            m.state.private_line_active = true;
             m.state.selected_device_id = Some("out:US16x08".into());
             m.state.track_sends[1].fader_db = -6.0;
             m.state.track_sends[1].mute = true;
@@ -262,7 +285,14 @@ mod tests {
         let m = e.audio_out.mixer.lock().expect("mixer");
         assert_eq!(m.track_input_source(2), None);
         assert!(m.state.ltc_out_enabled);
-        assert!(!m.state.enabled, "hardware outputs always start off");
+        assert!(!m.state.enabled, "sound outputs always start off");
+        assert!(!m.state.private_line_active, "the mic always starts closed");
+        assert!(m.state.track_sends[3].ifb_pre);
+        assert_eq!(m.state.talkback_input, Some(20));
+        drop(m);
+        assert!(e.audio_out.ltc_waiting, "timecode is to go out again");
+        assert_eq!(e.audio.talkback.get(), Some(20));
+        assert_eq!(e.state.monitor.meter_tap, METER_POST);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

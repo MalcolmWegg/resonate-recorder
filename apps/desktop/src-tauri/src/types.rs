@@ -112,7 +112,12 @@ pub struct MeterFrameDto {
     pub peaks_dbfs: Vec<f32>,
     pub rms_dbfs: Vec<f32>,
     pub peak_hold_dbfs: Vec<f32>,
+    /// The recorded input clipped, wherever the meters are tapped.
     pub clipped: Vec<bool>,
+    /// Level on every hardware input of the interface, patched or not.
+    pub input_peaks_dbfs: Vec<f32>,
+    /// Output buses in the order of the output matrix (-96 = silent or off).
+    pub bus_peaks_dbfs: Vec<f32>,
     pub dugan_gr_db: Vec<f32>,
     pub spectrum_bins: Vec<f32>,
     pub dpc_peak_us: u64,

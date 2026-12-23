@@ -4,6 +4,8 @@ use serde::{Deserialize, Serialize};
 
 pub const OUTPUT_BUS_COUNT: usize = 8;
 pub const MAX_PHYSICAL_OUTPUTS: usize = 16;
+pub const BUS_IFB_2: usize = 5;
+pub const BUS_LTC: usize = 7;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -20,7 +22,10 @@ pub struct TrackMixSendDto {
     pub index: usize,
     pub fader_db: f32,
     pub pan: f32, // -1.0 (L) .. 0.0 (C) .. +1.0 (R)
-    pub pre_fader_iso: bool,
+    /// The IFB feeds leave the strip before the fader (`true`) or after it. Recorded tracks
+    /// are the raw input either way.
+    #[serde(default)]
+    pub ifb_pre: bool,
     pub send_mix: bool,
     pub send_ifb1: bool,
     pub send_ifb2: bool,
@@ -39,7 +44,7 @@ impl TrackMixSendDto {
             } else {
                 0.0
             },
-            pre_fader_iso: true,
+            ifb_pre: false,
             send_mix: true,
             send_ifb1: index < 2,
             send_ifb2: (2..6).contains(&index),
@@ -52,6 +57,8 @@ impl TrackMixSendDto {
 #[serde(rename_all = "camelCase")]
 pub struct OutputMatrixStateDto {
     pub enabled: bool,
+    /// Only LTC OUT is running: it came back by itself after a restart, the rest is off.
+    pub ltc_only: bool,
     pub live_stream_active: bool,
     pub selected_device_id: Option<String>,
     pub selected_device_name: String,
@@ -59,18 +66,56 @@ pub struct OutputMatrixStateDto {
     pub output_channels: u16,
     pub bus_routes: Vec<OutputRouteDto>,
     pub track_sends: Vec<TrackMixSendDto>,
+    /// Hardware input of the mixer's own mic (0-based), kept for SLATE and PRIVATE LINE.
+    pub talkback_input: Option<usize>,
     pub slate_active: bool,
+    pub private_line_active: bool,
     pub ltc_out_enabled: bool,
     pub thumper_out_enabled: bool,
     pub master_mix_db: f32,
-    pub bus_peaks_dbfs: [f32; OUTPUT_BUS_COUNT],
     pub status_message: String,
+}
+
+impl OutputMatrixStateDto {
+    /// The outputs carry something: everything, or LTC alone.
+    pub fn sounding(&self) -> bool {
+        self.enabled || self.ltc_only
+    }
+
+    /// Timecode is really leaving the cart.
+    pub fn sending_ltc(&self) -> bool {
+        self.sounding()
+            && self.ltc_out_enabled
+            && self
+                .bus_routes
+                .get(BUS_LTC)
+                .is_some_and(|r| r.physical_channel > 0)
+    }
+
+    /// Why PRIVATE LINE would not reach the boom op alone, if it would not.
+    pub fn private_line_problem(&self) -> Option<String> {
+        let out = match self.bus_routes.get(BUS_IFB_2) {
+            Some(r) if r.physical_channel > 0 => r.physical_channel,
+            _ => return Some("IFB 2 (Boom Op) is not patched to an output".into()),
+        };
+        if out > self.output_channels {
+            return Some(format!("this interface has no OUT {out} for IFB 2"));
+        }
+        self.bus_routes
+            .iter()
+            .find(|r| r.bus_index != BUS_IFB_2 && r.physical_channel == out)
+            .map(|r| {
+                format!(
+                    "IFB 2 shares OUT {out} with {}, so others would hear it",
+                    r.bus_label
+                )
+            })
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OutputBusOptionsPatchDto {
-    pub slate_active: Option<bool>,
     pub ltc_out_enabled: Option<bool>,
     pub thumper_out_enabled: Option<bool>,
     pub master_mix_db: Option<f32>,
@@ -82,7 +127,7 @@ pub struct TrackMixSendPatchDto {
     pub index: usize,
     pub fader_db: Option<f32>,
     pub pan: Option<f32>,
-    pub pre_fader_iso: Option<bool>,
+    pub ifb_pre: Option<bool>,
     pub send_mix: Option<bool>,
     pub send_ifb1: Option<bool>,
     pub send_ifb2: Option<bool>,

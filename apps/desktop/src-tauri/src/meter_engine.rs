@@ -7,6 +7,8 @@ use rr_core::{linear_to_dbfs, CLIP_THRESHOLD_DBFS};
 use rr_playback::spectrum::SpectrumAnalyzer;
 
 use crate::audio_io::LiveAudioSession;
+use crate::bus_matrix_types::OUTPUT_BUS_COUNT;
+use crate::monitor_bus::MixLevels;
 use crate::types::{MeterFrameDto, TrackDto};
 
 pub struct MeterProcessor {
@@ -19,8 +21,16 @@ pub struct MeterProcessor {
     hold_secs: f32,
     last_tick: Instant,
     bases_buf: Vec<f32>,
+    /// What the output mixer measured, and whether the track meters show it (Q50).
+    pub(crate) mix: MixLevels,
+    pub(crate) post_fader: bool,
+    buses: [f32; OUTPUT_BUS_COUNT],
+    inputs: Vec<f32>,
     rta: RtaAnalyzer,
 }
+
+/// Lowest level shown for an output bus.
+const BUS_FLOOR_DB: f32 = -96.0;
 
 /// FFT window for the live RTA (~85 ms at 48 kHz, ~11.7 Hz bin spacing).
 const RTA_FFT_SIZE: usize = 4096;
@@ -131,6 +141,10 @@ impl MeterProcessor {
             hold_secs: 1.5,
             last_tick: Instant::now(),
             bases_buf: vec![0.0_f32; track_count],
+            mix: MixLevels::default(),
+            post_fader: false,
+            buses: [BUS_FLOOR_DB; OUTPUT_BUS_COUNT],
+            inputs: Vec::new(),
             rta: RtaAnalyzer::new(),
         }
     }
@@ -150,6 +164,20 @@ impl MeterProcessor {
 
     pub fn hold_secs(&self) -> f32 {
         self.hold_secs
+    }
+
+    /// The level a track's meter shows: its input as recorded, or what the fader leaves of it.
+    fn metered(&self, i: usize, track: &TrackDto) -> f32 {
+        let input = self.bases_buf[i];
+        // Timecode never enters the mix, so it has no level there.
+        if !self.post_fader || track.ltc_channel {
+            input
+        } else if self.mix.live {
+            self.mix.tracks.get(i).copied().unwrap_or(0.0)
+        } else {
+            // Outputs off: nothing runs through the strips, so work out what they would do.
+            input * self.mix.strips.get(i).copied().unwrap_or(1.0)
+        }
     }
 
     /// Advance meters by one UI tick from the real hardware input peaks.
@@ -202,10 +230,11 @@ impl MeterProcessor {
         );
 
         for (i, track) in tracks.iter().enumerate() {
-            let inst_db = linear_to_dbfs(self.bases_buf[i]).max(-60.0);
-            if inst_db > CLIP_THRESHOLD_DBFS {
+            // A clip is in the recording, whatever the fader does.
+            if linear_to_dbfs(self.bases_buf[i]) > CLIP_THRESHOLD_DBFS {
                 self.clips[i] = true;
             }
+            let inst_db = linear_to_dbfs(self.metered(i, track)).max(-60.0);
             self.peaks[i] = if inst_db >= self.peaks[i] {
                 inst_db
             } else {
@@ -232,6 +261,16 @@ impl MeterProcessor {
             gr.push(track.dugan_gr_db);
         }
 
+        for (shown, peak) in self.buses.iter_mut().zip(self.mix.buses) {
+            let now_db = linear_to_dbfs(peak).max(BUS_FLOOR_DB);
+            *shown = (*shown - fall_db).max(now_db);
+        }
+        self.inputs
+            .resize(audio.active_channels.min(hw_peaks.len()), -60.0);
+        for (shown, peak) in self.inputs.iter_mut().zip(hw_peaks) {
+            *shown = (*shown - fall_db).max(linear_to_dbfs(peak)).max(-60.0);
+        }
+
         // Real RTA: FFT of the live PFL/mix feed captured by the audio tap. No live input = floor.
         let mask = rta_source_mask(tracks);
         audio.tap.set_rta_mask(mask);
@@ -250,6 +289,8 @@ impl MeterProcessor {
             rms_dbfs: rms,
             peak_hold_dbfs: holds,
             clipped: clips,
+            input_peaks_dbfs: self.inputs.clone(),
+            bus_peaks_dbfs: self.buses.to_vec(),
             dugan_gr_db: gr,
             spectrum_bins,
             dpc_peak_us: 0,

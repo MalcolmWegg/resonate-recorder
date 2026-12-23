@@ -26,15 +26,9 @@ export function MasterBusSection() {
       const now = performance.now();
       if (now - last < 33) return;
       last = now;
-      const gainOffset = matrix.masterMixDb;
-      const rawL = matrix.enabled ? (matrix.busPeaksDbfs[2] ?? -96) : (frame.peaksDbfs[0] ?? -96);
-      const rawR = matrix.enabled ? (matrix.busPeaksDbfs[3] ?? -96) : (frame.peaksDbfs[1] ?? -96);
-      const mixL = Math.min(0, rawL + gainOffset);
-      const mixR = Math.min(0, rawR + gainOffset);
-      const ifb1 = matrix.enabled ? (matrix.busPeaksDbfs[4] ?? -96) : Math.max(rawL, rawR) - 2;
-      const ifb2 = matrix.enabled
-        ? (matrix.busPeaksDbfs[5] ?? -96)
-        : Math.max(frame.peaksDbfs[2] ?? -96, frame.peaksDbfs[3] ?? -96);
+      // What really leaves the cart, behind the master fader; nothing while HW OUT is off.
+      const bus = (i: number) => frame.busPeaksDbfs?.[i] ?? -96;
+      const [mixL, mixR, ifb1, ifb2] = [bus(2), bus(3), bus(4), bus(5)];
 
       const paintVert = (el: HTMLDivElement | null, db: number) => {
         if (!el) return;
@@ -60,7 +54,7 @@ export function MasterBusSection() {
       if (ifb1DbRef.current) ifb1DbRef.current.textContent = `${fmt(ifb1)} dB`;
       if (ifb2DbRef.current) ifb2DbRef.current.textContent = `${fmt(ifb2)} dB`;
     });
-  }, [matrix.enabled, matrix.masterMixDb, matrix.busPeaksDbfs]);
+  }, []);
 
   const monSources: ReadonlyArray<{ id: 'MIX_LR' | 'SOLO' | 'PFL' | 'PLAYBACK'; label: string }> = [
     { id: 'MIX_LR', label: 'MIX' },

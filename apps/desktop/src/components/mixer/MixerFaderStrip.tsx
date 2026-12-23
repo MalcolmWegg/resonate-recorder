@@ -33,7 +33,7 @@ export function MixerFaderStrip({ track }: MixerFaderStripProps) {
       last = now;
       const db = frame.peaksDbfs[track.index] ?? -96;
       const holdDb = frame.peakHoldDbfs[track.index] ?? db;
-      const clipped = Boolean(frame.clipped[track.index]) || db >= -0.5;
+      const clipped = Boolean(frame.clipped[track.index]);
       const pct = broadcastScaleNorm(db) * 100;
       const holdPct = broadcastScaleNorm(holdDb) * 100;
 
@@ -57,7 +57,7 @@ export function MixerFaderStrip({ track }: MixerFaderStripProps) {
 
   const faderDb = send?.faderDb ?? 0;
   const pan = send?.pan ?? 0;
-  const preFaderIso = send?.preFaderIso ?? true;
+  const ifbPre = send?.ifbPre ?? false;
   const sendMix = send?.sendMix ?? true;
   const sendIfb1 = send?.sendIfb1 ?? false;
   const sendIfb2 = send?.sendIfb2 ?? false;
@@ -114,13 +114,15 @@ export function MixerFaderStrip({ track }: MixerFaderStripProps) {
         </button>
         <button
           type="button"
-          onClick={() => void patchTrackSend({ index: track.index, preFaderIso: !preFaderIso })}
-          className={`hw-key min-h-[22px] text-[9px] px-0.5 ${
-            preFaderIso ? 'border-status-ok text-status-ok' : 'border-status-warn text-status-warn'
+          onClick={() => void patchTrackSend({ index: track.index, ifbPre: !ifbPre })}
+          aria-label={`IFB feed of ${track.name} before the fader`}
+          aria-pressed={ifbPre}
+          className={`hw-key min-h-[44px] text-[10px] px-0.5 ${
+            ifbPre ? 'border-status-warn text-status-warn' : 'text-text-secondary'
           }`}
-          title="Toggle ISO Pre-Fader vs Post-Fader"
+          title="IFB 1 and IFB 2 get this track before (PRE) or after (PST) the fader. MUTE cuts both. The recording is always raw"
         >
-          {preFaderIso ? 'PRE' : 'PST'}
+          {ifbPre ? 'PRE' : 'PST'}
         </button>
       </div>
 

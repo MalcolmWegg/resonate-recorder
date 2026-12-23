@@ -244,3 +244,84 @@ fn a_fresh_cart_listens_to_the_mix() {
     let c = MonitorControls::of(&DesktopEngine::new().state);
     assert_eq!((c.source, c.level, c.limiter), (Source::Mix, 0.78, true));
 }
+
+/// Levels of (MIX L, IFB 1) with track 1 alone sounding.
+fn mix_and_ifb(c: &mut Cart) -> (f32, f32) {
+    c.e.publish_monitor();
+    let mut m = c.mixer();
+    let mut out = vec![0.0_f32; 480 * 8];
+    for _ in 0..8 {
+        let block: Vec<f32> = [TONE, 0.0].repeat(480);
+        m.push_live_input_at(&block, 2, 48_000);
+        m.render_live_block(&mut out, 8, 48_000);
+    }
+    let db = |ch: usize| 20.0 * (out[479 * 8 + ch] / TONE).max(1e-4).log10();
+    (db(2), db(4))
+}
+
+#[test]
+fn a_pre_fader_feed_ignores_the_fader_but_never_a_mute() {
+    let mut c = Cart::new();
+    let send = |c: &Cart, fader: f32, pre: bool, mute: bool| {
+        let mut m = c.mixer();
+        let s = &mut m.state.track_sends[0];
+        (s.fader_db, s.ifb_pre, s.mute) = (fader, pre, mute);
+    };
+    send(&c, -12.0, false, false);
+    near(mix_and_ifb(&mut c), (MIX - 12.0, -12.0));
+    send(&c, -12.0, true, false);
+    near(mix_and_ifb(&mut c), (MIX - 12.0, 0.0));
+    send(&c, -96.0, true, false);
+    near(mix_and_ifb(&mut c), (OFF, 0.0));
+    send(&c, -96.0, false, false);
+    near(mix_and_ifb(&mut c), (OFF, OFF));
+    send(&c, 0.0, true, true);
+    near(mix_and_ifb(&mut c), (OFF, OFF));
+}
+
+/// Track 1's meter, given `input` as the loudest sample that came in.
+fn meter(c: &mut Cart, input: f32) -> (f32, bool) {
+    c.e.audio.live_active = true;
+    c.e.audio.active_channels = 2;
+    // Two samples, so the meter's DC blocker does not matter.
+    c.e.audio
+        .tap
+        .push_interleaved_f32(&[0.0, 0.0, input, 0.0], 2);
+    c.e.meters.set_ballistics(120.0, 0.0);
+    let f = c.e.tick_meters();
+    assert!((f.input_peaks_dbfs[0] - 20.0 * input.log10()).abs() < 0.1);
+    (f.peaks_dbfs[0], f.clipped[0])
+}
+
+#[test]
+fn post_fader_meters_show_the_mix_level_and_still_warn_of_a_clipped_recording() {
+    // Outputs off: worked out from the strip.
+    let mut c = Cart::new();
+    c.mixer().state.enabled = false;
+    c.mixer().state.track_sends[0].fader_db = -20.0;
+    assert_eq!(meter(&mut c, 0.1).0.round(), -20.0, "the recorded input");
+    let mut c = Cart::new();
+    c.mixer().state.enabled = false;
+    c.mixer().state.track_sends[0].fader_db = -20.0;
+    c.e.set_monitor(MonitorPatchDto {
+        meter_tap: Some("POST_FADER".into()),
+        ..Default::default()
+    });
+    assert_eq!(meter(&mut c, 0.1).0.round(), -40.0, "after the fader");
+    let (level, clipped) = meter(&mut c, 1.0);
+    assert!(level < -19.0 && clipped, "{level} {clipped}");
+
+    // Outputs on: measured, low cut included.
+    let mut c = Cart::new();
+    c.mixer().state.track_sends[0].fader_db = -20.0;
+    c.e.set_monitor(MonitorPatchDto {
+        meter_tap: Some("POST_FADER".into()),
+        ..Default::default()
+    });
+    mix_and_ifb(&mut c);
+    assert_eq!(meter(&mut c, 1.0).0.round(), -40.0);
+    assert!(
+        c.e.tick_meters().bus_peaks_dbfs[2] > -50.0,
+        "the MIX L meter moves"
+    );
+}

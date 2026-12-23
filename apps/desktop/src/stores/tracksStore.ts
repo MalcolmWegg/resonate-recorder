@@ -3,6 +3,7 @@ import { create } from 'zustand';
 import { createInitialSnapshot } from '../ipc/virtualSim';
 import type { DuganMode, SoloMode, TrackInfo } from '../ipc/types';
 import { useOutputMatrixStore } from './outputMatrixStore';
+import { useTransportStore } from './transportStore';
 
 const ORDER_KEY = 'resonate.trackDisplayOrder.v1';
 const COLOR_KEY = 'resonate.trackColors.v1';
@@ -225,9 +226,7 @@ export const useTracksStore = create<TracksStoreState>((set, get) => ({
   },
   setTrackGain: (index, gainDb) => {
     const clamped = Math.max(-24, Math.min(24, Math.round(gainDb)));
-    set((s) => ({
-      tracks: s.tracks.map((t, i) => (i === index ? { ...t, gainDb: clamped } : t)),
-    }));
+    set((s) => ({ tracks: s.tracks.map((t, i) => (i === index ? { ...t, gainDb: clamped } : t)) }));
     void cmdSetTrackDsp({ index, gainDb: clamped }).catch(() => null);
   },
   cycleTrackHpf: (index) => {
@@ -260,17 +259,25 @@ export const useTracksStore = create<TracksStoreState>((set, get) => ({
     set((s) => ({ tracks: s.tracks.map((t, i) => (i === index ? { ...t, duganMode } : t)) }));
     void cmdSetTrackDsp({ index, duganMode }).catch(() => null);
   },
-  setDuganWeight: (index, weightDb) =>
-    set((s) => ({
-      tracks: s.tracks.map((t, i) =>
-        i === index ? { ...t, duganWeightDb: Math.max(-12, Math.min(12, weightDb)) } : t,
-      ),
-    })),
+  setDuganWeight: (index, weightDb) => {
+    const duganWeightDb = Math.max(-12, Math.min(12, weightDb));
+    set((s) => ({ tracks: s.tracks.map((t, i) => (i === index ? { ...t, duganWeightDb } : t)) }));
+  },
   setInputSource: (trackIndex, inputSource) => {
-    set((s) => ({
-      tracks: s.tracks.map((t, i) => (i === trackIndex ? { ...t, inputSource } : t)),
-    }));
-    void cmdSetTrackInputSource(trackIndex, inputSource).catch(() => null);
+    const before = get().tracks[trackIndex]?.inputSource;
+    if (before === undefined) return;
+    const show = (input: number) =>
+      set((s) => ({ tracks: s.tracks.map((t, i) => (i === trackIndex ? { ...t, inputSource: input } : t)) }));
+    show(inputSource);
+    const { pushBanner, dismissBanner } = useTransportStore.getState();
+    cmdSetTrackInputSource(trackIndex, inputSource).then(
+      () => dismissBanner('PATCH'),
+      (err) => {
+        // Show the patch the recorder is really using, and why it did not change.
+        if (get().tracks[trackIndex]?.inputSource === inputSource) show(before);
+        pushBanner({ id: 'b-PATCH', severity: 'WARNING', code: 'PATCH', message: String(err) });
+      },
+    );
   },
   applyTemplate: (templateName) =>
     set((s) => {

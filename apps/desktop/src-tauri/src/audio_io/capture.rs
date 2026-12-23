@@ -1,6 +1,6 @@
 //! Real-time capture: `cpal` callback -> lock-free SPSC ring -> capture worker thread.
 //! The callback never allocates or locks; the worker feeds the pre-roll/LTC ring, the disk
-//! sink, Always-Record and the bus monitor.
+//! sink, Always-Record and the bus monitor. Only the bus monitor gets the talkback mic.
 
 use super::device_gap::DeviceGap;
 use super::keep_alive::{keep_alive, start_stream};
@@ -141,6 +141,7 @@ pub fn open_capture(req: OpenRequest) -> Result<OpenedStream, String> {
         health,
         ar_sink,
         bus_slot,
+        talkback,
     } = req;
     let target_id = input_id.clone();
 
@@ -198,9 +199,13 @@ pub fn open_capture(req: OpenRequest) -> Result<OpenedStream, String> {
                 ch,
                 sr,
                 worker_dsp,
-                ar_sink,
-                bus_slot,
-                worker_health,
+                WorkerSinks {
+                    take: None,
+                    ar_sink,
+                    bus_slot,
+                    health: worker_health,
+                    talkback,
+                },
                 cmd_rx,
             )
         });
@@ -256,6 +261,7 @@ struct WorkerSinks {
     ar_sink: RecordSinkSlot,
     bus_slot: BusMonitorSlot,
     health: Arc<CaptureHealth>,
+    talkback: Arc<TalkbackInput>,
 }
 
 impl WorkerSinks {
@@ -279,6 +285,15 @@ impl WorkerSinks {
         if block.is_empty() {
             return;
         }
+        if let Ok(g) = self.bus_slot.lock() {
+            if let Some(tx) = g.as_ref() {
+                if !tx.is_full() {
+                    let _ = tx.try_send((block.to_vec(), ch, sr));
+                }
+            }
+        }
+        // PRIVATE LINE must never be recorded (Q62): from here on the talkback mic is silence.
+        let block = &*self.talkback.silenced(block, ch);
         let start_abs = live_dsp.abs_frames();
         live_dsp.push_block(block);
         if let Some(take) = self.take.as_mut() {
@@ -301,35 +316,19 @@ impl WorkerSinks {
                 });
             }
         }
-        if let Ok(g) = self.bus_slot.lock() {
-            if let Some(tx) = g.as_ref() {
-                if !tx.is_full() {
-                    let _ = tx.try_send((block.to_vec(), ch, sr));
-                }
-            }
-        }
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn run_capture_worker(
     mut cons: rtrb::Consumer<f32>,
     mut holes: rtrb::Consumer<Hole>,
     ch: usize,
     sample_rate: u32,
     live_dsp: Arc<LiveDspTap>,
-    ar_sink: RecordSinkSlot,
-    bus_slot: BusMonitorSlot,
-    health: Arc<CaptureHealth>,
+    mut sinks: WorkerSinks,
     cmd_rx: Receiver<WorkerCmd>,
 ) {
     let mut block: Vec<f32> = Vec::with_capacity(ch * 8192);
-    let mut sinks = WorkerSinks {
-        take: None,
-        ar_sink,
-        bus_slot,
-        health,
-    };
     let mut done = 0u64;
     let mut pump = |cons: &mut rtrb::Consumer<f32>, sinks: &mut WorkerSinks| {
         let moved = drain_ring(cons, ch, &mut block);
@@ -406,6 +405,29 @@ mod tests {
         Arc<LiveDspTap>,
         std::thread::JoinHandle<()>,
     ) {
+        worker_with(
+            ch,
+            WorkerSinks {
+                take: None,
+                ar_sink: Arc::default(),
+                bus_slot: Arc::default(),
+                health: Arc::default(),
+                talkback: Arc::default(),
+            },
+        )
+    }
+
+    #[allow(clippy::type_complexity)]
+    fn worker_with(
+        ch: usize,
+        sinks: WorkerSinks,
+    ) -> (
+        rtrb::Producer<f32>,
+        rtrb::Producer<Hole>,
+        Sender<WorkerCmd>,
+        Arc<LiveDspTap>,
+        std::thread::JoinHandle<()>,
+    ) {
         let (prod, cons) = rtrb::RingBuffer::<f32>::new(ch * 48_000);
         let (hole_tx, holes) = rtrb::RingBuffer::new(16);
         let dsp = Arc::new(LiveDspTap::new(None));
@@ -413,17 +435,7 @@ mod tests {
         let (cmd_tx, cmd_rx) = mpsc::channel();
         let d = Arc::clone(&dsp);
         let h = std::thread::spawn(move || {
-            run_capture_worker(
-                cons,
-                holes,
-                ch,
-                48_000,
-                d,
-                Arc::new(Mutex::new(None)),
-                Arc::new(Mutex::new(None)),
-                Arc::new(CaptureHealth::default()),
-                cmd_rx,
-            )
+            run_capture_worker(cons, holes, ch, 48_000, d, sinks, cmd_rx)
         });
         (prod, hole_tx, cmd_tx, dsp, h)
     }
@@ -488,6 +500,71 @@ mod tests {
             drop(cmd_tx);
             let _ = h.join();
         }
+    }
+
+    /// Q62: whatever the mixer says into the talkback mic reaches the output mixer, and is digital
+    /// silence in the take, its pre-roll, Always-Record and the rehearsal buffer.
+    #[test]
+    fn the_talkback_mic_reaches_the_output_mixer_and_no_recording() {
+        let (ar_tx, ar_rx) = mpsc::sync_channel(64);
+        let (bus_tx, bus_rx) = crossbeam_channel::bounded(64);
+        let talkback = Arc::new(TalkbackInput::default());
+        talkback.set(Some(2));
+        let (mut prod, _holes, cmd_tx, dsp, h) = worker_with(
+            4,
+            WorkerSinks {
+                take: None,
+                ar_sink: Arc::new(Mutex::new(Some(ar_tx))),
+                bus_slot: Arc::new(Mutex::new(Some(bus_tx))),
+                health: Arc::default(),
+                talkback,
+            },
+        );
+        let frame = [0.1_f32, 0.2, 0.9, 0.4];
+        let mut push = |frames: usize| {
+            let block: Vec<f32> = frame.iter().copied().cycle().take(frames * 4).collect();
+            prod.push_entire_slice(&block).expect("fits");
+        };
+        push(4_800);
+        while dsp.abs_frames() < 4_800 {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let (feed, take) = TakeFeed::into_memory(4);
+        let (reply, reply_rx) = mpsc::channel();
+        cmd_tx
+            .send(WorkerCmd::AttachRecord {
+                feed,
+                preroll_secs: 1,
+                reply,
+            })
+            .expect("attach");
+        reply_rx.recv().expect("attached");
+        push(4_800);
+        let (reply, reply_rx) = mpsc::channel();
+        cmd_tx
+            .send(WorkerCmd::DetachRecord { reply })
+            .expect("detach");
+        reply_rx.recv().expect("detached");
+
+        let always: Vec<f32> = ar_rx.try_iter().flat_map(|c| c.samples).collect();
+        let (rehearsal, _, _) = dsp.snapshot_last_secs(60);
+        for (what, kept) in [
+            ("take with pre-roll", take.samples(4)),
+            ("Always-Record", always),
+            ("rehearsal buffer", rehearsal),
+        ] {
+            assert_eq!(kept.len(), 9_600 * 4, "{what}");
+            let clean = kept
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .all(|f| *f == [0.1, 0.2, 0.0, 0.4]);
+            assert!(clean, "{what}: the mic is silent, the rest untouched");
+        }
+        let heard: Vec<f32> = bus_rx.try_iter().flat_map(|(b, _, _)| b).collect();
+        assert!(!heard.is_empty() && heard.as_chunks::<4>().0.iter().all(|f| *f == frame));
+        drop((prod, cmd_tx));
+        let _ = h.join();
     }
 
     /// Lost audio is replaced by silence exactly where it went missing, frame-aligned, so the

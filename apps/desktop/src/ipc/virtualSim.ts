@@ -1,4 +1,5 @@
-import type { MeterFrame, TrackInfo } from './types';
+import type { OutputMatrixStateDto, TrackMixSendDto } from '../stores/outputMatrixStore';
+import type { MeterFrame, MeterTap, TrackInfo } from './types';
 
 export {
   createInitialSnapshot,
@@ -20,10 +21,38 @@ export function clearSimClips(channel?: number): void {
   clipLatches.fill(false);
 }
 
+/** What the strip leaves of a track's level. */
+function afterFader(peakDb: number, send: TrackMixSendDto | undefined): number {
+  if (!send) return peakDb;
+  return send.mute ? -60 : Math.max(-60, Math.min(0, peakDb + send.faderDb));
+}
+
+/** Loudest track on every output bus (order of the output matrix), as if panned centre. */
+function virtualBuses(inputs: number[], matrix: OutputMatrixStateDto): number[] {
+  const buses = Array.from({ length: 8 }, () => -96);
+  if (!matrix.enabled) return buses;
+  for (const send of matrix.trackSends) {
+    const pre = inputs[send.index] ?? -60;
+    const post = afterFader(pre, send);
+    const ifb = send.ifbPre && !send.mute ? pre : post;
+    if (send.sendMix) buses[2] = Math.max(buses[2], Math.min(0, post + matrix.masterMixDb));
+    if (send.sendIfb1) buses[4] = Math.max(buses[4], ifb);
+    if (send.sendIfb2) buses[5] = Math.max(buses[5], ifb);
+  }
+  buses[3] = buses[2];
+  buses[0] = buses[2];
+  buses[1] = buses[2];
+  if (matrix.thumperOutEnabled) buses[6] = -9;
+  if (matrix.ltcOutEnabled) buses[7] = -6;
+  return buses;
+}
+
 export function stepVirtualMeters(
   tracks: TrackInfo[],
   toneActive: boolean,
   isRecording: boolean,
+  matrix?: OutputMatrixStateDto,
+  meterTap: MeterTap = 'PRE_FADER',
 ): MeterFrame {
   simPhase += 0.11;
   simTick += 1;
@@ -38,6 +67,8 @@ export function stepVirtualMeters(
   const peakHoldDbfs: number[] = [];
   const clipped: boolean[] = [];
   const duganGrDb: number[] = [];
+  const recorded: number[] = [];
+  const inputPeaksDbfs = Array.from({ length: 64 }, () => -60);
 
   for (let i = 0; i < tracks.length; i += 1) {
     const t = tracks[i];
@@ -51,15 +82,20 @@ export function stepVirtualMeters(
       const lin = Math.max(0.002, Math.min(0.98, 0.015 + w1 * w2 * 0.42 + burst));
       peak = Math.max(-60, Math.min(0, 20 * Math.log10(lin)));
     }
+    recorded.push(peak);
+    if (t.inputSource >= 0 && t.inputSource < 64) inputPeaksDbfs[t.inputSource] = peak;
+    if (peak > -0.5) {
+      clipLatches[i] = true;
+    }
+    if (meterTap === 'POST_FADER' && !t.ltcChannel) {
+      peak = afterFader(peak, matrix?.trackSends.find((s) => s.index === t.index));
+    }
     const rms = Math.max(-60, peak - 5.5);
     if (peak >= holdPeaks[i] || holdAge[i] > 120) {
       holdPeaks[i] = peak;
       holdAge[i] = 0;
     } else {
       holdAge[i] += 1;
-    }
-    if (peak > -0.5) {
-      clipLatches[i] = true;
     }
     peaksDbfs.push(peak);
     rmsDbfs.push(rms);
@@ -84,6 +120,8 @@ export function stepVirtualMeters(
     rmsDbfs,
     peakHoldDbfs,
     clipped,
+    inputPeaksDbfs,
+    busPeaksDbfs: matrix ? virtualBuses(recorded, matrix) : undefined,
     duganGrDb,
     spectrumBins,
     dpcPeakUs: 128 + ((simTick * 13) % 130),

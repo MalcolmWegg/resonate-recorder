@@ -18,6 +18,13 @@ fn stereo_block(frames: usize, l: f32, r: f32) -> Vec<f32> {
     (0..frames).flat_map(|_| [l, r]).collect()
 }
 
+/// What the bus meters are handed (linear).
+fn bus_peaks(m: &mut OutputBusMixer) -> [f32; OUTPUT_BUS_COUNT] {
+    let mut levels = MixLevels::default();
+    m.take_levels(&mut levels);
+    levels.buses
+}
+
 #[test]
 fn routes_live_multiframe_input_to_mix_ifb1_ifb2_and_hp() {
     let mut m = OutputBusMixer::new(16);
@@ -33,7 +40,7 @@ fn routes_live_multiframe_input_to_mix_ifb1_ifb2_and_hp() {
     );
     assert!(out[0].abs() > 0.1, "HP L output must carry live Mix L");
     assert!(
-        m.state.bus_peaks_dbfs[5] > -20.0,
+        bus_peaks(&mut m)[5] > 0.1,
         "IFB 2 meter must reflect live peak"
     );
 }
@@ -49,6 +56,7 @@ fn stereo_input_feeding_tracks_1_2_3_reaches_hp_mix_and_both_ifbs() {
     let mut out = vec![0.0f32; frames * 8];
     m.render_live_block(&mut out, 8, 48_000);
     let last = (frames - 1) * 8;
+    let peaks = bus_peaks(&mut m);
     for (ch, label) in [
         (0, "HP L"),
         (1, "HP R"),
@@ -61,10 +69,7 @@ fn stereo_input_feeding_tracks_1_2_3_reaches_hp_mix_and_both_ifbs() {
             out[last + ch].abs() > 0.1,
             "{label} must carry live stereo input"
         );
-        assert!(
-            m.state.bus_peaks_dbfs[ch] > -20.0,
-            "{label} meter must move"
-        );
+        assert!(peaks[ch] > 0.1, "{label} meter must move");
     }
     assert!(
         m.live_frames_buffered() <= ENOUGH - frames,
@@ -123,39 +128,7 @@ fn hw_out_disabled_stays_silent_even_with_live_input() {
     let mut out = vec![0.3f32; 16 * 8];
     m.render_live_block(&mut out, 8, 48_000);
     assert!(out.iter().all(|&s| s == 0.0));
-}
-
-#[test]
-fn boots_with_hardware_outputs_off() {
-    let mut mixer = OutputBusMixer::new(8);
-    assert!(!mixer.state.enabled);
-    let mut buf = vec![0.5f32; 64];
-    mixer.render_output_block(&mut buf, 8, 48_000, &[0.5; 8], (0.25, -0.25));
-    assert!(buf.iter().all(|&s| s == 0.0));
-}
-
-#[test]
-fn routes_hp_and_ducks_ifb_during_slate() {
-    let mut mixer = OutputBusMixer::new(4);
-    mixer.state.enabled = true;
-    mixer.state.track_sends[0].send_ifb1 = true;
-
-    let mut buf_normal = vec![0.0f32; 8 * 16];
-    mixer.render_output_block(
-        &mut buf_normal,
-        8,
-        48_000,
-        &[0.5, 0.0, 0.0, 0.0],
-        (0.4, -0.4),
-    );
-    assert!((buf_normal[0] - 0.4).abs() < 0.02, "HP L routed to ch 1");
-    assert!((buf_normal[1] + 0.4).abs() < 0.02, "HP R routed to ch 2");
-    assert!(buf_normal[4] > 0.4, "IFB 1 routed to ch 5");
-
-    mixer.state.slate_active = true;
-    let mut buf_slate = vec![0.0f32; 8 * 16];
-    mixer.render_output_block(&mut buf_slate, 8, 48_000, &[0.5, 0.0, 0.0, 0.0], (0.0, 0.0));
-    assert!(buf_slate[4].abs() < 0.30, "IFB 1 ducked during slate");
+    assert_eq!(bus_peaks(&mut m), [0.0; OUTPUT_BUS_COUNT]);
 }
 
 #[test]
@@ -168,7 +141,7 @@ fn ltc_out_bus_generates_valid_smpte_frames() {
     let mut ltc_samples = Vec::with_capacity(48_000 / 4);
     let mut block = vec![0.0f32; 8 * 256];
     for _ in 0..48 {
-        mixer.render_output_block(&mut block, 8, 48_000, &[0.0, 0.0], (0.0, 0.0));
+        mixer.render_live_block(&mut block, 8, 48_000);
         for f in 0..256 {
             ltc_samples.push(block[f * 8 + 7]);
         }

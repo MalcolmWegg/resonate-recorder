@@ -1,5 +1,5 @@
 /**
- * Headphone controls (source, DIM, level, limiter) between the monitor store and the recorder.
+ * Headphone controls (source, DIM, level, limiter) and the meter tap (Q50) between the monitor store and the recorder.
  * Solo / PFL / gain / low cut / phase live on the tracks and travel with them.
  */
 import { useLayoutStore } from '../stores/layoutStore';
@@ -7,12 +7,16 @@ import { useMonitorStore } from '../stores/monitorStore';
 import { cmdSetMeterBallistics, cmdSetMonitorState } from './commands';
 import type { MonitorState } from './types';
 
-type PhonesFields = Pick<MonitorState, 'source' | 'dim' | 'levelPct' | 'mixLimiterEnabled'>;
+type PhonesFields = Pick<
+  MonitorState,
+  'source' | 'dim' | 'levelPct' | 'mixLimiterEnabled' | 'meterTap'
+>;
 
 let last: PhonesFields | null = null;
 
-function pick(m: MonitorState): PhonesFields {
-  return { source: m.source, dim: m.dim, levelPct: m.levelPct, mixLimiterEnabled: m.mixLimiterEnabled };
+function pick(m: PhonesFields): PhonesFields {
+  const { source, dim, levelPct, mixLimiterEnabled, meterTap } = m;
+  return { source, dim, levelPct, mixLimiterEnabled, meterTap };
 }
 
 /** Show what the recorder really does (after a start or a reload). */

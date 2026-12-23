@@ -7,6 +7,8 @@ interface CanvasMeterProps {
   channelIndex: number;
   orientation: 'horizontal' | 'vertical';
   armed: boolean;
+  /** `input` = a hardware input of the interface, patched or not (no peak hold, no clip latch). */
+  source?: 'track' | 'input';
 }
 
 const TICKS_DBFS = [-48, -36, -24, -20, -12, -6, -3];
@@ -16,7 +18,7 @@ const TICKS_DBFS = [-48, -36, -24, -20, -12, -6, -3];
  * Uses ResizeObserver + devicePixelRatio so bars and 1px ticks stay razor-sharp
  * at any Windows DPI or monitor width with zero React re-renders at 60Hz.
  */
-export function CanvasMeter({ channelIndex, orientation, armed }: CanvasMeterProps) {
+export function CanvasMeter({ channelIndex, orientation, armed, source = 'track' }: CanvasMeterProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const sizeRef = useRef<{ w: number; h: number }>({
     w: orientation === 'horizontal' ? 320 : 24,
@@ -56,10 +58,11 @@ export function CanvasMeter({ channelIndex, orientation, armed }: CanvasMeterPro
         }
 
         const frame = getLatestMeterFrame();
-        const peak = frame.peaksDbfs[channelIndex] ?? -60;
-        const rms = frame.rmsDbfs[channelIndex] ?? -60;
-        const hold = frame.peakHoldDbfs[channelIndex] ?? -60;
-        const clip = frame.clipped[channelIndex] ?? false;
+        const track = source === 'track';
+        const peak = (track ? frame.peaksDbfs : frame.inputPeaksDbfs)?.[channelIndex] ?? -60;
+        const rms = track ? (frame.rmsDbfs[channelIndex] ?? -60) : -60;
+        const hold = track ? (frame.peakHoldDbfs[channelIndex] ?? -60) : -60;
+        const clip = track ? (frame.clipped[channelIndex] ?? false) : peak >= -0.5;
 
         const peakN = broadcastScaleNorm(peak);
         const rmsN = broadcastScaleNorm(rms);
@@ -154,16 +157,20 @@ export function CanvasMeter({ channelIndex, orientation, armed }: CanvasMeterPro
       ro?.disconnect();
       window.cancelAnimationFrame(rafId);
     };
-  }, [channelIndex, orientation, armed]);
+  }, [channelIndex, orientation, armed, source]);
 
   return (
     <canvas
       ref={canvasRef}
-      onClick={() => clearClipsAction(channelIndex)}
-      title="Peak / RMS (-20 dBFS ref, 2s peak hold). Click to clear clip latch."
+      onClick={source === 'track' ? () => clearClipsAction(channelIndex) : undefined}
+      title={
+        source === 'track'
+          ? 'Peak / RMS (-20 dBFS ref, 2s peak hold). Click to clear clip latch.'
+          : `Level on hardware input ${channelIndex + 1}`
+      }
       className={
         orientation === 'horizontal'
-          ? 'w-full h-[18px] block cursor-pointer border border-border-soft'
+          ? `w-full h-[18px] block border border-border-soft ${source === 'track' ? 'cursor-pointer' : ''}`
           : 'w-[24px] h-[160px] block cursor-pointer border border-border-soft mx-auto'
       }
     />
