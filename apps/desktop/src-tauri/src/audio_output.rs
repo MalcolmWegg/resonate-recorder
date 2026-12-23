@@ -7,7 +7,7 @@
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError, Sender, TryRecvError};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, TryLockError};
 use std::time::{Duration, Instant};
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
@@ -47,11 +47,47 @@ struct RtRender {
     sample_rate: u32,
     /// So a stopped output is noticed.
     pulse: Arc<Pulse>,
+    /// Size of the sound card's buffer: the largest block it ever asked for.
+    buffer_frames: usize,
+}
+
+/// Time until the first sample of a block of `frames` is heard. On Linux the audio library
+/// reports no delay at all, but there every block fills the card's buffer to the top, so
+/// whatever the block leaves over is still waiting to be played before it.
+fn output_latency(reported: Duration, frames: usize, buffer: usize, sample_rate: u32) -> Duration {
+    if !cfg!(target_os = "linux") {
+        return reported;
+    }
+    let waiting = buffer.saturating_sub(frames) as f64 / f64::from(sample_rate.max(1));
+    reported.max(Duration::from_secs_f64(waiting))
+}
+
+/// Meters, settings and the timecode clock each hold the mixer for a few microseconds. Wait
+/// for them: a silent block instead would tear a hole in LTC OUT and click in the headphones.
+fn wait_for_mixer(
+    mixer: &Mutex<OutputBusMixer>,
+    patience: Duration,
+) -> Option<std::sync::MutexGuard<'_, OutputBusMixer>> {
+    let started = Instant::now();
+    for tries in 0_u32.. {
+        match mixer.try_lock() {
+            Ok(g) => return Some(g),
+            Err(TryLockError::Poisoned(e)) => return Some(e.into_inner()),
+            Err(TryLockError::WouldBlock) if started.elapsed() > patience => break,
+            // Whoever holds it may need this processor to finish.
+            Err(TryLockError::WouldBlock) if tries > 100 => {
+                std::thread::sleep(Duration::from_micros(100));
+            }
+            Err(TryLockError::WouldBlock) => std::thread::yield_now(),
+        }
+    }
+    None
 }
 
 impl RtRender {
     fn render_f32(&mut self, dst: &mut [f32], latency: Duration) {
-        if let Ok(mut g) = self.mixer.try_lock() {
+        let block = dst.len() as f64 / (self.channels * self.sample_rate.max(1) as usize) as f64;
+        if let Some(mut g) = wait_for_mixer(&self.mixer, Duration::from_secs_f64(block / 2.0)) {
             if let Some(ref rx) = self.rx {
                 for (chunk, in_ch, in_sr) in rx.try_iter() {
                     g.push_live_input_at(&chunk, in_ch, in_sr);
@@ -108,7 +144,10 @@ where
         cfg,
         move |data: &mut [T], info: &cpal::OutputCallbackInfo| {
             let ts = info.timestamp();
-            let latency = ts.playback.duration_since(&ts.callback).unwrap_or_default();
+            let reported = ts.playback.duration_since(&ts.callback).unwrap_or_default();
+            let frames = data.len() / rt.channels.max(1);
+            rt.buffer_frames = rt.buffer_frames.max(frames);
+            let latency = output_latency(reported, frames, rt.buffer_frames, rt.sample_rate);
             rt.render_into(data, latency, conv);
         },
         move |err| {
@@ -171,6 +210,7 @@ fn open_output(
         channels,
         sample_rate,
         pulse: Arc::clone(pulse),
+        buffer_frames: 0,
     };
     let stream = match cfg.sample_format() {
         SampleFormat::F32 => build_output(&dev, &sc, rt, |s| s),
@@ -424,4 +464,69 @@ pub fn set_track_mix_send(
         g.apply_track_send(&patch);
     }
     Ok(eng.audio_out.snapshot())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_busy_mixer_never_silences_a_block() {
+        let mixer = Arc::new(Mutex::new(OutputBusMixer::new(16)));
+        if let Ok(mut g) = mixer.lock() {
+            // Outputs on, with a slate tone, so every block must carry sound.
+            g.state.enabled = true;
+            g.state.slate_active = true;
+        }
+        let mut rt = RtRender {
+            mixer: Arc::clone(&mixer),
+            rx: None,
+            scratch: Vec::new(),
+            channels: 8,
+            sample_rate: 48_000,
+            pulse: Arc::default(),
+            buffer_frames: 0,
+        };
+        let mut silent = 0;
+        for _ in 0..20 {
+            // The block comes due while someone holds the mixer, who lets go 3 ms later.
+            let (held_tx, held) = mpsc::channel();
+            let holder = {
+                let mixer = Arc::clone(&mixer);
+                std::thread::spawn(move || {
+                    let guard = mixer.lock();
+                    let _ = held_tx.send(());
+                    std::thread::sleep(Duration::from_millis(3));
+                    drop(guard);
+                })
+            };
+            held.recv().expect("mixer held");
+            let mut block = vec![0.0_f32; 8 * 9_600];
+            rt.render_f32(&mut block, Duration::ZERO);
+            silent += usize::from(block.iter().all(|s| *s == 0.0));
+            holder.join().expect("holder");
+        }
+        assert_eq!(silent, 0, "of 20 blocks");
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn delay_is_worked_out_from_the_buffer_when_the_library_reports_none() {
+        let ms = |reported, frames| {
+            let d = output_latency(Duration::from_millis(reported), frames, 4_800, 48_000);
+            (d.as_secs_f64() * 1000.0).round()
+        };
+        assert_eq!(ms(0, 4_800), 0.0, "the first block starts an empty buffer");
+        assert_eq!(ms(0, 1_200), 75.0);
+        assert_eq!(
+            ms(0, 1_680),
+            65.0,
+            "a late, larger block has less waiting before it"
+        );
+        assert_eq!(
+            ms(80, 1_200),
+            80.0,
+            "a longer reported delay includes the converter"
+        );
+    }
 }
