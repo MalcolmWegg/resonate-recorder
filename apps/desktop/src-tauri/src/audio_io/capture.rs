@@ -3,50 +3,70 @@
 //! sink, Always-Record and the bus monitor.
 
 use super::device_gap::DeviceGap;
+use super::keep_alive::{keep_alive, start_stream};
 use super::*;
 
-/// WASAPI keeps only about 20 ms by default and silently discards audio when the computer
-/// stalls longer than that. A larger buffer costs nothing: packets still arrive every 10 ms.
-const WASAPI_BUFFER_SECS: f64 = 0.5;
+/// Longer holes than this are not filled: the computer was asleep, or the input long gone.
+const MAX_FILL_SECS: u64 = 600;
+
+/// Audio went missing after `at` samples: the worker puts `samples` of silence there, so what
+/// follows still matches its timecode.
+#[derive(Clone, Copy)]
+pub(super) struct Hole {
+    at: u64,
+    samples: u64,
+}
 
 /// Real-time capture state owned by the `cpal` callback closure.
-struct RtCapture {
+pub(super) struct RtCapture {
     producer: rtrb::Producer<f32>,
+    holes: rtrb::Producer<Hole>,
+    /// Samples pushed to `producer` so far.
+    pushed: u64,
+    /// Lost samples not yet handed to `holes`.
+    missing: u64,
     scratch: Vec<f32>,
     tap: Arc<LiveMeterTap>,
     health: Arc<CaptureHealth>,
     channels: usize,
     sample_rate: u32,
-    /// Windows only: spots audio lost before it reached us.
-    gap: Option<DeviceGap>,
-    /// When the first packet was captured (WASAPI) or this stream was set up (ASIO).
+    gap: DeviceGap,
+    started: std::time::Instant,
+    /// WASAPI stamps every packet with the computer's clock.
+    wasapi: bool,
     first_packet: Option<cpal::StreamInstant>,
-    /// ASIO drivers' own time stamps are unreliable, so use the time each buffer arrives.
-    arrival_clock: Option<std::time::Instant>,
 }
 
 impl RtCapture {
-    fn check_gap(&mut self, samples: usize, captured: cpal::StreamInstant) {
+    fn lose(&mut self, samples: u64) {
+        self.health
+            .dropped_samples
+            .fetch_add(samples, Ordering::Relaxed);
+        self.missing += samples;
+    }
+
+    /// Notice audio that was lost before it reached us.
+    pub(super) fn check_gap(&mut self, samples: usize, ts: cpal::InputStreamTimestamp) {
         let ch = self.channels.max(1);
-        let Some(gap) = self.gap.as_mut() else {
-            return;
+        let at = if self.wasapi {
+            let first = self.first_packet.get_or_insert(ts.capture);
+            let at = ts.capture.duration_since(first).unwrap_or_default();
+            at.as_secs_f64()
+        } else {
+            // Elsewhere stamps start over after a hiccup. A packet holds everything up to now,
+            // unless the sound system says its audio is older still.
+            let age = ts.callback.duration_since(&ts.capture).unwrap_or_default();
+            let len = (samples / ch) as f64 / f64::from(self.sample_rate.max(1));
+            self.started.elapsed().as_secs_f64() - age.as_secs_f64().max(len)
         };
-        let at = match self.arrival_clock {
-            Some(start) => start.elapsed(),
-            None => captured
-                .duration_since(self.first_packet.get_or_insert(captured))
-                .unwrap_or_default(),
-        };
-        let lost = gap.packet(at.as_secs_f64(), samples / ch, self.sample_rate);
+        let lost = self.gap.packet(at, samples / ch, self.sample_rate);
         if lost > 0 {
-            self.health
-                .dropped_samples
-                .fetch_add(lost * ch as u64, Ordering::Relaxed);
+            self.lose(lost * ch as u64);
         }
     }
 
     #[inline]
-    fn process<T: Copy>(&mut self, data: &[T], conv: fn(T) -> f32) {
+    pub(super) fn process<T: Copy>(&mut self, data: &[T], conv: fn(T) -> f32) {
         let ch = self.channels.max(1);
         let frames = data.len() / ch;
         self.health.timing.on_callback(frames, self.sample_rate);
@@ -69,62 +89,46 @@ impl RtCapture {
         self.tap.push_interleaved_f32(buf, ch);
         let free = self.producer.slots();
         let fit = n.min(free - free % ch);
-        if fit < n {
-            self.health
-                .dropped_samples
-                .fetch_add((n - fit) as u64, Ordering::Relaxed);
-        }
         if fit > 0 {
-            let _ = self.producer.push_entire_slice(&buf[..fit]);
+            // Announce the hole before the audio that follows it.
+            let hole = Hole {
+                at: self.pushed,
+                samples: self.missing,
+            };
+            if hole.samples > 0 && self.holes.push(hole).is_ok() {
+                self.missing = 0;
+            }
+            if self.producer.push_entire_slice(&buf[..fit]).is_ok() {
+                self.pushed += fit as u64;
+            }
+        }
+        if fit < n {
+            self.lose((n - fit) as u64);
         }
     }
 }
 
-fn build_capture_stream<T>(
-    dev: &cpal::Device,
-    cfg: &cpal::StreamConfig,
-    mut rt: RtCapture,
-    conv: fn(T) -> f32,
-    health: Arc<CaptureHealth>,
-) -> Result<cpal::Stream, cpal::BuildStreamError>
-where
-    T: cpal::SizedSample + Copy + Send + 'static,
-{
-    dev.build_input_stream(
-        cfg,
-        move |data: &[T], info: &cpal::InputCallbackInfo| {
-            rt.check_gap(data.len(), info.timestamp().capture);
-            rt.process(data, conv);
-        },
-        move |err| {
-            eprintln!("resonate-desktop audio input error: {err}");
-            health.report_stream_error(err.to_string());
-        },
-        None,
-    )
-}
-
-fn conv_f32(s: f32) -> f32 {
+pub(super) fn conv_f32(s: f32) -> f32 {
     s
 }
-fn conv_i16(s: i16) -> f32 {
+pub(super) fn conv_i16(s: i16) -> f32 {
     f32::from(s) / 32_768.0
 }
-fn conv_u16(s: u16) -> f32 {
+pub(super) fn conv_u16(s: u16) -> f32 {
     (f32::from(s) - 32_768.0) / 32_768.0
 }
-fn conv_i32(s: i32) -> f32 {
+pub(super) fn conv_i32(s: i32) -> f32 {
     (f64::from(s) / 2_147_483_648.0) as f32
 }
-fn conv_u32(s: u32) -> f32 {
+pub(super) fn conv_u32(s: u32) -> f32 {
     ((f64::from(s) - 2_147_483_648.0) / 2_147_483_648.0) as f32
 }
-fn conv_f64(s: f64) -> f32 {
+pub(super) fn conv_f64(s: f64) -> f32 {
     s as f32
 }
 
 /// Choose a capture config at `desired_sr` if the device supports it, else the default.
-fn pick_input_config(
+pub(super) fn pick_input_config(
     dev: &cpal::Device,
     desired_sr: u32,
 ) -> Result<(cpal::SupportedStreamConfig, Option<String>), String> {
@@ -186,7 +190,6 @@ pub fn open_capture(req: OpenRequest) -> Result<OpenedStream, String> {
                 return;
             }
         };
-        let wasapi = cfg!(windows) && !dev.is_asio;
         let (cfg, warning) = match pick_input_config(&dev, desired_sample_rate) {
             Ok(v) => v,
             Err(e) => {
@@ -200,39 +203,27 @@ pub fn open_capture(req: OpenRequest) -> Result<OpenedStream, String> {
         tap.reset();
         let (producer, consumer) =
             rtrb::RingBuffer::<f32>::new(ch * sr as usize * CAPTURE_RING_SECS);
+        let (holes, hole_rx) = rtrb::RingBuffer::<Hole>::new(1024);
         let rt = RtCapture {
             producer,
+            holes,
+            pushed: 0,
+            missing: 0,
             scratch: vec![0.0; ch * 16_384],
             tap: Arc::clone(&tap),
             health: Arc::clone(&health),
             channels: ch,
             sample_rate: sr,
-            gap: cfg!(windows).then(Default::default),
+            gap: DeviceGap::default(),
+            started: std::time::Instant::now(),
+            wasapi: cfg!(windows) && !dev.is_asio,
             first_packet: None,
-            arrival_clock: dev.is_asio.then(std::time::Instant::now),
         };
-        let mut stream_cfg: cpal::StreamConfig = cfg.clone().into();
-        if wasapi {
-            let frames = (f64::from(sr) * WASAPI_BUFFER_SECS) as u32;
-            stream_cfg.buffer_size = cpal::BufferSize::Fixed(frames);
-        }
-        let h = Arc::clone(&health);
-        let stream_res = match cfg.sample_format() {
-            cpal::SampleFormat::F32 => build_capture_stream(&dev, &stream_cfg, rt, conv_f32, h),
-            cpal::SampleFormat::I16 => build_capture_stream(&dev, &stream_cfg, rt, conv_i16, h),
-            cpal::SampleFormat::U16 => build_capture_stream(&dev, &stream_cfg, rt, conv_u16, h),
-            cpal::SampleFormat::I32 => build_capture_stream(&dev, &stream_cfg, rt, conv_i32, h),
-            cpal::SampleFormat::U32 => build_capture_stream(&dev, &stream_cfg, rt, conv_u32, h),
-            cpal::SampleFormat::F64 => build_capture_stream(&dev, &stream_cfg, rt, conv_f64, h),
-            other => {
-                let _ = ready_tx.send(Err(format!("Unsupported sample format: {other:?}")));
-                return;
-            }
-        };
-        let stream = match stream_res {
+        let (back_tx, back_rx) = mpsc::channel();
+        let stream = match start_stream(&dev, &cfg, rt, &health, &back_tx) {
             Ok(s) => s,
             Err(e) => {
-                let _ = ready_tx.send(Err(format!("Failed to open audio stream: {e}")));
+                let _ = ready_tx.send(Err(e));
                 return;
             }
         };
@@ -241,6 +232,7 @@ pub fn open_capture(req: OpenRequest) -> Result<OpenedStream, String> {
         let worker = std::thread::spawn(move || {
             run_capture_worker(
                 consumer,
+                hole_rx,
                 ch,
                 sr,
                 worker_dsp,
@@ -250,16 +242,18 @@ pub fn open_capture(req: OpenRequest) -> Result<OpenedStream, String> {
                 cmd_rx,
             )
         });
-        if let Err(e) = stream.play() {
-            let _ = ready_tx.send(Err(format!("Failed to start audio stream: {e}")));
-            return;
-        }
         if ready_tx.send(Ok((ch, sr, warning))).is_err() {
             // Caller timed out and gave up; close immediately.
             return;
         }
-        let _ = stop_rx.recv();
-        drop(stream);
+        keep_alive(
+            (stream, dev),
+            &target_id,
+            (ch, sr),
+            &health,
+            (back_tx, back_rx),
+            &stop_rx,
+        );
         let _ = worker.join();
     });
 
@@ -303,6 +297,22 @@ struct WorkerSinks {
 }
 
 impl WorkerSinks {
+    /// Silence standing in for lost audio. Headphones never waited for it, so they skip it.
+    fn fill(&mut self, live_dsp: &LiveDspTap, samples: u64, ch: usize, sr: u32) {
+        if samples > MAX_FILL_SECS * u64::from(sr) * ch as u64 {
+            return;
+        }
+        let block = vec![0.0; ch * 4096];
+        let mut left = samples as usize - samples as usize % ch;
+        let bus = std::mem::take(&mut self.bus_slot);
+        while left > 0 {
+            let n = left.min(block.len());
+            self.process(live_dsp, &block[..n], ch, sr);
+            left -= n;
+        }
+        self.bus_slot = bus;
+    }
+
     fn process(&mut self, live_dsp: &LiveDspTap, block: &[f32], ch: usize, sr: u32) {
         if block.is_empty() {
             return;
@@ -339,6 +349,7 @@ impl WorkerSinks {
 #[allow(clippy::too_many_arguments)]
 fn run_capture_worker(
     mut cons: rtrb::Consumer<f32>,
+    mut holes: rtrb::Consumer<Hole>,
     ch: usize,
     sample_rate: u32,
     live_dsp: Arc<LiveDspTap>,
@@ -354,11 +365,29 @@ fn run_capture_worker(
         bus_slot,
         health,
     };
-    loop {
-        let moved = drain_ring(&mut cons, ch, &mut block);
-        if moved > 0 {
-            sinks.process(&live_dsp, &block, ch, sample_rate);
+    let mut done = 0u64;
+    let mut pump = |cons: &mut rtrb::Consumer<f32>, sinks: &mut WorkerSinks| {
+        let moved = drain_ring(cons, ch, &mut block);
+        let mut rest = &block[..];
+        while let Some(h) = holes
+            .peek()
+            .ok()
+            .copied()
+            .filter(|h| h.at <= done + rest.len() as u64)
+        {
+            let (before, after) = rest.split_at((h.at - done) as usize);
+            sinks.process(&live_dsp, before, ch, sample_rate);
+            sinks.fill(&live_dsp, h.samples, ch, sample_rate);
+            done = h.at;
+            rest = after;
+            let _ = holes.pop();
         }
+        sinks.process(&live_dsp, rest, ch, sample_rate);
+        done += rest.len() as u64;
+        moved
+    };
+    loop {
+        let moved = pump(&mut cons, &mut sinks);
         while let Ok(cmd) = cmd_rx.try_recv() {
             match cmd {
                 WorkerCmd::AttachRecord {
@@ -389,9 +418,7 @@ fn run_capture_worker(
                 }
                 WorkerCmd::DetachRecord { reply } => {
                     // Flush everything already captured into the take before detaching.
-                    if drain_ring(&mut cons, ch, &mut block) > 0 {
-                        sinks.process(&live_dsp, &block, ch, sample_rate);
-                    }
+                    pump(&mut cons, &mut sinks);
                     sinks.record_tx = None;
                     let _ = reply.send(());
                 }
@@ -410,15 +437,18 @@ fn run_capture_worker(
 mod tests {
     use super::*;
 
+    #[allow(clippy::type_complexity)]
     fn worker_fixture(
         ch: usize,
     ) -> (
         rtrb::Producer<f32>,
+        rtrb::Producer<Hole>,
         Sender<WorkerCmd>,
         Arc<LiveDspTap>,
         std::thread::JoinHandle<()>,
     ) {
         let (prod, cons) = rtrb::RingBuffer::<f32>::new(ch * 48_000);
+        let (hole_tx, holes) = rtrb::RingBuffer::new(16);
         let dsp = Arc::new(LiveDspTap::new(None));
         dsp.configure_stream(ch, 48_000);
         let (cmd_tx, cmd_rx) = mpsc::channel();
@@ -426,6 +456,7 @@ mod tests {
         let h = std::thread::spawn(move || {
             run_capture_worker(
                 cons,
+                holes,
                 ch,
                 48_000,
                 d,
@@ -435,7 +466,7 @@ mod tests {
                 cmd_rx,
             )
         });
-        (prod, cmd_tx, dsp, h)
+        (prod, hole_tx, cmd_tx, dsp, h)
     }
 
     /// Pre-roll + live audio must arrive as one contiguous, frame-aligned stream for
@@ -443,7 +474,7 @@ mod tests {
     #[test]
     fn preroll_handoff_is_contiguous_and_frame_aligned_for_odd_channel_counts() {
         for ch in [1usize, 2, 6, 10, 12] {
-            let (mut prod, cmd_tx, dsp, h) = worker_fixture(ch);
+            let (mut prod, _holes, cmd_tx, dsp, h) = worker_fixture(ch);
             // Sample value encodes (frame index * 100 + channel) so misalignment is detectable.
             let mut frame_idx = 0u64;
             let mut push_frames = |prod: &mut rtrb::Producer<f32>, n: usize| {
@@ -498,5 +529,48 @@ mod tests {
             drop(cmd_tx);
             let _ = h.join();
         }
+    }
+
+    /// Lost audio is replaced by silence exactly where it went missing, frame-aligned, so the
+    /// file stays as long as real time.
+    #[test]
+    fn lost_audio_becomes_silence_in_the_file() {
+        let (mut prod, mut holes, cmd_tx, _dsp, h) = worker_fixture(2);
+        let (tx, rx) = mpsc::sync_channel::<Vec<f32>>(1024);
+        let (reply, reply_rx) = mpsc::channel();
+        cmd_tx
+            .send(WorkerCmd::AttachRecord {
+                tx,
+                preroll_secs: 0,
+                reply,
+            })
+            .expect("attach");
+        reply_rx.recv().expect("attached");
+        for part in 1..=3u32 {
+            if part > 1 {
+                let at = u64::from(part - 1) * 2_000;
+                assert!(holes.push(Hole { at, samples: 9_000 }).is_ok());
+            }
+            prod.push_entire_slice(&[part as f32; 2_000]).expect("fits");
+        }
+        let (dreply, dreply_rx) = mpsc::channel();
+        cmd_tx
+            .send(WorkerCmd::DetachRecord { reply: dreply })
+            .expect("detach");
+        dreply_rx.recv().expect("detached");
+        let got: Vec<f32> = rx.try_iter().flatten().collect();
+        let mut want = Vec::new();
+        for (value, n) in [
+            (1.0, 2_000),
+            (0.0, 9_000),
+            (2.0, 2_000),
+            (0.0, 9_000),
+            (3.0, 2_000),
+        ] {
+            want.resize(want.len() + n, value);
+        }
+        assert!(got == want, "{} samples", got.len());
+        drop((prod, cmd_tx));
+        let _ = h.join();
     }
 }

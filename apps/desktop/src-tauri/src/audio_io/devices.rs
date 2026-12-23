@@ -70,6 +70,13 @@ fn named_devices(host: &cpal::Host, input: bool) -> Vec<(String, String, cpal::D
         .collect()
 }
 
+/// Listing devices opens each for a moment, so two threads doing it would find devices busy.
+fn one_at_a_time() -> std::sync::MutexGuard<'static, ()> {
+    static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    TURN.lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 /// A device ready to open. Keep it until its streams are gone: ASIO unloads its driver after.
 pub struct OpenDevice {
     dev: cpal::Device,
@@ -105,6 +112,7 @@ pub fn find_device(id: &str, input: bool) -> Result<OpenDevice, String> {
             _lease: Some(Box::new(lease)),
         });
     }
+    let _turn = one_at_a_time();
     named_devices(&cpal::default_host(), input)
         .into_iter()
         .find(|(dev_id, _, _)| dev_id == id)
@@ -139,6 +147,7 @@ pub(super) fn describe_device(
 
 /// List input (or output) devices with unique IDs, ASIO ones last.
 pub fn enumerate_devices(input: bool, id_prefix: &str) -> Vec<AudioDeviceDto> {
+    let _turn = one_at_a_time();
     let host = cpal::default_host();
     let backend = format!("{:?}", host.id());
     let def = if input {

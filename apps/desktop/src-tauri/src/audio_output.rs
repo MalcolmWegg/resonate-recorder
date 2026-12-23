@@ -5,7 +5,8 @@
 //! is needed. A requested device that is missing is an error — audio is never silently
 //! re-routed to the system default output (e.g. laptop speakers on set).
 
-use std::sync::mpsc::{self, Sender};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc::{self, RecvTimeoutError, Sender, TryRecvError};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -13,7 +14,8 @@ use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::SampleFormat;
 use tauri::State;
 
-use crate::audio_io::{enumerate_devices, find_device, AudioDeviceDto};
+use crate::audio_io::keep_alive::{Look, StallWatch, WATCH_EVERY};
+use crate::audio_io::{enumerate_devices, find_device, AudioDeviceDto, OpenDevice};
 use crate::bus_matrix::{
     OutputBusMixer, OutputBusOptionsPatchDto, OutputMatrixStateDto, TrackMixSendPatchDto,
 };
@@ -28,6 +30,14 @@ pub struct LiveAudioOutput {
     stop_tx: Option<Sender<()>>,
 }
 
+/// Sign of life of an output stream.
+#[derive(Default)]
+struct Pulse {
+    /// Blocks played so far.
+    played: AtomicU64,
+    failed: AtomicBool,
+}
+
 /// Render state owned by the output callback (pre-allocated scratch, no per-callback alloc).
 struct RtRender {
     mixer: Arc<Mutex<OutputBusMixer>>,
@@ -35,6 +45,8 @@ struct RtRender {
     scratch: Vec<f32>,
     channels: usize,
     sample_rate: u32,
+    /// So a stopped output is noticed.
+    pulse: Arc<Pulse>,
 }
 
 impl RtRender {
@@ -53,6 +65,7 @@ impl RtRender {
     }
 
     fn render_into<T: Copy>(&mut self, data: &mut [T], latency: Duration, conv: fn(f32) -> T) {
+        self.pulse.played.fetch_add(1, Ordering::Relaxed);
         if self.scratch.len() < data.len() {
             self.scratch.resize(data.len(), 0.0);
         }
@@ -90,6 +103,7 @@ fn build_output<T>(
 where
     T: cpal::SizedSample + Copy + Send + 'static,
 {
+    let pulse = Arc::clone(&rt.pulse);
     dev.build_output_stream(
         cfg,
         move |data: &mut [T], info: &cpal::OutputCallbackInfo| {
@@ -97,9 +111,87 @@ where
             let latency = ts.playback.duration_since(&ts.callback).unwrap_or_default();
             rt.render_into(data, latency, conv);
         },
-        |err| eprintln!("resonate-desktop audio output stream error: {err}"),
+        move |err| {
+            // A broken stream repeats its error thousands of times a second.
+            if !pulse.failed.swap(true, Ordering::Relaxed) {
+                eprintln!("resonate-desktop audio output stream error: {err}");
+            }
+        },
         None,
     )
+}
+
+fn live_message(name: &str, channels: usize, sample_rate: u32) -> String {
+    format!("LIVE HW OUT: {name} ({channels}ch @ {sample_rate} Hz)")
+}
+
+struct Opened {
+    /// Declared before `dev`, so the stream closes before its device.
+    _stream: cpal::Stream,
+    dev: OpenDevice,
+    name: String,
+    channels: usize,
+    sample_rate: u32,
+}
+
+/// Open and start the output `wanted`, or the system default. `known` saves looking for it.
+fn open_output(
+    wanted: Option<&str>,
+    known: Option<OpenDevice>,
+    mixer: &Arc<Mutex<OutputBusMixer>>,
+    rx: &Option<LiveBusRx>,
+    pulse: &Arc<Pulse>,
+) -> Result<Opened, String> {
+    let dev = match (known, wanted) {
+        (Some(d), _) => d,
+        (None, Some(id)) => find_device(id, false)
+            .map_err(|e| format!("{e} — HW OUT left OFF (no fallback to system default)"))?,
+        (None, None) => cpal::default_host()
+            .default_output_device()
+            .ok_or("No output device available")?
+            .into(),
+    };
+    let name = match wanted {
+        Some(id) => id.to_owned(),
+        None => dev.name().unwrap_or_else(|_| "Output".into()),
+    };
+    let cfg = dev
+        .default_output_config()
+        .map_err(|e| format!("Could not query output config: {e}"))?;
+    let channels = cfg.channels() as usize;
+    let sample_rate = cfg.sample_rate().0;
+    if let Ok(mut g) = mixer.lock() {
+        g.configure_sample_rate(sample_rate);
+    }
+    let sc: cpal::StreamConfig = cfg.clone().into();
+    let rt = RtRender {
+        mixer: Arc::clone(mixer),
+        rx: rx.clone(),
+        scratch: vec![0.0; channels.max(1) * 16_384],
+        channels,
+        sample_rate,
+        pulse: Arc::clone(pulse),
+    };
+    let stream = match cfg.sample_format() {
+        SampleFormat::F32 => build_output(&dev, &sc, rt, |s| s),
+        SampleFormat::I16 => build_output(&dev, &sc, rt, out_i16),
+        SampleFormat::U16 => build_output(&dev, &sc, rt, out_u16),
+        SampleFormat::I32 => build_output(&dev, &sc, rt, out_i32),
+        SampleFormat::U32 => build_output(&dev, &sc, rt, out_u32),
+        SampleFormat::F64 => build_output(&dev, &sc, rt, out_f64),
+        other => return Err(format!("Unsupported output sample format: {other:?}")),
+    }
+    .map_err(|e| format!("Failed to open output stream: {e}"))?;
+    stream
+        .play()
+        .map_err(|e| format!("Failed to start output stream: {e}"))?;
+    Ok(Opened {
+        _stream: stream,
+        dev,
+        name,
+        channels,
+        sample_rate,
+    })
 }
 
 impl LiveAudioOutput {
@@ -167,76 +259,53 @@ impl LiveAudioOutput {
         let (stop_tx, stop_rx) = mpsc::channel::<()>();
 
         std::thread::spawn(move || {
-            let device = match wanted.as_deref() {
-                Some(id) => match find_device(id, false) {
-                    Ok(d) => d,
-                    Err(e) => {
-                        let _ = ready_tx.send(Err(format!(
-                            "{e} — HW OUT left OFF (no fallback to system default)"
-                        )));
-                        return;
-                    }
-                },
-                None => match cpal::default_host().default_output_device() {
-                    Some(d) => d.into(),
-                    None => {
-                        let _ = ready_tx.send(Err("No output device available".into()));
-                        return;
-                    }
-                },
-            };
-            let name = wanted
-                .clone()
-                .unwrap_or_else(|| device.name().unwrap_or_else(|_| "Output".into()));
-            let cfg = match device.default_output_config() {
-                Ok(c) => c,
+            let pulse = Arc::new(Pulse::default());
+            let first = match open_output(wanted.as_deref(), None, &mixer, &rx, &pulse) {
+                Ok(o) => o,
                 Err(e) => {
-                    let _ = ready_tx.send(Err(format!("Could not query output config: {e}")));
+                    let _ = ready_tx.send(Err(e));
                     return;
                 }
             };
-            let channels = cfg.channels() as usize;
-            let sample_rate = cfg.sample_rate().0;
-            if let Ok(mut g) = mixer.lock() {
-                g.configure_sample_rate(sample_rate);
-            }
-            let stream_cfg: cpal::StreamConfig = cfg.clone().into();
-            let rt = RtRender {
-                mixer: Arc::clone(&mixer),
-                rx,
-                scratch: vec![0.0; channels.max(1) * 16_384],
-                channels,
-                sample_rate,
-            };
-            let built = match cfg.sample_format() {
-                SampleFormat::F32 => build_output(&device, &stream_cfg, rt, |s| s),
-                SampleFormat::I16 => build_output(&device, &stream_cfg, rt, out_i16),
-                SampleFormat::U16 => build_output(&device, &stream_cfg, rt, out_u16),
-                SampleFormat::I32 => build_output(&device, &stream_cfg, rt, out_i32),
-                SampleFormat::U32 => build_output(&device, &stream_cfg, rt, out_u32),
-                SampleFormat::F64 => build_output(&device, &stream_cfg, rt, out_f64),
-                other => {
-                    let _ =
-                        ready_tx.send(Err(format!("Unsupported output sample format: {other:?}")));
-                    return;
-                }
-            };
-            let stream = match built {
-                Ok(s) => s,
-                Err(e) => {
-                    let _ = ready_tx.send(Err(format!("Failed to open output stream: {e}")));
-                    return;
-                }
-            };
-            if let Err(e) = stream.play() {
-                let _ = ready_tx.send(Err(format!("Failed to start output stream: {e}")));
+            let name = first.name.clone();
+            if ready_tx
+                .send(Ok((name.clone(), first.channels, first.sample_rate)))
+                .is_err()
+            {
                 return;
             }
-            if ready_tx.send(Ok((name, channels, sample_rate))).is_err() {
-                return;
+            // Keep it running: open it again when the sound card stops taking audio.
+            let mut open = Some(first);
+            let mut watch = StallWatch::default();
+            while stop_rx.recv_timeout(WATCH_EVERY) == Err(RecvTimeoutError::Timeout) {
+                let look = watch.look(
+                    pulse.played.load(Ordering::Relaxed),
+                    pulse.failed.load(Ordering::Relaxed),
+                );
+                if !matches!(look, Look::Stopped | Look::StillStopped) {
+                    continue;
+                }
+                // Restarting the same device is quickest. If that did not help, find it afresh.
+                let dev = open.take().map(|o| o.dev);
+                pulse.failed.store(false, Ordering::Relaxed);
+                let again = dev.filter(|_| look == Look::Stopped);
+                let msg = match open_output(Some(&name), again, &mixer, &rx, &pulse) {
+                    Ok(o) => {
+                        let msg = live_message(&name, o.channels, o.sample_rate);
+                        open = Some(o);
+                        msg
+                    }
+                    Err(e) => format!("HW OUT stopped, trying again: {e}"),
+                };
+                if stop_rx.try_recv() != Err(TryRecvError::Empty) {
+                    break; // switched off meanwhile: leave its status alone
+                }
+                eprintln!("resonate-desktop audio output stopped: {msg}");
+                if let Ok(mut g) = mixer.lock() {
+                    g.state.live_stream_active = open.is_some();
+                    g.state.status_message = msg;
+                }
             }
-            let _ = stop_rx.recv();
-            drop(stream);
         });
 
         match ready_rx.recv_timeout(Duration::from_secs(3)) {
@@ -248,8 +317,7 @@ impl LiveAudioOutput {
                     g.state.selected_device_id = Some(format!("out:{name}"));
                     g.state.selected_device_name = name.clone();
                     g.state.output_channels = channels.max(2) as u16;
-                    g.state.status_message =
-                        format!("LIVE HW OUT: {name} ({channels}ch @ {sample_rate} Hz)");
+                    g.state.status_message = live_message(&name, channels, sample_rate);
                 })
             }
             Ok(Err(msg)) => self.with_state(|g| {

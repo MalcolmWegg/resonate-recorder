@@ -12,6 +12,7 @@ mod asio;
 mod capture;
 mod device_gap;
 mod devices;
+pub(crate) mod keep_alive;
 
 pub use capture::open_capture;
 pub use devices::{
@@ -239,7 +240,7 @@ impl CallbackTiming {
 /// Health counters shared by the callback, the worker, the stream error handler and the UI.
 #[derive(Default)]
 pub struct CaptureHealth {
-    /// Samples lost: thrown away by Windows, or because the callback->worker ring was full.
+    /// Samples lost: thrown away by the system, or because the callback->worker ring was full.
     pub dropped_samples: AtomicU64,
     /// Set when the stream reports an error (device unplugged, driver reset ...).
     pub stream_failed: AtomicBool,
@@ -264,6 +265,13 @@ impl CaptureHealth {
             *g = None;
         }
         self.timing.reset();
+    }
+
+    fn clear_stream_error(&self) {
+        self.stream_failed.store(false, Ordering::Relaxed);
+        if let Ok(mut g) = self.stream_error.lock() {
+            *g = None;
+        }
     }
 
     fn report_stream_error(&self, msg: String) {

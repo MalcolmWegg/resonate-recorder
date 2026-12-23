@@ -501,7 +501,7 @@ impl DesktopEngine {
         if dropped > 0 {
             let ch = self.audio.active_channels.max(1) as u64;
             let ms = dropped / ch * 1000 / u64::from(self.rec_sample_rate.max(1));
-            let msg = format!("AUDIO DROPOUT in this take: ~{ms} ms lost ({dropped} samples)");
+            let msg = format!("AUDIO DROPOUT in this take: ~{ms} ms lost, replaced with silence");
             self.push_banner("CRITICAL", BANNER_DROPOUT, &msg);
             notes = if notes.trim().is_empty() {
                 msg
