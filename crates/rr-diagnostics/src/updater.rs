@@ -253,11 +253,13 @@ fn fetch_plain_http(
         .map_err(|e| format!("offline/connect error: {e}"))?;
     let _ = stream.set_read_timeout(Some(timeout));
     let _ = stream.set_write_timeout(Some(timeout));
-    write!(
-        stream,
+    // In one piece: a server may answer and hang up before the last of several has arrived.
+    let request = format!(
         "GET {path} HTTP/1.1\r\nHost: {host_port}\r\nAccept: application/json\r\nUser-Agent: ResonateRecorder-UpdateCheck\r\nConnection: close\r\n\r\n"
-    )
-    .map_err(|e| format!("write error: {e}"))?;
+    );
+    stream
+        .write_all(request.as_bytes())
+        .map_err(|e| format!("write error: {e}"))?;
 
     let mut raw = Vec::new();
     stream

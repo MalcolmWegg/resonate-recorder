@@ -243,10 +243,11 @@ fn open_plain_http_stream(url_without_scheme: &str) -> Result<BufReader<TcpStrea
     let mut stream = TcpStream::connect(&addr)?;
     stream.set_read_timeout(Some(Duration::from_secs(15)))?;
     stream.set_write_timeout(Some(Duration::from_secs(10)))?;
-    write!(
-        stream,
+    // In one piece: a server may answer and hang up before the last of several has arrived.
+    let request = format!(
         "GET {path} HTTP/1.1\r\nHost: {host_port}\r\nConnection: close\r\nUser-Agent: ResonateRecorder\r\n\r\n"
-    )?;
+    );
+    stream.write_all(request.as_bytes())?;
     stream.flush()?;
 
     let mut reader = BufReader::new(stream);

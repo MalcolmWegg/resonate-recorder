@@ -113,7 +113,8 @@ fn whisper_model_catalog_install_sha256_verify_and_mock_http_download() {
     let server = thread::spawn(move || {
         if let Ok((mut stream, _)) = listener.accept() {
             let mut req = [0u8; 512];
-            let _ = stream.read(&mut req);
+            let n = stream.read(&mut req).unwrap_or(0);
+            assert!(req[..n].ends_with(b"\r\n\r\n"), "request came in pieces");
             let header = format!(
                 "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
                 payload_for_server.len()
