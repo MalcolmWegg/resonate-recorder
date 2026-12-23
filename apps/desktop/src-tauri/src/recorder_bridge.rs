@@ -308,7 +308,10 @@ impl DiskRecorder {
         let wav_format = WavFormat::new(track_count as u16, sample_rate, sample_fmt)
             .map_err(|e| format!("Invalid WAV format: {e}"))?;
         let (bext, ixml) = build_bwf_metadata(&params, sample_rate, &wav_format);
-        let config = WriterConfig::new(wav_format, bext, ixml);
+        let mut config = WriterConfig::new(wav_format, bext, ixml);
+        // Forced onto the drive every second, so a power cut costs no more than that. Slow drives
+        // only hold up their own thread.
+        config.flush_interval_secs = 1;
         let sources: Vec<usize> = params.armed_tracks.iter().map(|t| t.3).collect();
         let map = ChannelMap::new(
             params.input_channels,

@@ -284,8 +284,8 @@ Sections 4.1 to 4.5 are the design. The desktop app (`apps/desktop/src-tauri`) w
 - **STOP** waits at most 4 s. A drive that needs longer finishes on its own and is checked afterwards.
 - **Lost audio** (interface unplugged, computer stalled) is replaced by silence of the same length, so
   everything after it stays in sync. The alert and the take's notes give the amount.
-- **Power cut or crash** (`take_journal.rs`): files are forced onto the drive every 5 s, which is the most that
-  can be lost. At the next start the cut-off take is repaired in place, on both drives, added to the take list
+- **Power cut or crash** (`take_journal.rs`): files are forced onto the drive every second, so about a second
+  is the most that can be lost. At the next start the cut-off take is repaired in place, on both drives, added to the take list
   and marked. Nothing is renamed and there is no dialog.
 - **After a restart** folders, format, patching, arming, timecode and headphone settings are as before.
   Hardware outputs, including LTC OUT, always start OFF.
