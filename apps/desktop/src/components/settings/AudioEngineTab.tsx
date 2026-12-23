@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { cmdListAudioDevices, cmdSelectAudioDevice, cmdSetAudioFormat, cmdSetMeterBallistics } from '../../ipc/commands';
 import { useLayoutStore } from '../../stores/layoutStore';
 import type { AudioDeviceList } from '../../ipc/types';
+import { testHeadphones } from '../../stores/headphoneTest';
 import { useTransportStore } from '../../stores/transportStore';
 import { useOutputMatrixStore } from '../../stores/outputMatrixStore';
 import { applySnapshot, refreshFromBackend } from '../../ipc/backendSync';
@@ -14,6 +15,7 @@ export function AudioEngineTab() {
     sampleRate,
     bitDepth,
     fps,
+    toneActive,
     holdToneOnRec,
     setSampleRate,
     setBitDepth,
@@ -109,7 +111,7 @@ export function AudioEngineTab() {
 
       <div className="px-2.5 py-1.5 bg-bg-inset border border-border-soft flex items-center justify-between">
         <span className={devices?.liveActive ? 'text-status-ok font-bold' : 'text-status-warn'}>
-          {devices?.statusMessage ?? 'Browser Preview Mode (no native OS audio host)'}
+          {devices?.statusMessage ?? 'Looking for audio interfaces…'}
         </span>
         {errorMsg && <span className="text-status-rec font-bold">{errorMsg}</span>}
       </div>
@@ -254,27 +256,10 @@ export function AudioEngineTab() {
         </div>
         <button
           type="button"
-          disabled={testingHp}
+          disabled={testingHp || isRec || toneActive}
           onClick={() => {
             setTestingHp(true);
-            try {
-              const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-              if (AudioCtx) {
-                const ctx = new AudioCtx();
-                const osc = ctx.createOscillator();
-                const gain = ctx.createGain();
-                osc.frequency.value = 1000;
-                gain.gain.value = 0.08;
-                osc.connect(gain);
-                gain.connect(ctx.destination);
-                osc.start();
-                osc.stop(ctx.currentTime + 1.0);
-                window.setTimeout(() => void ctx.close(), 1100);
-              }
-            } catch {
-              // ignore headless audio context errors
-            }
-            window.setTimeout(() => setTestingHp(false), 1000);
+            void testHeadphones().finally(() => setTestingHp(false));
           }}
           className={`hw-key px-3 py-1.5 text-[11px] font-mono ${
             testingHp ? 'border-status-ok text-status-ok' : 'border-border-active text-border-active'

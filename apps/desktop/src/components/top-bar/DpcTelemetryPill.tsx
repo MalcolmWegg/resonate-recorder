@@ -20,7 +20,9 @@ export function DpcTelemetryPill() {
       ? 'border-status-rec text-status-rec'
       : snap.sev === 'AMBER'
         ? 'border-status-warn text-status-warn'
-        : 'border-status-ok text-status-ok';
+        : snap.sev === 'NONE'
+          ? 'border-border-hard text-text-muted'
+          : 'border-status-ok text-status-ok';
 
   return (
     <div
@@ -28,7 +30,7 @@ export function DpcTelemetryPill() {
       title="Real-time audio callback DPC/ISR jitter (P99 / Peak)"
     >
       <span className="inline-block w-2 h-2 bg-current" />
-      <span>DPC {snap.p99}µs</span>
+      <span>DPC {snap.sev === 'NONE' ? '--' : `${snap.p99}µs`}</span>
     </div>
   );
 }

@@ -6,6 +6,7 @@ const STORAGE_KEY = 'resonate.layout.v1';
 interface PersistedLayout {
   theme: ThemeMode;
   uiScale: UiScale;
+  tcFontSize: 48 | 64;
   rowDensity: RowDensity;
   meterOrientation: 'horizontal' | 'vertical';
   meterDecayDbPerSec: number;
@@ -42,12 +43,10 @@ function syncThemeAttr(theme: ThemeMode): void {
 
 interface LayoutStoreState extends PersistedLayout {
   activeView: ActiveView;
-  tcFontSize: 48 | 64;
   compactRows: boolean;
   reportModalOpen: boolean;
   shortcutsOpen: boolean;
   guestLocked: boolean;
-  guestPin: string;
   statusMessage: string;
   setActiveView: (view: ActiveView) => void;
   toggleTheme: () => void;
@@ -83,6 +82,7 @@ function persistFrom(s: LayoutStoreState): void {
   savePersisted({
     theme: s.theme,
     uiScale: s.uiScale,
+    tcFontSize: s.tcFontSize,
     rowDensity: s.rowDensity,
     meterOrientation: s.meterOrientation,
     meterDecayDbPerSec: s.meterDecayDbPerSec,
@@ -96,7 +96,7 @@ export const useLayoutStore = create<LayoutStoreState>((set, get) => ({
   activeView: 'cart',
   theme: initialTheme,
   uiScale: saved.uiScale ?? 100,
-  tcFontSize: 48,
+  tcFontSize: saved.tcFontSize === 64 ? 64 : 48,
   rowDensity: initialRowDensity,
   meterOrientation: saved.meterOrientation ?? 'horizontal',
   meterDecayDbPerSec: saved.meterDecayDbPerSec ?? 54,
@@ -107,7 +107,6 @@ export const useLayoutStore = create<LayoutStoreState>((set, get) => ({
   reportModalOpen: false,
   shortcutsOpen: false,
   guestLocked: false,
-  guestPin: '482190',
   // Last UI event; the footer prefixes the live transport state itself.
   statusMessage: '',
   setActiveView: (activeView) => set({ activeView }),
@@ -126,7 +125,10 @@ export const useLayoutStore = create<LayoutStoreState>((set, get) => ({
     set({ uiScale, statusMessage: `UI Scale set to ${uiScale}%` });
     persistFrom(get());
   },
-  setTcFontSize: (tcFontSize) => set({ tcFontSize }),
+  setTcFontSize: (tcFontSize) => {
+    set({ tcFontSize });
+    persistFrom(get());
+  },
   setRowDensity: (rowDensity) => {
     set({ rowDensity, compactRows: rowDensity === 'compact', statusMessage: `Track rows: ${rowDensity.toUpperCase()}` });
     persistFrom(get());

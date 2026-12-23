@@ -30,9 +30,10 @@ pub fn render_reaper_rpp(data: &RollReportData) -> Result<String> {
     let _ = writeln!(
         out,
         "  SMPTESYNC 0 {} 100 40 1000 300 0 0 1 0 0",
-        rpp_fps_code(p.fps)
+        rpp_sync_rate(p.fps)
     );
-    out.push_str("  TIMEMODE 5 5 -1 30 0 0 -1\n");
+    let (base, kind) = rpp_time_base(p.fps);
+    let _ = writeln!(out, "  TIMEMODE 5 5 -1 {base} {kind} 0 -1");
     let _ = writeln!(
         out,
         "  NOTES 0 0\n  |Resonate Recorder Review Session — {} / Roll {}\n  |Mixer: {} | Boom: {}\n",
@@ -153,14 +154,27 @@ fn samples_to_seconds(samples: u64, sample_rate: u32) -> f64 {
     }
 }
 
-fn rpp_fps_code(fps: FrameRate) -> u8 {
+/// Project frame rate as REAPER stores it: whole frames per second, and 0 = exactly that,
+/// 1 = 29.97 drop frame, 2 = 0.1 % slower without dropping (23.976, 29.97 ND).
+fn rpp_time_base(fps: FrameRate) -> (u8, u8) {
     match fps {
-        FrameRate::Fps23_976 => 4,
-        FrameRate::Fps24 => 0,
-        FrameRate::Fps25 => 1,
-        FrameRate::Fps29_97Df => 2,
-        FrameRate::Fps29_97Ndf => 5,
-        FrameRate::Fps30 => 3,
+        FrameRate::Fps23_976 => (24, 2),
+        FrameRate::Fps24 => (24, 0),
+        FrameRate::Fps25 => (25, 0),
+        FrameRate::Fps29_97Df => (30, 1),
+        FrameRate::Fps29_97Ndf => (30, 2),
+        FrameRate::Fps30 => (30, 0),
+    }
+}
+
+/// Frames per second in the timecode synchronisation settings.
+fn rpp_sync_rate(fps: FrameRate) -> &'static str {
+    match fps {
+        FrameRate::Fps23_976 => "23.976024",
+        FrameRate::Fps24 => "24",
+        FrameRate::Fps25 => "25",
+        FrameRate::Fps29_97Df | FrameRate::Fps29_97Ndf => "29.970030",
+        FrameRate::Fps30 => "30",
     }
 }
 

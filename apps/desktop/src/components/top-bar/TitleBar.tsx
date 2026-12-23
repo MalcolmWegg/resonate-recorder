@@ -22,7 +22,7 @@ const SCALES: UiScale[] = [85, 100, 115, 130];
 export function TitleBar() {
   const [menuOpen, setMenuOpen] = useState(false);
   const project = useSlateStore((s) => s.project);
-  const { sampleRate, bitDepth, prepMode, togglePrepMode } = useTransportStore();
+  const { sampleRate, bitDepth } = useTransportStore();
   const {
     activeView,
     setActiveView,
@@ -107,9 +107,9 @@ export function TitleBar() {
           aria-expanded={menuOpen}
           onClick={() => setMenuOpen((v) => !v)}
           className={`hw-key px-2 min-h-[30px] text-xs font-mono ${
-            menuOpen || prepMode || guestLocked ? 'border-border-active text-border-active' : 'text-text-secondary'
+            menuOpen || guestLocked ? 'border-border-active text-border-active' : 'text-text-secondary'
           }`}
-          title="Secondary Controls (Prep, UI Scale, Guest PIN, Shortcuts)"
+          title="Secondary Controls (UI Scale, Guest Lock, Shortcuts)"
         >
           ⋮
         </button>
@@ -120,19 +120,6 @@ export function TitleBar() {
             aria-label="Secondary Top Bar Controls"
             className="absolute right-0 top-[36px] z-50 w-[196px] bg-bg-panel border border-border-hard p-1.5 flex flex-col gap-1 font-mono text-[11px]"
           >
-            <button
-              type="button"
-              role="menuitem"
-              onClick={() => {
-                togglePrepMode();
-                setMenuOpen(false);
-              }}
-              className={`hw-key px-2 py-1.5 text-left ${
-                prepMode ? 'border-status-warn text-status-warn' : 'text-text-secondary'
-              }`}
-            >
-              MODE: {prepMode ? 'PREP ON' : 'LIVE'}
-            </button>
             <button
               type="button"
               role="menuitem"
@@ -152,7 +139,7 @@ export function TitleBar() {
                 guestLocked ? 'border-status-warn text-status-warn' : 'text-text-secondary'
               }`}
             >
-              GUEST PIN: {guestLocked ? 'LOCKED' : 'UNLOCKED'}
+              GUEST LOCK: {guestLocked ? 'ON' : 'OFF'}
             </button>
             <button
               type="button"

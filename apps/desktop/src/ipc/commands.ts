@@ -29,6 +29,7 @@ export const cmdSetSlate = (payload: {
   notes?: string;
   wildArmed?: boolean;
 }) => invokeBridge<FullStateSnapshot>('set_slate', payload);
+export const cmdSetProject = (name: string) => invokeBridge<string>('set_project', { name });
 export const cmdSetTrackArm = (index: number, armed: boolean) =>
   invokeBridge<FullStateSnapshot>('set_track_arm', { index, armed });
 export const cmdSyncTracks = (armed: boolean[], solo: boolean[], pfl: boolean[]) =>
@@ -38,8 +39,8 @@ export const cmdSetTrackSolo = (index: number, additive: boolean) =>
 export const cmdClearAllClips = () => invokeBridge<void>('clear_all_clips');
 export const cmdToggleTone = () => invokeBridge<FullStateSnapshot>('toggle_tone');
 export const cmdRequestUiClose = () => invokeBridge<boolean>('request_ui_close');
-export const cmdExportReport = (format: ReportFormat) =>
-  invokeBridge<ReportExportResult>('export_report', { format: format.toLowerCase() });
+export const cmdExportReport = (format: ReportFormat, roll: string) =>
+  invokeBridge<ReportExportResult>('export_report', { format: format.toLowerCase(), roll });
 export const cmdRunPreflight = () => invokeBridge<PreflightReport>('run_preflight_audit');
 
 export const cmdGetRuntimeEnv = (projectDir?: string, strictNda?: boolean) =>
@@ -208,6 +209,8 @@ export const cmdSetTrackDsp = (patch: {
   hpfHz?: number;
   phaseInvert?: boolean;
   duganMode?: 'AUTO' | 'MANUAL' | 'OFF';
+  duganWeightDb?: number;
+  stereoLinkedNext?: boolean;
 }) => invokeBridge<void>('set_track_dsp', { patch });
 export const cmdSetMonitorState = (patch: {
   source?: string;
@@ -215,6 +218,7 @@ export const cmdSetMonitorState = (patch: {
   levelPct?: number;
   mixLimiterEnabled?: boolean;
   meterTap?: string;
+  holdToneOnRec?: boolean;
 }) => invokeBridge<void>('set_monitor_state', { patch });
 
 /** Rejects (with the backend's reason) if refused, e.g. while recording. */

@@ -207,3 +207,13 @@ fn report_builds_cleanly_from_sqlite_take_records() {
     let csv = render_sound_report_csv(&data).expect("render CSV from TakeRecord");
     assert!(csv.contains("9A_T01.WAV"));
 }
+
+#[test]
+fn drop_frame_durations_skip_the_dropped_numbers() {
+    let df = |secs: f64| rr_reports::format_duration_tc(secs, FrameRate::Fps29_97Df);
+    assert_eq!(df(600.0), "00:10:00;00");
+    assert_eq!(df(3600.0), "01:00:00;00");
+    assert_eq!(df(60.06), "00:01:00;02");
+    let ndf = rr_reports::format_duration_tc(25.0 * 3600.0 + 1.5, FrameRate::Fps24);
+    assert_eq!(ndf, "25:00:01:12");
+}

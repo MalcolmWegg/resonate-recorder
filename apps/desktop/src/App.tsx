@@ -21,6 +21,7 @@ import { TimecodePanel } from './components/timecode/TimecodePanel';
 import { TitleBar } from './components/top-bar/TitleBar';
 import { useHotkeys } from './hooks/useHotkeys';
 import { useMeterLoop } from './hooks/useMeterLoop';
+import { useShowBeat } from './hooks/useShowBeat';
 import { useLiveScriptFollow } from './hooks/useLiveScriptFollow';
 import { useSidesAutoFollow } from './hooks/useSidesAutoFollow';
 import { useSidesSession } from './hooks/useSidesSession';
@@ -30,11 +31,12 @@ import { useStartupStore } from './stores/startupStore';
 export function App() {
   useHotkeys();
   useMeterLoop();
+  useShowBeat();
   useSidesSession();
   useSidesAutoFollow();
   useLiveScriptFollow();
 
-  const { activeView, uiScale, takeBrowserOpen, guestLocked, guestPin, toggleGuestLock } =
+  const { activeView, uiScale, takeBrowserOpen, guestLocked, toggleGuestLock } =
     useLayoutStore();
   const ready = useStartupStore((s) => s.ready);
   const isPopoutSides =
@@ -101,17 +103,18 @@ export function App() {
         >
           <div className="bg-bg-panel border border-status-warn p-4 max-w-sm w-full flex flex-col gap-3 font-mono text-xs">
             <div className="text-status-warn font-bold uppercase">
-              GUEST MODE ACTIVE — READ-ONLY CART LOCK
+              CART LOCKED — SETTINGS, TRACKS AND SLATE
             </div>
             <div className="text-text-secondary">
-              Recording controls & metadata edits are locked. Session PIN: {guestPin}
+              Space or F9 still rolls and stops, Ctrl+R rolls, Ctrl+Space stops, F7 and F8 talk.
+              There is no PIN: anybody can unlock.
             </div>
             <button
               type="button"
               onClick={toggleGuestLock}
               className="hw-key min-h-[44px] border-status-warn text-status-warn"
             >
-              UNLOCK MIXER ACCESS
+              UNLOCK
             </button>
           </div>
         </div>

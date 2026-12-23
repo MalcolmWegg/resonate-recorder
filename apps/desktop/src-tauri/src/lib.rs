@@ -31,9 +31,11 @@ pub mod playback_bridge;
 pub mod recorder_bridge;
 pub mod recorder_meta;
 pub mod report_bridge;
+pub mod rescue_commands;
 pub mod runtime_bridge;
 pub mod seed;
 pub mod sides_session;
+pub mod single_instance;
 pub mod take_journal;
 pub mod take_ops_bridge;
 pub mod take_verify;
@@ -58,6 +60,11 @@ use crate::engine_bridge::DesktopEngine;
 
 /// Launch the Tauri v2 application wired to `DesktopEngine` and the 60fps meter emitter.
 pub fn run() {
+    let config_dir = rr_storage::resolve_current_exe_paths(None, false).config_dir;
+    let Some(only_copy) = single_instance::claim(&config_dir) else {
+        return;
+    };
+    let settings_problem = app_settings::problem();
     let settings = app_settings::load();
     let shared = Arc::new(Mutex::new(DesktopEngine::with_folders(
         settings.primary_dir.as_deref(),
@@ -66,10 +73,17 @@ pub fn run() {
     let emitter_engine = Arc::clone(&shared);
     let restore_engine = Arc::clone(&shared);
     if let Ok(mut g) = shared.lock() {
+        if let Some(problem) = settings_problem {
+            g.push_banner("CRITICAL", "SETTINGS", problem);
+        }
         if let Some(cart) = &settings.cart {
             g.restore_cart(cart);
         }
         g.restore_tc(settings.tc.clone());
+        // Starts as soon as the interface is open (`reconfigure_always_record`).
+        if let Some(tape) = &settings.always_record {
+            g.always_record.config = tape.clone();
+        }
         if let Some(id) = g.recovered_take.take() {
             take_verify::spawn_take_verification(Arc::clone(&shared), id);
         }
@@ -108,14 +122,27 @@ pub fn run() {
             );
             cart_setup::keep_saved(Arc::clone(&restore_engine), settings.cart.clone());
             drive_space::watch(Arc::clone(&restore_engine));
+            let front = app.handle().clone();
+            std::thread::spawn(move || loop {
+                std::thread::sleep(Duration::from_secs(1));
+                if only_copy.asked_to_show() {
+                    if let Some(w) = front.get_webview_window("main") {
+                        let _ = w.unminimize();
+                        let _ = w.set_focus();
+                    }
+                }
+            });
             let handle = app.handle().clone();
             let eng = Arc::clone(&emitter_engine);
             std::thread::spawn(move || loop {
                 std::thread::sleep(Duration::from_millis(16));
                 if let Ok(mut guard) = eng.lock() {
                     let frame = guard.tick_meters();
-                    if guard.take_tc_moved() {
-                        // Always-Record stamps its files from the clock it was armed with.
+                    let behind =
+                        guard.audio.live_active && guard.always_record.is_behind(&guard.state);
+                    if guard.take_tc_moved() || behind {
+                        // Always-Record stamps its files from the clock it was armed with, and
+                        // records the tracks and inputs it was armed with.
                         commands::reconfigure_always_record(&mut guard);
                     }
                     let _ = handle.emit("meter-frame", frame);
@@ -125,13 +152,26 @@ pub fn run() {
         })
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                // A pop-out may close at any time. Only the main window ends the program.
+                if window.label() != "main" {
+                    return;
+                }
+                let mut stay = false;
                 let state = window.state::<SharedEngine>();
                 if let Ok(mut guard) = state.0.lock() {
                     if guard.check_ui_close().is_err() {
+                        stay = true;
                         api.prevent_close();
                         let _ = window.emit("state-sync", guard.state.clone());
                     }
                 };
+                if !stay {
+                    for (label, pop_out) in window.app_handle().webview_windows() {
+                        if label != "main" {
+                            let _ = pop_out.destroy();
+                        }
+                    }
+                }
             }
         })
         .invoke_handler(tauri::generate_handler![
@@ -147,6 +187,7 @@ pub fn run() {
             commands::mark_false_take,
             commands::step_scene,
             commands::set_slate,
+            commands::set_project,
             commands::sync_tracks,
             commands::set_track_arm,
             commands::set_track_solo,
@@ -159,8 +200,8 @@ pub fn run() {
             commands::get_always_record_config,
             commands::set_always_record_config,
             commands::get_always_record_status,
-            commands::rescue_missed_take,
-            commands::rescue_missed_take_by_tc,
+            rescue_commands::rescue_missed_take,
+            rescue_commands::rescue_missed_take_by_tc,
             monitor_commands::set_track_dsp,
             monitor_commands::set_monitor_state,
             audio_output::list_output_devices,
@@ -212,8 +253,10 @@ pub fn run() {
         ]);
 
     match builder.build(tauri::generate_context!()) {
-        Ok(app) => app.run(|_, event| {
+        Ok(app) => app.run(|app, event| {
             if let tauri::RunEvent::Exit = event {
+                let engine = Arc::clone(&app.state::<SharedEngine>().0);
+                persistence_bridge::save_later(move || cart_setup::save_now(&engine));
                 persistence_bridge::finish_saving(Duration::from_secs(10));
             }
         }),

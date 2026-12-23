@@ -17,6 +17,46 @@ fn rfc6455_accept_key_matches_standard_vector() {
     );
 }
 
+/// A tablet whose page is asleep keeps its connection open but takes nothing from it.
+#[test]
+fn a_sleeping_tablet_does_not_hold_up_the_cart() {
+    let (tx, _rx) = unbounded();
+    let cfg = HttpServerConfig {
+        bind_mode: BindMode::LocalhostOnly,
+        port: 0,
+        read_only_companion: true,
+        initial_pin: None,
+    };
+    let server = HttpControlServer::start(cfg, tx).expect("start server");
+    let addr = server.local_addr();
+    let mut asleep = TcpStream::connect(addr).expect("connect");
+    let hello = format!(
+        "GET /ws HTTP/1.1\r\nHost: {addr}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\
+         Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n"
+    );
+    asleep.write_all(hello.as_bytes()).expect("upgrade");
+    std::thread::sleep(Duration::from_millis(500));
+
+    let (done_tx, done) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        // 64 MB in all: far more than the system keeps for a page that does not read.
+        let status = ControlStatus {
+            notes: "x".repeat(1 << 20),
+            ..ControlStatus::default()
+        };
+        for _ in 0..64 {
+            let _ = server.update_status(status.clone());
+        }
+        server.shutdown();
+        let _ = done_tx.send(());
+    });
+    assert!(
+        done.recv_timeout(Duration::from_secs(20)).is_ok(),
+        "the cart waits for the tablet for ever"
+    );
+    drop(asleep);
+}
+
 #[test]
 fn live_websocket_status_push_ping_pong_and_command_dispatch() {
     let (tx, rx) = unbounded();

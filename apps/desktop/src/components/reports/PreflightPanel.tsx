@@ -86,7 +86,7 @@ export function PreflightPanel() {
 
       <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-border-soft">
         <span className="font-mono text-[11px] text-text-secondary uppercase">
-          DIT DRIVE VERIFICATION & SAFE EJECT
+          {desktop ? 'RECORDING DRIVES' : 'DIT DRIVE VERIFICATION & SAFE EJECT'}
         </span>
         {desktop ? (
           <div className="flex flex-wrap items-center gap-1.5">

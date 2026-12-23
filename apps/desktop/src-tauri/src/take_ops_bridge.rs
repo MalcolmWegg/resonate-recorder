@@ -5,12 +5,12 @@ use std::fs;
 use std::path::Path;
 use std::process::Command;
 
-use rr_bwf::{read_metadata, resolve_collision, retag_file, RetagMode, RetagUpdate};
+use rr_bwf::{read_metadata, resolve_collision, retag_file, IxmlMetadata, RetagUpdate};
 use serde::Deserialize;
 
 use crate::types::{FullStateDto, TakeDto, UiTransportState};
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RetagTakeReq {
     pub take_id: String,
@@ -51,10 +51,9 @@ pub fn set_track_input_state(
     Ok(())
 }
 
-pub fn retag_take_on_disk(state: &mut FullStateDto, req: RetagTakeReq) -> Result<String, String> {
-    if state.transport == UiTransportState::Recording {
-        return Err("Deferred: cannot rewrite BWF header while recording".into());
-    }
+/// Change a take in the take list, also while the next one rolls. The files follow in the
+/// background (`take_verify::spawn_retag`).
+pub fn edit_take(state: &mut FullStateDto, req: RetagTakeReq) -> Result<TakeDto, String> {
     let take = state
         .takes
         .iter_mut()
@@ -78,45 +77,87 @@ pub fn retag_take_on_disk(state: &mut FullStateDto, req: RetagTakeReq) -> Result
     }
     if let Some(false_take) = req.false_take {
         take.false_take = false_take;
+        if false_take {
+            take.circled = false;
+        }
     }
     if let Some(notes) = req.notes {
         take.notes = notes;
     }
 
-    let Some(file_path) = take.file_path.clone() else {
-        return Ok("Updated take metadata in session log".into());
-    };
-    let path = Path::new(&file_path);
-    if !path.is_file() {
-        return Ok("Updated take metadata in session log (file not on disk)".into());
-    }
-    let mode_str = write_take_tags(path, take)?;
-    // Keep the mirror copy identical (metadata edits must reach both drives).
-    let mut mirror_note = String::new();
-    if let Some(bp) = take.backup_path.clone() {
-        let bpath = Path::new(&bp);
-        if bpath.is_file() {
-            write_take_tags(bpath, take).map_err(|e| format!("backup copy: {e}"))?;
-            mirror_note = " + backup".into();
-        }
-    }
-    Ok(format!(
-        "Re-tagged {}{mirror_note} ({mode_str})",
-        take.filename
-    ))
+    Ok(take.clone())
 }
 
-/// Rewrite one file's iXML/BEXT from the take's slate fields.
-fn write_take_tags(path: &Path, take: &TakeDto) -> Result<&'static str, String> {
-    let existing = read_metadata(path).map_err(|e| format!("read BWF metadata: {e}"))?;
-    let mut ixml = existing.ixml.unwrap_or_default();
+/// Bring the tags inside a take's files (main and backup copy) in line with the take list.
+/// `Ok(false)` = they already were.
+pub fn write_take_files(take: &TakeDto) -> Result<bool, String> {
+    let on_disk = |p: &Option<String>| {
+        let p = Path::new(p.as_deref()?).to_path_buf();
+        p.is_file().then_some(p)
+    };
+    let Some(main) = on_disk(&take.file_path) else {
+        return Ok(false);
+    };
+    let (mut changed, uid) = write_take_tags(&main, take, None)?;
+    if let Some(copy) = on_disk(&take.backup_path) {
+        let (c, _) = write_take_tags(&copy, take, Some(&uid))
+            .map_err(|e| format!("backup copy {}: {e}", copy.display()))?;
+        changed |= c;
+    }
+    Ok(changed)
+}
+
+/// True if both files are copies of one recording. A swapped backup drive may hold another one
+/// under the same name.
+fn same_recording(main: &Path, copy: &Path) -> bool {
+    let uid = |p: &Path| read_metadata(p).ok()?.ixml.map(|x| x.file_uid);
+    uid(main).is_some_and(|id| uid(copy) == Some(id))
+}
+
+/// The tags the file should have by the take list (`None` = it has them).
+fn wanted_tags(old: &IxmlMetadata, take: &TakeDto) -> Option<IxmlMetadata> {
+    let mut ixml = old.clone();
     ixml.scene = take.scene.clone();
     ixml.take = format!("{:02}", take.take);
     ixml.circled = take.circled;
     ixml.wild_track = take.wild_track;
+    ixml.false_take = take.false_take;
     ixml.note = take.notes.clone();
+    // Renamed during the take: the file was begun with the old names.
+    if take.track_names.len() == ixml.tracks.len() {
+        for (track, name) in ixml.tracks.iter_mut().zip(&take.track_names) {
+            track.name.clone_from(name);
+        }
+    }
+    (ixml != *old).then_some(ixml)
+}
 
-    let mode = retag_file(
+/// True if the main file does not say what the take list says.
+pub fn tags_are_behind(take: &TakeDto) -> bool {
+    let Some(path) = take.file_path.as_deref() else {
+        return false;
+    };
+    let meta = read_metadata(path).ok();
+    meta.is_some_and(|m| wanted_tags(&m.ixml.unwrap_or_default(), take).is_some())
+}
+
+/// Rewrite one file's iXML/BEXT from the take list, if anything differs. `twin_of` = the file
+/// ID it must have: a swapped backup drive may hold another recording under the same name.
+fn write_take_tags(
+    path: &Path,
+    take: &TakeDto,
+    twin_of: Option<&str>,
+) -> Result<(bool, String), String> {
+    let existing = read_metadata(path).map_err(|e| format!("read BWF metadata: {e}"))?;
+    let old = existing.ixml.unwrap_or_default();
+    let uid = old.file_uid.clone();
+    if twin_of.is_some_and(|other| other != uid) {
+        return Err("it is another recording of the same name and was left alone".into());
+    }
+    let Some(ixml) = wanted_tags(&old, take) else {
+        return Ok((false, uid));
+    };
+    retag_file(
         path,
         RetagUpdate {
             bext: existing.bext.unwrap_or_default(),
@@ -126,11 +167,18 @@ fn write_take_tags(path: &Path, take: &TakeDto) -> Result<&'static str, String> 
         },
     )
     .map_err(|e| format!("BWF re-tag failed: {e}"))?;
+    Ok((true, uid))
+}
 
-    Ok(match mode {
-        RetagMode::InPlace => "in-place JUNK fast-path",
-        RetagMode::AtomicRewrite => "atomic rewrite",
-    })
+/// Move a file into `_DeletedTakes/` beside it. Nothing is ever deleted.
+fn archive(src: &Path) -> Result<(), String> {
+    let trash_dir = src
+        .parent()
+        .unwrap_or_else(|| Path::new("."))
+        .join("_DeletedTakes");
+    fs::create_dir_all(&trash_dir).map_err(|e| format!("create _DeletedTakes folder: {e}"))?;
+    let dst = resolve_collision(&trash_dir.join(src.file_name().unwrap_or_default()));
+    fs::rename(src, &dst).map_err(|e| format!("archive take to _DeletedTakes: {e}"))
 }
 
 pub fn trash_take_on_disk(state: &mut FullStateDto, take_id: &str) -> Result<String, String> {
@@ -142,25 +190,41 @@ pub fn trash_take_on_disk(state: &mut FullStateDto, take_id: &str) -> Result<Str
         .iter()
         .position(|t| t.id == take_id)
         .ok_or_else(|| format!("take {take_id} not found"))?;
-    let removed = state.takes.remove(pos);
-
-    if let Some(file_path) = removed.file_path {
-        let src = Path::new(&file_path);
-        if src.is_file() {
-            let parent = src.parent().unwrap_or_else(|| Path::new("."));
-            let trash_dir = parent.join("_DeletedTakes");
-            fs::create_dir_all(&trash_dir)
-                .map_err(|e| format!("create _DeletedTakes folder: {e}"))?;
-            let fname = src
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_else(|| removed.filename.clone());
-            let dst = resolve_collision(&trash_dir.join(fname));
-            fs::rename(src, &dst).map_err(|e| format!("archive take to _DeletedTakes: {e}"))?;
-            return Ok(format!("Moved {} to _DeletedTakes/", removed.filename));
+    let Some(take) = state.takes.get(pos).cloned() else {
+        return Err(format!("take {take_id} not found"));
+    };
+    // Both copies, and the row only goes when the main file has gone.
+    let on_disk = |p: &Option<String>| p.as_deref().is_some_and(|p| Path::new(p).is_file());
+    let name = &take.filename;
+    let mut msg = format!("Removed {name} from session log");
+    let main = take
+        .file_path
+        .as_deref()
+        .filter(|_| on_disk(&take.file_path));
+    let copy = take
+        .backup_path
+        .as_deref()
+        .filter(|_| on_disk(&take.backup_path));
+    let twins = match (main, copy) {
+        (Some(m), Some(c)) => same_recording(Path::new(m), Path::new(c)),
+        _ => false,
+    };
+    if let Some(main) = main {
+        archive(Path::new(main))?;
+        msg = format!("Moved {name} to _DeletedTakes/");
+    }
+    if let Some(copy) = copy {
+        let done = if twins {
+            archive(Path::new(copy))
+        } else {
+            Err("it could not be told that it is the same recording".to_owned())
+        };
+        if let Err(e) = done {
+            msg.push_str(&format!(". The backup copy is still there: {e}"));
         }
     }
-    Ok(format!("Removed {} from session log", removed.filename))
+    state.takes.remove(pos);
+    Ok(msg)
 }
 
 #[cfg(target_os = "windows")]
@@ -220,6 +284,10 @@ pub fn pick_folder_native(title: &str) -> Result<Option<String>, String> {
 }
 
 #[cfg(test)]
+#[path = "take_edit_tests.rs"]
+mod edit_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::engine_bridge::DesktopEngine;
@@ -243,7 +311,7 @@ mod tests {
         engine.state.takes[0].file_path = Some(wav_path.to_string_lossy().into_owned());
         let tid = engine.state.takes[0].id.clone();
 
-        let msg = retag_take_on_disk(
+        let edited = edit_take(
             &mut engine.state,
             RetagTakeReq {
                 take_id: tid.clone(),
@@ -255,8 +323,8 @@ mod tests {
                 notes: Some("Clean alt".into()),
             },
         )
-        .expect("retag");
-        assert!(msg.contains("Re-tagged"));
+        .expect("edit");
+        assert!(write_take_files(&edited).expect("retag"));
 
         let meta = read_metadata(&wav_path).expect("read back");
         let ixml = meta.ixml.expect("ixml");

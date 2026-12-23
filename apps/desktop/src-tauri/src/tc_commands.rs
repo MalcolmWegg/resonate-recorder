@@ -4,14 +4,14 @@
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use rr_timecode::{Timecode, UserBits};
+use rr_timecode::{FrameRate, Timecode, UserBits};
 use serde::Deserialize;
 use tauri::State;
 
 use crate::commands::SharedEngine;
-use crate::engine_bridge::{DesktopEngine, BANNER_LTC_LOST};
+use crate::engine_bridge::{DesktopEngine, BANNER_FPS_MISMATCH, BANNER_LTC_LOST};
 use crate::ltc_out::LtcTarget;
-use crate::tc_clock::{local_date_time_strings, parse_frame_rate};
+use crate::tc_clock::{local_date_time_strings, parse_frame_rate, tc_str_to_samples};
 use crate::tc_engine::{TapPos, TcInput, TcReading};
 use crate::tc_settings::{TcMode, TcSettings, UbitsConfig};
 use crate::types::FullStateDto;
@@ -34,6 +34,9 @@ pub enum TcAction {
     Jam,
 }
 
+/// Lost sound has been replaced with silence by then: what still differs is the LTC.
+const LOST_SOUND_BACK_SECS: u64 = 3;
+
 fn unix_us() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -45,9 +48,22 @@ impl DesktopEngine {
     pub fn restore_tc(&mut self, settings: TcSettings) {
         let rate = parse_frame_rate(&self.state.fps);
         self.tc.restore(settings, rate, unix_us());
+        self.skip_recovered_take();
         self.persist_tc = true;
-        self.tc_saved_at = Some(Instant::now());
+        self.tc_saved_at = Some((Instant::now(), self.tc.source()));
         self.sync_tc_state();
+    }
+
+    fn skip_recovered_take(&mut self) {
+        let newest = self.state.takes.first();
+        let Some(t) = newest.filter(|t| Some(&t.id) == self.recovered_take.as_ref()) else {
+            return;
+        };
+        let sr = self.effective_sample_rate();
+        if let Ok(start) = tc_str_to_samples(&t.tc_start, &self.state.fps, sr) {
+            let frames = (t.duration_secs * f64::from(sr)).round() as u64;
+            self.tc.continue_after(start, frames);
+        }
     }
 
     fn sync_tc_state(&mut self) {
@@ -68,6 +84,7 @@ impl DesktopEngine {
                 .set_ltc_channel(self.ltc_input_channel());
         }
         let ltc = live.then(|| self.audio.live_dsp.ltc_snapshot());
+        self.warn_about_ltc_rate(ltc.as_ref().and_then(|l| l.rate?.other_than(rate)));
         let tap = live.then(|| self.audio.live_dsp.position()).flatten();
         let tod = self.clock.tod_samples_since_midnight(sample_rate);
         // Read after the tap, so the capture position is never "in the future".
@@ -101,6 +118,23 @@ impl DesktopEngine {
         reading
     }
 
+    /// Q8: never change the project's rate, but never call a wrong one locked without a word.
+    pub(crate) fn warn_about_ltc_rate(&mut self, other: Option<FrameRate>) {
+        let follows = matches!(self.tc.settings.mode, TcMode::FollowLtc | TcMode::JamOnce);
+        match other.filter(|_| follows) {
+            Some(ltc) => self.push_banner(
+                "WARNING",
+                BANNER_FPS_MISMATCH,
+                &format!(
+                    "FPS MISMATCH: the LTC runs at {}, the project at {}. Change one of them before you roll",
+                    ltc.label(),
+                    self.state.fps
+                ),
+            ),
+            None => self.clear_banner(BANNER_FPS_MISMATCH),
+        }
+    }
+
     /// Per-tick side effects: steer LTC OUT, warn about a loss while rolling, save the clock.
     pub(crate) fn publish_tc(&mut self, r: &TcReading) {
         let target = LtcTarget {
@@ -114,22 +148,32 @@ impl DesktopEngine {
         if let Ok(mut mixer) = self.audio_out.mixer.try_lock() {
             mixer.set_ltc_target(target);
         }
-        if self.is_recording() && self.tc.lost_in_take && !r.locked {
-            self.push_banner(
-                "WARNING",
-                BANNER_LTC_LOST,
-                "LTC LOST — still rolling, counting on from the last good frame",
-            );
+        let warn = if !self.is_recording() {
+            None
+        } else if self.tc.jumped_in_take(LOST_SOUND_BACK_SECS) {
+            Some("TC JUMPED: the LTC moved while rolling. This take keeps the TC it started with")
+        } else if self.tc.lost_in_take && !r.locked {
+            Some("LTC LOST — still rolling, counting on from the last good frame")
         } else {
-            self.clear_banner(BANNER_LTC_LOST);
+            None
+        };
+        match warn {
+            Some(text) => self.push_banner("WARNING", BANNER_LTC_LOST, text),
+            None => self.clear_banner(BANNER_LTC_LOST),
         }
-        if self.persist_tc && self.tc_saved_at.is_none_or(|t| t.elapsed() >= SAVE_EVERY) {
+        if self.persist_tc && self.tc_save_due() {
             self.save_tc();
         }
     }
 
+    /// Every 30 s, and at once when LTC takes over: a crash soon after must still know about it.
+    fn tc_save_due(&self) -> bool {
+        self.tc_saved_at
+            .is_none_or(|(at, source)| at.elapsed() >= SAVE_EVERY || source != self.tc.source())
+    }
+
     fn save_tc(&mut self) {
-        self.tc_saved_at = Some(Instant::now());
+        self.tc_saved_at = Some((Instant::now(), self.tc.source()));
         let mut tc = self.tc.settings.clone();
         tc.saved = self.tc.saved(&self.state.fps, unix_us());
         // Off the meter thread: a slow system disk must never stall the display.
@@ -150,7 +194,13 @@ impl DesktopEngine {
     pub fn set_tc_config(&mut self, mode: TcMode, ubits: UbitsConfig) -> Result<(), String> {
         self.tc_unlocked()?;
         let ubits = ubits.validated()?;
+        self.clock.resync();
         self.update_tc();
+        // Pressing TIME OF DAY again sets it from the computer clock again.
+        let same = mode == self.tc.settings.mode && ubits == self.tc.settings.ubits;
+        if same && mode == TcMode::TimeOfDay {
+            self.tc.rejam_tod();
+        }
         self.tc.set_mode(mode);
         self.tc.settings.ubits = ubits;
         self.tc_saved_at = None;
@@ -160,6 +210,7 @@ impl DesktopEngine {
 
     pub fn tc_action(&mut self, action: &TcAction) -> Result<(), String> {
         self.tc_unlocked()?;
+        self.clock.resync();
         self.update_tc();
         match action {
             TcAction::Set { tc } => {

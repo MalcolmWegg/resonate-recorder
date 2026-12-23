@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { HwOutKeys } from '../common/HwOutKeys';
 import { InUseOption } from '../common/InUseOption';
 import { TalkKey } from '../common/TalkKey';
-import { useOutputMatrixStore } from '../../stores/outputMatrixStore';
+import { chosenDeviceId, useOutputMatrixStore } from '../../stores/outputMatrixStore';
 import { BusLevelBar } from './BusLevelBar';
 import { TalkbackMicPicker } from './TalkbackMicPicker';
 
@@ -15,8 +15,9 @@ const OUT_CHANNELS = Array.from({ length: 16 }, (_, i) => i + 1);
 export function OutputMatrixPanel() {
   const [hoverRow, setHoverRow] = useState<number | null>(null);
   const [hoverCol, setHoverCol] = useState<number | null>(null);
-  const { matrix, devices, refresh, setEnabled, setBusRoute, patchOptions } =
+  const { matrix, devices, refresh, setEnabled, pickDevice, setBusRoute, patchOptions } =
     useOutputMatrixStore();
+  const chosenId = useOutputMatrixStore(chosenDeviceId);
 
   useEffect(() => {
     void refresh();
@@ -31,20 +32,14 @@ export function OutputMatrixPanel() {
 
           <select
             aria-label="Hardware Output Device"
-            value={matrix.selectedDeviceId ?? devices[0]?.id ?? ''}
+            value={chosenId ?? ''}
             onChange={(e) => {
-              const id = e.target.value;
-              if (matrix.enabled) {
-                void setEnabled(true, id);
-              } else {
-                useOutputMatrixStore.setState((s) => ({
-                  matrix: { ...s.matrix, selectedDeviceId: id },
-                }));
-              }
+              pickDevice(e.target.value);
+              if (matrix.enabled) void setEnabled(true);
             }}
             className="bg-bg-inset border border-border-hard text-text-primary font-mono text-xs px-2 py-1.5 min-h-[36px] max-w-[280px]"
           >
-            <InUseOption id={matrix.selectedDeviceId} listed={devices} />
+            <InUseOption id={chosenId} listed={devices} />
             {devices.map((d) => (
               <option key={d.id} value={d.id}>
                 {d.name} ({d.channels}ch · {d.sampleRate / 1000}k)
@@ -70,7 +65,7 @@ export function OutputMatrixPanel() {
                 ? 'bg-status-warn text-bg-base border-status-warn'
                 : 'text-text-secondary'
             }`}
-            title="Route 50 Hz Thumper / Earwig Click to THUMPER bus"
+            title="Steady 50 Hz tone on the THUMPER bus. It does not follow Show Playback, and carries no click"
           >
             {matrix.thumperOutEnabled ? 'THUMPER: ON' : 'THUMPER: OFF'}
           </button>
@@ -91,7 +86,8 @@ export function OutputMatrixPanel() {
               {OUT_CHANNELS.map((ch) => (
                 <th
                   key={ch}
-                  className={`px-1 py-2 text-center border-r border-border-hard/40 min-w-[44px] ${hoverCol === ch ? "bg-status-accent/25 text-status-accent font-bold" : "text-text-secondary"}`}
+                  title={ch > matrix.outputChannels ? `This output has only ${matrix.outputChannels} channels` : undefined}
+                  className={`px-1 py-2 text-center border-r border-border-hard/40 min-w-[44px] ${ch > matrix.outputChannels ? 'line-through opacity-40' : ''} ${hoverCol === ch ? "bg-status-accent/25 text-status-accent font-bold" : "text-text-secondary"}`}
                 >
                   OUT {ch}
                 </th>
@@ -143,7 +139,9 @@ export function OutputMatrixPanel() {
                           title={active ? `Click to unpatch ${route.busLabel} from OUT ${ch}` : undefined}
                           onClick={() => void setBusRoute(route.busIndex, active ? 0 : ch)}
                           className={`w-full h-[42px] font-bold text-xs flex items-center justify-center cursor-pointer ${
-                            active
+                            active && ch > matrix.outputChannels
+                              ? 'bg-bg-inset text-status-warn'
+                              : active
                               ? 'bg-status-accent text-text-inverse'
                               : isTarget
                                 ? 'bg-status-accent/30 ring-2 ring-inset ring-status-accent text-status-accent'

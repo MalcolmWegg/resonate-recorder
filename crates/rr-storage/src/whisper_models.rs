@@ -4,7 +4,7 @@ use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
 use sha2::{Digest, Sha256};
@@ -102,7 +102,7 @@ pub fn download_whisper_model(
         )));
     }
 
-    let mut child = Command::new("curl")
+    let child = Command::new("curl")
         .args([
             "--fail",
             "--location",
@@ -110,32 +110,53 @@ pub fn download_whisper_model(
             "--show-error",
             "--connect-timeout",
             "10",
+            // Give up when nothing has come for half a minute.
+            "--speed-limit",
+            "1000",
+            "--speed-time",
+            "30",
             &url,
         ])
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()?;
 
-    let mut stdout = child.stdout.take().ok_or_else(|| {
-        StorageError::InvalidConfig("failed to capture curl stdout stream".to_owned())
-    })?;
-    let install_res = install_model_from_reader(
+    install_model_from_reader(
         models_dir,
         model_id,
-        &mut stdout,
+        &mut CurlOutput(child),
         expected_sha256,
         MAX_WHISPER_MODEL_BYTES,
-    );
-    let output = child.wait_with_output()?;
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        let _ = remove_whisper_model(models_dir, model_id);
-        return Err(StorageError::InvalidConfig(format!(
-            "model download failed: {}",
-            stderr.trim()
-        )));
+    )
+}
+
+/// What curl fetches. A download that breaks off ends in an error and not like a complete
+/// file, so it never replaces a model that is already there.
+struct CurlOutput(Child);
+
+impl Read for CurlOutput {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let n = match &mut self.0.stdout {
+            Some(out) => out.read(buf)?,
+            None => 0,
+        };
+        if n > 0 || buf.is_empty() || self.0.wait()?.success() {
+            return Ok(n);
+        }
+        let mut why = String::new();
+        if let Some(err) = &mut self.0.stderr {
+            let _ = err.read_to_string(&mut why);
+        }
+        let why = format!("model download failed: {}", why.trim());
+        Err(std::io::Error::other(why))
     }
-    install_res
+}
+
+impl Drop for CurlOutput {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
 }
 
 /// Remove an installed Whisper model file (and any leftover `.part` file) from `models_dir`.

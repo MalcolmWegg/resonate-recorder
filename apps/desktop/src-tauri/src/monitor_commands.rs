@@ -9,6 +9,8 @@ use crate::engine_bridge::DesktopEngine;
 use crate::monitor_bus::MonitorControls;
 
 pub const METER_POST: &str = "POST_FADER";
+/// The output that is switched on does not play.
+pub const BANNER_HW_OUT: &str = "HW_OUT";
 
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -18,6 +20,8 @@ pub struct TrackDspPatchDto {
     pub hpf_hz: Option<f32>,
     pub phase_invert: Option<bool>,
     pub dugan_mode: Option<String>,
+    pub dugan_weight_db: Option<f32>,
+    pub stereo_linked_next: Option<bool>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -29,15 +33,28 @@ pub struct MonitorPatchDto {
     pub mix_limiter_enabled: Option<bool>,
     /// `PRE_FADER` (what is recorded) or `POST_FADER` (what the mix gets).
     pub meter_tap: Option<String>,
+    /// Keep the 1 kHz tone running when REC starts (Q49).
+    pub hold_tone_on_rec: Option<bool>,
 }
 
 impl DesktopEngine {
     pub fn set_track_dsp(&mut self, patch: TrackDspPatchDto) -> Result<(), String> {
+        let pairs = |i: usize| self.state.tracks.get(i).is_some_and(|t| !t.ltc_channel);
+        if patch.stereo_linked_next == Some(true) && !(pairs(patch.index) && pairs(patch.index + 1))
+        {
+            return Err("this track has no neighbour to link with".into());
+        }
         let t = self
             .state
             .tracks
             .get_mut(patch.index)
             .ok_or_else(|| format!("track index {} out of range", patch.index))?;
+        if let Some(on) = patch.stereo_linked_next {
+            t.stereo_linked_next = on;
+        }
+        if let Some(db) = patch.dugan_weight_db {
+            t.dugan_weight_db = db.clamp(-12.0, 12.0);
+        }
         if let Some(db) = patch.gain_db {
             t.gain_db = db.clamp(-24.0, 24.0);
         }
@@ -54,6 +71,9 @@ impl DesktopEngine {
     }
 
     pub fn set_monitor(&mut self, patch: MonitorPatchDto) {
+        if let Some(on) = patch.hold_tone_on_rec {
+            self.state.hold_tone_on_rec = on;
+        }
         let m = &mut self.state.monitor;
         if let Some(source) = patch.source {
             m.source = source;
@@ -78,15 +98,25 @@ impl DesktopEngine {
     pub(crate) fn publish_monitor(&mut self) {
         self.meters.post_fader = self.state.monitor.meter_tap == METER_POST;
         let controls = MonitorControls::of(&self.state);
+        let inputs = if self.audio.live_active {
+            self.audio.active_channels
+        } else {
+            0
+        };
         let Ok(mut mixer) = self.audio_out.mixer.try_lock() else {
             return; // next tick
         };
+        if mixer.state.talkback_input.is_some_and(|mic| mic >= inputs) {
+            // The mic's input is gone: nobody hears it, so its key must not stay lit.
+            mixer.state.slate_active = false;
+            mixer.state.private_line_active = false;
+        }
         mixer.monitor.apply(controls);
         mixer.take_levels(&mut self.meters.mix);
         let open = (mixer.state.slate_active, mixer.state.private_line_active);
         let shown = &mut self.state.monitor;
         if open != (shown.slate_active, shown.private_line_active) {
-            // Closed by the mixer itself (outputs off, IFB 2 shared): the keys must go dark too.
+            // Closed without the key (outputs off, IFB 2 shared, input gone): it goes dark too.
             (shown.slate_active, shown.private_line_active) = open;
             self.state_rev = self.state_rev.wrapping_add(1);
         }
@@ -97,6 +127,26 @@ impl DesktopEngine {
             } else {
                 0.0
             };
+        }
+        let lost = (mixer.state.sounding() && !mixer.state.live_stream_active)
+            .then(|| mixer.state.status_message.clone());
+        drop(mixer);
+        self.show_lost_output(lost);
+    }
+
+    /// `lost` = why the output that is switched on does not play.
+    fn show_lost_output(&mut self, lost: Option<String>) {
+        let shown = self.state.banners.iter().any(|b| b.code == BANNER_HW_OUT);
+        if lost.is_some() != shown {
+            self.bump_state_rev(); // the HW OUT and LTC OUT keys change as well
+        }
+        match lost {
+            Some(why) => self.push_banner(
+                "CRITICAL",
+                BANNER_HW_OUT,
+                &format!("NO SOUND OR TIMECODE GOES OUT: {why}"),
+            ),
+            None => self.clear_banner(BANNER_HW_OUT),
         }
     }
 }

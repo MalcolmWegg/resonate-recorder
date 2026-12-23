@@ -78,3 +78,33 @@ fn actions_decode_from_the_ui_shape() {
     );
     assert_eq!(j(r#"{"kind":"jam"}"#), TcAction::Jam);
 }
+
+#[test]
+fn ltc_at_another_rate_is_called_out_only_while_it_matters() {
+    let (mut e, dir) = engine("rate");
+    let warned = |e: &DesktopEngine| e.state.banners.iter().any(|b| b.code == "FPS_MISMATCH");
+    e.warn_about_ltc_rate(Some(FrameRate::Fps24));
+    assert!(warned(&e));
+    let b = e.state.banners.iter().find(|b| b.code == "FPS_MISMATCH");
+    assert!(b.is_some_and(|b| b.message.contains("LTC runs at 24, the project at 23.976")));
+    e.warn_about_ltc_rate(None);
+    assert!(!warned(&e));
+    e.set_tc_config(TcMode::TimeOfDay, UbitsConfig::default())
+        .expect("mode");
+    e.warn_about_ltc_rate(Some(FrameRate::Fps24));
+    assert!(!warned(&e), "nothing follows the LTC");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// A crash soon after the clock changed must still find it: it used to be saved every 30 s only.
+#[test]
+fn a_clock_with_a_new_source_is_saved_at_once() {
+    let mut e = DesktopEngine::new();
+    e.set_tc_config(TcMode::FreeRun, UbitsConfig::default())
+        .expect("mode");
+    let before = e.tc.source();
+    e.tc_saved_at = Some((Instant::now(), before));
+    assert!(!e.tc_save_due());
+    e.tc_saved_at = Some((Instant::now(), None));
+    assert!(e.tc_save_due(), "it was saved before there was a clock");
+}

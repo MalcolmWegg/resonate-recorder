@@ -63,7 +63,7 @@ export function MixerFaderStrip({ track }: MixerFaderStripProps) {
   const sendIfb2 = send?.sendIfb2 ?? false;
 
   const panLabel =
-    pan <= -0.15 ? `L${Math.round(-pan * 100)}` : pan >= 0.15 ? `R${Math.round(pan * 100)}` : 'C';
+    pan <= -0.025 ? `L${Math.round(-pan * 100)}` : pan >= 0.025 ? `R${Math.round(pan * 100)}` : 'C';
   const stripeColor = track.customColor ?? (track.index < 2 ? '#EF4444' : DEFAULT_STRIPE);
   const duganActive = track.duganMode && track.duganMode !== 'OFF';
 
@@ -76,7 +76,7 @@ export function MixerFaderStrip({ track }: MixerFaderStripProps) {
       <div className="px-1.5 py-1 border-b border-border-hard/70 bg-bg-surface">
         <div className="flex items-center justify-between text-[9px] text-text-muted">
           <span className="flex items-center gap-1">
-            <span>BWF {String(track.index + 1).padStart(2, '0')}</span>
+            <span>TRK {String(track.index + 1).padStart(2, '0')}</span>
             {track.armed && <span className="w-1.5 h-1.5 rounded-full bg-status-rec" title="Armed" />}
           </span>
           <span className="flex items-center gap-1">

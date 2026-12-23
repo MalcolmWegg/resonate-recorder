@@ -1,9 +1,7 @@
 //! Remote-control action dispatch + status for the LAN Companion, real `rr-playback` Auto-BPM
 //! analysis, and real rolling-RAM Time-Machine rehearsal BWF capture.
 
-use rr_bwf::{
-    BextChunk, BwfReader, BwfWriter, IxmlMetadata, SampleFormat, WavFormat, WriterConfig,
-};
+use rr_bwf::{BwfReader, BwfWriter, IxmlMetadata, SampleFormat, WavFormat, WriterConfig};
 use rr_control::{ControlAction, ControlStatus};
 use rr_playback::detect_bpm;
 use serde::Serialize;
@@ -13,6 +11,7 @@ use tauri::State;
 
 use crate::commands::SharedEngine;
 use crate::engine_bridge::DesktopEngine;
+use crate::take_ops_bridge::{edit_take, RetagTakeReq};
 use crate::talk_commands::TalkKey;
 use crate::types::UiTransportState;
 
@@ -64,13 +63,33 @@ pub(crate) fn build_control_status(engine: &DesktopEngine) -> ControlStatus {
     }
 }
 
-/// Apply a remote action. Returns the id of a take that this action just finished (so the
-/// caller can start its SHA-256 verification), if any.
+/// Circle the newest finished take, or take the circle away. Its files follow in the background.
+fn circle_newest(engine: &mut DesktopEngine) -> Result<(), String> {
+    let newest = engine.state.takes.first();
+    let newest = newest.ok_or("there is no take to circle")?;
+    let edit = RetagTakeReq {
+        take_id: newest.id.clone(),
+        circled: Some(!newest.circled),
+        ..RetagTakeReq::default()
+    };
+    let take = edit_take(&mut engine.state, edit)?;
+    let folder = std::path::PathBuf::from(engine.recorder_primary_dir());
+    crate::persistence_bridge::persist_take_and_manifest(&take, &engine.state, &folder);
+    Ok(())
+}
+
+/// Apply a remote action. Returns the id of a take that this action just finished or marked
+/// (so the caller can tag its files and start the SHA-256 verification), if any.
 pub(crate) fn dispatch_control_action(
     engine: &mut DesktopEngine,
     action: ControlAction,
 ) -> Option<String> {
     let newest_before = engine.state.takes.first().map(|t| t.id.clone());
+    // Marking a stopped take as false changes its files too.
+    let marks_file = matches!(
+        action,
+        ControlAction::MarkFalseTake | ControlAction::MarkCircle
+    );
     let result: Result<(), String> = match action {
         ControlAction::Record => engine.start_record().map(|_| ()),
         ControlAction::Stop => engine.stop_record().map(|_| ()),
@@ -99,9 +118,28 @@ pub(crate) fn dispatch_control_action(
         ControlAction::SetTrackArm { track, armed } => {
             engine.set_track_arm(track, armed).map(|_| ())
         }
-        ControlAction::SetTrackSolo { track, .. } => {
-            engine.set_track_solo(track, true);
+        ControlAction::SetTrackSolo { track, solo } => {
+            if engine
+                .state
+                .tracks
+                .get(track)
+                .is_some_and(|t| t.solo != solo)
+            {
+                engine.set_track_solo(track, true);
+            }
             Ok(())
+        }
+        ControlAction::ClearSolos => {
+            engine.state.tracks.iter_mut().for_each(|t| t.solo = false);
+            Ok(())
+        }
+        ControlAction::MarkWildTrack => {
+            let wild = !engine.state.wild_armed;
+            engine.set_slate(None, None, None, None, Some(wild))
+        }
+        ControlAction::MarkCircle => circle_newest(engine),
+        ControlAction::UpdateMetadata(p) if p.circled.is_none() && p.false_take.is_none() => {
+            engine.set_slate(p.scene, p.take, p.roll, p.notes, p.wild_track)
         }
         ControlAction::SetTrackName { track, name } => {
             crate::take_ops_bridge::set_track_name_state(&mut engine.state, track, name)
@@ -110,7 +148,8 @@ pub(crate) fn dispatch_control_action(
         ControlAction::SlateLatchToggle => engine.toggle_talk(TalkKey::Slate),
         ControlAction::PrivateLinePtt { active } => engine.set_talk(TalkKey::PrivateLine, active),
         ControlAction::PrivateLineLatchToggle => engine.toggle_talk(TalkKey::PrivateLine),
-        _ => Ok(()),
+        // Never let a button look as if it had worked.
+        other => Err(format!("{other:?} is not possible by remote control")),
     };
     match result {
         Ok(()) => engine.clear_banner("REMOTE"),
@@ -119,7 +158,9 @@ pub(crate) fn dispatch_control_action(
     // Tell the UI to re-read backend state (it changed outside a UI command).
     engine.bump_state_rev();
     let newest = engine.state.takes.first().map(|t| t.id.clone());
-    (newest != newest_before).then_some(newest).flatten()
+    (marks_file || newest != newest_before)
+        .then_some(newest)
+        .flatten()
 }
 
 #[tauri::command]
@@ -149,8 +190,8 @@ pub fn save_live_time_machine(
         .lock()
         .map_err(|_| "engine lock poisoned".to_owned())?;
     let want_secs = duration_secs.unwrap_or(30).clamp(2, 60);
-    let end_abs = guard.audio.live_dsp.abs_frames();
-    let (live_buf, ch, sr) = guard.audio.live_dsp.snapshot_last_secs(want_secs);
+    // Sound and position under one lock, or the TimeReference is a block off.
+    let (live_buf, ch, sr, end_abs) = guard.audio.live_dsp.snapshot_tail(want_secs);
     if live_buf.is_empty() || ch == 0 {
         return Err(
             "No live input is buffered — select an audio interface before saving the Time-Machine"
@@ -181,6 +222,7 @@ pub fn save_live_time_machine(
         wild_track: true,
         note: "Time-Machine Rehearsal Capture".into(),
         tracks: crate::always_record_rescue::input_tracks(channels),
+        speed: crate::recorder_meta::speed_info(&guard.state.fps, sample_rate),
         ..IxmlMetadata::default()
     };
     let frames = (samples.len() / usize::from(channels.max(1))) as u64;
@@ -189,10 +231,10 @@ pub fn save_live_time_machine(
         sample_rate,
     );
     let end_tr = guard.capture_time_reference(end_abs);
-    let bext = BextChunk {
-        time_reference: (end_tr + day - frames % day) % day,
-        ..BextChunk::default()
-    };
+    let bext = crate::recorder_meta::bext_from(
+        frames as f64 / f64::from(sample_rate.max(1)),
+        (end_tr + day - frames % day) % day,
+    );
     let mut writer = BwfWriter::create(&wav_path, WriterConfig::new(fmt, bext, ixml))
         .map_err(|e| format!("create Time-Machine WAV: {e}"))?;
     writer
@@ -209,4 +251,39 @@ pub fn save_live_time_machine(
         duration_secs: frames_written as f64 / f64::from(sample_rate.max(1)),
         used_live_buffer,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn remote_buttons_work_or_say_that_they_cannot() {
+        let dir = std::env::temp_dir().join(format!("rr-remote-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let mut e = DesktopEngine::new();
+        assert!(e.set_storage_paths(dir.display().to_string(), None).is_ok());
+        let mut take = crate::seed::test_take();
+        take.circled = false;
+        e.state.takes.insert(0, take);
+
+        dispatch_control_action(&mut e, ControlAction::MarkWildTrack);
+        assert!(e.state.wild_armed, "WILD did nothing");
+        dispatch_control_action(&mut e, ControlAction::MarkCircle);
+        assert!(e.state.takes[0].circled, "circle did nothing");
+        for _ in 0..2 {
+            let solo = ControlAction::SetTrackSolo {
+                track: 0,
+                solo: true,
+            };
+            dispatch_control_action(&mut e, solo);
+            assert!(e.state.tracks[0].solo, "solo ON sent twice");
+        }
+        dispatch_control_action(&mut e, ControlAction::ClearSolos);
+        assert!(e.state.tracks.iter().all(|t| !t.solo));
+        assert!(!e.state.banners.iter().any(|b| b.code == "REMOTE"));
+        dispatch_control_action(&mut e, ControlAction::Play);
+        assert!(e.state.banners.iter().any(|b| b.code == "REMOTE"));
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

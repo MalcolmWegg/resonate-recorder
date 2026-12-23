@@ -1,12 +1,15 @@
 import { cmdPickFolder } from '../../ipc/commands';
 import { useEffect, useState } from 'react';
+import { refreshFromBackend } from '../../ipc/backendSync';
+import { restoreSidesSession } from '../../ipc/sidesSession';
+import { useIntelligenceStore } from '../../stores/intelligenceStore';
 import {
-  cmdGetFullState,
   cmdGetStoragePaths,
   cmdSetStoragePaths,
 } from '../../ipc/commands';
 import { useDiagnosticsStore } from '../../stores/diagnosticsStore';
 import { useTransportStore } from '../../stores/transportStore';
+import { ProjectNameField } from './ProjectNameField';
 
 /**
  * Real disk recording folder configuration (Primary + optional Backup mirror) wired to
@@ -50,13 +53,16 @@ export function StorageTab() {
     setStatusMsg(null);
     try {
       const cleanedBackup = nextBackup.trim() ? nextBackup.trim() : null;
+      const before = await cmdGetStoragePaths();
       const res = await cmdSetStoragePaths(nextPrimary.trim(), cleanedBackup);
       if (res) {
         setPrimaryDir(res.primaryDir);
         setBackupDir(res.backupDir ?? '');
-        const full = await cmdGetFullState();
-        if (full?.drives) {
-          setDrives(full.drives);
+        // The folder may hold another show: its scene, take and take list are in force now.
+        await refreshFromBackend();
+        if (before?.primaryDir !== res.primaryDir) {
+          useIntelligenceStore.setState({ transcripts: [] });
+          await restoreSidesSession();
         }
         setStatusMsg(`Saved Primary: ${res.primaryDir}${res.backupDir ? ` • Mirror: ${res.backupDir}` : ''}`);
       } else {
@@ -84,7 +90,7 @@ export function StorageTab() {
         else setBackupDir(picked);
         setStatusMsg(`Selected ${target} folder: ${picked}`);
       } else {
-        setStatusMsg('No folder selected (native OS folder picker opens in desktop app).');
+        setStatusMsg('No folder selected.');
       }
     } catch (err) {
       setErrorMsg(String(err));
@@ -107,6 +113,7 @@ export function StorageTab() {
         </button>
       </div>
 
+      <ProjectNameField />
       <div className="grid grid-cols-1 gap-2.5">
         <label className="flex flex-col gap-1">
           <span className="text-text-muted">PRIMARY RECORDING DIRECTORY (e.g. D:\Shoots or /Volumes/NVMe/Shoots)</span>
@@ -191,7 +198,7 @@ export function StorageTab() {
               {d.role}: {d.label} — {d.path}
             </div>
             <div className="text-[11px] text-text-secondary">
-              GUID: {d.volumeGuid} • Status: {d.status} • Takes Verified: {d.verifiedCount}
+              Status: {d.status} • Takes Verified: {d.verifiedCount}
             </div>
           </div>
         ))}

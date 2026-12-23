@@ -7,13 +7,16 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use crossbeam_channel::unbounded;
-use rr_control::{BindMode, CompanionSidesSync, HttpControlServer, HttpServerConfig};
+use rr_control::{
+    BindMode, CompanionSidesSync, ControlStatus, HttpControlServer, HttpServerConfig,
+};
 use serde::Serialize;
 use tauri::State;
 
 use crate::commands::SharedEngine;
 use crate::control_playback_bridge::{build_control_status, dispatch_control_action};
 use crate::engine_bridge::DesktopEngine;
+use crate::transcribe_queue::{enqueue, TranscribeJob};
 
 pub const COMPANION_PORT: u16 = 8787;
 
@@ -113,18 +116,21 @@ fn start_with_pin(
         let mut relay = crate::companion_sides::SidesRelay::default();
         while !stop.load(Ordering::SeqCst) {
             while let Ok(ev) = rx.try_recv() {
-                let stopped_take = if let Ok(mut g) = engine.lock() {
-                    dispatch_control_action(&mut g, ev.action)
-                } else {
-                    None
+                let stopped = engine.lock().ok().and_then(|mut g| {
+                    let id = dispatch_control_action(&mut g, ev.action)?;
+                    Some((id, TranscribeJob::for_newest(&g.state)))
+                });
+                let Some((take_id, job)) = stopped else {
+                    continue;
                 };
-                if let Some(take_id) = stopped_take {
-                    crate::take_verify::spawn_take_verification(Arc::clone(&engine), take_id);
+                crate::take_verify::spawn_take_verification(Arc::clone(&engine), take_id);
+                if let (Some(job), Some(app)) = (job, crate::companion_sides::app_handle()) {
+                    enqueue(job, Arc::clone(&engine), app);
                 }
             }
-            if let Ok(g) = engine.lock() {
-                let _ = server.update_status(build_control_status(&g));
-            }
+            send_status(&engine, |status| {
+                let _ = server.update_status(status);
+            });
             let desktop = sides.lock().ok().and_then(|s| s.clone());
             crate::companion_sides::relay_step(&mut relay, desktop, &server);
             std::thread::sleep(Duration::from_millis(200));
@@ -135,6 +141,15 @@ fn start_with_pin(
         g.worker = Some(worker);
     }
     Ok(info)
+}
+
+/// Hand the present state to `send`. The engine is free again while it is sent: a phone that
+/// does not read must never hold up the recorder or the window.
+fn send_status(engine: &Mutex<DesktopEngine>, send: impl FnOnce(ControlStatus)) {
+    let status = engine.lock().map(|g| build_control_status(&g));
+    if let Ok(status) = status {
+        send(status);
+    }
 }
 
 /// Stop the server and wait until its port is closed (so it can be reopened at once).
@@ -209,4 +224,17 @@ pub fn set_companion_view_without_pin(
     }
     stop_companion(&info.0);
     start_with_pin(Arc::clone(&engine.0), &info.0, Some(pin))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_engine_is_free_while_a_status_is_being_sent() {
+        let engine = Mutex::new(DesktopEngine::new());
+        let mut free = false;
+        send_status(&engine, |_| free = engine.try_lock().is_ok());
+        assert!(free, "a phone that does not read would freeze the recorder");
+    }
 }

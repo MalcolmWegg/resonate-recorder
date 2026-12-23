@@ -154,6 +154,70 @@ fn a_slate_is_a_tone_without_a_mic_and_refused_when_the_chosen_mic_is_gone() {
 }
 
 #[test]
+fn patching_others_onto_the_open_private_line_lets_nothing_slip_out() {
+    let mut e = cart();
+    e.set_talk(TalkKey::PrivateLine, true).expect("opens");
+    heard(&e); // fully open
+    let mut m = e.audio_out.mixer.lock().expect("mixer");
+    m.set_bus_route(2, BUS_IFB_2 as u16 + 1); // MIX L onto the boom op's output
+    let mut block = vec![0.0_f32; 480 * 24];
+    for frame in block.as_chunks_mut::<24>().0 {
+        frame[MIC] = VOICE;
+    }
+    m.push_live_input(&block, 24);
+    let mut out = vec![0.0_f32; 480 * 8];
+    m.render_live_block(&mut out, 8, 48_000);
+    assert!(out.iter().all(|s| *s == 0.0));
+}
+
+#[test]
+fn the_keys_go_dark_when_the_input_of_the_mic_is_gone() {
+    let gone: [fn(&mut DesktopEngine); 2] = [
+        |e| e.audio.active_channels = 8, // another interface, IN 21 does not exist
+        |e| e.audio.stop_stream(),
+    ];
+    for lose in gone {
+        let mut e = cart();
+        e.set_talk(TalkKey::PrivateLine, true).expect("opens");
+        e.publish_monitor();
+        let rev = e.state_rev;
+        lose(&mut e);
+        e.publish_monitor();
+        assert!(!e.state.monitor.private_line_active);
+        assert!(!e.audio_out.snapshot().private_line_active);
+        assert_ne!(e.state_rev, rev, "the key on screen must go dark");
+    }
+}
+
+#[test]
+fn an_output_that_stopped_is_shown_until_it_plays_again() {
+    use crate::monitor_commands::BANNER_HW_OUT;
+    let mut e = DesktopEngine::new();
+    let output = |e: &DesktopEngine, plays: bool| {
+        let mut m = e.audio_out.mixer.lock().expect("mixer");
+        m.state.enabled = true;
+        m.state.live_stream_active = plays;
+        m.state.status_message = "HW OUT stopped, trying again: unplugged".into();
+    };
+    let banner = |e: &DesktopEngine| {
+        let mut all = e.state.banners.iter();
+        all.find(|b| b.code == BANNER_HW_OUT)
+            .map(|b| b.message.clone())
+    };
+    output(&e, true);
+    e.publish_monitor();
+    assert_eq!(banner(&e), None);
+    let rev = e.state_rev;
+    output(&e, false);
+    e.publish_monitor();
+    assert!(banner(&e).is_some_and(|m| m.contains("unplugged")));
+    assert_ne!(e.state_rev, rev, "the HW OUT key must change too");
+    output(&e, true);
+    e.publish_monitor();
+    assert_eq!(banner(&e), None);
+}
+
+#[test]
 fn turning_the_outputs_off_closes_the_mic() {
     let mut e = cart();
     e.set_talk(TalkKey::PrivateLine, true).expect("opens");

@@ -18,6 +18,9 @@ const STALL: Duration = Duration::from_millis(250);
 /// A held LTC / jam clock older than this is not trusted after an app restart.
 const RESTORE_MAX_SECS: u64 = 12 * 3600;
 
+/// The computer clock is off by more than a frame for this long before time of day follows it.
+const TOD_SETTLE: Duration = Duration::from_secs(10);
+
 /// Take note (and Sound Report flag) for LTC loss during a take (Q7).
 pub const LTC_LOST_NOTE: &str = "LTC FREE-RUN";
 
@@ -106,9 +109,13 @@ pub struct TcEngine {
     last_pos: TapPos,
     /// Computer clock at the last tick (samples since local midnight).
     last_tod: f64,
-    tod: TodRun,
-    /// Time-of-day timecode at the last tick.
-    tod_tr: f64,
+    /// Time of day by the computer clock: what [`Self::tod`] is set from.
+    wall: TodRun,
+    /// Time of day as shown, recorded and sent out. It counts samples like every other clock,
+    /// so a take, the display and LTC OUT cannot drift apart.
+    tod: Option<RunClock>,
+    /// The computer clock has been off since then, by at least this much (samples).
+    tod_off: Option<(Instant, f64)>,
     last_now: Instant,
     /// LTC is present and being followed right now.
     following: bool,
@@ -125,6 +132,9 @@ pub struct TcEngine {
     rolling: bool,
     /// LTC dropped out while the current take was rolling (Q7 sound report note).
     pub lost_in_take: bool,
+    /// How far LTC has moved away from the rolling take (samples), and the capture frame at
+    /// which it did. The file cannot follow.
+    jump: Option<(f64, u64)>,
     /// The clock jumped (jam, new TC, new mode) since [`Self::take_moved`] was last asked.
     moved: bool,
 }
@@ -146,8 +156,9 @@ impl TcEngine {
             rate,
             last_pos: pos,
             last_tod: 0.0,
-            tod: TodRun::default(),
-            tod_tr: 0.0,
+            wall: TodRun::default(),
+            tod: None,
+            tod_off: None,
             last_now: now,
             following: false,
             from_ltc: false,
@@ -158,12 +169,23 @@ impl TcEngine {
             rec_clock: None,
             rolling: false,
             lost_in_take: false,
+            jump: None,
             moved: false,
         }
     }
 
     pub fn sample_rate(&self) -> u32 {
         self.last_pos.sample_rate
+    }
+
+    /// LTC no longer runs with the rolling take, and has not for the last `secs`.
+    ///
+    /// Sound that got lost shows as a jump too, until the recorder has put silence in its
+    /// place a second or two later: then both agree again and the file is right.
+    pub fn jumped_in_take(&self, secs: u64) -> bool {
+        self.jump.is_some_and(|(_, since)| {
+            self.last_pos.abs.saturating_sub(since) >= secs * u64::from(self.last_pos.sample_rate)
+        })
     }
 
     /// True once after a jump; held back while a take rolls.
@@ -202,6 +224,11 @@ impl TcEngine {
             next.lost_ltc = saved.from_ltc && next.clock.is_none();
         }
         *self = next;
+    }
+
+    /// What the running clock comes from: `Some(true)` = LTC, `Some(false)` = set by hand.
+    pub fn source(&self) -> Option<bool> {
+        self.clock.map(|_| self.from_ltc)
     }
 
     /// Time of day stands in for the LTC the last session ran on, until LTC arrives again.
@@ -256,7 +283,56 @@ impl TcEngine {
             c.tr = convert(c.tr);
         }
         self.rec_tr = convert(self.rec_tr);
+        self.tod = None;
         self.rate = rate;
+        // Same digits, another sample position: Always-Record has to be stamped again.
+        self.moved = true;
+    }
+
+    /// Set the time of day from the computer clock again at the next [`Self::tick`].
+    pub fn rejam_tod(&mut self) {
+        self.wall.rejam();
+        self.tod = None;
+        self.moved = true;
+    }
+
+    /// Count on in samples. Between takes the computer clock (which is kept right over the day)
+    /// wins over the sound card once they are more than a frame apart; never during a take.
+    fn run_tod(&mut self, input: &TcInput<'_>) {
+        let sr = input.pos.sample_rate;
+        // `tod` is now; the capture position was reached a moment ago.
+        let ago = input.now.saturating_duration_since(input.pos.at);
+        let wall = self.wall.step(input.tod, input.rate, sr) - ago.as_secs_f64() * f64::from(sr);
+        let Some(c) = self.tod.as_mut() else {
+            self.tod = Some(RunClock::new(wall, input.pos));
+            self.tod_off = None;
+            return;
+        };
+        c.advance(input.pos);
+        let off = wall - c.tr;
+        if self.rolling || off.abs() * input.rate.exact_fps_f64() <= f64::from(sr) {
+            self.tod_off = None;
+            return;
+        }
+        match self
+            .tod_off
+            .filter(|(_, least)| (*least > 0.0) == (off > 0.0))
+        {
+            None => self.tod_off = Some((input.now, off)),
+            Some((since, least)) => {
+                let least = if off.abs() < least.abs() { off } else { least };
+                self.tod_off = Some((since, least));
+                if input.now.saturating_duration_since(since) >= TOD_SETTLE {
+                    c.tr += least;
+                    self.tod_off = None;
+                    self.moved = true;
+                }
+            }
+        }
+    }
+
+    fn tod_tr(&self) -> f64 {
+        self.tod.map_or(0.0, |c| self.now_tr(&c))
     }
 
     pub fn tick(&mut self, input: &TcInput<'_>) -> TcReading {
@@ -274,7 +350,7 @@ impl TcEngine {
         }
         self.last_pos = input.pos;
         self.last_tod = input.tod;
-        self.tod_tr = self.tod.step(input.tod, input.rate, sr);
+        self.run_tod(input);
         self.take_ltc(input);
 
         let day = tc_day_samples(input.rate, sr) as f64;
@@ -305,7 +381,8 @@ impl TcEngine {
                     _ => "TIME OF DAY",
                 };
                 let source = "TOD (system clock)".to_owned();
-                (self.tod_tr, input.now, status, source, false, true)
+                let (tr, at) = self.tod.as_ref().map_or((0.0, input.now), running);
+                (tr, at, status, source, false, true)
             }
             (mode, Some(c)) => {
                 let (tr, at) = running(c);
@@ -366,9 +443,19 @@ impl TcEngine {
             .filter(|_| wants)
             .and_then(|a| ltc_time_reference_at(a, input.pos.abs, input.pos.sample_rate));
         if let (Some(anchor), Some(tr)) = (input.ltc, tr) {
-            let before = self.clock.as_ref().map_or(self.tod_tr, |c| c.tr);
+            let before = self.clock.or(self.tod).map_or(0.0, |c| c.tr);
             let spf = f64::from(input.pos.sample_rate) / input.rate.exact_fps_f64();
-            self.moved |= (tr as f64 - before).abs() > spf;
+            // The short way round, so that midnight is not a jump.
+            let day = tc_day_samples(input.rate, input.pos.sample_rate) as f64;
+            let jump = (tr as f64 - before + day / 2.0).rem_euclid(day) - day / 2.0;
+            if jump.abs() > spf {
+                self.moved = true;
+                if self.rolling {
+                    let (far, since) = self.jump.unwrap_or((0.0, input.pos.abs));
+                    let far = far + jump;
+                    self.jump = (far.abs() > spf).then_some((far, since));
+                }
+            }
             self.clock = Some(RunClock::new(tr as f64, input.pos));
             self.ltc_bits = Some(anchor.user_bits).filter(|b| *b != UserBits::ZERO);
             self.from_ltc = true;
@@ -386,12 +473,11 @@ impl TcEngine {
     pub fn position_at(&self, abs: u64) -> u64 {
         let sr = self.last_pos.sample_rate;
         let day = tc_day_samples(self.rate, sr) as f64;
-        let tr = match (self.settings.mode, &self.clock) {
-            (TcMode::TimeOfDay | TcMode::RecRun, _) | (_, None) => {
-                self.tod_tr + abs as f64 - self.last_pos.abs as f64
-            }
-            (_, Some(c)) => c.at_abs(abs),
+        let clock = match (self.settings.mode, &self.clock) {
+            (TcMode::TimeOfDay | TcMode::RecRun, _) | (_, None) => &self.tod,
+            (_, own) => own,
         };
+        let tr = clock.as_ref().map_or(0.0, |c| c.at_abs(abs));
         tr.rem_euclid(day).floor() as u64
     }
 
@@ -399,6 +485,7 @@ impl TcEngine {
     pub fn take_started(&mut self, abs: u64) -> u64 {
         self.rolling = true;
         self.lost_in_take = false;
+        self.jump = None;
         if self.settings.mode != TcMode::RecRun {
             return self.position_at(abs);
         }
@@ -426,6 +513,17 @@ impl TcEngine {
         }
     }
 
+    /// Record Run after a restart: go on behind a take that was cut off, `frames` samples from
+    /// `start`. The clock was saved for the last time while that take was still rolling.
+    pub fn continue_after(&mut self, start: u64, frames: u64) {
+        let end = (start + frames) as f64;
+        if self.settings.mode == TcMode::RecRun && end > self.rec_tr {
+            self.rec_tr = start as f64;
+            self.rec_clock = Some(RunClock::new(self.rec_tr, self.last_pos));
+            self.take_ended(frames);
+        }
+    }
+
     /// Change mode; the display carries on from wherever it is.
     pub fn set_mode(&mut self, mode: TcMode) {
         if mode == self.settings.mode {
@@ -436,7 +534,7 @@ impl TcEngine {
             TcMode::TimeOfDay => None,
             _ => self.clock.map(|c| self.now_tr(&c)),
         };
-        let tr = here.unwrap_or(self.tod_tr);
+        let tr = here.unwrap_or_else(|| self.tod_tr());
         match mode {
             TcMode::RecRun => self.rec_tr = self.snap(tr),
             TcMode::FreeRun => self.set_clock(tr),
@@ -447,7 +545,7 @@ impl TcEngine {
             },
             TcMode::TimeOfDay => {
                 self.clock = None;
-                self.tod.rejam();
+                self.rejam_tod();
             }
         }
         self.jam_pending = mode == TcMode::JamOnce;

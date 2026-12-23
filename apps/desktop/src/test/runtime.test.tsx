@@ -35,12 +35,12 @@ describe('Milestone 6 System, Portable Runtime, Updates & Whisper Models UI', ()
     // Q27 Silent update check + Air-gapped disable
     fireEvent.click(screen.getByRole('button', { name: 'CHECK NOW' }));
     expect(await screen.findByText(/Up to date \(v0\.1\.0\)/i)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: /STARTUP CHECK: ON/i }));
+    fireEvent.click(screen.getByRole('button', { name: /CHECK ON REQUEST/i }));
     expect(screen.getByText(/Update check disabled/i)).toBeInTheDocument();
 
     // Q53 1-click Whisper model download & remove
     fireEvent.click(screen.getByRole('button', { name: 'Download base.en' }));
-    expect(await screen.findByText(/Installed base\.en \(SHA-256 verified\)/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Installed base\.en\./i)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Remove base.en' })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Remove base.en' }));

@@ -18,6 +18,7 @@ fn params() -> RecordStartParams {
             (2, "B".into(), "ISO".into(), 1),
         ],
         utc_offset_secs: 0,
+        pre_roll_secs: 0,
         user_bits: "12 22 26 00".into(),
     }
 }
@@ -224,4 +225,23 @@ fn refuses_to_record_with_nothing_armed() {
     };
     assert!(rec.start(p).is_err());
     let _ = std::fs::remove_dir_all(&base);
+}
+
+/// REC at 00:00:02 with 5 s of pre-roll: the file begins yesterday.
+#[test]
+fn the_date_in_the_file_is_that_of_its_first_sample() {
+    let at = |pre_roll_secs| {
+        let p = RecordStartParams {
+            pre_roll_secs,
+            ..params()
+        };
+        let wav = WavFormat::new(2, 48_000, SampleFormat::Pcm24).expect("format");
+        let (bext, _) = build_bwf_metadata(&p, 48_000, &wav);
+        let t = bext.origination_time;
+        let n = |r: std::ops::Range<usize>| t[r].parse::<i64>().expect("digits");
+        n(0..2) * 3600 + n(3..5) * 60 + n(6..8)
+    };
+    let (now, before) = (at(0), at(10));
+    let earlier = (now - before).rem_euclid(86_400);
+    assert!((9..=10).contains(&earlier), "{earlier} s");
 }

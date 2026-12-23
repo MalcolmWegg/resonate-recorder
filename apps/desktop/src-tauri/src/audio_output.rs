@@ -210,8 +210,9 @@ fn open_output(
     let (cfg, _) = pick_config(&dev, false, session_rate)?;
     let channels = cfg.channels() as usize;
     let sample_rate = cfg.sample_rate().0;
-    if let Ok(mut g) = mixer.lock() {
-        g.configure_sample_rate(sample_rate);
+    // What waited here since the outputs were last on is old, and would be heard first.
+    if let Some(rx) = rx {
+        while rx.try_recv().is_ok() {}
     }
     let sc: cpal::StreamConfig = cfg.clone().into();
     let rt = RtRender {
@@ -328,6 +329,11 @@ impl OutputJob {
                 }
                 eprintln!("resonate-desktop audio output stopped: {msg}");
                 if let Ok(mut g) = mixer.lock() {
+                    if let Some(o) = &open {
+                        // It may come back with another rate or fewer channels.
+                        g.configure_sample_rate(o.sample_rate);
+                        g.state.output_channels = o.channels as u16;
+                    }
                     g.state.live_stream_active = open.is_some();
                     g.state.status_message = msg;
                 }
@@ -445,12 +451,14 @@ impl LiveAudioOutput {
                 self.stop_tx = Some(o.stop_tx);
                 self.ltc_waiting = false;
                 Ok(self.with_state(|g| {
+                    // Not before: an opening that comes too late must not touch the running one.
+                    g.configure_sample_rate(o.sample_rate);
                     g.state.enabled = carry == Carry::Everything;
                     g.state.ltc_only = carry == Carry::LtcOnly;
                     g.state.live_stream_active = true;
                     g.state.selected_device_id = Some(format!("out:{}", o.name));
                     g.state.selected_device_name = o.name.clone();
-                    g.state.output_channels = o.channels.max(2) as u16;
+                    g.state.output_channels = o.channels as u16;
                     g.state.status_message =
                         live_message(g.state.ltc_only, &o.name, o.channels, o.sample_rate);
                 }))
@@ -473,6 +481,9 @@ pub(crate) fn turn_on(
     let lock = || shared.lock().map_err(|_| "engine lock poisoned".to_owned());
     let job = {
         let mut g = lock()?;
+        if carry == Carry::LtcOnly && !g.audio_out.ltc_waiting {
+            return Ok(g.audio_out.snapshot()); // the operator chose something else meanwhile
+        }
         if carry == Carry::Everything {
             if let Some(state) = g.audio_out.join_ltc(device_id) {
                 return Ok(state);
@@ -523,11 +534,8 @@ pub async fn set_hardware_output_enabled(
         if !enabled {
             return Ok(lock()?.audio_out.turn_off());
         }
-        match turn_on(&eng, device_id.as_deref(), Carry::Everything) {
-            Ok(state) => Ok(state),
-            // Why it failed is in the status message.
-            Err(_) => Ok(lock()?.audio_out.snapshot()),
-        }
+        // The screen shows why it failed and reads the real state again.
+        turn_on(&eng, device_id.as_deref(), Carry::Everything)
     })
     .await
     .map_err(|e| format!("set_hardware_output_enabled join error: {e}"))?
@@ -588,6 +596,52 @@ pub fn set_track_mix_send(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn opened(name: &str, channels: usize, sample_rate: u32) -> Result<OpenOutput, String> {
+        let (stop_tx, _) = mpsc::channel();
+        Ok(OpenOutput {
+            name: name.into(),
+            channels,
+            sample_rate,
+            stop_tx,
+        })
+    }
+
+    #[test]
+    fn the_mixer_runs_at_the_rate_of_the_output_that_is_on() {
+        let mut o = LiveAudioOutput::new(16);
+        let slow = o.prepare(Some("out:Bluetooth"), 48_000).turn;
+        let chosen = o.prepare(Some("out:Dante"), 48_000).turn;
+        let on = o
+            .install(chosen, opened("Dante", 8, 96_000), Carry::Everything)
+            .expect("on");
+        assert_eq!((on.sample_rate, on.output_channels), (96_000, 8));
+        // The device given up earlier opens after all.
+        let after = o
+            .install(slow, opened("Bluetooth", 2, 44_100), Carry::Everything)
+            .expect("ignored");
+        assert_eq!((after.sample_rate, after.output_channels), (96_000, 8));
+        assert_eq!(after.selected_device_name, "Dante");
+    }
+
+    #[test]
+    fn a_one_channel_output_has_no_second_output() {
+        let mut o = LiveAudioOutput::new(16);
+        let turn = o.prepare(None, 48_000).turn;
+        let on = o
+            .install(turn, opened("Mono", 1, 48_000), Carry::Everything)
+            .expect("on");
+        assert_eq!(on.output_channels, 1);
+    }
+
+    #[test]
+    fn timecode_coming_back_never_undoes_a_newer_choice() {
+        let shared = Mutex::new(DesktopEngine::new());
+        let turn = shared.lock().expect("engine").audio_out.turn;
+        // Nothing is waiting any more: the operator clicked HW OUT or LTC OUT a moment ago.
+        assert!(turn_on(&shared, Some("out:gone"), Carry::LtcOnly).is_ok());
+        assert_eq!(shared.lock().expect("engine").audio_out.turn, turn);
+    }
 
     #[test]
     fn a_busy_mixer_never_silences_a_block() {

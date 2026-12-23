@@ -66,6 +66,21 @@ impl BwfReader<BufReader<File>> {
         let file = File::open(target)?;
         Self::from_reader(BufReader::new(file))
     }
+
+    /// Open a file that is still being written, or whose writer was cut off. Everything the
+    /// header vouches for can be read; sound behind that is not mistaken for broken chunks.
+    pub fn open_unfinished(path: impl AsRef<Path>) -> Result<Self> {
+        let target = extended_windows_path(path.as_ref());
+        let mut inner = BufReader::new(File::open(target)?);
+        let metadata = parse_metadata_for_recovery(&mut inner)?;
+        inner.seek(SeekFrom::Start(metadata.data_payload_offset))?;
+        Ok(Self {
+            inner,
+            metadata,
+            current_frame: 0,
+            raw_scratch: Vec::new(),
+        })
+    }
 }
 
 /// Read only the metadata of a BWF/RF64 file (fast path for Take Browser).

@@ -3,17 +3,20 @@ import { isDemo } from '../ipc/demoMode';
 import { createInitialSnapshot, generateLocalPreflight } from '../ipc/virtualSim';
 import { stopAllSamplePads } from '../ipc/playbackAudioEngine';
 import { cueHasAudio, playCue, stopCue } from '../ipc/showPlayer';
+import type { DpcSeverity } from '../ipc/meterTypes';
 import type { DriveInfo, PreflightReport, SamplePadItem, ShowCueItem } from '../ipc/types';
 
 interface DiagnosticsStoreState {
   drives: DriveInfo[];
   dpcPeakUs: number;
   dpcP99Us: number;
-  dpcSeverity: 'GREEN' | 'AMBER' | 'RED';
+  dpcSeverity: DpcSeverity;
   preflight: PreflightReport;
   showCues: ShowCueItem[];
   activeCueId: string;
   showPlaying: boolean;
+  /** Lit for a moment on every beat of the cue that plays (`useShowBeat`). */
+  beatLamp: boolean;
   showPositionSec: number;
   showVarispeedPct: number;
   thumperEnabled: boolean;
@@ -88,17 +91,19 @@ export const useDiagnosticsStore = create<DiagnosticsStoreState>((set, get) => (
   drives: !isDemo() ? [] : initial.drives,
   dpcPeakUs: !isDemo() ? 0 : initial.dpcPeakUs,
   dpcP99Us: !isDemo() ? 0 : initial.dpcP99Us,
-  dpcSeverity: !isDemo() ? 'GREEN' : initial.dpcSeverity,
+  dpcSeverity: !isDemo() ? 'NONE' : initial.dpcSeverity,
   preflight: !isDemo() ? NOT_RUN_PREFLIGHT : generateLocalPreflight(),
   showCues: [],
   activeCueId: '',
   showPlaying: false,
+  beatLamp: false,
   showPositionSec: 0,
   showVarispeedPct: 100,
-  thumperEnabled: true,
+  // Off until somebody wants them: they sound on the same output as the cue.
+  thumperEnabled: false,
   thumperHz: 50,
-  countInPa: true,
-  countInEarwig: true,
+  countInPa: false,
+  countInEarwig: false,
   abLoopEnabled: false,
   abLoopArmed: false,
   abLoopStartSec: 0,

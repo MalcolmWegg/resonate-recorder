@@ -1,6 +1,7 @@
 import { loadSidesPrefs, saveSidesPrefs } from './sidesPrefs';
 import { create } from 'zustand';
-import { cmdSaveLiveTimeMachine, cmdSaveTimeMachineRehearsal } from '../ipc/commands';
+import { reportBackendError } from '../ipc/backendSync';
+import { cmdRescueMissedTake } from '../ipc/commands';
 import { formatDurationTc, type ParsedCallSheet } from '../ipc/intelligenceParsers';
 import { isDemo } from '../ipc/demoMode';
 import { SEED_PINNED_CUES, SEED_QC_MARKERS, SEED_RF_OVERLAY, SEED_SIDES_DOC, SEED_TRANSCRIPTS } from '../ipc/intelligenceSeed';
@@ -130,6 +131,19 @@ export const useIntelligenceStore = create<IntelligenceStoreState>((set, get) =>
     set((s) => ({ timeMachine: { ...s.timeMachine, captureWindowSecs } })),
   saveTimeMachineRehearsal: (isRecording) => {
     if (isRecording) return false;
+    if (!isDemo()) {
+      // Show only what was written: the recorder logs the take and moves the number on.
+      const say = (lastSavedMessage: string) =>
+        set((s) => ({ timeMachine: { ...s.timeMachine, lastSavedMessage } }));
+      say('SAVING…');
+      void cmdRescueMissedTake(get().timeMachine.captureWindowSecs)
+        .then((t) => say(t ? `SAVED ${t.filename} (${Math.round(t.durationSecs)}s)` : 'NOT SAVED'))
+        .catch((err) => {
+          say('NOT SAVED');
+          reportBackendError(`TIME-MACHINE NOT SAVED: ${String(err)}`, 'TIME_MACHINE');
+        });
+      return true;
+    }
     const slate = useSlateStore.getState();
     const tracks = useTracksStore.getState().tracks;
     const armedTracks = tracks.filter((t) => t.armed && !t.ltcChannel);
@@ -162,14 +176,6 @@ export const useIntelligenceStore = create<IntelligenceStoreState>((set, get) =>
         lastSavedMessage: `SAVED ${filename} (${win}s BWF/iXML)`,
       },
     }));
-    void cmdSaveLiveTimeMachine(win)
-      .then((res) => {
-        if (!res) {
-          void cmdSaveTimeMachineRehearsal({ projectName: slate.project, roll: slate.roll, scene: slate.scene, take: nextTake, durationSecs: win, trackNames }).catch(() => null);
-        }
-      })
-      .catch(() => null);
-
     return true;
   },
   searchTranscripts: (query, activeRoll, allRolls) => {

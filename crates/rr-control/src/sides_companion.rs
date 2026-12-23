@@ -119,6 +119,7 @@ pub(crate) fn broadcast_sides_sync(
                 delivered += 1;
                 true
             } else {
+                let _ = stream.shutdown(std::net::Shutdown::Both);
                 false
             }
         });

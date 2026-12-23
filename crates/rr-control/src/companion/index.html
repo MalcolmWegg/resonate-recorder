@@ -324,7 +324,10 @@ $('cueText').addEventListener('keydown', function(e){ if (e.key === 'Enter') pin
 $('unlockBtn').addEventListener('click', function(){
   var pin = $('pin').value.trim();
   fetch('/api/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pin: pin }) })
-    .then(function(r){ return r.ok ? r.json() : null; })
+    .then(function(r){
+      $('pin').placeholder = r.ok ? '6-digit PIN' : (r.status === 429 ? 'LOCKED, WAIT' : 'WRONG PIN');
+      return r.ok ? r.json() : null;
+    })
     .then(function(j){ $('pin').value = ''; if (j && j.token) setToken(String(j.token)); })
     .catch(function(){});
 });

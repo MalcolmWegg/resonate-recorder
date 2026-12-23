@@ -39,6 +39,7 @@ pub struct PhonesSetup {
     pub limiter: bool,
     /// Track meters after the fader instead of on the recorded input.
     pub meter_post: bool,
+    pub hold_tone_on_rec: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -51,7 +52,12 @@ pub struct TrackSetup {
     pub gain_db: f32,
     pub hpf_hz: f32,
     pub phase_invert: bool,
+    /// `OFF`, `AUTO` or `MANUAL`. Files from before it was saved only have `auto_mix`.
+    pub automix: Option<String>,
+    #[serde(skip_serializing)]
     pub auto_mix: bool,
+    pub automix_weight_db: f32,
+    pub stereo_linked_next: Option<bool>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -89,7 +95,10 @@ impl DesktopEngine {
                     gain_db: t.gain_db,
                     hpf_hz: t.hpf_hz,
                     phase_invert: t.phase_invert,
-                    auto_mix: t.dugan_mode == "AUTO",
+                    automix: Some(t.dugan_mode.clone()),
+                    auto_mix: false,
+                    automix_weight_db: t.dugan_weight_db,
+                    stereo_linked_next: Some(t.stereo_linked_next),
                 })
                 .collect(),
             outputs: OutputSetup {
@@ -107,6 +116,7 @@ impl DesktopEngine {
                 dim: s.monitor.dim,
                 limiter: s.monitor.mix_limiter_enabled,
                 meter_post: s.monitor.meter_tap == METER_POST,
+                hold_tone_on_rec: s.hold_tone_on_rec,
             }),
         }
     }
@@ -124,11 +134,18 @@ impl DesktopEngine {
             t.gain_db = saved.gain_db.clamp(-24.0, 24.0);
             t.hpf_hz = saved.hpf_hz.clamp(0.0, 240.0);
             t.phase_invert = saved.phase_invert;
-            if saved.auto_mix {
-                t.dugan_mode = "AUTO".into();
+            match saved.automix.as_deref() {
+                Some(mode @ ("AUTO" | "MANUAL")) => t.dugan_mode = mode.into(),
+                None if saved.auto_mix => t.dugan_mode = "AUTO".into(),
+                _ => {}
+            }
+            t.dugan_weight_db = saved.automix_weight_db.clamp(-12.0, 12.0);
+            if let Some(linked) = saved.stereo_linked_next {
+                t.stereo_linked_next = linked && !t.ltc_channel;
             }
         }
         if let Some(p) = &cart.phones {
+            self.state.hold_tone_on_rec = p.hold_tone_on_rec;
             self.state.monitor.level_pct = p.level_pct.min(100);
             self.state.monitor.dim = p.dim;
             self.state.monitor.mix_limiter_enabled = p.limiter;
@@ -177,7 +194,25 @@ pub fn keep_saved(engine: Arc<Mutex<DesktopEngine>>, mut saved: Option<CartSetup
         {
             saved = Some(now);
         }
+        let Ok(mut g) = engine.lock() else {
+            return;
+        };
+        match app_settings::save_error() {
+            Some(e) => g.push_banner(
+                "WARNING",
+                "SETTINGS_SAVE",
+                &format!("SETTINGS ARE NOT SAVED ({e}). A restart brings back the older ones"),
+            ),
+            None => g.clear_banner("SETTINGS_SAVE"),
+        }
     });
+}
+
+/// Save what changed in the last second, before the program ends.
+pub fn save_now(engine: &Mutex<DesktopEngine>) {
+    if let Ok(cart) = engine.lock().map(|g| g.cart_setup()) {
+        let _ = app_settings::update(|s| s.cart = Some(cart));
+    }
 }
 
 /// Open the interface the operator last used, and keep trying while it is missing: on a cart
@@ -242,6 +277,20 @@ mod tests {
         e.state.tracks[2].hpf_hz = 80.0;
         e.state.tracks[3].phase_invert = true;
         e.state.tracks[4].dugan_mode = "AUTO".into();
+        e.state.tracks[4].dugan_weight_db = 6.0;
+        e.state.tracks[5].dugan_mode = "MANUAL".into();
+        let link = |index, on| crate::monitor_commands::TrackDspPatchDto {
+            index,
+            stereo_linked_next: Some(on),
+            ..Default::default()
+        };
+        e.set_track_dsp(link(0, false)).expect("unlink the mix");
+        e.set_track_dsp(link(4, true)).expect("link two lavs");
+        assert!(
+            e.set_track_dsp(link(14, true)).is_err(),
+            "LTC is no partner"
+        );
+        e.state.hold_tone_on_rec = true;
         e.state.monitor.level_pct = 40;
         e.state.monitor.meter_tap = METER_POST.into();
         e.set_talkback_input(Some(20)).expect("free input");
@@ -277,6 +326,14 @@ mod tests {
             (-3.0, 80.0)
         );
         assert!(e.state.tracks[3].phase_invert && e.state.tracks[4].dugan_mode == "AUTO");
+        assert_eq!(e.state.tracks[4].dugan_weight_db, 6.0);
+        assert_eq!(e.state.tracks[5].dugan_mode, "MANUAL");
+        assert!(!e.state.tracks[0].stereo_linked_next && e.state.tracks[4].stereo_linked_next);
+        assert!(e.state.tracks[8].stereo_linked_next, "as it was");
+        assert!(e.state.hold_tone_on_rec);
+        let old = r#"{"name":"X","autoMix":true}"#;
+        let old: TrackSetup = serde_json::from_str(old).expect("file from before");
+        assert!(old.auto_mix && old.automix.is_none() && old.stereo_linked_next.is_none());
         assert!(
             e.state.tracks[1].mute && !e.state.tracks[0].mute,
             "a mute shows"
@@ -305,5 +362,30 @@ mod tests {
         assert_eq!(e.state.tracks.len(), 16);
         assert!(e.state.tracks[0].armed);
         assert_eq!(e.state.monitor.level_pct, 78, "never silent headphones");
+    }
+    #[test]
+    fn another_output_leaves_the_running_input_alone() {
+        let mut e = DesktopEngine::new();
+        e.audio.live_active = true;
+        e.audio.active_input_id = "Dante".into();
+        let shared = Arc::new(Mutex::new(e));
+        let pick = |input: &str, output: &str| {
+            tauri::async_runtime::block_on(reopen_audio_device(
+                Arc::clone(&shared),
+                input.into(),
+                output.into(),
+                None,
+            ))
+        };
+        let list = pick("Dante", "Phones").expect("changed");
+        assert_eq!(list.active_output, "Phones");
+        assert!(list.live_active, "the input was not closed");
+        let health = shared.lock().map(|g| Arc::clone(&g.audio.health));
+        let failed = &health.expect("engine").stream_failed;
+        failed.store(true, std::sync::atomic::Ordering::Relaxed);
+        assert!(
+            pick("Dante", "Laptop").is_err(),
+            "a lost one is opened again"
+        );
     }
 }

@@ -1,0 +1,48 @@
+/** Which alerts belong to the recorder, and how its current set replaces them on the screen. */
+import type { StatusBanner } from './types';
+import { useTransportStore } from '../stores/transportStore';
+
+/** Banner codes raised/cleared by the backend health monitor. */
+export const BACKEND_BANNER_CODES = [
+  'AUDIO_DEVICE',
+  'DROPOUT',
+  'REC_FAIL',
+  'BACKUP_FAIL',
+  'UNPATCHED',
+  'REMOTE',
+  'ALWAYS_RECORD',
+  'COMPANION',
+  'NO_INPUT',
+  'PREROLL_SHORT',
+  'MIRROR_VERIFY',
+  'LTC_LOST',
+  'FPS_MISMATCH',
+  'AUDIO_OPEN',
+  'TAKE_RECOVERED',
+  'REC_FOLDER',
+  'DRIVE_GONE',
+  'DRIVE_SPACE',
+  'DRIVE_SLOW',
+  'TAKE_LOG',
+  'LTC_OUT',
+  'HW_OUT',
+  'TONE',
+  'SETTINGS',
+  'SETTINGS_SAVE',
+] as const;
+
+/** Replace backend-owned banners with the backend's current set. */
+export function applyBackendBanners(banners: StatusBanner[]): void {
+  const transport = useTransportStore.getState();
+  const owned = new Set<string>(BACKEND_BANNER_CODES);
+  const incoming = new Set(banners.map((b) => b.code));
+  for (const b of transport.banners) {
+    if (owned.has(b.code) && !incoming.has(b.code)) transport.dismissBanner(b.code);
+  }
+  transport.forgetHidden(incoming);
+  for (const b of banners) {
+    if (transport.hidden[b.code] === b.message) continue;
+    const cur = useTransportStore.getState().banners.find((x) => x.code === b.code);
+    if (!cur || cur.message !== b.message || cur.severity !== b.severity) transport.pushBanner(b);
+  }
+}

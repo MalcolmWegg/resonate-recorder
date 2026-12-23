@@ -1,4 +1,5 @@
 import { AlwaysRecordRescueBar } from "./AlwaysRecordRescueBar";
+import { NumberField } from "../common/NumberField";
 import { useRescueHandlers } from "./useRescueHandlers";
 import { useEffect, useState } from "react";
 import {
@@ -14,27 +15,7 @@ import { useDiagnosticsStore } from "../../stores/diagnosticsStore";
 import { useLayoutStore } from "../../stores/layoutStore";
 import { useTracksStore } from "../../stores/tracksStore";
 
-const STORAGE_KEY = "resonate.alwaysrec.v1";
 const GB_PRESETS = [10, 25, 50, 100];
-
-function loadSavedConfig(fallbackDir: string): AlwaysRecordConfig {
-  const defaults: AlwaysRecordConfig = {
-    enabled: false,
-    targetDir: fallbackDir,
-    maxGb: 25,
-    trackMode: "mix_only",
-    customTrackIndices: [0, 1],
-  };
-  if (typeof window === "undefined" || !window.localStorage) return defaults;
-  try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
-    return raw
-      ? { ...defaults, ...(JSON.parse(raw) as Partial<AlwaysRecordConfig>) }
-      : defaults;
-  } catch {
-    return defaults;
-  }
-}
 
 /** Per-drive Always-Record ("Black-Box") continuous safety capture & missed-take rescue. */
 export function AlwaysRecordCard() {
@@ -42,11 +23,17 @@ export function AlwaysRecordCard() {
   const tracks = useTracksStore((s) => s.tracks);
   const setStatusMessage = useLayoutStore((s) => s.setStatusMessage);
 
-  const [cfg, setCfg] = useState<AlwaysRecordConfig>(() =>
-    loadSavedConfig(drives[1]?.path ?? drives[0]?.path ?? ""),
-  );
+  // Off until the recorder says otherwise: it keeps the setting, also over a restart.
+  const [cfg, setCfg] = useState<AlwaysRecordConfig>(() => ({
+    enabled: false,
+    targetDir: drives[1]?.path ?? drives[0]?.path ?? "",
+    maxGb: 25,
+    trackMode: "mix_only",
+    customTrackIndices: [0, 1],
+  }));
   const [status, setStatus] = useState<AlwaysRecordStatus | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
+  const [refused, setRefused] = useState(false);
 
   useEffect(() => {
     void cmdGetAlwaysRecordConfig()
@@ -54,31 +41,33 @@ export function AlwaysRecordCard() {
         if (res && res.targetDir) setCfg(res);
       })
       .catch(() => null);
-    void cmdGetAlwaysRecordStatus()
-      .then((s) => {
-        if (s) setStatus(s);
-      })
-      .catch(() => null);
+    const readStatus = () =>
+      void cmdGetAlwaysRecordStatus()
+        .then((s) => {
+          if (s) setStatus(s);
+        })
+        .catch(() => null);
+    readStatus();
+    // A drive that fills up or fails stops the tape long after it was switched on.
+    const timer = window.setInterval(readStatus, 2000);
+    return () => window.clearInterval(timer);
   }, []);
 
   const applyConfig = async (next: AlwaysRecordConfig) => {
     setCfg(next);
-    try {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
-    } catch {
-      /* ignore */
-    }
-    const res = await cmdSetAlwaysRecordConfig(next).catch(() => null);
-    if (res) {
+    const res = await cmdSetAlwaysRecordConfig(next).catch((err) => String(err));
+    setRefused(typeof res === "string");
+    if (typeof res === "string") {
+      // Refused: never show a safety tape that is not running.
+      setCfg({ ...next, enabled: false });
+      setFeedback(`ALWAYS-RECORD IS NOT RECORDING: ${res}`);
+      setStatusMessage(`ALWAYS-RECORD IS NOT RECORDING: ${res}`);
+    } else if (res) {
       setStatus(res);
       setFeedback(res.statusMessage);
       setStatusMessage(`Always-Record: ${res.statusMessage}`);
     } else {
-      const msg = next.enabled
-        ? `Always-Record ARMED (${next.maxGb} GB cap, ${next.trackMode.replace("_", " ")}) → ${next.targetDir || "Select folder"}`
-        : "Always-Record OFF";
-      setFeedback(msg);
-      setStatusMessage(msg);
+      setFeedback("Always-Record runs in the desktop app only");
     }
   };
 
@@ -98,13 +87,7 @@ export function AlwaysRecordCard() {
     const picked = await cmdPickFolder(
       "Select Always-Record Scratch Drive / Folder",
     ).catch(() => null);
-    if (picked) {
-      void applyConfig({ ...cfg, targetDir: picked });
-    } else {
-      setFeedback(
-        "Native OS folder picker opens in desktop app (or type any drive/folder path).",
-      );
-    }
+    if (picked) void applyConfig({ ...cfg, targetDir: picked });
   };
 
   const { handleRescue, handleRescueTcRange } = useRescueHandlers(
@@ -143,7 +126,11 @@ export function AlwaysRecordCard() {
               : "text-text-secondary"
           }`}
         >
-          {cfg.enabled ? "● ALWAYS-REC ON" : "ALWAYS-REC OFF"}
+          {!cfg.enabled
+            ? "ALWAYS-REC OFF"
+            : status && (!status.active || status.pausedLowSpace)
+              ? "ALWAYS-REC NOT RUNNING"
+              : "● ALWAYS-REC ON"}
         </button>
       </div>
 
@@ -173,7 +160,9 @@ export function AlwaysRecordCard() {
             type="text"
             value={cfg.targetDir}
             onChange={(e) => setCfg({ ...cfg, targetDir: e.target.value })}
-            onBlur={() => void applyConfig(cfg)}
+            onBlur={() => {
+              if (cfg.targetDir !== status?.targetDir) void applyConfig(cfg);
+            }}
             placeholder="e.g. F:\Scratch or /Volumes/Scratch"
             aria-label="Always-Record Target Folder"
             className="flex-1 bg-bg-inset border border-border-hard px-2 py-1.5 text-text-primary"
@@ -206,18 +195,13 @@ export function AlwaysRecordCard() {
               {gb} GB
             </button>
           ))}
-          <input
-            type="number"
+          {/* A smaller cap deletes tape at once. */}
+          <NumberField
+            value={cfg.maxGb}
             min={1}
             max={2000}
-            value={cfg.maxGb}
-            onChange={(e) =>
-              void applyConfig({
-                ...cfg,
-                maxGb: Math.max(1, Number(e.target.value) || 1),
-              })
-            }
-            aria-label="Always-Record Space Cap GB"
+            onApply={(maxGb) => void applyConfig({ ...cfg, maxGb })}
+            ariaLabel="Always-Record Space Cap GB"
             className="w-20 bg-bg-inset border border-border-hard px-2 py-1 text-center text-text-primary tabular-nums"
           />
         </div>
@@ -292,7 +276,11 @@ export function AlwaysRecordCard() {
         onRescueTcRange={(i, o) => void handleRescueTcRange(i, o)}
       />
 
-      {feedback && <div className="text-[11px] text-status-ok">{feedback}</div>}
+      {feedback && (
+        <div className={`text-[11px] ${refused ? "text-status-rec font-bold" : "text-status-ok"}`}>
+          {feedback}
+        </div>
+      )}
     </section>
   );
 }

@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { getLatestMeterFrame, subscribeMeterFrames } from '../../ipc/meterBus';
+import type { MeterFrame } from '../../ipc/meterTypes';
 import { useLayoutStore } from '../../stores/layoutStore';
 import { useTcStore } from '../../stores/tcStore';
 import { useTransportStore } from '../../stores/transportStore';
@@ -25,15 +26,15 @@ export function TimecodeDisplay() {
   const tcFontSize = useLayoutStore((s) => s.tcFontSize);
 
   useEffect(() => {
-    const apply = (tc: string, frames: number) => {
-      if (tcRef.current) tcRef.current.textContent = tc;
+    const apply = (frame: MeterFrame) => {
+      if (tcRef.current) tcRef.current.textContent = frame.timecode;
       if (elapsedRef.current) {
-        elapsedRef.current.textContent = formatElapsed(frames, sampleRate);
+        const rate = frame.recSampleRate || sampleRate;
+        elapsedRef.current.textContent = formatElapsed(frame.framesRecorded, rate);
       }
     };
-    const latest = getLatestMeterFrame();
-    apply(latest.timecode, latest.framesRecorded);
-    return subscribeMeterFrames((frame) => apply(frame.timecode, frame.framesRecorded));
+    apply(getLatestMeterFrame());
+    return subscribeMeterFrames(apply);
   }, [sampleRate]);
 
   // Q70: Red rolling, Green locked, Amber free-run/unlocked
@@ -56,7 +57,7 @@ export function TimecodeDisplay() {
         <div
           ref={tcRef}
           data-testid="hero-timecode"
-          style={{ fontSize: `${Math.min(48, Math.max(40, tcFontSize))}px`, lineHeight: 1 }}
+          style={{ fontSize: `${tcFontSize}px`, lineHeight: 1 }}
           className={`font-mono font-bold tracking-tight tabular-nums ${tcColor}`}
         >
           --:--:--:--

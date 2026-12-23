@@ -1,10 +1,15 @@
 import type { TcReadout } from './tcTypes';
 import type { StatusBanner } from './types';
 
+/** How late the audio driver calls. `NONE` = no interface is open, so there is nothing to measure. */
+export type DpcSeverity = 'GREEN' | 'AMBER' | 'RED' | 'NONE';
+
 /** One picture of every meter, sent about 60 times a second. */
 export interface MeterFrame extends TcReadout {
   timecode: string;
   framesRecorded: number;
+  /** Desktop backend only: sample rate of the take. The interface may not run at the project's. */
+  recSampleRate?: number;
   peaksDbfs: number[];
   rmsDbfs: number[];
   peakHoldDbfs: number[];
@@ -18,7 +23,7 @@ export interface MeterFrame extends TcReadout {
   spectrumBins: number[];
   dpcPeakUs: number;
   dpcP99Us: number;
-  dpcSeverity: 'GREEN' | 'AMBER' | 'RED';
+  dpcSeverity: DpcSeverity;
   /** Desktop backend only: active timecode source label (e.g. `LTC IN 16`, `TOD (system clock)`). */
   tcSource?: string;
   tcLocked?: boolean;

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { cmdReadTakeWaveform, type WaveformBinDto } from '../../ipc/commands';
+import { isDemo } from '../../ipc/demoMode';
 
 interface TakeWaveformScrubberProps {
   takeId: string;
@@ -11,6 +12,7 @@ interface TakeWaveformScrubberProps {
 }
 
 const BAR_COUNT = 48;
+const NOT_READ: WaveformBinDto[] = [];
 
 function buildFallbackEnvelope(seedStr: string): WaveformBinDto[] {
   let h = 2166136261;
@@ -56,7 +58,8 @@ export function TakeWaveformScrubber({
     };
   }, [filePath]);
 
-  const bars = realBins ?? fallback;
+  // Never draw peaks or clips that were not read from the file.
+  const bars = realBins ?? (isDemo() ? fallback : NOT_READ);
   const safeDur = Math.max(0.5, durationSecs);
   const pct = Math.max(0, Math.min(1, playheadSec / safeDur));
 
@@ -82,7 +85,7 @@ export function TakeWaveformScrubber({
       title={
         realBins
           ? 'Q87: Real BWF WAV peak waveform (click anywhere to seek; red = clip)'
-          : 'Q87: Click anywhere on waveform to seek (red ticks = peak clip markers)'
+          : 'Q87: Waveform not read yet, or the file cannot be read (click anywhere to seek)'
       }
     >
       {bars.map((b, i) => {

@@ -529,7 +529,9 @@ impl LiveAudioSession {
         } else {
             (0, 0)
         };
-        let severity = if p99 >= 1000 || peak >= 2000 {
+        let severity = if !self.live_active {
+            "NONE"
+        } else if p99 >= 1000 || peak >= 2000 {
             "RED"
         } else if p99 >= 500 || peak >= 1000 {
             "AMBER"
@@ -553,6 +555,14 @@ impl LiveAudioSession {
             },
             ltc: self.live_dsp.ltc_snapshot(),
         }
+    }
+
+    /// `input` is open and works, so a change of output need not touch it: pre-roll,
+    /// Always-Record and LTC IN go on.
+    pub fn has_working_input(&self, input: &str) -> bool {
+        self.live_active
+            && self.active_input_id == input
+            && !self.health.stream_failed.load(Ordering::Relaxed)
     }
 
     pub fn device_status_tuple(&self) -> (String, String, bool, String) {

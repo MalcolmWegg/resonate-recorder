@@ -2,6 +2,8 @@
 //! decoded frame) with a Time-of-Day fallback from the system clock in local time. All
 //! TC <-> sample conversion goes through `rr-timecode` (exact 23.976 / 29.97 DF math).
 
+use std::sync::atomic::{AtomicI64, Ordering};
+
 use rr_timecode::{FrameRate, Timecode, TodClock, TodConfig};
 
 use crate::live_dsp_bridge::LtcAnchor;
@@ -62,12 +64,13 @@ pub fn tc_str_to_samples(tc: &str, fps: &str, sample_rate: u32) -> Result<u64, S
         .map_err(|e| format!("Timecode conversion failed for '{tc}': {e}"))
 }
 
-/// BEXT samples since midnight -> `HH:MM:SS:FF` (or `;FF` for drop-frame).
+/// BEXT samples since midnight -> the frame running at that sample, as the display shows it:
+/// `HH:MM:SS:FF` (or `;FF` for drop-frame).
 pub fn samples_to_tc_str(samples: u64, rate: FrameRate, sample_rate: u32) -> String {
-    let wrapped = samples % tc_day_samples(rate, sample_rate);
-    Timecode::from_time_reference(wrapped, rate, sample_rate)
-        .map(|tc| tc.format(rate))
-        .unwrap_or_else(|_| "00:00:00:00".into())
+    let spf = rate.samples_per_frame_f64(sample_rate).unwrap_or(1.0);
+    // Frame starts are rounded to samples, and sums of them can be a sample early.
+    let at = (samples % tc_day_samples(rate, sample_rate)) as f64 + 1.51;
+    Timecode::from_frame_count((at / spf) as u64, rate).format(rate)
 }
 
 /// Samples-since-midnight at absolute capture frame `abs_frame`, extrapolated from an LTC anchor.
@@ -78,16 +81,23 @@ pub fn ltc_time_reference_at(anchor: &LtcAnchor, abs_frame: u64, sample_rate: u3
     Some(((base as i128 + delta).rem_euclid(day)) as u64)
 }
 
-/// Local UTC offset in seconds (0 if the OS refuses to report it).
+/// Local UTC offset in seconds. macOS and Linux only tell while the app has a single thread,
+/// so the last answer counts until there is a new one (0 before the first).
 pub fn local_utc_offset_secs() -> i64 {
-    time::UtcOffset::current_local_offset()
-        .map(|o| i64::from(o.whole_seconds()))
-        .unwrap_or(0)
+    static LAST: AtomicI64 = AtomicI64::new(0);
+    if let Ok(o) = time::UtcOffset::current_local_offset() {
+        LAST.store(i64::from(o.whole_seconds()), Ordering::Relaxed);
+    }
+    LAST.load(Ordering::Relaxed)
 }
 
 /// Local `(YYYY-MM-DD, HH:MM:SS)` for BEXT OriginationDate/Time.
 pub fn local_date_time_strings(utc_offset_secs: i64) -> (String, String) {
-    let now = time::OffsetDateTime::now_utc();
+    date_time_strings_at(time::OffsetDateTime::now_utc(), utc_offset_secs)
+}
+
+/// The same for another moment.
+pub fn date_time_strings_at(now: time::OffsetDateTime, utc_offset_secs: i64) -> (String, String) {
     let local = time::UtcOffset::from_whole_seconds(utc_offset_secs as i32)
         .map(|o| now.to_offset(o))
         .unwrap_or(now);
@@ -128,6 +138,12 @@ impl TimecodeClock {
             }),
             utc_offset_secs,
         }
+    }
+
+    /// Take the computer clock and time zone as they are now. Without this a correction made
+    /// while the app is open is only followed at 500 ppm, which takes hours.
+    pub fn resync(&mut self) {
+        *self = Self::new(local_utc_offset_secs());
     }
 
     pub fn utc_offset_secs(&self) -> i64 {
@@ -216,6 +232,32 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn a_take_is_listed_with_the_frame_that_was_running() {
+        let rate = FrameRate::Fps25;
+        let start = tc_str_to_samples("10:00:00:05", "25", 48_000).expect("tr");
+        for into_frame in [0, 900, 1_000, 1_900] {
+            let tc = samples_to_tc_str(start + into_frame, rate, 48_000);
+            assert_eq!(tc, "10:00:00:05", "{into_frame} samples into the frame");
+        }
+        assert_eq!(
+            samples_to_tc_str(start + 1_920, rate, 48_000),
+            "10:00:00:06"
+        );
+    }
+
+    #[test]
+    fn a_corrected_computer_clock_counts_when_asked() {
+        let mut clk = TimecodeClock::default();
+        let now = |c: &mut TimecodeClock| c.tod.now_unix_secs();
+        let right = now(&mut clk);
+        // The computer was 40 s slow when the app started and has been set right since.
+        clk.tod = TodClock::from_epoch_secs(right - 40.0, TodConfig::default());
+        assert!((now(&mut clk) - right + 40.0).abs() < 1.0);
+        clk.resync();
+        assert!((now(&mut clk) - right).abs() < 1.0);
     }
 
     #[test]

@@ -1,8 +1,8 @@
-import { playClickPulse, playThumperPulse } from '../../ipc/playbackAudioEngine';
 import { detectedTempo } from '../../ipc/showPlayer';
 import { addCueFiles, formatDur } from './cueFiles';
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import { useDiagnosticsStore } from '../../stores/diagnosticsStore';
+import { NumberField } from '../common/NumberField';
 import { CueMarkerBar } from './CueMarkerBar';
 import { SamplePadGrid } from './SamplePadGrid';
 
@@ -12,6 +12,7 @@ export function ShowPlaybackPanel() {
     showCues,
     activeCueId,
     showPlaying,
+    beatLamp,
     showVarispeedPct,
     thumperEnabled,
     thumperHz,
@@ -33,29 +34,9 @@ export function ShowPlaybackPanel() {
 
   const activeCue = showCues.find((c) => c.id === activeCueId) ?? showCues[0];
   const cueBpm = activeCue?.bpm ?? null;
-  const [beatPulse, setBeatPulse] = useState(false);
   const [dragActive, setDragActive] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-
-  // Beat LED + Thumper / Click only while a cue with a known tempo is actually rolling.
-  useEffect(() => {
-    if (!showPlaying || cueBpm === null) {
-      setBeatPulse(false);
-      return;
-    }
-    let beatIndex = 0;
-    const intervalMs = Math.max(200, Math.round(60000 / Math.max(40, cueBpm)));
-    const id = window.setInterval(() => {
-      const isBeatOne = beatIndex % 4 === 0;
-      beatIndex += 1;
-      setBeatPulse(true);
-      if (thumperEnabled) playThumperPulse(thumperHz, isBeatOne);
-      if (countInEarwig || countInPa) playClickPulse(isBeatOne);
-      window.setTimeout(() => setBeatPulse(false), Math.min(120, Math.round(intervalMs * 0.35)));
-    }, intervalMs);
-    return () => window.clearInterval(id);
-  }, [showPlaying, thumperEnabled, thumperHz, countInEarwig, countInPa, cueBpm]);
 
   const handleAutoBpm = () => {
     if (!activeCue) return;
@@ -111,7 +92,7 @@ export function ShowPlaybackPanel() {
             data-testid="beat-pulse-led"
             aria-label="Beat Pulse LED"
             className={`inline-block w-3 h-3 rounded-full border border-border-hard ${
-              beatPulse ? 'bg-status-ok shadow-[0_0_8px_#00C853]' : 'bg-bg-inset'
+              beatLamp ? 'bg-status-ok shadow-[0_0_8px_#00C853]' : 'bg-bg-inset'
             }`}
             title="Q101: Visual pulsing beat LED"
           />
@@ -124,15 +105,13 @@ export function ShowPlaybackPanel() {
           </button>
           <label className="flex items-center gap-1 bg-bg-inset border border-border-soft px-2 min-h-[42px] font-mono text-xs">
             <span className="text-text-muted text-[10px]">BPM</span>
-            <input
-              type="number"
+            <NumberField
+              value={cueBpm}
               min={40}
               max={240}
-              value={cueBpm ?? ''}
               disabled={!activeCue}
-              placeholder="—"
-              onChange={(e) => setCueBpm(Number(e.target.value))}
-              aria-label="Direct BPM Input"
+              onApply={setCueBpm}
+              ariaLabel="Direct BPM Input"
               className="w-14 bg-bg-panel border border-border-soft px-1 py-0.5 text-center text-text-primary tabular-nums"
             />
           </label>
@@ -169,8 +148,9 @@ export function ShowPlaybackPanel() {
             className={`hw-key min-h-[42px] px-2.5 text-[11px] font-mono ${
               countInEarwig ? 'border-status-ok text-status-ok' : 'text-text-muted'
             }`}
+            title="Clicks on the computer's default output, together with the cue. It does not go to an IFB"
           >
-            CLICK TO EARWIG
+            CLICK 1
           </button>
           <button
             type="button"
@@ -179,7 +159,7 @@ export function ShowPlaybackPanel() {
               countInPa ? 'border-status-ok text-status-ok' : 'text-text-muted'
             }`}
           >
-            CI:PA
+            CLICK 2
           </button>
           <div className="flex items-center gap-1.5 bg-bg-inset border border-border-soft px-2 min-h-[42px] font-mono text-xs">
             <span className="text-text-muted text-[10px]">VARI</span>
@@ -276,11 +256,10 @@ export function ShowPlaybackPanel() {
         <div className="flex flex-col gap-2">
           <SamplePadGrid />
           <div className="bg-bg-panel border border-border-hard p-2 flex flex-wrap items-center justify-between gap-2 font-mono text-[10px] text-text-secondary">
-            <span className="font-bold text-border-active uppercase">MULTI-BUS OUTPUTS</span>
-            <span>BUS 1–2: PA SPEAKERS</span>
-            <span>BUS 3: EARWIG IFB</span>
-            <span>BUS 4: THUMPER SUB</span>
-            <span>BUS 5: LTC OUT</span>
+            <span className="font-bold text-status-warn uppercase">
+              CUE, PADS, CLICK AND THUMPER ALL PLAY ON THE COMPUTER&apos;S DEFAULT OUTPUT
+            </span>
+            <span>NOT ON HW OUT, IFB OR LTC OUT</span>
           </div>
         </div>
       </div>

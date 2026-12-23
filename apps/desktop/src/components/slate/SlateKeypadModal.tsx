@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { useKeypadKeys } from '../../hooks/useKeypadKeys';
 import { useSlateStore } from '../../stores/slateStore';
 import { useTakesStore } from '../../stores/takesStore';
 
@@ -15,12 +16,11 @@ export function SlateKeypadModal() {
     if (keypadOpen) setValue(keypadInitial);
   }, [keypadOpen, keypadInitial]);
 
-  if (!keypadOpen || !keypadTarget) return null;
-
   const isNumericOnly =
-    keypadTarget.kind === 'slate_take' || keypadTarget.kind === 'take_number';
+    keypadTarget?.kind === 'slate_take' || keypadTarget?.kind === 'take_number';
 
   const commit = () => {
+    if (!keypadTarget) return;
     const clean = value.trim();
     if (!clean) {
       closeKeypad();
@@ -39,6 +39,15 @@ export function SlateKeypadModal() {
     }
     closeKeypad();
   };
+
+  useKeypadKeys(keypadOpen, (key) => {
+    if (key === 'Enter') commit();
+    else if (key === 'Escape') closeKeypad();
+    else if (key === 'Backspace') setValue((v) => v.slice(0, -1));
+    else if ((isNumericOnly ? /\d/ : /[\w-]/).test(key)) setValue((v) => v + key.toUpperCase());
+  });
+
+  if (!keypadOpen || !keypadTarget) return null;
 
   return (
     <div

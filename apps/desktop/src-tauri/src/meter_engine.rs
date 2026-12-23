@@ -285,6 +285,7 @@ impl MeterProcessor {
             timecode: tc,
             // Filled in by `DesktopEngine::tick_meters` from the real writer/telemetry state.
             frames_recorded: 0,
+            rec_sample_rate: 0,
             peaks_dbfs: peaks,
             rms_dbfs: rms,
             peak_hold_dbfs: holds,

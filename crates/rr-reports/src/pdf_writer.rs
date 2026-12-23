@@ -260,7 +260,12 @@ pub fn assemble_pdf(
     ];
     for base_font in font_specs {
         objects
-            .push(format!("<< /Type /Font /Subtype /Type1 /BaseFont /{base_font} >>").into_bytes());
+            .push(
+                format!(
+                    "<< /Type /Font /Subtype /Type1 /BaseFont /{base_font} /Encoding /WinAnsiEncoding >>"
+                )
+                .into_bytes(),
+            );
     }
 
     // Optional Object 8: PNG Image XObject
@@ -349,7 +354,8 @@ pub fn assemble_pdf(
     out
 }
 
-/// Escape PDF literal string characters and clamp non-ASCII characters safely to ASCII.
+/// Escape PDF literal string characters. Western accents print as they are (the fonts use
+/// WinAnsi, where they have the same numbers); anything else prints as `?`.
 pub fn escape_pdf_string(input: &str) -> String {
     let mut out = String::with_capacity(input.len());
     for ch in input.chars() {
@@ -359,6 +365,9 @@ pub fn escape_pdf_string(input: &str) -> String {
             ')' => out.push_str("\\)"),
             '\n' | '\r' | '\t' => out.push(' '),
             c if c.is_ascii() && (c as u8) >= 0x20 => out.push(c),
+            c @ '\u{A0}'..='\u{FF}' => {
+                let _ = write!(out, "\\{:03o}", c as u32);
+            }
             '✓' => out.push_str("OK"),
             '—' | '–' => out.push('-'),
             _ => out.push('?'),

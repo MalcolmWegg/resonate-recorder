@@ -1,7 +1,7 @@
 //! Drive-resident SQLite (`take_log.sqlite`) + `project.json` persistence (`rr-storage`)
 //! (post-take Whisper lives in `transcribe_queue`).
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
@@ -105,6 +105,24 @@ pub fn save_manifest_to_disk(state: &FullStateDto, primary_dir: &Path) {
     save_later(move || saved(&dir, manifest.save_atomic(&dir)));
 }
 
+impl crate::engine_bridge::DesktopEngine {
+    /// Name of the show: goes into every file, every report and the title bar.
+    pub fn set_project(&mut self, name: &str) -> Result<(), String> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err("The project needs a name".into());
+        }
+        if self.is_recording() {
+            return Err("STOP first: the name is already in the file that is rolling".into());
+        }
+        self.state.project = name.to_owned();
+        let dir = std::path::PathBuf::from(self.recorder_primary_dir());
+        save_manifest_to_disk(&self.state, &dir);
+        self.bump_state_rev();
+        Ok(())
+    }
+}
+
 fn manifest_of(state: &FullStateDto) -> ProjectManifest {
     ProjectManifest {
         project_name: state.project.clone(),
@@ -150,8 +168,8 @@ pub fn persist_take_and_manifest(take: &TakeDto, state: &FullStateDto, primary_d
         notes: take.notes.clone(),
         relative_path: take
             .file_path
-            .clone()
-            .unwrap_or_else(|| take.filename.clone()),
+            .as_deref()
+            .map_or_else(|| take.filename.clone(), |p| inside(primary_dir, p)),
         sha256_hex: take.sha256.clone().unwrap_or_default(),
         verified_mirror: take.mirror_verified == Some(true),
     };
@@ -164,6 +182,33 @@ pub fn persist_take_and_manifest(take: &TakeDto, state: &FullStateDto, primary_d
     });
 }
 
+/// The file as seen from the recording folder, so that the log stays right when the drive gets
+/// another letter or goes to another computer.
+fn inside(dir: &Path, file: &str) -> String {
+    let Ok(rel) = Path::new(file).strip_prefix(dir) else {
+        return file.to_owned();
+    };
+    let parts: Vec<_> = rel.iter().map(|p| p.to_string_lossy()).collect();
+    parts.join("/")
+}
+
+/// Where a logged file is now. Older logs hold the full path of the day it was recorded.
+fn find_file(r: &TakeRecord, dir: &Path) -> PathBuf {
+    let stored: PathBuf = dir.join(&r.relative_path).components().collect();
+    if stored.is_file() {
+        return stored;
+    }
+    let name = r.relative_path.rsplit(['/', '\\']).next();
+    let here = dir
+        .join(rr_bwf::sanitize_component(&r.roll))
+        .join(name.unwrap_or_default());
+    if here.is_file() {
+        here
+    } else {
+        stored
+    }
+}
+
 fn take_record_to_dto(r: TakeRecord, primary_dir: &Path) -> TakeDto {
     let take_num = r.take.trim_start_matches('T').parse::<u32>().unwrap_or(1);
     let dur_secs = if r.sample_rate > 0 {
@@ -171,12 +216,7 @@ fn take_record_to_dto(r: TakeRecord, primary_dir: &Path) -> TakeDto {
     } else {
         0.0
     };
-    let rel_path = Path::new(&r.relative_path);
-    let resolved = if rel_path.is_absolute() {
-        rel_path.to_path_buf()
-    } else {
-        primary_dir.join(rel_path)
-    };
+    let resolved = find_file(&r, primary_dir);
     let filename = resolved
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
@@ -210,6 +250,38 @@ mod tests {
     use super::*;
     use crate::engine_bridge::DesktopEngine;
     use std::fs;
+
+    #[test]
+    fn takes_are_found_after_the_drive_got_another_letter() {
+        let base = std::env::temp_dir().join(format!("rr-moved-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let (old, new) = (base.join("E"), base.join("F"));
+        fs::create_dir_all(old.join("S001")).expect("mkdir");
+        let state = DesktopEngine::new().state.clone();
+        let mut take = crate::seed::test_take();
+        let file = old.join("S001").join("12A_T03.WAV");
+        fs::write(&file, b"RIFF").expect("write");
+        take.file_path = Some(file.display().to_string());
+        persist_take_and_manifest(&take, &state, &old);
+        // Logged by an older version: the full path on another computer.
+        fs::write(old.join("S001").join("OLD.WAV"), b"RIFF").expect("write");
+        take.id = "older-version".into();
+        take.file_path = Some("E:\\Rec\\S001\\OLD.WAV".into());
+        persist_take_and_manifest(&take, &state, &old);
+        fs::rename(&old, &new).expect("another letter");
+
+        let mut state = state;
+        load_session_from_disk(&mut state, &new);
+        assert_eq!(state.takes.len(), 2);
+        for t in &state.takes {
+            assert!(t.verified, "{} is reported as missing", t.id);
+            assert!(t
+                .file_path
+                .as_deref()
+                .is_some_and(|p| Path::new(p).starts_with(&new)));
+        }
+        let _ = fs::remove_dir_all(&base);
+    }
 
     #[test]
     fn sqlite_and_project_manifest_round_trip() {

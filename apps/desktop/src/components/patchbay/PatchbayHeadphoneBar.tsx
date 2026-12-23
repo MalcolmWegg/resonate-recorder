@@ -2,7 +2,7 @@ import { useMonitorStore } from '../../stores/monitorStore';
 
 /** Q98: Dedicated bottom headphone output bar inside Patchbay (HP OUT + Mix/Solo/PFL/Dim + Volume). */
 export function PatchbayHeadphoneBar() {
-  const { outputMode, source, dim, levelPct, setSource, toggleDim, setLevelPct } =
+  const { source, dim, levelPct, setSource, toggleDim, setLevelPct } =
     useMonitorStore();
 
   const sources: Array<{ id: 'MIX_LR' | 'SOLO' | 'PFL'; label: string }> = [
@@ -18,9 +18,6 @@ export function PatchbayHeadphoneBar() {
     >
       <div className="flex items-center gap-2">
         <span className="text-border-active font-bold uppercase">HP OUT</span>
-        <span className="px-1.5 py-0.5 bg-bg-inset border border-border-soft text-text-secondary text-[10px]">
-          {outputMode.replace(/_/g, ' ')}
-        </span>
       </div>
 
       <div className="flex items-center gap-1" role="group" aria-label="Headphone Source">

@@ -1,12 +1,12 @@
 import { create } from 'zustand';
 import { createInitialSnapshot } from '../ipc/virtualSim';
 import type { MeterTap, MonitorState, SoloMode } from '../ipc/types';
+import { remember, remembered } from './remember';
 
 /** SLATE and PRIVATE LINE belong to the output mixer: see `outputMatrixStore`. */
-type HeadphoneState = Omit<MonitorState, 'slateActive' | 'privateLineActive'>;
+type HeadphoneState = Omit<MonitorState, 'slateActive' | 'privateLineActive' | 'outputMode'>;
 
 interface MonitorStoreState extends HeadphoneState {
-  setOutputMode: (mode: MonitorState['outputMode']) => void;
   setSource: (source: MonitorState['source']) => void;
   setSoloMode: (mode: SoloMode) => void;
   toggleDim: () => void;
@@ -17,19 +17,21 @@ interface MonitorStoreState extends HeadphoneState {
 }
 
 const initial = createInitialSnapshot().monitor;
+const SOLO_KEY = 'resonate.soloMode.v1';
 
 export const useMonitorStore = create<MonitorStoreState>((set) => ({
-  outputMode: initial.outputMode,
   source: initial.source,
-  soloMode: initial.soloMode,
+  soloMode: remembered(SOLO_KEY, initial.soloMode),
   dim: initial.dim,
   printSlateToIsos: initial.printSlateToIsos,
   mixLimiterEnabled: initial.mixLimiterEnabled,
   meterTap: initial.meterTap,
   levelPct: initial.levelPct,
-  setOutputMode: (outputMode) => set({ outputMode }),
   setSource: (source) => set({ source }),
-  setSoloMode: (soloMode) => set({ soloMode }),
+  setSoloMode: (soloMode) => {
+    set({ soloMode });
+    remember(SOLO_KEY, soloMode);
+  },
   toggleDim: () => set((s) => ({ dim: !s.dim })),
   togglePrintSlateToIsos: () => set((s) => ({ printSlateToIsos: !s.printSlateToIsos })),
   toggleMixLimiter: () => set((s) => ({ mixLimiterEnabled: !s.mixLimiterEnabled })),

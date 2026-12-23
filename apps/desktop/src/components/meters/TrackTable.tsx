@@ -67,7 +67,11 @@ export function TrackTable() {
             <div
               key={track.index}
               draggable
-              onDragStart={() => setDragTrackIdx(track.index)}
+              onDragStart={(e) => {
+                // Swiping over the ARM column must not pick up the row.
+                if (swipeArmValueRef.current !== null) e.preventDefault();
+                else setDragTrackIdx(track.index);
+              }}
               onDragOver={(e) => e.preventDefault()}
               onDrop={() => {
                 if (dragTrackIdx !== null) reorderTrackDisplay(dragTrackIdx, track.index);

@@ -15,7 +15,7 @@ const EMPTY_FRAME: MeterFrame = {
   spectrumBins: Array.from({ length: 64 }, () => -72),
   dpcPeakUs: 0,
   dpcP99Us: 0,
-  dpcSeverity: 'GREEN',
+  dpcSeverity: 'NONE',
 };
 
 let latestFrame: MeterFrame = EMPTY_FRAME;

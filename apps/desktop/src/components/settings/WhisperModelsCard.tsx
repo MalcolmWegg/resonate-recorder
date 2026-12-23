@@ -1,8 +1,20 @@
+import { useEffect } from 'react';
 import { useRuntimeStore } from '../../stores/runtimeStore';
 
 export function WhisperModelsCard() {
-  const { runtimeEnv, whisperModels, busyModelId, statusMessage, downloadModel, removeModel } =
-    useRuntimeStore();
+  const {
+    runtimeEnv,
+    whisperModels,
+    busyModelId,
+    statusMessage,
+    refreshRuntime,
+    downloadModel,
+    removeModel,
+  } = useRuntimeStore();
+
+  useEffect(() => {
+    void refreshRuntime();
+  }, [refreshRuntime]);
 
   return (
     <div className="bg-bg-panel border border-border-hard p-3 flex flex-col gap-2.5 font-mono text-xs">
@@ -17,7 +29,7 @@ export function WhisperModelsCard() {
 
       <div className="text-[11px] text-text-secondary">
         Base installer stays lightweight (~20 MB). Download offline GGML models once for air-gapped
-        on-set Take Intelligence &amp; Sides Auto-Follow (SHA-256 verified, atomic install).
+        on-set Take Intelligence &amp; Sides Auto-Follow (a broken-off download never replaces an installed one).
       </div>
 
       {statusMessage && (

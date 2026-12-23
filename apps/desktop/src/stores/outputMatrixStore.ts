@@ -88,6 +88,9 @@ function isTauriRuntime(): boolean {
 interface OutputMatrixStore {
   matrix: OutputMatrixStateDto;
   devices: OutputDeviceDto[];
+  /** Picked on this screen, but not opened yet: the recorder does not know it. */
+  pickedDeviceId: string | null;
+  pickDevice: (id: string) => void;
   refresh: () => Promise<void>;
   /** Read what the recorder is really doing, without looking for devices. */
   sync: () => Promise<void>;
@@ -114,7 +117,15 @@ interface OutputMatrixStore {
   }) => Promise<void>;
 }
 
+/** The output HW OUT has open, or opens next. Nothing chosen = the system default. */
+export function chosenDeviceId({ matrix, pickedDeviceId, devices }: OutputMatrixStore): string | undefined {
+  const next = matrix.enabled ? null : pickedDeviceId;
+  return next ?? matrix.selectedDeviceId ?? devices.find((d) => d.isDefault)?.id;
+}
+
 export const useOutputMatrixStore = create<OutputMatrixStore>((set, get) => ({
+  pickedDeviceId: null,
+  pickDevice: (pickedDeviceId) => set({ pickedDeviceId }),
   matrix: {
     enabled: false,
     ltcOnly: false,
@@ -187,7 +198,8 @@ export const useOutputMatrixStore = create<OutputMatrixStore>((set, get) => ({
   },
 
   setEnabled: async (enabled, deviceId) => {
-    const chosenId = deviceId ?? get().matrix.selectedDeviceId;
+    if (deviceId) set({ pickedDeviceId: deviceId });
+    const chosenId = get().pickedDeviceId ?? get().matrix.selectedDeviceId;
     const devName =
       get().devices.find((d) => d.id === chosenId)?.name ??
       (enabled ? 'Default System Output' : 'OFF (Safe Boot)');
@@ -206,6 +218,7 @@ export const useOutputMatrixStore = create<OutputMatrixStore>((set, get) => ({
       },
     }));
     await send('set_hardware_output_enabled', { enabled, deviceId: chosenId });
+    if (enabled && get().matrix.liveStreamActive) set({ pickedDeviceId: null });
   },
 
   setBusRoute: async (busIndex, physicalChannel) => {

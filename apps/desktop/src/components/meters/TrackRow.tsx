@@ -132,13 +132,16 @@ export function TrackRow({ track, onArmSwipeStart, onArmSwipeEnter }: TrackRowPr
         type="button"
         disabled={isRecording || track.ltcChannel}
         onMouseDown={(e) => {
-          if (isRecording || track.ltcChannel || e.shiftKey) return;
+          if (e.button !== 0 || isRecording || track.ltcChannel || e.shiftKey) return;
           onArmSwipeStart?.(track.index, !track.armed);
         }}
-        onMouseEnter={() => onArmSwipeEnter?.(track.index)}
+        onMouseEnter={(e) => {
+          if (e.buttons & 1) onArmSwipeEnter?.(track.index);
+        }}
         onClick={(e) => {
+          // detail 0 = pressed with the keyboard: there was no mouse press before it.
           if (e.shiftKey) toggleArm(track.index, isRecording, true);
-          else if (!onArmSwipeStart) toggleArm(track.index, isRecording, false);
+          else if (!onArmSwipeStart || e.detail === 0) toggleArm(track.index, isRecording, false);
         }}
         aria-label={`Arm Track ${track.number}`}
         className={`hw-key ${dc.btn} font-mono ${
@@ -261,16 +264,12 @@ export function TrackRow({ track, onArmSwipeStart, onArmSwipeEnter }: TrackRowPr
       <button
         type="button"
         disabled={track.ltcChannel}
-        onWheel={(e) => {
-          e.preventDefault();
-          setTrackGain(track.index, track.gainDb + (e.deltaY < 0 ? 1 : -1));
-        }}
         onClick={(e) => setTrackGain(track.index, e.shiftKey ? 0 : track.gainDb + (e.altKey ? -1 : 1))}
         aria-label={`Trim Gain Track ${track.number}`}
         className={`hw-key ${dc.btn} font-mono tabular-nums px-1 ${
           track.gainDb !== 0 ? 'border-border-active text-text-primary' : 'text-text-secondary'
         }`}
-        title="Interactive Trim Gain (-24..+24 dB): Scroll wheel, Click +1dB, Alt+Click -1dB, Shift+Click reset 0dB"
+        title="Interactive Trim Gain (-24..+24 dB): Click +1dB, Alt+Click -1dB, Shift+Click reset 0dB"
       >
         {track.gainDb >= 0 ? `+${track.gainDb}` : track.gainDb}dB
       </button>

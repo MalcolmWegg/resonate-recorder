@@ -109,6 +109,8 @@ pub struct MonitorDto {
 pub struct MeterFrameDto {
     pub timecode: String,
     pub frames_recorded: u64,
+    /// Sample rate of the take. The interface may not run at the project's.
+    pub rec_sample_rate: u32,
     pub peaks_dbfs: Vec<f32>,
     pub rms_dbfs: Vec<f32>,
     pub peak_hold_dbfs: Vec<f32>,
@@ -187,4 +189,6 @@ pub struct ReportExportResultDto {
     pub filename: String,
     pub byte_len: usize,
     pub preview: String,
+    /// Drives the file could not be written to, although it is on another one.
+    pub not_saved: Option<String>,
 }

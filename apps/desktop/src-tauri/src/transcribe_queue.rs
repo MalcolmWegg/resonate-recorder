@@ -16,7 +16,8 @@ use tauri::{AppHandle, Emitter, State};
 
 use crate::commands::SharedEngine;
 use crate::engine_bridge::DesktopEngine;
-use crate::types::{TakeDto, UiTransportState};
+use crate::tc_clock::{parse_frame_rate, samples_to_tc_str, tc_day_samples, tc_str_to_samples};
+use crate::types::{FullStateDto, TakeDto, UiTransportState};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -51,6 +52,33 @@ pub struct TranscribeJob {
     pub scene: String,
     pub take: u32,
     pub tc_start: String,
+    pub fps: String,
+}
+
+impl TranscribeJob {
+    /// For the newest take, whoever stopped it. `None` when it has its transcript already.
+    pub fn for_newest(state: &FullStateDto) -> Option<Self> {
+        let t = state.takes.first()?;
+        let wav = PathBuf::from(t.file_path.as_deref()?);
+        (!sidecar_path(&wav).exists()).then(|| Self {
+            wav,
+            take_id: t.id.clone(),
+            roll: t.roll.clone(),
+            scene: t.scene.clone(),
+            take: t.take,
+            tc_start: t.tc_start.clone(),
+            fps: state.fps.clone(),
+        })
+    }
+
+    /// Timecode `secs` of real time into the take.
+    fn timecode_at(&self, secs: f64) -> Option<String> {
+        const SR: u32 = 48_000;
+        let rate = parse_frame_rate(&self.fps);
+        let start = tc_str_to_samples(&self.tc_start, &self.fps, SR).ok()?;
+        let at = start + (secs.max(0.0) * f64::from(SR)) as u64;
+        Some(samples_to_tc_str(at % tc_day_samples(rate, SR), rate, SR))
+    }
 }
 
 #[derive(Default)]
@@ -72,11 +100,11 @@ pub fn enqueue(job: TranscribeJob, engine: Arc<Mutex<DesktopEngine>>, app: AppHa
             .spawn(move || worker(&worker_q, &engine, &app));
         q
     });
-    q.jobs
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .push_back(job);
-    q.ready.notify_one();
+    let mut jobs = q.jobs.lock().unwrap_or_else(PoisonError::into_inner);
+    if jobs.iter().all(|j| j.wav != job.wav) {
+        jobs.push_back(job);
+        q.ready.notify_one();
+    }
 }
 
 /// Transcript file kept beside the take's audio.
@@ -95,13 +123,18 @@ pub fn load_saved(takes: &[TakeDto]) -> Vec<TranscriptReadyEvent> {
 }
 
 #[tauri::command]
-pub fn load_take_transcripts(engine: State<'_, SharedEngine>) -> Vec<TranscriptReadyEvent> {
+pub async fn load_take_transcripts(
+    engine: State<'_, SharedEngine>,
+) -> Result<Vec<TranscriptReadyEvent>, String> {
     let takes = engine
         .0
         .lock()
         .map(|g| g.state.takes.clone())
         .unwrap_or_default();
-    load_saved(&takes)
+    // One small file per take: with a slow drive that is not for the window thread.
+    tauri::async_runtime::spawn_blocking(move || load_saved(&takes))
+        .await
+        .map_err(|e| format!("load transcripts: {e}"))
 }
 
 fn rolling(engine: &Mutex<DesktopEngine>) -> bool {
@@ -124,6 +157,9 @@ fn worker(q: &Queue, engine: &Mutex<DesktopEngine>, app: &AppHandle) {
         };
         while rolling(engine) {
             std::thread::sleep(POLL);
+        }
+        if sidecar_path(&job.wav).exists() {
+            continue; // queued twice
         }
         match transcribe(&job, engine) {
             Outcome::Interrupted => {
@@ -209,7 +245,7 @@ fn transcribe(job: &TranscribeJob, engine: &Mutex<DesktopEngine>) -> Outcome {
         .map(|s| WorkerSegment {
             start_sec: s.start_sec,
             end_sec: s.end_sec,
-            timecode: s.timecode,
+            timecode: job.timecode_at(s.start_sec).unwrap_or(s.timecode),
             text: s.text,
             confidence: s.confidence,
         })
@@ -247,6 +283,46 @@ fn lower_priority(_pid: u32) {}
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Whisper counts real seconds; at 23.976 the timecode falls behind them by 1.2 s in 20 min.
+    #[test]
+    fn a_line_20_minutes_in_has_the_timecode_of_the_file() {
+        let mut job = TranscribeJob {
+            wav: PathBuf::new(),
+            take_id: String::new(),
+            roll: String::new(),
+            scene: String::new(),
+            take: 1,
+            tc_start: "10:00:00:00".into(),
+            fps: "23.976".into(),
+        };
+        assert_eq!(job.timecode_at(1_201.2).as_deref(), Some("10:20:00:00"));
+        assert_eq!(job.timecode_at(0.5).as_deref(), Some("10:00:00:11"));
+        job.fps = "25".into();
+        assert_eq!(job.timecode_at(1_200.0).as_deref(), Some("10:20:00:00"));
+        job.tc_start = "23:59:59:00".into();
+        assert_eq!(job.timecode_at(2.0).as_deref(), Some("00:00:01:00"));
+    }
+
+    #[test]
+    fn every_new_take_gets_a_transcript_once() {
+        let dir = std::env::temp_dir().join(format!("rr-tq-new-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let mut e = DesktopEngine::new();
+        assert!(TranscribeJob::for_newest(&e.state).is_none());
+        let mut take = crate::seed::test_take();
+        let wav = dir.join("14_T01.WAV");
+        take.file_path = Some(wav.display().to_string());
+        e.state.takes.insert(0, take);
+        let job = TranscribeJob::for_newest(&e.state).expect("queued");
+        assert_eq!(
+            (job.wav.as_path(), job.fps),
+            (wav.as_path(), e.state.fps.clone())
+        );
+        std::fs::write(sidecar_path(&wav), "{}").expect("transcript");
+        assert!(TranscribeJob::for_newest(&e.state).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn sidecar_sits_next_to_the_take() {

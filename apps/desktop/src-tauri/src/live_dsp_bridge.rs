@@ -18,6 +18,39 @@ const MAX_RING_SECS: usize = 60;
 const MAX_RING_SAMPLES: usize = 64 * 1024 * 1024;
 /// LTC is considered locked while a frame decoded within this window.
 const LTC_FRESH_MS: u128 = 1500;
+/// Frames counted to measure the LTC's frame rate. Two seconds tell 23.976 from 24.
+const LTC_RATE_FRAMES: u32 = 48;
+
+/// Frame rate of the incoming LTC, counted against the sound card.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LtcRate {
+    pub fps: f64,
+    pub drop_frame: bool,
+}
+
+impl LtcRate {
+    /// The rate the LTC really has, if that is not the project's.
+    pub fn other_than(self, project: FrameRate) -> Option<FrameRate> {
+        let off = |r: FrameRate| (self.fps / r.exact_fps_f64() - 1.0).abs();
+        FrameRate::ALL
+            .into_iter()
+            .filter(|r| match r {
+                FrameRate::Fps29_97Df => self.drop_frame,
+                FrameRate::Fps29_97Ndf => !self.drop_frame,
+                _ => true,
+            })
+            .min_by(|a, b| off(*a).total_cmp(&off(*b)))
+            .filter(|r| *r != project)
+    }
+}
+
+/// Frames that followed each other without a hole: end of the first and the last, and how many.
+#[derive(Debug, Clone, Copy, Default)]
+struct FrameRun {
+    first: u64,
+    last: u64,
+    frames: u32,
+}
 
 /// Last decoded LTC frame and where it started in the absolute capture stream.
 #[derive(Debug, Clone, Copy)]
@@ -32,6 +65,7 @@ pub struct LtcAnchor {
 #[derive(Debug, Clone)]
 pub struct LiveLtcSnapshot {
     pub anchor: Option<LtcAnchor>,
+    pub rate: Option<LtcRate>,
     pub locked: bool,
     pub channel_index: Option<usize>,
     pub buffered_secs: u32,
@@ -54,6 +88,8 @@ struct LiveDspInner {
     /// Previous decoded frame: a frame only counts once it follows on from this one, so a
     /// garbled frame while a cable is pulled can never move the clock.
     prev_ltc: Option<Timecode>,
+    ltc_run: FrameRun,
+    ltc_seen: Option<LtcRate>,
     generation: u32,
     clock: BlockClock,
 }
@@ -65,6 +101,8 @@ impl LiveDspInner {
         self.last_ltc = None;
         self.last_ltc_at = None;
         self.prev_ltc = None;
+        self.ltc_run = FrameRun::default();
+        self.ltc_seen = None;
     }
 }
 
@@ -96,6 +134,8 @@ impl LiveDspTap {
                 last_ltc: None,
                 last_ltc_at: None,
                 prev_ltc: None,
+                ltc_run: FrameRun::default(),
+                ltc_seen: None,
                 generation: 0,
                 clock: BlockClock::default(),
             }),
@@ -169,6 +209,8 @@ impl LiveDspTap {
             let rate = g.ltc_rate;
             let mut found: Option<LtcAnchor> = None;
             let mut prev = g.prev_ltc;
+            let (mut run, mut seen) = (g.ltc_run, g.ltc_seen);
+            let hz = f64::from(g.sample_rate);
             if let Some(ref mut dec) = g.ltc_decoder {
                 for frame in used.chunks_exact(ch) {
                     if let Some(f) = dec.process_sample(frame[ltc_ch]) {
@@ -182,10 +224,33 @@ impl LiveDspTap {
                             });
                         }
                         prev = Some(tc);
+
+                        let end = f.frame_end_sample;
+                        let step = end.saturating_sub(run.last) as f64 * f.measured_fps / hz;
+                        if run.last > 0 && (step - 1.0).abs() < 0.01 {
+                            run.last = end;
+                            run.frames += 1;
+                        } else {
+                            run = FrameRun {
+                                first: end,
+                                last: end,
+                                frames: 0,
+                            };
+                        }
+                        if run.frames >= LTC_RATE_FRAMES {
+                            let secs = (run.last - run.first) as f64 / hz;
+                            seen = Some(LtcRate {
+                                fps: f64::from(run.frames) / secs,
+                                drop_frame: f.frame.drop_frame,
+                            });
+                            run.first = end;
+                            run.frames = 0;
+                        }
                     }
                 }
             }
             g.prev_ltc = prev;
+            (g.ltc_run, g.ltc_seen) = (run, seen);
             if let Some(a) = found {
                 g.last_ltc = Some(a);
                 g.last_ltc_at = Some(Instant::now());
@@ -263,6 +328,7 @@ impl LiveDspTap {
         let Ok(g) = self.inner.lock() else {
             return LiveLtcSnapshot {
                 anchor: None,
+                rate: None,
                 locked: false,
                 channel_index: None,
                 buffered_secs: 0,
@@ -277,6 +343,7 @@ impl LiveDspTap {
             .max(1);
         LiveLtcSnapshot {
             anchor: if fresh { g.last_ltc } else { None },
+            rate: g.ltc_seen.filter(|_| fresh),
             locked: fresh,
             channel_index: g.ltc_channel_index,
             buffered_secs: (g.ring.len() / per_sec) as u32,
@@ -320,6 +387,35 @@ mod tests {
         assert_eq!(ch, 1);
         assert_eq!(sr, 48_000);
         assert_eq!(buf.len(), samples.len());
+    }
+
+    #[test]
+    fn ltc_at_another_rate_than_the_project_is_named() {
+        use FrameRate::*;
+        for (project, ltc) in [
+            (Fps23_976, Fps24),
+            (Fps24, Fps23_976),
+            (Fps23_976, Fps25),
+            (Fps25, Fps24),
+            (Fps24, Fps30),
+            (Fps30, Fps29_97Ndf),
+            (Fps29_97Ndf, Fps29_97Df),
+            (Fps25, Fps25),
+            (Fps29_97Df, Fps29_97Df),
+        ] {
+            let tap = LiveDspTap::new(Some(0));
+            tap.configure_stream(1, 48_000);
+            tap.set_frame_rate(project);
+            let mut synth = LtcSynth::new(48_000, ltc).expect("synth");
+            let mut tc = Timecode::new(1, 0, 0, 0);
+            for _ in 0..120 {
+                tap.push_block(&synth.render_frame(tc, 0.8).expect("render"));
+                tc = tc.next_frame(ltc).expect("next");
+            }
+            let seen = tap.ltc_snapshot().rate.expect("measured");
+            let named = seen.other_than(project);
+            assert_eq!(named, (ltc != project).then_some(ltc), "{seen:?}");
+        }
     }
 
     #[test]

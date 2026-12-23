@@ -2,7 +2,10 @@ use super::*;
 
 /// An engine recording a virtual take of `secs` seconds into `dir` (and `backup`).
 fn rolling(dir: &Path, backup: Option<&Path>, secs: usize) -> DesktopEngine {
-    let mut e = DesktopEngine::new();
+    roll_on(DesktopEngine::new(), dir, backup, secs)
+}
+
+fn roll_on(mut e: DesktopEngine, dir: &Path, backup: Option<&Path>, secs: usize) -> DesktopEngine {
     e.allow_offline_record = true;
     e.set_storage_paths(
         dir.display().to_string(),
@@ -67,6 +70,36 @@ fn temp(name: &str) -> PathBuf {
 fn reopen(dir: &Path, backup: Option<&Path>) -> DesktopEngine {
     let s = |p: &Path| p.display().to_string();
     DesktopEngine::with_folders(Some(&s(dir)), backup.map(s).as_deref())
+}
+
+/// Record Run was saved for the last time while the take still rolled.
+#[test]
+fn record_run_goes_on_behind_a_take_that_was_cut_off() {
+    use crate::tc_settings::{SavedTc, TcMode, TcSettings};
+    let dir = temp("recrun");
+    let saved = |secs: u64| TcSettings {
+        mode: TcMode::RecRun,
+        saved: Some(SavedTc {
+            tc_us: secs * 1_000_000,
+            unix_us: 0,
+            fps: "25".into(),
+            from_ltc: false,
+        }),
+        ..TcSettings::default()
+    };
+    let mut e = DesktopEngine::new();
+    e.state.fps = "25".into();
+    e.restore_tc(saved(7_200));
+    let e = roll_on(e, &dir, None, 3);
+    pull_the_plug(&dir, e);
+
+    let mut e = reopen(&dir, None);
+    e.state.fps = "25".into();
+    e.restore_tc(saved(7_201));
+    assert_eq!(e.state.timecode, "02:00:03:00", "no timecode twice");
+    e.restore_tc(saved(7_300));
+    assert_eq!(e.state.timecode, "02:01:40:00", "never backwards");
+    let _ = fs::remove_dir_all(&dir);
 }
 
 #[test]

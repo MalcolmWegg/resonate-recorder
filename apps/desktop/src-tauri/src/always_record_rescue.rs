@@ -10,17 +10,18 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use rr_bwf::{
-    read_metadata, BextChunk, BwfReader, BwfWriter, IxmlMetadata, SampleFormat, TrackFunction,
-    TrackInfo, WavFormat, WriterConfig,
+    BwfReader, BwfWriter, IxmlMetadata, SampleFormat, TrackFunction, TrackInfo, WavFormat,
+    WriterConfig,
 };
 
 use crate::always_record_bridge::list_ar_segments_sorted;
+use crate::recorder_meta::{bext_from, speed_info};
 use crate::tc_clock::{format_duration_hms, parse_frame_rate, samples_to_tc_str, tc_day_samples};
 use crate::types::{FullStateDto, TakeDto};
 
 /// Frames read per block while streaming a rescue to disk.
 const COPY_BLOCK_FRAMES: u64 = 48_000;
-/// Longest gap (seconds) bridged with silence; larger gaps end the rescue window there.
+/// Longest gap (seconds) bridged with silence. Behind a longer one the tape counts as stopped.
 const MAX_GAP_FILL_SECS: u64 = 10;
 /// With live input running, Always-Record audio ending further back than this is stale
 /// (writer paused or stopped), so "last N seconds" comes from the live ring instead.
@@ -43,10 +44,13 @@ pub struct RamTail<'a> {
 
 struct Segment {
     path: PathBuf,
+    /// When it was opened (Unix seconds, from its name `AR_<time>.WAV`).
+    opened: u64,
     start: u64,
     frames: u64,
     channels: u16,
     sample_rate: u32,
+    tracks: Vec<TrackInfo>,
 }
 
 fn ar_dir(target: &str) -> PathBuf {
@@ -57,12 +61,23 @@ fn load_segments(dir: &Path) -> Vec<Segment> {
     list_ar_segments_sorted(dir)
         .into_iter()
         .filter_map(|(path, _)| {
-            let meta = read_metadata(&path).ok()?;
+            // Not the strict reader: the newest segment is still open, and one that was cut off
+            // by a restart has sound behind the end its header knows of.
+            let reader = BwfReader::open_unfinished(&path).ok()?;
+            let meta = reader.metadata();
+            let channels = meta.format.channels.max(1);
+            let named = meta.ixml.as_ref().map(|x| x.tracks.clone());
+            let name = path.file_name()?.to_string_lossy();
+            let opened = name.split(['_', '.']).nth(1).and_then(|t| t.parse().ok());
             Some(Segment {
+                opened: opened.unwrap_or(0),
                 start: meta.bext.as_ref().map(|b| b.time_reference).unwrap_or(0),
                 frames: meta.frame_count,
-                channels: meta.format.channels.max(1),
+                channels,
                 sample_rate: meta.format.sample_rate.max(1),
+                tracks: named
+                    .filter(|t| t.len() == usize::from(channels))
+                    .unwrap_or_else(|| input_tracks(channels)),
                 path,
             })
         })
@@ -87,9 +102,27 @@ struct RescueFile {
     writer: BwfWriter,
     path: PathBuf,
     channels: u16,
+    track_names: Vec<String>,
     sample_rate: u32,
     time_reference: u64,
     gap_frames: u64,
+}
+
+/// When the sound of a rescue file was heard, and its sample rate.
+struct Heard {
+    sample_rate: u32,
+    time_reference: u64,
+    /// Seconds before now.
+    ago_secs: f64,
+}
+
+/// The operator must see it if there was less sound than asked for.
+fn say_if_short(mut take: TakeDto, asked_secs: f64) -> TakeDto {
+    if take.duration_secs + 1.0 < asked_secs {
+        let got = format!(" — only {:.0} s were on the tape", take.duration_secs);
+        take.notes.push_str(&got);
+    }
+    take
 }
 
 impl RescueFile {
@@ -97,12 +130,15 @@ impl RescueFile {
         state: &FullStateDto,
         primary_dir: &Path,
         suffix: &str,
-        channels: u16,
-        sample_rate: u32,
-        time_reference: u64,
+        tracks: Vec<TrackInfo>,
+        heard: &Heard,
         note: &str,
     ) -> Result<Self, String> {
-        let roll_dir = primary_dir.join(&state.roll);
+        let (sample_rate, time_reference) = (heard.sample_rate, heard.time_reference);
+        let channels = tracks.len() as u16;
+        let track_names = tracks.iter().map(|t| t.name.clone()).collect();
+        // The same folder as the takes of this roll.
+        let roll_dir = primary_dir.join(rr_bwf::sanitize_component(&state.roll));
         fs::create_dir_all(&roll_dir).map_err(|e| format!("create roll folder: {e}"))?;
         let fname = format!(
             "{}_T{:02}_{suffix}.WAV",
@@ -112,10 +148,7 @@ impl RescueFile {
         let path = rr_bwf::resolve_collision(&roll_dir.join(fname));
         let fmt = WavFormat::new(channels, sample_rate, SampleFormat::Pcm24)
             .map_err(|e| format!("rescue format: {e}"))?;
-        let bext = BextChunk {
-            time_reference,
-            ..BextChunk::default()
-        };
+        let bext = bext_from(heard.ago_secs, time_reference);
         let ixml = IxmlMetadata {
             project: state.project.clone(),
             scene: state.scene.clone(),
@@ -124,7 +157,8 @@ impl RescueFile {
             ubits: state.user_bits.clone(),
             wild_track: true,
             note: note.to_owned(),
-            tracks: input_tracks(channels),
+            speed: speed_info(&state.fps, sample_rate),
+            tracks,
             ..IxmlMetadata::default()
         };
         let writer = BwfWriter::create(&path, WriterConfig::new(fmt, bext, ixml))
@@ -133,6 +167,7 @@ impl RescueFile {
             writer,
             path,
             channels,
+            track_names,
             sample_rate,
             time_reference,
             gap_frames: 0,
@@ -203,7 +238,7 @@ impl RescueFile {
             file_path: Some(self.path.to_string_lossy().into_owned()),
             // Single copy on the primary drive — never mirror-verified.
             verified: false,
-            track_names: (1..=self.channels).map(|c| format!("IN {c}")).collect(),
+            track_names: self.track_names,
             sample_rate: Some(sr),
             sha256: None,
             mirror_verified: None,
@@ -212,69 +247,169 @@ impl RescueFile {
     }
 }
 
-/// Stream `[req_in, req_out)` from matching segments into a new rescue file.
-#[allow(clippy::too_many_arguments)]
+/// Where a segment lies on a line that does not jump at midnight. 0 is the midnight before the
+/// newest segment of the stretch began; earlier days are negative.
+struct Placed<'a> {
+    seg: &'a Segment,
+    at: i64,
+}
+
+impl Placed<'_> {
+    fn end(&self) -> i64 {
+        self.at.saturating_add(self.seg.frames as i64)
+    }
+
+    /// Unix seconds when the sound at `pos` was recorded.
+    fn heard_at(&self, pos: i64) -> f64 {
+        self.seg.opened as f64 + (pos - self.at) as f64 / f64::from(self.seg.sample_rate)
+    }
+}
+
+/// How many tracks before this one have the same name.
+fn twin(tracks: &[TrackInfo], i: usize) -> usize {
+    tracks[..i]
+        .iter()
+        .filter(|t| t.name == tracks[i].name)
+        .count()
+}
+
+/// Channel of `seg` that holds track `i` of `tracks` (tracks are told apart by name).
+fn channel_of(seg: &Segment, tracks: &[TrackInfo], i: usize) -> Option<usize> {
+    (0..seg.tracks.len())
+        .filter(|&c| seg.tracks[c].name == tracks[i].name)
+        .nth(twin(tracks, i))
+}
+
+/// Every track that was on the tape in this window, those of the newest segment first. The tape
+/// starts a new segment whenever a track is armed or let go; neither may cost a rescue anything.
+fn tracks_in(run: &[Placed<'_>], (req_in, req_out): (i64, i64)) -> Vec<TrackInfo> {
+    let mut all: Vec<TrackInfo> = Vec::new();
+    for p in run
+        .iter()
+        .rev()
+        .filter(|p| p.at < req_out && p.end() > req_in)
+    {
+        for c in 0..p.seg.tracks.len() {
+            let known = all
+                .iter()
+                .filter(|t| t.name == p.seg.tracks[c].name)
+                .count();
+            if known <= twin(&p.seg.tracks, c) {
+                all.push(p.seg.tracks[c].clone());
+            }
+        }
+    }
+    for (n, t) in (1u16..).zip(all.iter_mut()) {
+        t.channel_index = n;
+        t.interleave_index = n;
+    }
+    all
+}
+
+/// Samples in a timecode day of this project, signed for positions before midnight.
+fn day_of(state: &FullStateDto, sample_rate: u32) -> i64 {
+    tc_day_samples(parse_frame_rate(&state.fps), sample_rate) as i64
+}
+
+/// Split the tape into unbroken stretches, newest first. A stretch ends where the tape stood
+/// still for more than `MAX_GAP_FILL_SECS`, where the clock was set, or where the sample rate
+/// changed. The same timecode comes round every day, so a segment's timecode alone never says
+/// that it belongs to today.
+fn stretches<'a>(segs: &'a [Segment], state: &FullStateDto) -> Vec<Vec<Placed<'a>>> {
+    let mut out: Vec<Vec<Placed<'a>>> = Vec::new();
+    for seg in segs.iter().rev() {
+        let day = day_of(state, seg.sample_rate);
+        let limit = (MAX_GAP_FILL_SECS * u64::from(seg.sample_rate)) as i64;
+        let joined = out.last().and_then(|run| run.last()).and_then(|next| {
+            let same = next.seg.sample_rate == seg.sample_rate;
+            let ahead =
+                (next.seg.start as i64 - seg.start as i64 - seg.frames as i64).rem_euclid(day);
+            // The short way round the clock; negative = the two overlap a little.
+            let gap = if ahead > day / 2 { ahead - day } else { ahead };
+            let overlap = -i64::from(seg.sample_rate);
+            (same && gap >= overlap && gap <= limit).then(|| next.at - gap - seg.frames as i64)
+        });
+        match (joined, out.last_mut()) {
+            (Some(at), Some(run)) => run.push(Placed { seg, at }),
+            _ => out.push(vec![Placed {
+                seg,
+                at: seg.start as i64,
+            }]),
+        }
+    }
+    for run in &mut out {
+        run.reverse();
+    }
+    out
+}
+
+/// Stream `[req_in, req_out)` of one stretch into a new rescue file.
 fn rescue_window(
-    segs: &[Segment],
-    channels: u16,
-    sample_rate: u32,
-    req_in: u64,
-    req_out: u64,
+    run: &[Placed<'_>],
+    (req_in, req_out): (i64, i64),
     state: &FullStateDto,
     primary_dir: &Path,
     suffix: &str,
     note: &str,
 ) -> Result<Option<TakeDto>, String> {
-    let max_gap = MAX_GAP_FILL_SECS * u64::from(sample_rate);
     let mut out: Option<RescueFile> = None;
     let mut cursor = req_in;
-    for seg in segs
-        .iter()
-        .filter(|s| s.channels == channels && s.sample_rate == sample_rate)
-    {
-        let seg_end = seg.start.saturating_add(seg.frames);
-        let from = cursor.max(seg.start);
-        let to = req_out.min(seg_end);
+    let tracks = tracks_in(run, (req_in, req_out));
+    for placed in run {
+        let from = cursor.max(placed.at);
+        let to = req_out.min(placed.end());
         if to <= from {
             continue;
         }
-        if let Some(file) = out.as_mut() {
-            let gap = from - cursor;
-            if gap > max_gap {
-                break;
-            }
-            file.write_silence(gap)?;
-        }
-        let Ok(mut reader) = BwfReader::open(&seg.path) else {
+        // The newest segment is still being written, so it must be opened as such.
+        let Ok(mut reader) = BwfReader::open_unfinished(&placed.seg.path) else {
             continue;
         };
-        if reader.seek_frame(from - seg.start).is_err() {
+        if reader.seek_frame((from - placed.at) as u64).is_err() {
             continue;
         }
-        if out.is_none() {
+        if let Some(file) = out.as_mut() {
+            file.write_silence((from - cursor) as u64)?;
+        } else {
+            let day = day_of(state, placed.seg.sample_rate);
+            let now = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_or(0.0, |d| d.as_secs_f64());
             out = Some(RescueFile::create(
                 state,
                 primary_dir,
                 suffix,
-                channels,
-                sample_rate,
-                from,
+                tracks.clone(),
+                &Heard {
+                    sample_rate: placed.seg.sample_rate,
+                    time_reference: from.rem_euclid(day) as u64,
+                    ago_secs: now - placed.heard_at(from),
+                },
                 note,
             )?);
         }
         let Some(file) = out.as_mut() else {
             continue;
         };
+        let channels = usize::from(placed.seg.channels);
+        let map: Vec<Option<usize>> = (0..tracks.len())
+            .map(|i| channel_of(placed.seg, &tracks, i))
+            .collect();
         let mut pos = from;
         let mut buf: Vec<f32> = Vec::new();
+        let mut laid: Vec<f32> = Vec::new();
         while pos < to {
-            let want = (to - pos).min(COPY_BLOCK_FRAMES) as usize;
+            let want = (to - pos).min(COPY_BLOCK_FRAMES as i64) as usize;
             buf.clear();
             if reader.read_frames_f32(want, &mut buf).is_err() || buf.is_empty() {
                 break;
             }
-            file.write(&buf)?;
-            pos += (buf.len() / usize::from(channels)) as u64;
+            laid.clear();
+            for frame in buf.chunks_exact(channels) {
+                laid.extend(map.iter().map(|c| c.map_or(0.0, |c| frame[c])));
+            }
+            file.write(&laid)?;
+            pos += (buf.len() / channels) as i64;
         }
         cursor = pos;
     }
@@ -285,6 +420,8 @@ fn rescue_window(
 }
 
 /// Recover an exact `[tc_in, tc_out]` window from `_AlwaysRecord/` into the active Roll.
+/// If the tape holds that timecode more than once (another day), the latest one is taken. TC OUT
+/// may lie past midnight.
 pub fn rescue_timecode_range_to_roll(
     ar_target_dir: &str,
     tc_in: &str,
@@ -294,32 +431,76 @@ pub fn rescue_timecode_range_to_roll(
 ) -> Result<TakeDto, String> {
     let dir = ar_dir(ar_target_dir);
     let segs = load_segments(&dir);
-    let Some(newest) = segs.last() else {
+    if segs.is_empty() {
         return Err(format!("No Always-Record audio found in {}", dir.display()));
-    };
-    let (ch, sr) = (newest.channels, newest.sample_rate);
-    let req_in = parse_tc_to_samples(tc_in, sr, &state.fps)?;
-    let req_out = parse_tc_to_samples(tc_out, sr, &state.fps)?;
-    if req_out <= req_in {
-        return Err("TC OUT must be later than TC IN".into());
     }
     let note = format!("RESCUED TC {} → {}", tc_in.trim(), tc_out.trim());
-    rescue_window(
-        &segs,
-        ch,
-        sr,
-        req_in,
-        req_out,
-        state,
-        primary_dir,
-        "RESCUE_TC",
-        &note,
-    )?
-    .ok_or_else(|| format!("No Always-Record audio covers {tc_in} → {tc_out}"))
+    let runs = stretches(&segs, state);
+    // Newest first. An older find only wins if it is from the same day and holds more of it.
+    let mut best: Option<Found> = None;
+    for run in &runs {
+        let (Some(first), Some(last)) = (run.first(), run.last()) else {
+            continue;
+        };
+        let sr = first.seg.sample_rate;
+        let day = day_of(state, sr);
+        let req_in = parse_tc_to_samples(tc_in, sr, &state.fps)? as i64;
+        let len = (parse_tc_to_samples(tc_out, sr, &state.fps)? as i64 - req_in).rem_euclid(day);
+        if len == 0 || len > day / 2 {
+            return Err("TC OUT must be later than TC IN".into());
+        }
+        let req_out = req_in + len;
+        // The stretch may run past midnight, or go back several days.
+        let mut shift = day;
+        while req_out + shift > first.at {
+            if req_in + shift < last.end() {
+                let window = (req_in + shift, req_out + shift);
+                let holds = |p: &Placed<'_>| (window.1.min(p.end()) - window.0.max(p.at)).max(0);
+                let held: i64 = run.iter().map(holds).sum();
+                let when = first.heard_at(window.0.max(first.at));
+                let better = best.as_ref().is_none_or(|b| {
+                    held > b.held && (b.newest - when).abs() < f64::from(SAME_DAY_SECS)
+                });
+                if held > 0 && better {
+                    let newest = best.as_ref().map_or(when, |b| b.newest);
+                    best = Some(Found {
+                        run,
+                        window,
+                        held,
+                        newest,
+                        secs: len as f64 / f64::from(sr),
+                    });
+                }
+            }
+            shift -= day;
+        }
+    }
+    if let Some(b) = best {
+        let take = rescue_window(b.run, b.window, state, primary_dir, "RESCUE_TC", &note)?;
+        if let Some(take) = take {
+            return Ok(say_if_short(take, b.secs));
+        }
+    }
+    Err(format!("No Always-Record audio covers {tc_in} → {tc_out}"))
+}
+
+/// Two finds of the same timecode closer together than this are the same moment of the same day
+/// (the tape was stopped or the clock was set in between).
+const SAME_DAY_SECS: u32 = 12 * 3_600;
+
+/// A place on the tape that holds the timecode asked for.
+struct Found<'a> {
+    run: &'a [Placed<'a>],
+    window: (i64, i64),
+    /// Samples of the window that are really there.
+    held: i64,
+    /// When the newest find was recorded (Unix seconds).
+    newest: f64,
+    secs: f64,
 }
 
 /// Recover the last `secs` seconds: from Always-Record when it holds audio, otherwise from the
-/// live RAM ring. Fails when neither has anything.
+/// live RAM ring. Fails when neither has anything. The note says so if there was less.
 pub fn rescue_last_secs_to_roll(
     ar_target_dir: &str,
     secs: u32,
@@ -343,22 +524,16 @@ pub fn rescue_last_secs_to_roll(
         let behind = (ram.end_time_reference + day - end) % day;
         behind <= AR_STALE_SECS * u64::from(seg.sample_rate)
     };
-    if let Some(newest) = segs.last().filter(|s| fresh(s)) {
-        let (ch, sr) = (newest.channels, newest.sample_rate);
-        let req_out = newest.start.saturating_add(newest.frames);
-        let req_in = req_out.saturating_sub(u64::from(secs) * u64::from(sr));
-        if let Some(take) = rescue_window(
-            &segs,
-            ch,
-            sr,
-            req_in,
-            req_out,
-            state,
-            primary_dir,
-            "RESCUE",
-            &note,
-        )? {
-            return Ok(take);
+    let runs = stretches(&segs, state);
+    if let Some(run) = runs.first() {
+        if let Some(newest) = run.last().filter(|p| fresh(p.seg)) {
+            let end = newest.end();
+            let start = end - i64::from(secs) * i64::from(newest.seg.sample_rate);
+            if let Some(take) =
+                rescue_window(run, (start, end), state, primary_dir, "RESCUE", &note)?
+            {
+                return Ok(say_if_short(take, f64::from(secs)));
+            }
         }
     }
 
@@ -376,19 +551,28 @@ pub fn rescue_last_secs_to_roll(
         state,
         primary_dir,
         "RESCUE",
-        channels,
-        ram.sample_rate,
-        start_tr,
+        input_tracks(channels),
+        &Heard {
+            sample_rate: ram.sample_rate,
+            time_reference: start_tr,
+            ago_secs: frames as f64 / f64::from(ram.sample_rate),
+        },
         &note,
     )?;
     file.write(&ram.samples[..frames as usize * ch])?;
-    file.finish(state, format!("{note} — from live input buffer"))
+    let take = file.finish(state, format!("{note} — from live input buffer"))?;
+    Ok(say_if_short(take, f64::from(secs)))
 }
+
+#[cfg(test)]
+#[path = "always_record_rescue_tests.rs"]
+mod day_two_tests;
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::engine_bridge::DesktopEngine;
+    use rr_bwf::{read_metadata, BextChunk};
 
     fn write_segment(dir: &Path, name: &str, tref: u64, frames: usize, value: f32) {
         let fmt = WavFormat::new(2, 48_000, SampleFormat::Pcm24).expect("fmt");

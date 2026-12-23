@@ -17,6 +17,9 @@ use crate::http_routes::handle_connection;
 use crate::sides_companion::{broadcast_sides_sync, CompanionSidesSync};
 use crate::ws::{encode_ws_server_frame_bytes, write_ws_server_frame, WsFrame};
 
+/// Connections served at the same time. Each one is a thread.
+const MAX_CONNECTIONS: usize = 64;
+
 /// Configuration for `HttpControlServer`.
 #[derive(Debug, Clone)]
 pub struct HttpServerConfig {
@@ -140,6 +143,8 @@ impl HttpControlServer {
                     delivered += 1;
                     true
                 } else {
+                    // Half a message may be out: cut it off, the page connects again by itself.
+                    let _ = stream.shutdown(std::net::Shutdown::Both);
                     false
                 }
             });
@@ -194,8 +199,13 @@ fn accept_loop(listener: TcpListener, shared: Arc<SharedHttpState>) {
     while !shared.stop.load(Ordering::SeqCst) {
         match listener.accept() {
             Ok((stream, peer)) => {
+                // Every connection holds `shared`, and so do the server and this thread.
+                if Arc::strong_count(&shared) > MAX_CONNECTIONS + 2 {
+                    continue;
+                }
                 let _ = stream.set_nonblocking(false);
                 let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+                let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
                 let conn_shared = Arc::clone(&shared);
                 let _ = thread::Builder::new()
                     .name("rr-http-conn".to_owned())

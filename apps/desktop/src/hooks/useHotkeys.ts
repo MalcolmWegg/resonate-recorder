@@ -7,6 +7,7 @@ import {
   stopRecordingAction,
   toggleRecordAction,
 } from '../stores/actions';
+import { closeWindow } from '../ipc/appWindow';
 import { useLayoutStore } from '../stores/layoutStore';
 import type { TalkKeyId } from '../stores/outputMatrixStore';
 import { useSlateStore } from '../stores/slateStore';
@@ -16,10 +17,13 @@ import { useTransportStore } from '../stores/transportStore';
 /** Q62: tap = latch, hold = push-to-talk. */
 const TALK_KEYS: Record<string, TalkKeyId | undefined> = { F7: 'private_line', F8: 'slate' };
 
+/** Sliders, checkboxes and lists are not typed into: Space must still roll after using one. */
+const NOT_TYPED = ['range', 'checkbox', 'radio', 'button', 'file', 'color'];
+
 function isTypingElement(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
-  const tag = target.tagName;
-  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable;
+  if (target instanceof HTMLInputElement) return !NOT_TYPED.includes(target.type);
+  return target.tagName === 'TEXTAREA' || target.isContentEditable;
 }
 
 /** Global hotkey listener honoring Q26 (bare Space disabled while typing; modifiers always active). */
@@ -44,7 +48,8 @@ export function useHotkeys(): void {
       if (e.code === 'Space' && !ctrl && !e.altKey && !e.shiftKey) {
         if (typing) return;
         e.preventDefault();
-        toggleRecordAction();
+        // A held key repeats: it must not start and stop take after take.
+        if (!e.repeat) toggleRecordAction();
         return;
       }
 
@@ -63,13 +68,19 @@ export function useHotkeys(): void {
 
       if (e.key === 'F9') {
         e.preventDefault();
-        toggleRecordAction();
+        if (!e.repeat) toggleRecordAction();
         return;
       }
 
       if (ctrl && !e.shiftKey && e.key.toLowerCase() === 'r') {
         e.preventDefault();
         startRecordingAction();
+        return;
+      }
+
+      // Behind the guest lock nothing else changes: only rolling, stopping and talking work.
+      if (useLayoutStore.getState().guestLocked) {
+        if (ctrl || e.altKey) e.preventDefault();
         return;
       }
 
@@ -93,7 +104,7 @@ export function useHotkeys(): void {
 
       if (ctrl && !e.shiftKey && e.key.toLowerCase() === 'w') {
         e.preventDefault();
-        useSlateStore.getState().toggleWildArmed();
+        if (!e.repeat) useSlateStore.getState().toggleWildArmed();
         return;
       }
 
@@ -129,7 +140,7 @@ export function useHotkeys(): void {
 
       if (ctrl && !e.shiftKey && e.key.toLowerCase() === 'q') {
         e.preventDefault();
-        requestSafeCloseAction();
+        if (requestSafeCloseAction()) void closeWindow().catch(() => null);
       }
     };
 

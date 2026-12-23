@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { useRuntimeStore } from '../../stores/runtimeStore';
 
 const MODE_LABELS: Record<string, string> = {
@@ -12,10 +13,15 @@ export function UpdateRuntimeCard() {
     strictNdaMode,
     updateCheckEnabled,
     updateStatus,
+    refreshRuntime,
     toggleStrictNda,
     toggleUpdateCheck,
     runUpdateCheck,
   } = useRuntimeStore();
+
+  useEffect(() => {
+    void refreshRuntime();
+  }, [refreshRuntime]);
 
   const modeLabel = MODE_LABELS[runtimeEnv.mode] ?? runtimeEnv.mode.toUpperCase();
   const hasUpdate = updateStatus.status === 'update_available';
@@ -54,7 +60,8 @@ export function UpdateRuntimeCard() {
             {strictNdaMode ? 'STRICT NDA MODE: ON' : 'STRICT NDA MODE: OFF'}
           </button>
           <span className="text-[10px] text-text-secondary">
-            Q54: Keeps Sides, transcripts &amp; models strictly inside project drive.
+            Sides and transcripts are always kept with the recordings. Settings, track names and
+            speech models stay on this computer: this key cannot move them yet.
           </span>
         </div>
       </div>
@@ -80,7 +87,7 @@ export function UpdateRuntimeCard() {
               updateCheckEnabled ? 'border-status-green text-status-green' : 'text-text-secondary'
             }`}
           >
-            {updateCheckEnabled ? 'STARTUP CHECK: ON' : 'AIR-GAPPED: OFF'}
+            {updateCheckEnabled ? 'CHECK ON REQUEST' : 'AIR-GAPPED: OFF'}
           </button>
           <button
             type="button"

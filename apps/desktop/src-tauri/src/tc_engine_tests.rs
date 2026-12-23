@@ -14,6 +14,8 @@ struct Rig {
     generation: u32,
     live: bool,
     rate: FrameRate,
+    /// How far the computer clock has been moved since the start.
+    tod_ahead_ms: f64,
 }
 
 impl Rig {
@@ -30,12 +32,13 @@ impl Rig {
             generation: 1,
             live: true,
             rate: R,
+            tod_ahead_ms: 0.0,
         }
     }
 
     /// 10:00:00 local time of day at the start of the test.
     fn tod(&self) -> f64 {
-        (36_000.0 + self.ms as f64 / 1000.0) * f64::from(SR)
+        (36_000.0 + (self.ms as f64 + self.tod_ahead_ms) / 1000.0) * f64::from(SR)
     }
 
     fn tick(&mut self, ltc: Option<LtcAnchor>) -> TcReading {
@@ -283,4 +286,132 @@ fn moved_flag_fires_on_jumps_and_waits_for_the_cut() {
     assert!(!r.e.take_moved());
     r.e.take_ended(0);
     assert!(r.e.take_moved());
+}
+
+#[test]
+fn time_of_day_counts_the_same_samples_as_the_file() {
+    let mut r = Rig::new(TcMode::TimeOfDay);
+    let start = r.tick(None);
+    let file = r.e.take_started(r.abs);
+    assert!((start.tr - file as f64).abs() < 1.0);
+    // The computer clock is set 2 s forward while the take rolls.
+    r.tod_ahead_ms = 2_000.0;
+    let later = r.run(20_000, None);
+    assert_eq!(
+        later.tr - start.tr,
+        960_000.0,
+        "display and LTC OUT leave the file"
+    );
+    assert_eq!(r.e.position_at(r.abs) - file, 960_000);
+    r.e.take_ended(960_000);
+    r.e.take_moved();
+    // Between takes it goes over to the corrected clock by itself.
+    assert_eq!(r.run(5_000, None).tr - start.tr, 25.0 * 48_000.0);
+    assert_eq!((r.run(6_000, None).tr - start.tr).round(), 33.0 * 48_000.0);
+    assert!(r.e.take_moved(), "Always-Record has to be stamped again");
+}
+
+#[test]
+fn time_of_day_can_be_set_again_at_once() {
+    let mut r = Rig::new(TcMode::TimeOfDay);
+    let before = r.run(1_000, None).tr;
+    r.tod_ahead_ms = -30_000.0;
+    assert_eq!(r.tick(None).tr, before, "not by itself");
+    r.e.rejam_tod();
+    assert!(r.tick(None).timecode.starts_with("09:59:31"));
+    assert!(r.e.take_moved());
+}
+
+#[test]
+fn a_sound_card_that_drifts_does_not_pull_time_of_day_away() {
+    // 100 ppm between the two clocks: 2.9 s in a shooting day of 8 hours.
+    let mut r = Rig::new(TcMode::TimeOfDay);
+    r.tick(None);
+    // The digits were those of the wall clock at the start; from there on real time counts.
+    let start = r.tod() - r.e.position_at(r.abs) as f64;
+    let mut most = 0.0_f64;
+    let mut moves = 0;
+    for _ in 0..8 * 360 {
+        r.tod_ahead_ms += 1.0;
+        r.ms += 9_800;
+        r.abs += 9_800 * 48;
+        r.run(200, None);
+        let off = r.tod() - r.e.position_at(r.abs) as f64 - start;
+        most = most.max(off.abs());
+        moves += u32::from(r.e.take_moved());
+    }
+    assert!(
+        most < 2.0 * SPF as f64,
+        "{most} samples from the computer clock"
+    );
+    assert!((60..80).contains(&moves), "a frame at a time: {moves}");
+    // A clock that is only late now and then does not move it.
+    r.run(20_000, None);
+    let _ = r.e.take_moved();
+    for n in 0..200 {
+        r.tod_ahead_ms += if n % 2 == 0 { 90.0 } else { -90.0 };
+        r.run(100, None);
+    }
+    assert!(!r.e.take_moved());
+}
+
+#[test]
+fn a_new_frame_rate_stamps_always_record_again() {
+    let mut r = Rig::new(TcMode::FreeRun);
+    r.tick(None);
+    r.e.set_timecode(Timecode::new(10, 0, 0, 0)).expect("set");
+    r.tick(None);
+    assert!(r.e.take_moved());
+    let before = r.e.position_at(r.abs);
+    assert_eq!(r.rate, FrameRate::Fps23_976);
+    r.rate = FrameRate::Fps24;
+    assert_eq!(r.tick(None).timecode, "10:00:00:00");
+    // The same digits lie 36 s earlier in samples since midnight.
+    assert_eq!(r.e.position_at(r.abs).abs_diff(before), 36 * 48_000);
+    assert!(r.e.take_moved(), "Always-Record would keep the old stamp");
+}
+
+#[test]
+fn ltc_that_moves_the_clock_during_a_take_is_noted() {
+    // Rolling on time of day when the sync box is plugged in.
+    let mut r = Rig::new(TcMode::FollowLtc);
+    r.run(100, None);
+    let file = r.e.take_started(r.abs);
+    let from = r.abs;
+    let a = anchor(Timecode::new(1, 0, 0, 0), r.abs);
+    assert!(r.run(1000, Some(a)).timecode.starts_with("01:00:00"));
+    r.run(3000, Some(a));
+    assert!(r.e.jumped_in_take(3), "the file still counts from 10:00");
+    assert_ne!(r.e.position_at(from), file);
+    r.e.take_ended(0);
+    r.e.take_started(r.abs);
+    r.run(1000, Some(a));
+    assert!(!r.e.jumped_in_take(0), "steady LTC is fine");
+}
+
+#[test]
+fn lost_sound_that_was_replaced_is_not_called_a_jump_of_the_ltc() {
+    let mut r = Rig::new(TcMode::FollowLtc);
+    let a = anchor(Timecode::new(1, 0, 0, 0), 0);
+    r.run(500, Some(a));
+    r.e.take_started(r.abs);
+    r.run(500, Some(a));
+    // A third of a second of sound is missing: the LTC runs ahead of the samples ...
+    let gap = anchor(Timecode::new(1, 0, 0, 8), 0);
+    r.run(1000, Some(gap));
+    assert!(!r.e.jumped_in_take(3), "too early to tell");
+    assert!(r.e.jumped_in_take(0), "a STOP now would still say so");
+    // ... until silence has filled the gap.
+    r.run(5000, Some(a));
+    assert!(!r.e.jumped_in_take(0), "file and LTC agree again");
+}
+
+#[test]
+fn ltc_over_midnight_is_not_a_jump() {
+    let mut r = Rig::new(TcMode::FollowLtc);
+    let a = anchor(Timecode::new(23, 59, 59, 0), 0);
+    r.run(500, Some(a));
+    assert!(r.e.take_moved());
+    assert!(r.run(1000, Some(a)).timecode.starts_with("00:00:00"));
+    assert!(!r.e.take_moved(), "restarts Always-Record");
 }

@@ -1,5 +1,5 @@
-import { fireEvent, render, screen } from '@testing-library/react';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { act, fireEvent, render, screen } from '@testing-library/react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../App';
 import { createInitialSnapshot } from '../ipc/seedData';
 import { useLayoutStore } from '../stores/layoutStore';
@@ -71,6 +71,24 @@ describe('Resonate Recorder Precision Cart UI', () => {
     fireEvent.keyDown(notesInput, { key: 'r', ctrlKey: true });
     expect(useTransportStore.getState().transport).toBe('recording');
   });
+
+  it('a take under review plays to its end, at the speed of the clock', async () => {
+    vi.useFakeTimers();
+    try {
+      const take = { ...createInitialSnapshot().takes[0], durationSecs: 4 };
+      useTakesStore.setState({ takes: [take], selectedTakeId: take.id });
+      useLayoutStore.setState({ takeBrowserOpen: true });
+      render(<App />);
+      fireEvent.click(screen.getByRole('button', { name: /REVIEW TAKE/ }));
+      await act(() => vi.advanceTimersByTimeAsync(3_000));
+      expect(useTakesStore.getState().playingTakeId).toBe(take.id);
+      expect(Math.abs(useTakesStore.getState().playheadSec - 3)).toBeLessThan(0.25);
+      await act(() => vi.advanceTimersByTimeAsync(1_500));
+      expect(useTakesStore.getState().playingTakeId).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  }, 30_000);
 
   it('navigates all 5 cart views and exports Sound Report formats', async () => {
     render(<App />);

@@ -147,7 +147,7 @@ pub fn get_runtime_env(
 }
 
 #[tauri::command]
-pub fn check_for_updates(
+pub async fn check_for_updates(
     enabled: Option<bool>,
     endpoint_url: Option<String>,
 ) -> Result<UpdateStatusDto, String> {
@@ -159,7 +159,10 @@ pub fn check_for_updates(
     if let Some(url) = endpoint_url.filter(|u| !u.trim().is_empty()) {
         cfg.endpoint_url = url;
     }
-    Ok(map_update_result(check_for_update(&cfg)))
+    // The network may take its time: never on the window's thread.
+    tauri::async_runtime::spawn_blocking(move || map_update_result(check_for_update(&cfg)))
+        .await
+        .map_err(|e| format!("update check join error: {e}"))
 }
 
 #[tauri::command]
@@ -175,7 +178,7 @@ pub fn get_whisper_models(
 }
 
 #[tauri::command]
-pub fn install_whisper_model(
+pub async fn install_whisper_model(
     model_id: String,
     custom_url: Option<String>,
     expected_sha256: Option<String>,
@@ -183,14 +186,19 @@ pub fn install_whisper_model(
     strict_nda: Option<bool>,
 ) -> Result<WhisperModelDto, String> {
     let paths = active_paths(project_dir, strict_nda);
-    let status = download_whisper_model(
-        &paths.models_dir,
-        &model_id,
-        custom_url.as_deref(),
-        expected_sha256.as_deref(),
-    )
-    .map_err(|e| e.to_string())?;
-    Ok(WhisperModelDto::from(status))
+    // Hundreds of megabytes: never on the window's thread.
+    tauri::async_runtime::spawn_blocking(move || {
+        download_whisper_model(
+            &paths.models_dir,
+            &model_id,
+            custom_url.as_deref(),
+            expected_sha256.as_deref(),
+        )
+        .map(WhisperModelDto::from)
+        .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| format!("model download join error: {e}"))?
 }
 
 #[tauri::command]

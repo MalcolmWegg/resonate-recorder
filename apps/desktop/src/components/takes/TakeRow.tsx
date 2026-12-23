@@ -7,6 +7,7 @@ import { useSlateStore } from '../../stores/slateStore';
 import { useTakesStore } from '../../stores/takesStore';
 import { useTransportStore } from '../../stores/transportStore';
 import { InlineEditableCell } from './InlineEditableCell';
+import { TakeCopies } from './TakeCopies';
 
 interface TakeRowProps {
   take: TakeEntry;
@@ -82,6 +83,9 @@ export function TakeRow({ take, showRoll }: TakeRowProps) {
       <td className={`px-1.5 py-1 tabular-nums text-text-primary ${strike}`}>{take.tcStart}</td>
       <td className={`px-1.5 py-1 tabular-nums text-text-secondary ${strike}`}>{take.durationTc}</td>
       <td className="px-1.5 py-1 tabular-nums text-text-secondary">{take.trackCount}ch</td>
+      <td className="px-1.5 py-1">
+        <TakeCopies take={take} />
+      </td>
 
       <td className="px-1.5 py-1">
         <div className="flex items-center gap-1">
@@ -179,7 +183,7 @@ export function TakeRow({ take, showRoll }: TakeRowProps) {
     {confirmDelete && (
       <ConfirmDialog
         title="Confirm Delete Take"
-        message={`Remove ${take.scene}_T${String(take.take).padStart(2, '0')} (${take.filename}) from the take log?`}
+        message={`Remove ${take.scene}_T${String(take.take).padStart(2, '0')} (${take.filename}) from the take log? The files move to a _DeletedTakes folder beside them, nothing is erased.`}
         confirmLabel="DELETE TAKE"
         onCancel={() => setConfirmDelete(false)}
         onConfirm={() => {

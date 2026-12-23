@@ -43,7 +43,8 @@ export function DriveStatusPills() {
             : d.status === 'WARN' || warnSpace
               ? 'bg-status-warn'
               : 'bg-status-ok';
-        const freePct = Math.max(6, Math.min(100, Math.round((d.freeGb / 1000) * 100)));
+        // A full bar is 24 hours of recording as the cart is set now.
+        const freePct = Math.max(6, Math.min(100, Math.round((est.hours / 24) * 100)));
 
         return (
           <div

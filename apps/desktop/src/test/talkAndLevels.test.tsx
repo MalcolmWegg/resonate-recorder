@@ -115,6 +115,16 @@ describe('SLATE and PRIVATE LINE keys', () => {
     expect(open()).toEqual([false, true]);
   });
 
+  it('closes a held mic when its key leaves the screen', async () => {
+    const { unmount } = render(<TalkKey talk="private_line" />);
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'PL IFB' }), { button: 0 });
+    await settle();
+    expect(open()).toEqual([false, true]);
+    unmount();
+    await settle();
+    expect(open()).toEqual([false, false]);
+  });
+
   it('never lets a slow answer leave the mic open after the key was released', async () => {
     (window as unknown as { __TAURI_INTERNALS__: object }).__TAURI_INTERNALS__ = {};
     const calls: Array<{ active: boolean; answer: () => void }> = [];
@@ -182,11 +192,11 @@ describe('What is shown is what leaves the cart', () => {
       act(() => useOutputMatrixStore.setState({ matrix: { ...clean, ...m } }));
     render(<HwOutKeys />);
     const names = () => screen.getAllByRole('button').map((b) => b.textContent);
-    show({ enabled: false, ltcOnly: true, ltcOutEnabled: true });
+    show({ enabled: false, ltcOnly: true, liveStreamActive: true, ltcOutEnabled: true });
     expect(names()).toEqual(['HW OUT: LTC ONLY — TURN ON', 'LTC OUT: ON']);
     show({ enabled: false, ltcOutEnabled: true });
     expect(names()).toEqual(['HW OUT: OFF — TURN ON', 'LTC OUT: NEEDS HW OUT']);
-    show({ enabled: true, ltcOutEnabled: true });
+    show({ enabled: true, liveStreamActive: true, ltcOutEnabled: true });
     expect(names()).toEqual(['HW OUT: LIVE', 'LTC OUT: ON']);
   });
 

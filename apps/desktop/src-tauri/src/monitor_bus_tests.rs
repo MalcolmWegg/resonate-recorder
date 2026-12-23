@@ -230,6 +230,32 @@ fn the_automixer_turns_the_quiet_track_down_and_says_so() {
 }
 
 #[test]
+fn listening_to_a_muted_track_never_changes_the_automix() {
+    let mut c = Cart::new();
+    for index in 0..2 {
+        c.strip(TrackDspPatchDto {
+            index,
+            dugan_mode: Some("AUTO".into()),
+            ..Default::default()
+        });
+    }
+    c.mixer().state.track_sends[1].mute = true;
+    near(c.heard().1, (MIX, OFF));
+    c.state().tracks[1].pfl = true;
+    let (hp, mix) = c.heard();
+    near(hp, (OFF, HP));
+    near(mix, (MIX, OFF));
+}
+
+#[test]
+fn the_hold_tone_box_reaches_the_recorder() {
+    let mut c = Cart::new();
+    let patch = serde_json::from_str(r#"{"holdToneOnRec":true}"#).expect("patch");
+    c.e.set_monitor(patch);
+    assert!(c.e.state.hold_tone_on_rec);
+}
+
+#[test]
 fn timecode_is_never_heard() {
     let mut c = Cart::new();
     c.state().tracks[1].ltc_channel = true;

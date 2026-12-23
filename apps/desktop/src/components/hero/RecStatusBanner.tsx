@@ -1,7 +1,7 @@
 import { useTransportStore } from '../../stores/transportStore';
 
 export function RecStatusBanner() {
-  const { transport, preRollEnabled, preRollSecs, toneActive, banners, dismissBanner } =
+  const { transport, preRollEnabled, preRollSecs, toneActive, banners, hideBanner } =
     useTransportStore();
 
   return (
@@ -12,7 +12,7 @@ export function RecStatusBanner() {
           className="flex items-center justify-between px-3 py-1 bg-status-rec text-white font-mono text-xs font-bold tracking-wider uppercase"
         >
           <span>● RECORDING ACTIVE — LIVE-ROLL LOCKS ENGAGED (SR / DRIVES / ARM LOCKED)</span>
-          <span>PRE-ROLL {preRollEnabled ? `${preRollSecs}s STAMPED` : 'OFF'}</span>
+          <span>PRE-ROLL {preRollEnabled ? `${preRollSecs}s` : 'OFF'}</span>
         </div>
       )}
       {toneActive && (
@@ -40,7 +40,7 @@ export function RecStatusBanner() {
             <span>{b.message}</span>
             <button
               type="button"
-              onClick={() => dismissBanner(b.code)}
+              onClick={() => hideBanner(b)}
               className="px-2 py-0.5 border border-current text-[10px]"
             >
               DISMISS

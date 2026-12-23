@@ -1,5 +1,4 @@
 import { TakeWaveformScrubber } from './TakeWaveformScrubber';
-import { useEffect } from 'react';
 import { useIntelligenceStore } from '../../stores/intelligenceStore';
 import { useLayoutStore } from '../../stores/layoutStore';
 import { useTakesStore } from '../../stores/takesStore';
@@ -18,7 +17,6 @@ export function TakePlaybackBar() {
     playbackStatus,
     startTakePlayback,
     stopTakePlayback,
-    setPlayheadSec,
     seekTakePlayback,
     setPlaybackSoloTrack,
   } = useTakesStore();
@@ -27,22 +25,7 @@ export function TakePlaybackBar() {
     takes.find((t) => t.id === (playingTakeId ?? selectedTakeId)) ?? takes[0] ?? null;
   const hasTranscript = active ? transcripts.some((t) => t.takeId === active.id) : false;
 
-  useEffect(() => {
-    if (!playingTakeId || isRecording) return;
-    const playingTake = takes.find((t) => t.id === playingTakeId);
-    const maxDur = playingTake ? Math.max(0.5, playingTake.durationSecs) : 60;
-    const timer = window.setInterval(() => {
-      const cur = useTakesStore.getState().playheadSec;
-      const next = cur + 0.1;
-      if (next >= maxDur) {
-        stopTakePlayback();
-      } else {
-        setPlayheadSec(next);
-      }
-    }, 100);
-    return () => window.clearInterval(timer);
-  }, [playingTakeId, isRecording, takes, setPlayheadSec, stopTakePlayback]);
-
+  // The playhead is moved by `useMeterLoop`, on every screen.
   return (
     <div className="flex flex-wrap items-center justify-between gap-2 px-2 py-1 bg-bg-inset border-t border-border-hard">
       <div className="flex items-center gap-2 flex-1 min-w-[260px]">
@@ -86,8 +69,11 @@ export function TakePlaybackBar() {
               className="bg-bg-panel border border-border-soft px-1.5 py-0.5 font-mono text-[10px] text-text-primary"
             >
               <option value="mix">MIX L/R</option>
-              {active.trackNames.map((n, idx) => (
-                <option key={n} value={String(idx)}>
+              {(active.trackNames.length
+                ? active.trackNames
+                : Array.from({ length: active.trackCount }, (_, i) => `CH ${i + 1}`)
+              ).map((n, idx) => (
+                <option key={`${idx}-${n}`} value={String(idx)}>
                   ISO: {n}
                 </option>
               ))}

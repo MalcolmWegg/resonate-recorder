@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { remember, remembered } from './remember';
 
 export type KeypadTarget =
   | { kind: 'slate_scene' }
@@ -74,6 +75,8 @@ interface SlateStoreState {
   closeKeypad: () => void;
 }
 
+const NOTES_KEY = 'resonate.noteBank.v1';
+
 export const useSlateStore = create<SlateStoreState>((set) => ({
   project: 'UNTITLED_SHOW',
   roll: 'S001',
@@ -81,7 +84,7 @@ export const useSlateStore = create<SlateStoreState>((set) => ({
   take: 1,
   wildArmed: false,
   notes: '',
-  noteBank: [
+  noteBank: remembered(NOTES_KEY, [
     'Clean boom',
     'Plane overhead',
     'Clothing rustle on Lav',
@@ -90,7 +93,7 @@ export const useSlateStore = create<SlateStoreState>((set) => ({
     'Good for ADR alt',
     'Room tone',
     'RF hit Ch5',
-  ],
+  ]),
   keypadOpen: false,
   keypadTarget: null,
   keypadInitial: '',
@@ -110,7 +113,10 @@ export const useSlateStore = create<SlateStoreState>((set) => ({
     set((s) => ({
       notes: s.notes.trim() ? `${s.notes.trim()}; ${phrase}` : phrase,
     })),
-  setNoteBank: (noteBank) => set({ noteBank }),
+  setNoteBank: (noteBank) => {
+    set({ noteBank });
+    remember(NOTES_KEY, noteBank);
+  },
   openKeypad: (keypadTarget, keypadInitial) =>
     set({ keypadOpen: true, keypadTarget, keypadInitial }),
   closeKeypad: () => set({ keypadOpen: false, keypadTarget: null }),

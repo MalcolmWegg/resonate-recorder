@@ -10,8 +10,10 @@ const FORMATS: ReportFormat[] = ['PDF', 'CSV', 'ALE', 'RPP'];
 
 export function SoundReportModal() {
   const { reportModalOpen, setReportModalOpen } = useLayoutStore();
-  const { project, roll } = useSlateStore();
+  const { project, roll: currentRoll } = useSlateStore();
   const takes = useTakesStore((s) => s.takes);
+  const [pickedRoll, setPickedRoll] = useState<string | null>(null);
+  const roll = pickedRoll ?? currentRoll;
   const [format, setFormat] = useState<ReportFormat>('PDF');
   const [result, setResult] = useState<ReportExportResult | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -19,12 +21,24 @@ export function SoundReportModal() {
   if (!reportModalOpen) return null;
 
   const rollTakes = takes.filter((t) => t.roll === roll);
+  const rolls = [...new Set([currentRoll, ...takes.map((t) => t.roll)])];
+
+  /** What was saved before does not belong to what is on the screen now. */
+  const fresh = () => {
+    setResult(null);
+    setError(null);
+  };
+  const close = () => {
+    fresh();
+    setPickedRoll(null);
+    setReportModalOpen(false);
+  };
 
   const handleGenerate = async () => {
     setError(null);
     try {
       // null only in the browser preview; the desktop app reports real export failures.
-      const remote = await cmdExportReport(format);
+      const remote = await cmdExportReport(format, roll);
       setResult(remote ?? generateLocalReportPreview(project, roll, rollTakes, format));
     } catch (err) {
       setResult(null);
@@ -45,7 +59,7 @@ export function SoundReportModal() {
           </span>
           <button
             type="button"
-            onClick={() => setReportModalOpen(false)}
+            onClick={close}
             className="hw-key min-w-[44px] min-h-[34px] text-xs"
           >
             CLOSE
@@ -94,8 +108,13 @@ export function SoundReportModal() {
           {result && (
             <div className="bg-bg-inset border border-status-ok p-2 font-mono text-[11px]">
               <div className="text-status-ok font-bold mb-1">
-                GENERATED: {result.filename} ({result.byteLen} bytes)
+                SAVED: {result.filename} ({result.byteLen} bytes)
               </div>
+              {result.notSaved && (
+                <div role="alert" className="text-status-warn font-bold mb-1">
+                  NOT ON EVERY DRIVE: {result.notSaved}
+                </div>
+              )}
               <pre className="max-h-[140px] overflow-auto text-text-secondary whitespace-pre-wrap">
                 {result.preview}
               </pre>
@@ -105,6 +124,21 @@ export function SoundReportModal() {
 
         <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 border-t border-border-hard bg-bg-inset">
           <div className="flex items-center gap-1.5">
+            <select
+              value={roll}
+              onChange={(e) => {
+                fresh();
+                setPickedRoll(e.target.value);
+              }}
+              aria-label="Report Roll"
+              className="bg-bg-inset border border-border-hard px-2 min-h-[38px] font-mono text-xs"
+            >
+              {rolls.map((r) => (
+                <option key={r} value={r}>
+                  ROLL {r}
+                </option>
+              ))}
+            </select>
             <span className="font-mono text-xs text-text-secondary">FORMAT:</span>
             {FORMATS.map((f) => (
               <button

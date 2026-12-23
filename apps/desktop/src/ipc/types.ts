@@ -1,3 +1,4 @@
+import type { DpcSeverity } from './meterTypes';
 import type { TcReadout, TcSettingsFields } from './tcTypes';
 export type { MeterFrame } from './meterTypes';
 
@@ -126,7 +127,7 @@ export interface FullStateSnapshot extends TcReadout, TcSettingsFields {
   banners: StatusBanner[];
   dpcPeakUs: number;
   dpcP99Us: number;
-  dpcSeverity: 'GREEN' | 'AMBER' | 'RED';
+  dpcSeverity: DpcSeverity;
 }
 
 export interface ReportExportResult {
@@ -135,6 +136,7 @@ export interface ReportExportResult {
   filePath?: string | null;
   byteLen: number;
   preview: string;
+  notSaved?: string | null;
 }
 
 export interface PreflightItem {

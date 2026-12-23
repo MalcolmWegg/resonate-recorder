@@ -60,12 +60,17 @@ pub fn compute_wav_waveform_bins(
     Ok(out)
 }
 
+/// Reads the whole take, so never on the window's thread: REC and STOP go through there.
 #[tauri::command]
-pub fn read_take_waveform(
+pub async fn read_take_waveform(
     file_path: String,
     bins: Option<usize>,
 ) -> Result<Vec<WaveformBinDto>, String> {
-    compute_wav_waveform_bins(&file_path, bins.unwrap_or(48))
+    tauri::async_runtime::spawn_blocking(move || {
+        compute_wav_waveform_bins(&file_path, bins.unwrap_or(48))
+    })
+    .await
+    .map_err(|e| format!("waveform join error: {e}"))?
 }
 
 #[tauri::command]
@@ -84,6 +89,8 @@ pub async fn open_popout_window(
         .title(&title)
         .inner_size(920.0, 760.0)
         .resizable(true)
+        // Dropped files go to the page (sides, cues, pads), not to Tauri.
+        .disable_drag_drop_handler()
         .build()
         .map_err(|e| format!("spawn popout window {label}: {e}"))?;
     Ok(true)
@@ -94,6 +101,13 @@ mod tests {
     use super::*;
     use rr_bwf::{BextChunk, BwfWriter, IxmlMetadata, SampleFormat, WavFormat, WriterConfig};
     use std::fs;
+
+    /// A plain command runs on the window's thread and freezes it for as long as it reads.
+    #[test]
+    fn reading_a_take_does_not_hold_the_window() {
+        fn runs_elsewhere<F: std::future::Future>(_: F) {}
+        runs_elsewhere(read_take_waveform("x.wav".into(), None));
+    }
 
     #[test]
     fn decodes_real_bwf_peaks_and_detects_clip() {

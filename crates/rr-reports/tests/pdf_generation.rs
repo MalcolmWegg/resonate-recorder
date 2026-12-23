@@ -229,6 +229,24 @@ fn pdf_multipage_pagination_and_svg_logo_a4_portrait() {
 }
 
 #[test]
+fn accents_reach_the_page() {
+    let mut roll = sample_roll(1);
+    roll.production.production_name = "Forêt (Québec)".into();
+    let cfg = PdfReportConfig {
+        page_format: PageFormat::LetterLandscape,
+        logo: None,
+    };
+    let pdf = render_sound_report_pdf(&roll, &cfg).expect("render");
+    assert_valid_pdf_structure(&pdf);
+    let text = String::from_utf8_lossy(&pdf);
+    assert!(
+        text.contains("For\\352t \\(Qu\\351bec\\)"),
+        "accents are lost"
+    );
+    assert!(text.contains("/Encoding /WinAnsiEncoding"));
+}
+
+#[test]
 fn pdf_rejects_corrupt_png_logo_cleanly() {
     let roll = sample_roll(1);
     let cfg = PdfReportConfig {

@@ -14,6 +14,7 @@ import { useLayoutStore } from './layoutStore';
 import { useMonitorStore } from './monitorStore';
 import { nextRollCode, useSlateStore } from './slateStore';
 import { useTakesStore } from './takesStore';
+import { persistTemplates } from './trackTemplates';
 import { useTracksStore } from './tracksStore';
 import { useTransportStore } from './transportStore';
 
@@ -222,9 +223,7 @@ export function toggleToneAction(): void {
 
 export function clearClipsAction(channel?: number): void {
   clearSimClips(channel);
-  if (typeof channel === 'undefined') {
-    void cmdClearAllClips();
-  }
+  void cmdClearAllClips();
 }
 
 export function exportResonateProfileJson(): string {
@@ -265,6 +264,11 @@ export function importResonateProfileJson(json: string): boolean {
     }
     if (Array.isArray(parsed.noteBank)) {
       useSlateStore.getState().setNoteBank(parsed.noteBank.map(String));
+    }
+    if (Array.isArray(parsed.trackTemplates)) {
+      const templates = parsed.trackTemplates.filter((t) => t?.name && Array.isArray(t.trackNames));
+      useTracksStore.setState({ templates });
+      persistTemplates(templates);
     }
     if (parsed.soloMode === 'EXCLUSIVE' || parsed.soloMode === 'ADDITIVE') {
       useMonitorStore.getState().setSoloMode(parsed.soloMode);

@@ -19,11 +19,12 @@
         "minWidth": 1024,
         "minHeight": 680,
         "resizable": true,
-        "backgroundColor": "#0A0A0A"
+        "backgroundColor": "#0A0A0A",
+        "dragDropEnabled": false
       }
     ],
     "security": {
-      "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; frame-src 'self' blob:"
+      "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; frame-src 'self' blob:; media-src 'self' blob:"
     }
   },
   "bundle": {

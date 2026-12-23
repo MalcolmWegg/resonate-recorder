@@ -5,7 +5,7 @@ use rr_bwf::{
 };
 
 use crate::recorder_bridge::RecordStartParams;
-use crate::tc_clock::{local_date_time_strings, parse_frame_rate};
+use crate::tc_clock::{date_time_strings_at, local_utc_offset_secs, parse_frame_rate};
 
 /// Folder/file layout the desktop recorder actually writes (recorded in `project.json`).
 pub const DESKTOP_PATH_TEMPLATE: &str = "{ROLL}/{SCENE}_T{TAKE}.WAV";
@@ -22,12 +22,36 @@ pub fn take_file_name(params: &RecordStartParams, taken: impl Fn(&str) -> bool) 
         .unwrap_or_default()
 }
 
+/// Frame rate and sample rate as post reads them. Left out, a file claims 23.976 at 48 kHz.
+pub fn speed_info(fps: &str, sample_rate: u32) -> SpeedInfo {
+    let rate = parse_frame_rate(fps);
+    SpeedInfo {
+        timecode_rate: rate.ixml_rate_str().to_owned(),
+        timecode_flag: Some(rate.ixml_flag_str().to_owned()),
+        sample_rate,
+    }
+}
+
+/// BEXT chunk of a file whose first sample was captured `ago_secs` before now.
+pub fn bext_from(ago_secs: f64, time_reference: u64) -> BextChunk {
+    let began = time::OffsetDateTime::now_utc() - time::Duration::seconds_f64(ago_secs.max(0.0));
+    let (date, time) = date_time_strings_at(began, local_utc_offset_secs());
+    BextChunk {
+        origination_date: date,
+        origination_time: time,
+        time_reference,
+        ..BextChunk::default()
+    }
+}
+
 pub fn build_bwf_metadata(
     params: &RecordStartParams,
     sample_rate: u32,
     wav_format: &WavFormat,
 ) -> (BextChunk, IxmlMetadata) {
-    let (date_str, time_str) = local_date_time_strings(params.utc_offset_secs);
+    let began =
+        time::OffsetDateTime::now_utc() - time::Duration::seconds(i64::from(params.pre_roll_secs));
+    let (date_str, time_str) = date_time_strings_at(began, params.utc_offset_secs);
     // TimeReference is set once the exact first-sample position is known
     // (`DiskRecorder::set_time_reference`), see `DesktopEngine::start_record`.
     let mut bext = BextChunk {
@@ -60,9 +84,6 @@ pub fn build_bwf_metadata(
             function: TrackFunction::parse(role),
         })
         .collect();
-    let rate = parse_frame_rate(&params.fps);
-    let (num, den) = rate.rational_fps();
-    let flag = if rate.is_drop_frame() { "DF" } else { "NDF" };
     let ixml = IxmlMetadata {
         project: params.project.clone(),
         scene: params.scene.clone(),
@@ -71,11 +92,7 @@ pub fn build_bwf_metadata(
         ubits: params.user_bits.clone(),
         wild_track: params.wild_track,
         note: params.notes.clone(),
-        speed: SpeedInfo {
-            timecode_rate: format!("{num}/{den}"),
-            timecode_flag: Some(flag.to_owned()),
-            sample_rate,
-        },
+        speed: speed_info(&params.fps, sample_rate),
         tracks,
         ..IxmlMetadata::default()
     };

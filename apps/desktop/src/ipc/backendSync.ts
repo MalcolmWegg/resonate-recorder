@@ -6,11 +6,12 @@
  * backend, and re-reads backend state whenever the meter stream reports that it changed
  * outside a UI command (remote control). In the browser demo (no Tauri) this is a no-op.
  */
+import { applyBackendBanners } from './backendBanners';
 import { cmdGetFullState, cmdSetSlate, cmdSyncTracks } from './commands';
 import { applyMonitorSnapshot, pushMonitor, sendMeterBallistics } from './monitorSync';
 import { useStartupStore } from '../stores/startupStore';
 import { isTauriRuntime } from './daemonClient';
-import type { FullStateSnapshot, MeterFrame, StatusBanner } from './types';
+import type { FullStateSnapshot, MeterFrame } from './types';
 import { useDiagnosticsStore } from '../stores/diagnosticsStore';
 import { useMonitorStore } from '../stores/monitorStore';
 import { useOutputMatrixStore } from '../stores/outputMatrixStore';
@@ -19,30 +20,6 @@ import { useTakesStore } from '../stores/takesStore';
 import { tcFields, useTcStore } from '../stores/tcStore';
 import { useTracksStore } from '../stores/tracksStore';
 import { useTransportStore } from '../stores/transportStore';
-
-/** Banner codes raised/cleared by the backend health monitor. */
-export const BACKEND_BANNER_CODES = [
-  'AUDIO_DEVICE',
-  'DROPOUT',
-  'REC_FAIL',
-  'BACKUP_FAIL',
-  'UNPATCHED',
-  'REMOTE',
-  'ALWAYS_RECORD',
-  'COMPANION',
-  'NO_INPUT',
-  'PREROLL_SHORT',
-  'MIRROR_VERIFY',
-  'LTC_LOST',
-  'AUDIO_OPEN',
-  'TAKE_RECOVERED',
-  'REC_FOLDER',
-  'DRIVE_GONE',
-  'DRIVE_SPACE',
-  'DRIVE_SLOW',
-  'TAKE_LOG',
-  'LTC_OUT',
-] as const;
 
 const SYNC_ERROR_CODE = 'BACKEND_SYNC';
 const RETRY_MS = 1000;
@@ -107,6 +84,7 @@ export function applySnapshot(snap: FullStateSnapshot): void {
       tcSource: snap.tcSource,
       tcLocked: snap.tcLocked,
       toneActive: snap.toneActive,
+      holdToneOnRec: snap.holdToneOnRec,
     });
     useTcStore.setState(tcFields(snap));
     useTracksStore.setState((s) => ({
@@ -123,6 +101,8 @@ export function applySnapshot(snap: FullStateSnapshot): void {
               hpfHz: b.hpfHz,
               phaseInvert: b.phaseInvert,
               duganMode: b.duganMode,
+              duganWeightDb: b.duganWeightDb,
+              stereoLinkedNext: b.stereoLinkedNext,
               name: b.name,
               inputSource: b.inputSource,
               ltcChannel: b.ltcChannel,
@@ -140,20 +120,6 @@ export function applySnapshot(snap: FullStateSnapshot): void {
     lastFlags = trackFlags();
   } finally {
     applying = false;
-  }
-}
-
-/** Replace backend-owned banners with the backend's current set. */
-export function applyBackendBanners(banners: StatusBanner[]): void {
-  const transport = useTransportStore.getState();
-  const owned = new Set<string>(BACKEND_BANNER_CODES);
-  const incoming = new Set(banners.map((b) => b.code));
-  for (const b of transport.banners) {
-    if (owned.has(b.code) && !incoming.has(b.code)) transport.dismissBanner(b.code);
-  }
-  for (const b of banners) {
-    const cur = useTransportStore.getState().banners.find((x) => x.code === b.code);
-    if (!cur || cur.message !== b.message || cur.severity !== b.severity) transport.pushBanner(b);
   }
 }
 

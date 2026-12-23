@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
-use std::net::{SocketAddr, TcpStream};
+use std::net::{IpAddr, SocketAddr, TcpStream};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::Duration;
@@ -17,6 +17,9 @@ use crate::http_api::SharedHttpState;
 use crate::sides_companion::{handle_get_sides, handle_post_sides_cue};
 use crate::web_companion::companion_asset;
 use crate::ws::{compute_ws_accept_key, read_ws_frame, write_ws_server_frame, WsFrame};
+
+/// Longest request line plus headers.
+const MAX_HEAD_BYTES: u64 = 16 * 1024;
 
 #[derive(Deserialize)]
 struct PinLoginReq {
@@ -39,8 +42,10 @@ pub(crate) fn handle_connection(
         Err(_) => return,
     });
 
+    // Without a limit anyone on the network could fill the cart's memory.
+    let mut head = reader.by_ref().take(MAX_HEAD_BYTES);
     let mut request_line = String::new();
-    if reader.read_line(&mut request_line).unwrap_or(0) == 0 {
+    if head.read_line(&mut request_line).unwrap_or(0) == 0 {
         return;
     }
     let parts: Vec<&str> = request_line.split_whitespace().collect();
@@ -59,7 +64,7 @@ pub(crate) fn handle_connection(
     let mut headers = HashMap::new();
     loop {
         let mut line = String::new();
-        if reader.read_line(&mut line).unwrap_or(0) == 0 {
+        if head.read_line(&mut line).unwrap_or(0) == 0 {
             break;
         }
         let trimmed = line.trim_end_matches(['\r', '\n']);
@@ -69,6 +74,16 @@ pub(crate) fn handle_connection(
         if let Some((k, v)) = trimmed.split_once(':') {
             headers.insert(k.trim().to_ascii_lowercase(), v.trim().to_owned());
         }
+    }
+
+    if head.limit() == 0 || !same_page(&headers) {
+        let _ = write_http(
+            &mut stream,
+            403,
+            "application/json",
+            r#"{"error":"forbidden"}"#,
+        );
+        return;
     }
 
     let safe_path = match validate_safe_route_path(raw_target) {
@@ -321,6 +336,8 @@ fn handle_websocket(
     }
 
     if let Ok(push_clone) = stream.try_clone() {
+        // The cart sends five times a second and never waits for a phone that is asleep.
+        let _ = push_clone.set_write_timeout(Some(Duration::from_millis(250)));
         if let Ok(mut clients) = shared.ws_clients.lock() {
             clients.push(push_clone);
         }
@@ -354,6 +371,31 @@ fn handle_websocket(
             Err(_) => break,
         }
     }
+}
+
+/// A browser says which page is asking. Only the cart's own page may, and only under an address
+/// or a local name: a web site whose name points at the cart must not read the script.
+fn same_page(headers: &HashMap<String, String>) -> bool {
+    let Some(host) = headers.get("host") else {
+        return !headers.contains_key("origin");
+    };
+    let name = host.rsplit_once(':').map_or(host.as_str(), |(n, _)| n);
+    let local = !name.contains('.')
+        || name.parse::<IpAddr>().is_ok()
+        || [
+            ".local",
+            ".lan",
+            ".localdomain",
+            ".home.arpa",
+            ".internal",
+            ".ts.net",
+        ]
+        .iter()
+        .any(|end| name.ends_with(end));
+    local
+        && headers
+            .get("origin")
+            .is_none_or(|o| o.split_once("://").map(|(_, h)| h) == Some(host.as_str()))
 }
 
 fn extract_bearer(headers: &HashMap<String, String>) -> Option<&str> {

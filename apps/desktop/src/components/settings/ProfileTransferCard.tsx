@@ -8,7 +8,7 @@ export function ProfileTransferCard() {
 
   const handleExport = () => {
     setJsonText(exportResonateProfileJson());
-    setStatus('Exported resonate-profile.json');
+    setStatus('Copy the text below and keep it in a file');
   };
 
   const handleImport = () => {
@@ -28,14 +28,14 @@ export function ProfileTransferCard() {
             onClick={handleExport}
             className="hw-key px-2.5 min-h-[34px] text-[11px] font-mono"
           >
-            EXPORT JSON
+            SHOW JSON
           </button>
           <button
             type="button"
             onClick={handleImport}
             className="hw-key px-2.5 min-h-[34px] text-[11px] font-mono border-status-ok text-status-ok"
           >
-            IMPORT JSON
+            APPLY JSON
           </button>
         </div>
       </div>
@@ -43,7 +43,7 @@ export function ProfileTransferCard() {
         rows={5}
         value={jsonText}
         onChange={(e) => setJsonText(e.target.value)}
-        placeholder="Click EXPORT JSON or paste resonate-profile.json here..."
+        placeholder="SHOW JSON puts this cart's profile here. To load one, paste it and press APPLY JSON."
         className="w-full p-2 bg-bg-base border border-border-soft font-mono text-[11px] text-text-primary focus:border-border-active focus:outline-none"
       />
       {status && <div className="font-mono text-[11px] text-status-ok">{status}</div>}

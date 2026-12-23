@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { cmdPlayTake, cmdRetagTakeMetadata, cmdStopPlayback, cmdTrashTake } from '../ipc/commands';
+import { refreshFromBackend, reportBackendError } from '../ipc/backendSync';
 import { useLayoutStore } from './layoutStore';
 import { isDemo } from '../ipc/demoMode';
 import { createInitialSnapshot } from '../ipc/virtualSim';
@@ -32,6 +33,21 @@ interface TakesStoreState {
 
 const initial = createInitialSnapshot();
 
+/** Show the recorder's answer. A refusal must be seen, and the list must show what is true. */
+function answered(job: Promise<string | null>): void {
+  void job
+    .then((msg) => {
+      if (msg) useLayoutStore.getState().setStatusMessage(msg);
+    })
+    .catch(async (err) => {
+      reportBackendError(`TAKE NOT CHANGED: ${String(err)}`, 'TAKE_EDIT');
+      await refreshFromBackend().catch(() => undefined);
+    });
+}
+
+/** Counts the plays, so that a slow answer to an earlier one changes nothing. */
+let latestPlay = 0;
+
 function dispatchNativePlay(
   take: TakeEntry | undefined,
   offsetSec: number,
@@ -42,9 +58,20 @@ function dispatchNativePlay(
     onStatus(null);
     return;
   }
+  const play = ++latestPlay;
+  const current = () => play === latestPlay && useTakesStore.getState().playingTakeId === take.id;
   void cmdPlayTake(take.filePath, offsetSec, soloTrack)
-    .then((res) => onStatus(res ? res.message : null))
-    .catch((err) => onStatus(`Playback error: ${String(err)}`));
+    .then((res) => {
+      if (!current()) return;
+      // The sound starts now, not when the key was pressed: opening the output took a while.
+      if (res?.playing) useTakesStore.setState({ playheadSec: offsetSec });
+      onStatus(res?.playing ? res.message : null);
+    })
+    .catch((err) => {
+      if (!current()) return;
+      useTakesStore.setState({ playingTakeId: null, playheadSec: 0 });
+      onStatus(`Playback error: ${String(err)}`);
+    });
 }
 
 export const useTakesStore = create<TakesStoreState>((set, get) => ({
@@ -67,19 +94,17 @@ export const useTakesStore = create<TakesStoreState>((set, get) => ({
     set((s) => ({
       takes: s.takes.map((t) => (t.id === id ? { ...t, ...patch } : t)),
     }));
-    void cmdRetagTakeMetadata({
-      takeId: id,
-      scene: patch.scene,
-      take: patch.take,
-      circled: patch.circled,
-      wildTrack: patch.wildTrack,
-      falseTake: patch.falseTake,
-      notes: patch.notes,
-    })
-      .then((msg) => {
-        if (msg) useLayoutStore.getState().setStatusMessage(msg);
-      })
-      .catch(() => null);
+    answered(
+      cmdRetagTakeMetadata({
+        takeId: id,
+        scene: patch.scene,
+        take: patch.take,
+        circled: patch.circled,
+        wildTrack: patch.wildTrack,
+        falseTake: patch.falseTake,
+        notes: patch.notes,
+      }),
+    );
   },
   deleteTake: (id) => {
     set((s) => ({
@@ -87,11 +112,7 @@ export const useTakesStore = create<TakesStoreState>((set, get) => ({
       selectedTakeId: s.selectedTakeId === id ? null : s.selectedTakeId,
       playingTakeId: s.playingTakeId === id ? null : s.playingTakeId,
     }));
-    void cmdTrashTake(id)
-      .then((msg) => {
-        if (msg) useLayoutStore.getState().setStatusMessage(msg);
-      })
-      .catch(() => null);
+    answered(cmdTrashTake(id));
   },
   toggleCircle: (id) => {
     const before = get().takes.find((t) => t.id === id);
@@ -101,11 +122,7 @@ export const useTakesStore = create<TakesStoreState>((set, get) => ({
         t.id === id ? { ...t, circled: nextCircled, falseTake: nextCircled ? false : t.falseTake } : t,
       ),
     }));
-    void cmdRetagTakeMetadata({ takeId: id, circled: nextCircled })
-      .then((msg) => {
-        if (msg) useLayoutStore.getState().setStatusMessage(msg);
-      })
-      .catch(() => null);
+    answered(cmdRetagTakeMetadata({ takeId: id, circled: nextCircled }));
   },
   setSearchQuery: (searchQuery) => set({ searchQuery }),
   toggleAllRollsScope: () => set((s) => ({ allRollsScope: !s.allRollsScope })),

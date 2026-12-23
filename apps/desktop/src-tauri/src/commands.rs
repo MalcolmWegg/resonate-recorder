@@ -8,7 +8,8 @@ use tauri::State;
 use crate::engine_bridge::DesktopEngine;
 use crate::playback_bridge::PlaybackStatusDto;
 use crate::recorder_bridge::StoragePathsDto;
-use crate::report_bridge::{export_roll_report, run_cart_preflight};
+use crate::report_bridge::{run_cart_preflight, save_roll_report};
+use crate::transcribe_queue::{enqueue, TranscribeJob};
 use crate::types::{FullStateDto, ReportExportResultDto};
 
 pub struct SharedEngine(pub Arc<Mutex<DesktopEngine>>);
@@ -55,31 +56,26 @@ pub fn stop_record(
     let before = guard.state.takes.first().map(|t| t.id.clone());
     guard.stop_record()?;
     spawn_verify_if_new(&engine, &guard, before);
-    if let Some(latest) = guard.state.takes.first() {
-        if let Some(ref fp) = latest.file_path {
-            crate::transcribe_queue::enqueue(
-                crate::transcribe_queue::TranscribeJob {
-                    wav: std::path::PathBuf::from(fp),
-                    take_id: latest.id.clone(),
-                    roll: latest.roll.clone(),
-                    scene: latest.scene.clone(),
-                    take: latest.take,
-                    tc_start: latest.tc_start.clone(),
-                },
-                std::sync::Arc::clone(&engine.0),
-                app,
-            );
-        }
+    if let Some(job) = TranscribeJob::for_newest(&guard.state) {
+        enqueue(job, Arc::clone(&engine.0), app);
     }
     Ok(guard.state.clone())
 }
 
 #[tauri::command]
-pub fn mark_false_take(engine: State<'_, SharedEngine>) -> Result<FullStateDto, String> {
+pub fn mark_false_take(
+    app: tauri::AppHandle,
+    engine: State<'_, SharedEngine>,
+) -> Result<FullStateDto, String> {
     let mut guard = lock_engine(&engine)?;
-    let before = guard.state.takes.first().map(|t| t.id.clone());
     guard.mark_false_take()?;
-    spawn_verify_if_new(&engine, &guard, before);
+    // Also for a take that was stopped before: the mark has to get into its files.
+    if let Some(t) = guard.state.takes.first() {
+        crate::take_verify::spawn_take_verification(Arc::clone(&engine.0), t.id.clone());
+    }
+    if let Some(job) = TranscribeJob::for_newest(&guard.state) {
+        enqueue(job, Arc::clone(&engine.0), app);
+    }
     Ok(guard.state.clone())
 }
 
@@ -102,6 +98,13 @@ pub fn set_slate(
     let mut guard = lock_engine(&engine)?;
     guard.set_slate(scene, take, roll, notes, wild_armed)?;
     Ok(guard.state.clone())
+}
+
+#[tauri::command]
+pub fn set_project(engine: State<'_, SharedEngine>, name: String) -> Result<String, String> {
+    let mut guard = lock_engine(&engine)?;
+    guard.set_project(&name)?;
+    Ok(guard.state.project.clone())
 }
 
 /// Push the UI's per-track Arm, Solo and PFL flags (index-aligned) in one call.
@@ -160,16 +163,26 @@ pub fn request_ui_close(engine: State<'_, SharedEngine>) -> Result<bool, String>
 }
 
 #[tauri::command]
-pub fn export_report(
+pub async fn export_report(
     engine: State<'_, SharedEngine>,
     format: String,
+    roll: Option<String>,
 ) -> Result<ReportExportResultDto, String> {
-    let guard = lock_engine(&engine)?;
-    export_roll_report(&guard.state, &format)
+    let (state, folders) = {
+        let guard = lock_engine(&engine)?;
+        (guard.state.clone(), guard.recorder.folders())
+    };
+    let roll = roll.unwrap_or_else(|| state.roll.clone());
+    // Reads every take's header and writes to the drives: never while holding the engine.
+    tauri::async_runtime::spawn_blocking(move || save_roll_report(&state, &roll, &format, &folders))
+        .await
+        .map_err(|e| format!("report failed: {e}"))?
 }
 
 #[tauri::command]
-pub fn run_preflight_audit(engine: State<'_, SharedEngine>) -> Result<PreflightReport, String> {
+pub async fn run_preflight_audit(
+    engine: State<'_, SharedEngine>,
+) -> Result<PreflightReport, String> {
     let (state, paths, live) = {
         let guard = lock_engine(&engine)?;
         let sp = guard.get_storage_paths();
@@ -181,20 +194,26 @@ pub fn run_preflight_audit(engine: State<'_, SharedEngine>) -> Result<PreflightR
         };
         (guard.state.clone(), paths, live)
     };
-    // Disk benchmark + probes run without holding the engine lock.
-    Ok(run_cart_preflight(&state, paths, live))
+    // Disk benchmark + probes run without the engine lock and off the window's thread.
+    tauri::async_runtime::spawn_blocking(move || run_cart_preflight(&state, paths, live))
+        .await
+        .map_err(|e| format!("pre-flight join error: {e}"))
 }
 
 #[tauri::command]
 pub async fn list_audio_devices(
     engine: State<'_, SharedEngine>,
 ) -> Result<crate::audio_io::AudioDeviceListDto, String> {
-    let (a_in, a_out, live, msg) = {
-        let guard = lock_engine(&engine)?;
-        guard.audio.device_status_tuple()
-    };
+    let now = lock_engine(&engine)?.audio.device_status_tuple();
+    scan_devices(now).await
+}
+
+/// The devices of this computer, with what is in use `now` (input, output, live, message).
+async fn scan_devices(
+    now: (String, String, bool, String),
+) -> Result<crate::audio_io::AudioDeviceListDto, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        crate::audio_io::enumerate_cpal_devices(a_in, a_out, live, msg)
+        crate::audio_io::enumerate_cpal_devices(now.0, now.1, now.2, now.3)
     })
     .await
     .map_err(|e| format!("audio device scan failed: {e}"))
@@ -208,7 +227,7 @@ pub(crate) async fn reopen_audio_device(
     output_id: String,
     sample_rate: Option<u32>,
 ) -> Result<crate::audio_io::AudioDeviceListDto, String> {
-    let req = {
+    let plan = {
         let mut guard = shared
             .lock()
             .map_err(|_| "engine state lock poisoned".to_owned())?;
@@ -218,8 +237,17 @@ pub(crate) async fn reopen_audio_device(
         if guard.audio.opening {
             return Err("An audio interface is already being opened".into());
         }
-        let sr = sample_rate.unwrap_or(guard.state.sample_rate);
-        guard.audio.prepare_open(&input_id, &output_id, sr)
+        if sample_rate.is_none() && guard.audio.has_working_input(&input_id) {
+            guard.audio.active_output_id = output_id;
+            Err(guard.audio.device_status_tuple())
+        } else {
+            let sr = sample_rate.unwrap_or(guard.state.sample_rate);
+            Ok(guard.audio.prepare_open(&input_id, &output_id, sr))
+        }
+    };
+    let req = match plan {
+        Ok(req) => req,
+        Err(unchanged) => return scan_devices(unchanged).await,
     };
     let opened = match req {
         Some(req) => Some(
@@ -229,7 +257,7 @@ pub(crate) async fn reopen_audio_device(
         ),
         None => None,
     };
-    let (a_in, a_out, live, msg, result) = {
+    let (now, result) = {
         let mut guard = shared
             .lock()
             .map_err(|_| "engine state lock poisoned".to_owned())?;
@@ -239,21 +267,16 @@ pub(crate) async fn reopen_audio_device(
         };
         reconfigure_always_record(&mut guard);
         guard.refresh_drives();
-        let (a, b, c, d) = guard.audio.device_status_tuple();
-        (a, b, c, d, result)
+        (guard.audio.device_status_tuple(), result)
     };
     result?;
     if let Ok(mut g) = shared.lock() {
         g.clear_banner(crate::engine_bridge::BANNER_AUDIO_OPEN);
     }
-    if live {
+    if now.2 {
         wait_for_first_audio(Arc::clone(&shared)).await;
     }
-    tauri::async_runtime::spawn_blocking(move || {
-        crate::audio_io::enumerate_cpal_devices(a_in, a_out, live, msg)
-    })
-    .await
-    .map_err(|e| format!("audio device scan failed: {e}"))
+    scan_devices(now).await
 }
 
 /// Drivers (PulseAudio/PipeWire especially) can take a second or two to deliver the first
@@ -301,16 +324,12 @@ pub(crate) fn reconfigure_always_record(guard: &mut DesktopEngine) {
     let state_snap = guard.state.clone();
     let (ch, sr) = (guard.audio.active_channels, guard.audio.active_sample_rate);
     let anchor = always_record_anchor(guard);
-    match guard
+    // A failure is kept as the tape's fault and shown as a banner (`update_health_banners`).
+    if let Ok(sink) = guard
         .always_record
         .configure_and_start(cfg, &state_snap, ch, sr, anchor)
     {
-        Ok(sink) => guard.audio.set_always_rec_sink(sink),
-        Err(e) => guard.push_banner(
-            "WARNING",
-            "ALWAYS_RECORD",
-            &format!("Always-Record stopped: {e}"),
-        ),
+        guard.audio.set_always_rec_sink(sink);
     }
 }
 
@@ -401,13 +420,19 @@ pub fn set_storage_paths(
 }
 
 #[tauri::command]
-pub fn play_take(
+pub async fn play_take(
     engine: State<'_, SharedEngine>,
     file_path: String,
     offset_secs: Option<f64>,
     solo_track: Option<usize>,
 ) -> Result<PlaybackStatusDto, String> {
-    lock_engine(&engine)?.play_take(&file_path, offset_secs.unwrap_or(0.0), solo_track)
+    let shared = Arc::clone(&engine.0);
+    let offset = offset_secs.unwrap_or(0.0);
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::playback_bridge::play_take(&shared, &file_path, offset, solo_track)
+    })
+    .await
+    .map_err(|e| format!("play_take join error: {e}"))?
 }
 
 #[tauri::command]
@@ -446,22 +471,34 @@ pub fn retag_take_metadata(
     req: crate::take_ops_bridge::RetagTakeReq,
 ) -> Result<String, String> {
     let mut guard = lock_engine(&engine)?;
-    let take_id = req.take_id.clone();
-    let msg = crate::take_ops_bridge::retag_take_on_disk(&mut guard.state, req)?;
+    let take = crate::take_ops_bridge::edit_take(&mut guard.state, req)?;
     // Persist the edit so the take list and reports match the file after a restart.
     let pdir = std::path::PathBuf::from(guard.recorder_primary_dir());
-    if let Some(t) = guard.state.takes.iter().find(|t| t.id == take_id) {
-        crate::persistence_bridge::persist_take_and_manifest(t, &guard.state, &pdir);
-    }
-    // The file bytes changed: re-verify against the mirror.
+    crate::persistence_bridge::persist_take_and_manifest(&take, &guard.state, &pdir);
+    let msg = if guard.is_recording() {
+        format!("{} saved, its file follows after STOP", take.filename)
+    } else {
+        format!("{} saved, tagging its file", take.filename)
+    };
+    // The files are written off this lock: REC, meters and timecode must not wait for a drive.
     drop(guard);
-    crate::take_verify::spawn_take_verification(Arc::clone(&engine.0), take_id);
+    crate::take_verify::spawn_retag(Arc::clone(&engine.0), take.id);
     Ok(msg)
 }
 
 #[tauri::command]
 pub fn trash_take(engine: State<'_, SharedEngine>, take_id: String) -> Result<String, String> {
     let mut guard = lock_engine(&engine)?;
+    if let Some(t) = guard.state.takes.iter().find(|t| t.id == take_id) {
+        let files: Vec<&str> = [&t.file_path, &t.backup_path]
+            .into_iter()
+            .filter_map(|p| p.as_deref())
+            .collect();
+        let busy = guard.recorder.still_writing(&files);
+        if busy.iter().any(|d| !d.is_closed()) {
+            return Err("a slow drive is still writing this take. Try again in a minute".into());
+        }
+    }
     let msg = crate::take_ops_bridge::trash_take_on_disk(&mut guard.state, &take_id)?;
     let pdir = std::path::PathBuf::from(guard.recorder_primary_dir());
     crate::persistence_bridge::forget_take(&take_id, &pdir)?;
@@ -516,7 +553,14 @@ pub fn set_always_record_config(
         .always_record
         .configure_and_start(config, &state_snap, src_ch, sr, anchor)?;
     guard.audio.set_always_rec_sink(sink);
-    Ok(guard.always_record.status())
+    let (status, cfg) = (
+        guard.always_record.status(),
+        guard.always_record.config.clone(),
+    );
+    drop(guard);
+    // Running again after a restart, without anybody having to think of it.
+    crate::app_settings::update(|s| s.always_record = Some(cfg))?;
+    Ok(status)
 }
 
 #[tauri::command]
@@ -524,64 +568,4 @@ pub fn get_always_record_status(
     engine: State<'_, SharedEngine>,
 ) -> Result<crate::always_record_bridge::AlwaysRecordStatusDto, String> {
     Ok(lock_engine(&engine)?.always_record.status())
-}
-
-#[tauri::command]
-pub fn rescue_missed_take(
-    engine: State<'_, SharedEngine>,
-    duration_secs: Option<u32>,
-) -> Result<crate::types::TakeDto, String> {
-    let mut guard = lock_engine(&engine)?;
-    let want = duration_secs.unwrap_or(180).clamp(10, 600);
-    let (ram_buf, ram_ch, ram_sr, ram_end_abs) = if guard.audio.live_active {
-        guard.audio.live_dsp.snapshot_tail(want.min(60))
-    } else {
-        (Vec::new(), 2, guard.state.sample_rate, 0)
-    };
-    let ram = crate::always_record_rescue::RamTail {
-        samples: &ram_buf,
-        channels: ram_ch,
-        sample_rate: ram_sr,
-        end_time_reference: guard.capture_time_reference(ram_end_abs),
-    };
-    let pdir = std::path::PathBuf::from(guard.recorder.storage_paths().primary_dir);
-    let target_dir = if guard.always_record.config.enabled {
-        guard.always_record.config.target_dir.clone()
-    } else {
-        String::new()
-    };
-    let take = crate::always_record_rescue::rescue_last_secs_to_roll(
-        &target_dir,
-        want,
-        ram,
-        &guard.state,
-        &pdir,
-    )?;
-    // The rescued take used this take number: advance so the next roll does not reuse it.
-    guard.state.take = guard.state.take.saturating_add(1);
-    crate::persistence_bridge::persist_take_and_manifest(&take, &guard.state, &pdir);
-    guard.state.takes.insert(0, take.clone());
-    Ok(take)
-}
-
-#[tauri::command]
-pub fn rescue_missed_take_by_tc(
-    engine: State<'_, SharedEngine>,
-    tc_in: String,
-    tc_out: String,
-) -> Result<crate::types::TakeDto, String> {
-    let mut guard = lock_engine(&engine)?;
-    let pdir = std::path::PathBuf::from(guard.recorder.storage_paths().primary_dir);
-    let target_dir = guard.always_record.config.target_dir.clone();
-    let take = crate::always_record_rescue::rescue_timecode_range_to_roll(
-        &target_dir,
-        &tc_in,
-        &tc_out,
-        &guard.state,
-        &pdir,
-    )?;
-    guard.state.take = guard.state.take.saturating_add(1);
-    crate::persistence_bridge::persist_take_and_manifest(&take, &guard.state, &pdir);
-    guard.state.takes.insert(0, take.clone());
-    Ok(take)
 }

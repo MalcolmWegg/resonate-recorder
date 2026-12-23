@@ -14,7 +14,7 @@ use crate::meter_engine::MeterProcessor;
 use crate::persistence_bridge::{
     load_session_from_disk, persist_take_and_manifest, save_error, save_manifest_to_disk,
 };
-use crate::playback_bridge::{AudioPlaybackEngine, PlaybackStatusDto};
+use crate::playback_bridge::AudioPlaybackEngine;
 use crate::recorder_bridge::{build_start_params, bytes_per_sec, DiskRecorder, StoragePathsDto};
 use crate::seed::{build_default_monitor, build_default_tracks, DEFAULT_TRACK_COUNT};
 use crate::take_journal::{join_notes, TakeJournal, BANNER_FOLDER, BANNER_TAKE_RECOVERED};
@@ -36,7 +36,12 @@ pub const BANNER_UNPATCHED: &str = "UNPATCHED";
 pub const BANNER_NO_INPUT: &str = "NO_INPUT";
 pub const BANNER_PREROLL_SHORT: &str = "PREROLL_SHORT";
 pub const BANNER_LTC_LOST: &str = "LTC_LOST";
+/// The incoming LTC runs at another frame rate than the project (Q8).
+pub const BANNER_FPS_MISMATCH: &str = "FPS_MISMATCH";
 pub const BANNER_TAKE_LOG: &str = "TAKE_LOG";
+pub const BANNER_ALWAYS_RECORD: &str = "ALWAYS_RECORD";
+/// The 1 kHz tone was switched on but does not sound.
+pub const BANNER_TONE: &str = "TONE";
 
 pub struct DesktopEngine {
     pub state: FullStateDto,
@@ -51,7 +56,8 @@ pub struct DesktopEngine {
     pub(crate) tc: TcEngine,
     /// Write the running clock to the settings file (off in tests).
     pub(crate) persist_tc: bool,
-    pub(crate) tc_saved_at: Option<std::time::Instant>,
+    /// When the clock was saved, and what it ran on then (`TcEngine::source`).
+    pub(crate) tc_saved_at: Option<(std::time::Instant, Option<bool>)>,
     frame_counter: u64,
     rec_start_tc: String,
     /// True when the current take is fed by a live capture stream (detach on stop).
@@ -118,7 +124,7 @@ impl DesktopEngine {
                 banners: Vec::new(),
                 dpc_peak_us: 0,
                 dpc_p99_us: 0,
-                dpc_severity: "GREEN".into(),
+                dpc_severity: "NONE".into(),
             },
             audio: {
                 let a = LiveAudioSession::new(64);
@@ -153,6 +159,7 @@ impl DesktopEngine {
         engine.reopen_folders(primary, backup);
         let pdir = std::path::PathBuf::from(engine.recorder.storage_paths().primary_dir);
         load_session_from_disk(&mut engine.state, &pdir);
+        engine.find_backup_copies();
         engine.recovered_take = engine.recover_interrupted_take();
         engine.refresh_drives();
         engine.update_tc();
@@ -204,8 +211,13 @@ impl DesktopEngine {
 
     pub fn refresh_drives(&mut self) {
         let bps = self.recording_bytes_per_sec();
-        let verified = self.state.takes.iter().filter(|t| t.verified).count();
-        self.state.drives = self.recorder.build_drive_dtos(verified, bps);
+        // Each drive its own count: a card is handed over on the strength of it.
+        let count = |ok: fn(&TakeDto) -> bool| self.state.takes.iter().filter(|t| ok(t)).count();
+        let read_back = [
+            count(|t| t.sha256.is_some()),
+            count(|t| t.mirror_verified == Some(true)),
+        ];
+        self.state.drives = self.recorder.build_drive_dtos(read_back, bps);
     }
 
     pub fn get_storage_paths(&self) -> StoragePathsDto {
@@ -217,12 +229,55 @@ impl DesktopEngine {
         primary_dir: String,
         backup_dir: Option<String>,
     ) -> Result<StoragePathsDto, String> {
+        let before = self.recorder_primary_dir();
         let updated = self.recorder.set_storage_paths(primary_dir, backup_dir)?;
         self.clear_banner(BANNER_FOLDER);
+        if updated.primary_dir != before {
+            // Another folder has a take log of its own, even if that one is still empty.
+            self.state.takes.clear();
+        }
+        // The folder knows the show: scene, take, roll and take list. Format, frame rate and
+        // track names belong to this cart, whose interface is open and whose timecode runs.
+        let s = &self.state;
+        let (rate, bits, fps) = (s.sample_rate, s.bit_depth, s.fps.clone());
+        let names: Vec<String> = s.tracks.iter().map(|t| t.name.clone()).collect();
         load_session_from_disk(&mut self.state, std::path::Path::new(&updated.primary_dir));
+        self.state.sample_rate = rate;
+        self.state.bit_depth = bits;
+        self.state.fps = fps;
+        for (track, name) in self.state.tracks.iter_mut().zip(names) {
+            track.name = name;
+        }
+        self.find_backup_copies();
         self.recovered_take = self.recover_interrupted_take();
         self.refresh_drives();
+        // Scene, take, roll and take list may all be different now.
+        self.bump_state_rev();
         Ok(updated)
+    }
+
+    /// The take log knows only the main file. Without the other one an edit after a restart
+    /// would leave the backup copy with the old tags.
+    fn find_backup_copies(&mut self) {
+        let folders = self.recorder.storage_paths();
+        let Some(backup) = folders.backup_dir else {
+            return;
+        };
+        for t in &mut self.state.takes {
+            if t.backup_path.is_none() {
+                t.backup_path = t
+                    .file_path
+                    .as_deref()
+                    .and_then(|f| {
+                        std::path::Path::new(f)
+                            .strip_prefix(&folders.primary_dir)
+                            .ok()
+                    })
+                    .map(|rel| std::path::Path::new(&backup).join(rel))
+                    .filter(|p| p.is_file())
+                    .map(|p| p.to_string_lossy().into_owned());
+            }
+        }
     }
 
     /// Update project sample rate / bit depth / frame rate. Refused while recording.
@@ -247,6 +302,8 @@ impl DesktopEngine {
         self.state.sample_rate = sample_rate;
         self.state.bit_depth = bit_depth;
         self.state.fps = fps.trim().to_owned();
+        // A new frame rate sets the time of day from the computer clock again.
+        self.clock.resync();
         let pdir = std::path::PathBuf::from(self.recorder.storage_paths().primary_dir);
         save_manifest_to_disk(&self.state, &pdir);
         self.refresh_drives();
@@ -330,26 +387,38 @@ impl DesktopEngine {
     pub fn toggle_tone(&mut self) -> &FullStateDto {
         self.state.tone_active = !self.state.tone_active;
         self.tone.set_active(self.state.tone_active);
+        self.clear_banner(BANNER_TONE);
+        let output = self.listen_output();
         self.playback
-            .set_tone_active(self.state.tone_active, &self.audio.active_output_id);
+            .set_tone_active(self.state.tone_active, &output);
         &self.state
     }
 
-    pub fn play_take(
-        &mut self,
-        file_path: &str,
-        offset_secs: f64,
-        solo_track: Option<usize>,
-    ) -> Result<PlaybackStatusDto, String> {
+    /// The tone could not be started: say so, instead of showing it as active.
+    fn check_tone(&mut self) {
+        if let Some(why) = self.playback.tone_problem() {
+            self.state.tone_active = false;
+            self.tone.set_active(false);
+            self.push_banner("WARNING", BANNER_TONE, &format!("NO 1 kHz TONE: {why}"));
+            self.bump_state_rev();
+        }
+    }
+
+    /// Where takes and the tone are heard: the output that is on, else the one in Settings.
+    fn listen_output(&self) -> String {
+        let out = self.audio_out.snapshot();
+        match &out.selected_device_id {
+            Some(id) if out.sounding() => id.strip_prefix("out:").unwrap_or(id).to_owned(),
+            _ => self.audio.active_output_id.clone(),
+        }
+    }
+
+    /// Stop what plays and say where the next take goes.
+    pub(crate) fn prepare_playback(&mut self) -> Result<(u64, String), String> {
         if self.is_recording() {
             return Err("Capture Always Wins: playback is blocked while recording".into());
         }
-        self.playback.play_take(
-            file_path,
-            offset_secs,
-            &self.audio.active_output_id,
-            solo_track,
-        )
+        Ok((self.playback.next_turn(), self.listen_output()))
     }
 
     pub fn stop_playback(&mut self) {
@@ -459,6 +528,7 @@ impl DesktopEngine {
             .load(std::sync::atomic::Ordering::Relaxed);
         self.rec_start_tc = samples_to_tc_str(time_reference, rate, sample_rate);
         self.clear_banner(BANNER_TAKE_RECOVERED);
+        self.clear_banner("SETTINGS");
         self.open_journal();
         self.state.transport = UiTransportState::Recording;
         self.clear_banner("CLOSE_GUARD");
@@ -593,6 +663,9 @@ impl DesktopEngine {
         }
         if self.tc.lost_in_take {
             notes = join_notes(&notes, &format!("{LTC_LOST_NOTE} (LTC lost during take)"));
+        }
+        if self.tc.jumped_in_take(0) {
+            notes = join_notes(&notes, "TC JUMP: LTC moved during take, file TC counts on");
         }
         if let Some(ref e) = summary.primary_error {
             self.push_banner("CRITICAL", BANNER_REC_FAIL, e);
@@ -812,8 +885,22 @@ impl DesktopEngine {
             }
             self.warn_about_failed_drives();
         }
+        // The drive has caught up: closing works again.
+        let guarded = self.state.banners.iter().any(|b| b.code == "CLOSE_GUARD");
+        if guarded && !self.is_recording() && !self.recorder.must_stay_open() {
+            self.clear_banner("CLOSE_GUARD");
+            self.bump_state_rev();
+        }
         self.warn_about_slow_drives();
         self.warn_about_saving();
+        match self.always_record.fault() {
+            Some(e) => self.push_banner(
+                "CRITICAL",
+                BANNER_ALWAYS_RECORD,
+                &format!("ALWAYS-RECORD IS NOT RECORDING: {e}"),
+            ),
+            None => self.clear_banner(BANNER_ALWAYS_RECORD),
+        }
     }
 
     pub fn tick_meters(&mut self) -> MeterFrameDto {
@@ -822,11 +909,12 @@ impl DesktopEngine {
         let reading = self.update_tc();
         self.publish_tc(&reading);
         self.publish_monitor();
+        self.check_tone();
 
         let (dpc_peak, dpc_p99, dpc_sev) = telemetry
             .as_ref()
             .map(|t| (t.dpc_peak_us, t.dpc_p99_us, t.dpc_severity))
-            .unwrap_or((0, 0, "GREEN"));
+            .unwrap_or((0, 0, "NONE"));
         self.state.dpc_peak_us = u64::from(dpc_peak);
         self.state.dpc_p99_us = u64::from(dpc_p99);
         self.state.dpc_severity = dpc_sev.into();
@@ -845,6 +933,7 @@ impl DesktopEngine {
             .active_status()
             .map(|s| s.frames_written())
             .unwrap_or(0);
+        frame.rec_sample_rate = self.rec_sample_rate;
         frame.dpc_peak_us = self.state.dpc_peak_us;
         frame.dpc_p99_us = self.state.dpc_p99_us;
         frame.dpc_severity = self.state.dpc_severity.clone();
@@ -884,6 +973,10 @@ impl DesktopEngine {
 }
 
 #[cfg(test)]
+#[path = "show_folder_tests.rs"]
+mod show_folder_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::report_bridge::{export_roll_report, run_cart_preflight};
@@ -900,12 +993,40 @@ mod tests {
     }
 
     #[test]
+    fn takes_and_tone_follow_the_output_that_is_on() {
+        let mut eng = DesktopEngine::new();
+        eng.audio.active_output_id = "Laptop".into();
+        if let Ok(mut m) = eng.audio_out.mixer.lock() {
+            m.state.selected_device_id = Some("out:Dante".into());
+        }
+        assert_eq!(eng.prepare_playback().map(|p| p.1), Ok("Laptop".into()));
+        if let Ok(mut m) = eng.audio_out.mixer.lock() {
+            m.state.enabled = true;
+        }
+        assert_eq!(eng.prepare_playback().map(|p| p.1), Ok("Dante".into()));
+    }
+
+    #[test]
     fn refuses_to_roll_without_an_audio_input() {
         let mut eng = DesktopEngine::new();
         let err = eng.start_record().expect_err("must refuse");
         assert!(err.contains("NO AUDIO INPUT"), "{err}");
         assert_eq!(eng.state.transport, UiTransportState::Idle);
         assert!(eng.state.banners.iter().any(|b| b.code == BANNER_NO_INPUT));
+    }
+
+    #[test]
+    fn another_recording_folder_shows_its_own_takes() {
+        let (mut eng, tmp) = temp_engine("folder-a");
+        eng.state.takes.insert(0, crate::seed::test_take());
+        let (rev, other) = (eng.state_rev, tmp.with_extension("b"));
+        assert!(eng
+            .set_storage_paths(other.display().to_string(), None)
+            .is_ok());
+        assert!(eng.state.takes.is_empty(), "takes of the other folder");
+        assert_ne!(eng.state_rev, rev, "the screen is not told");
+        let _ = std::fs::remove_dir_all(&tmp);
+        let _ = std::fs::remove_dir_all(&other);
     }
 
     #[test]

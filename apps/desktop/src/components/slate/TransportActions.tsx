@@ -44,7 +44,8 @@ export function TransportActions() {
       <button
         type="button"
         onClick={cyclePreRollSecs}
-        className={`hw-key min-w-[68px] min-h-[44px] px-2.5 text-xs font-mono whitespace-nowrap ${
+        disabled={isRec}
+        className={`hw-key min-w-[68px] min-h-[44px] px-2.5 text-xs font-mono whitespace-nowrap disabled:opacity-60 ${
           preRollEnabled ? 'border-status-warn text-status-warn' : 'text-text-muted'
         }`}
         title="Cycle RAM Pre-Roll buffer: 5s / 10s / 15s / OFF (zero drive wear)"
@@ -59,7 +60,7 @@ export function TransportActions() {
         type="button"
         onClick={() => void markFalseTakeAction()}
         className="hw-key min-h-[44px] px-3 text-xs font-mono whitespace-nowrap border-status-falseTake text-status-falseTake"
-        title="Tag False Take, move to FalseTakes/, decrement Take (Ctrl+F)"
+        title="Mark the take as FALSE in the list and in its file, and use its number again (Ctrl+F)"
       >
         FALSE TAKE
       </button>

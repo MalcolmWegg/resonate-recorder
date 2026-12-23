@@ -9,10 +9,13 @@ use std::time::Duration;
 use rr_storage::hash_file_readback;
 
 use crate::engine_bridge::DesktopEngine;
+use crate::take_ops_bridge::{tags_are_behind, write_take_files};
 
 pub const BANNER_MIRROR: &str = "MIRROR_VERIFY";
 /// How long to wait for a drive that had not finished when the take was stopped.
 const LATE_PATIENCE: Duration = Duration::from_secs(600);
+/// One take at a time: two jobs must never write into the same file.
+static FILE_WORK: Mutex<()> = Mutex::new(());
 
 /// Result of verifying one take on disk.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -55,12 +58,26 @@ pub fn verify_take_files(primary: &Path, backup: Option<&Path>) -> TakeVerificat
     }
 }
 
-/// Hash the take in the background and publish the result.
+/// After STOP: bring the tags in the files up to date (notes and names from during the take),
+/// hash them in the background and publish the result.
 ///
 /// Never touches the engine lock on the calling thread, so it is safe to call while the
 /// caller still holds that lock (e.g. from inside `stop_record`).
 pub fn spawn_take_verification(shared: Arc<Mutex<DesktopEngine>>, take_id: String) {
+    spawn_file_work(shared, take_id, false);
+}
+
+/// After an edit in the take list: the same, but not while a take is rolling. The drives have
+/// only the recording to do then, and the edit is already safe in the take log.
+pub fn spawn_retag(shared: Arc<Mutex<DesktopEngine>>, take_id: String) {
+    spawn_file_work(shared, take_id, true);
+}
+
+fn spawn_file_work(shared: Arc<Mutex<DesktopEngine>>, take_id: String, edited: bool) {
     std::thread::spawn(move || {
+        while edited && shared.lock().is_ok_and(|g| g.is_recording()) {
+            std::thread::sleep(Duration::from_millis(250));
+        }
         let paths = shared.lock().ok().and_then(|g| {
             let t = g.state.takes.iter().find(|t| t.id == take_id)?;
             let (p, b) = (t.file_path.clone()?, t.backup_path.clone());
@@ -82,16 +99,42 @@ pub fn spawn_take_verification(shared: Arc<Mutex<DesktopEngine>>, take_id: Strin
             None if !d.is_closed() => Some("the drive never answered".to_owned()),
             e => e,
         });
+        let _turn = FILE_WORK.lock();
+        let Some(take) = shared
+            .lock()
+            .ok()
+            .and_then(|g| g.state.takes.iter().find(|t| t.id == take_id).cloned())
+        else {
+            return;
+        };
+        // Never into a file whose drive has not let go of it, and never while the next take
+        // rolls: a note that needs more room than the header has means copying the whole file.
+        let rolling = shared.lock().is_ok_and(|g| g.is_recording());
+        let tagged = if !rolling && late.iter().all(|d| d.is_closed()) {
+            write_take_files(&take)
+        } else {
+            Ok(false)
+        };
+        let owed = rolling && tags_are_behind(&take);
+        if edited && tagged == Ok(false) && take.sha256.is_some() {
+            return; // An earlier job has done it.
+        }
         let mut res = verify_take_files(Path::new(&primary), backup.as_deref().map(Path::new));
         if let Some(e) = failed {
             res.error = Some(format!("the end of the take is missing on one drive ({e})"));
+        } else if let Err(e) = tagged {
+            res.error = Some(format!("notes and flags are not in the file ({e})"));
         }
         let main_done = main.is_some_and(|d| d.is_closed() && d.error().is_none());
         let Ok(mut g) = shared.lock() else {
             return;
         };
         let pdir = PathBuf::from(g.recorder_primary_dir());
-        if let Some(t) = g.state.takes.iter_mut().find(|t| t.id == take_id) {
+        // After a change of folder another take may have this ID.
+        let same = |t: &&mut crate::types::TakeDto| {
+            t.id == take_id && t.file_path.as_deref() == Some(primary.as_str())
+        };
+        if let Some(t) = g.state.takes.iter_mut().find(same) {
             t.sha256 = res.sha256.clone();
             t.verified |= main_done;
             if res.mirror_ok.is_some() {
@@ -106,6 +149,10 @@ pub fn spawn_take_verification(shared: Arc<Mutex<DesktopEngine>>, take_id: Strin
             None => g.clear_banner(BANNER_MIRROR),
         }
         g.bump_state_rev();
+        drop(g);
+        if owed {
+            spawn_retag(Arc::clone(&shared), take_id);
+        }
     });
 }
 

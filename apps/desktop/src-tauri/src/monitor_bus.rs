@@ -29,6 +29,7 @@ pub struct TrackListen {
     pub solo: bool,
     pub pfl: bool,
     pub auto_mix: bool,
+    pub auto_weight_db: f32,
     /// Timecode is never heard.
     pub ltc: bool,
 }
@@ -42,6 +43,7 @@ impl Default for TrackListen {
             solo: false,
             pfl: false,
             auto_mix: false,
+            auto_weight_db: 0.0,
             ltc: false,
         }
     }
@@ -80,6 +82,7 @@ impl MonitorControls {
                     solo: t.solo,
                     pfl: t.pfl,
                     auto_mix: t.dugan_mode == "AUTO",
+                    auto_weight_db: t.dugan_weight_db,
                     ltc: t.ltc_channel,
                 })
                 .collect(),
@@ -147,6 +150,8 @@ pub struct MonitorBus {
     mix_limiter: MixSafetyLimiter,
     phones_limiter: MixSafetyLimiter,
     frame: Vec<f32>,
+    /// What the automixer listens to: only tracks that are really in the mix.
+    sense: Vec<f32>,
     auto_gains: Vec<f32>,
     /// Loudest sample of every track after its fader since the meters last looked.
     peaks: Vec<f32>,
@@ -162,6 +167,7 @@ impl MonitorBus {
             mix_limiter: MixSafetyLimiter::new(sample_rate),
             phones_limiter: MixSafetyLimiter::new(sample_rate),
             frame: vec![0.0; n],
+            sense: vec![0.0; n],
             auto_gains: vec![1.0; n],
             peaks: vec![0.0; n],
         };
@@ -206,6 +212,7 @@ impl MonitorBus {
                     DuganMode::Manual
                 };
                 auto.set_channel_mode(i, mode);
+                auto.set_channel_weight_db(i, t.auto_weight_db);
             }
         }
         if let Some(auto) = &self.auto_mixer {
@@ -270,6 +277,7 @@ impl MonitorBus {
     pub fn mix_frame(&mut self, feeds: &[TrackFeed], input: &[f32]) -> BusFrame {
         let mut out = BusFrame::default();
         self.frame.fill(0.0);
+        self.sense.fill(0.0);
         for f in feeds {
             let raw = input.get(f.src).copied().unwrap_or(0.0);
             let x = match &mut self.conditioning {
@@ -279,13 +287,16 @@ impl MonitorBus {
             if let Some(slot) = self.frame.get_mut(f.track) {
                 *slot = x * f.gain;
             }
+            if let Some(slot) = self.sense.get_mut(f.track).filter(|_| f.fader > 0.0) {
+                *slot = x * f.gain;
+            }
             // PFL is the bare input, whatever the strip does to it.
             out.solo.0 += raw * f.pfl;
             out.solo.1 += raw * f.pfl;
         }
         let auto_on = match &mut self.auto_mixer {
             Some(auto) if auto.is_enabled() => {
-                auto.compute_frame_gains(&self.frame, &mut self.auto_gains);
+                auto.compute_frame_gains(&self.sense, &mut self.auto_gains);
                 true
             }
             _ => false,

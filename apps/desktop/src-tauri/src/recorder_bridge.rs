@@ -76,6 +76,8 @@ pub struct RecordStartParams {
     /// `(track number, name, role, source channel)`; source `UNPATCHED_SRC` = silence.
     pub armed_tracks: Vec<(u16, String, String, usize)>,
     pub utc_offset_secs: i64,
+    /// The file begins this long before REC was pressed.
+    pub pre_roll_secs: u8,
     /// User bits for iXML `UBITS` (`"12 22 26 00"`).
     pub user_bits: String,
 }
@@ -228,7 +230,8 @@ impl DiskRecorder {
     }
 
     /// Free space and record time left at `bytes_per_sec`, per drive.
-    pub fn build_drive_dtos(&mut self, verified_count: usize, bytes_per_sec: u64) -> Vec<DriveDto> {
+    /// `read_back` = takes read back without a fault on the main drive and on the backup.
+    pub fn build_drive_dtos(&mut self, read_back: [usize; 2], bytes_per_sec: u64) -> Vec<DriveDto> {
         let status = self.active_status();
         let failed = |main: bool| {
             status.as_ref().is_some_and(|s| {
@@ -249,7 +252,7 @@ impl DiskRecorder {
                     main,
                     folder,
                     *room,
-                    verified_count,
+                    read_back[usize::from(!main)],
                     bytes_per_sec,
                     failed(main),
                 )
@@ -589,6 +592,7 @@ pub fn build_start_params(
         input_channels,
         armed_tracks: armed,
         utc_offset_secs,
+        pre_roll_secs: live.map_or(0, |_| state.pre_roll_secs),
         user_bits: state.user_bits.clone(),
     }
 }

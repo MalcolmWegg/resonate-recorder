@@ -72,6 +72,7 @@ impl OutputBusMixer {
         self.ltc.set_sample_rate(sr);
         self.monitor.set_sample_rate(sr);
         self.live.set_output_rate(sr);
+        self.talk = Talkback::default(); // no voice fades on from before
     }
 
     /// Publish where the cart's timecode is; LTC OUT steers itself onto it.
@@ -90,6 +91,7 @@ impl OutputBusMixer {
         }
         if self.state.private_line_problem().is_some() {
             self.state.private_line_active = false;
+            self.talk.cut_private();
         }
     }
 
@@ -268,7 +270,8 @@ impl OutputBusMixer {
 }
 
 fn db_to_lin(db: f32) -> f32 {
-    if db <= -90.0 {
+    // The bottom of the fader (-60) is marked with the infinity sign: it has to be off.
+    if db <= -59.5 {
         0.0
     } else {
         10.0f32.powf(db / 20.0)

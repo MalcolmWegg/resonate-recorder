@@ -75,6 +75,11 @@ fn fade(level: &mut f32, on: bool, step: f32) -> f32 {
 }
 
 impl Talkback {
+    /// Others are about to hear IFB 2: stop at once, without the fade.
+    pub fn cut_private(&mut self) {
+        self.private = 0.0;
+    }
+
     /// `mic` = the talkback mic's sample, `None` while no mic is chosen: SLATE is a tone then.
     #[inline]
     pub fn next(&mut self, slate: bool, private: bool, mic: Option<f32>, rate: f32) -> TalkFrame {

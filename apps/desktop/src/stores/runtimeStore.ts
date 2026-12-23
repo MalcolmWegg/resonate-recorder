@@ -43,10 +43,14 @@ export const useRuntimeStore = create<RuntimeStoreState>((set, get) => ({
 
   refreshRuntime: async () => {
     const { strictNdaMode } = get();
-    const env = await cmdGetRuntimeEnv(undefined, strictNdaMode);
-    const models = await cmdGetWhisperModels(undefined, strictNdaMode);
-    if (env) set({ runtimeEnv: env });
-    if (models) set({ whisperModels: models });
+    try {
+      const env = await cmdGetRuntimeEnv(undefined, strictNdaMode);
+      const models = await cmdGetWhisperModels(undefined, strictNdaMode);
+      if (env) set({ runtimeEnv: env });
+      if (models) set({ whisperModels: models });
+    } catch (err) {
+      set({ statusMessage: `Could not read the installed models: ${String(err)}` });
+    }
   },
 
   toggleStrictNda: async () => {
@@ -54,7 +58,8 @@ export const useRuntimeStore = create<RuntimeStoreState>((set, get) => ({
     set({ strictNdaMode: next });
     const env = await cmdGetRuntimeEnv(undefined, next);
     if (env) {
-      set({ runtimeEnv: env });
+      // Without a project folder the recorder stays in its normal mode: do not claim more.
+      set({ runtimeEnv: env, strictNdaMode: env.mode === 'strict_nda' });
     } else {
       set((s) => ({
         runtimeEnv: {
@@ -101,9 +106,16 @@ export const useRuntimeStore = create<RuntimeStoreState>((set, get) => ({
     set((s) => ({
       updateStatus: { ...s.updateStatus, status: 'checking', message: 'Checking latest release...' },
     }));
-    const res = await cmdCheckForUpdates(true);
-    if (res) {
-      set({ updateStatus: res });
+    try {
+      const res = await cmdCheckForUpdates(true);
+      if (res) {
+        set({ updateStatus: res });
+        return;
+      }
+    } catch (err) {
+      set((s) => ({
+        updateStatus: { ...s.updateStatus, status: 'idle', message: `Update check failed: ${String(err)}` },
+      }));
       return;
     }
     set({
@@ -127,7 +139,7 @@ export const useRuntimeStore = create<RuntimeStoreState>((set, get) => ({
       });
       set((s) => ({
         busyModelId: null,
-        statusMessage: `Installed ${modelId} (SHA-256 verified).`,
+        statusMessage: `Installed ${modelId}.`,
         whisperModels: s.whisperModels.map((m) =>
           m.id === modelId
             ? (res ?? {
@@ -149,7 +161,12 @@ export const useRuntimeStore = create<RuntimeStoreState>((set, get) => ({
 
   removeModel: async (modelId) => {
     set({ busyModelId: modelId });
-    await cmdDeleteWhisperModel(modelId, undefined, get().strictNdaMode);
+    try {
+      await cmdDeleteWhisperModel(modelId, undefined, get().strictNdaMode);
+    } catch (err) {
+      set({ busyModelId: null, statusMessage: `Could not remove ${modelId}: ${String(err)}` });
+      return;
+    }
     set((s) => ({
       busyModelId: null,
       statusMessage: `Removed local model ${modelId}.`,

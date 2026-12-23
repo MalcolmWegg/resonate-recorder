@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { broadcastScaleNorm } from '../ipc/meterBus';
 import { createInitialSnapshot } from '../ipc/seedData';
 import {
@@ -124,6 +124,20 @@ describe('Resonate Recorder Core Cart Contracts', () => {
     expect(open()).toEqual([false, true]);
     void setTalk('private_line', false);
     expect(open()).toEqual([false, false]);
+  });
+
+  it('keeps an own track template after a restart and in a profile file', async () => {
+    useTracksStore.getState().saveCurrentAsTemplate('MY CART');
+    const json = exportResonateProfileJson();
+    vi.resetModules();
+    const restarted = await import('../stores/tracksStore');
+    const names = (s: { templates: { name: string }[] }) => s.templates.map((t) => t.name);
+    expect(names(restarted.useTracksStore.getState())).toContain('MY CART');
+
+    useTracksStore.setState({ templates: [] });
+    expect(importResonateProfileJson(json)).toBe(true);
+    expect(names(useTracksStore.getState())).toContain('MY CART');
+    window.localStorage.removeItem('resonate.trackTemplates.v1');
   });
 
   it('computes scene steppers, Q25 new roll, Q13 expanded meter scale, and Q59 profile JSON', () => {

@@ -3,12 +3,14 @@
 use std::collections::VecDeque;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Receiver, Sender};
-use std::sync::Arc;
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
-use crate::audio_io::{find_device, OpenDevice};
+use crate::audio_io::{find_device, OpenDevice, NONE_DEVICE_ID};
+use crate::engine_bridge::DesktopEngine;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-use rr_bwf::BwfReader;
+use rr_bwf::{BwfReader, TrackFunction};
 use serde::{Deserialize, Serialize};
 
 const TONE_FREQ_HZ: f64 = 1000.0;
@@ -29,7 +31,16 @@ pub struct PlaybackStatusDto {
 pub struct AudioPlaybackEngine {
     stop_playback_tx: Option<Sender<()>>,
     stop_tone_tx: Option<Sender<()>>,
-    is_playing: Arc<AtomicBool>,
+    /// Counts starts and stops, so a take that starts late cannot undo a newer choice.
+    turn: u64,
+    /// Why the tone that was switched on does not sound.
+    tone_problem: Option<Receiver<String>>,
+}
+
+/// A take that plays. It stops when `stop_tx` is used or dropped.
+pub struct StartedTake {
+    pub status: PlaybackStatusDto,
+    stop_tx: Sender<()>,
 }
 
 impl Default for AudioPlaybackEngine {
@@ -43,7 +54,8 @@ impl AudioPlaybackEngine {
         Self {
             stop_playback_tx: None,
             stop_tone_tx: None,
-            is_playing: Arc::new(AtomicBool::new(false)),
+            turn: 0,
+            tone_problem: None,
         }
     }
 
@@ -51,7 +63,30 @@ impl AudioPlaybackEngine {
         if let Some(tx) = self.stop_playback_tx.take() {
             let _ = tx.send(());
         }
-        self.is_playing.store(false, Ordering::Relaxed);
+        self.turn += 1;
+    }
+
+    /// Stop what plays, to make way for another take.
+    pub fn next_turn(&mut self) -> u64 {
+        self.stop_playback();
+        self.turn
+    }
+
+    /// Keep a take that was started for `turn`. If STOP, REC or another take came first it is
+    /// dropped, which stops it.
+    pub fn install(&mut self, turn: u64, mut take: StartedTake) -> PlaybackStatusDto {
+        if turn == self.turn {
+            self.stop_playback_tx = Some(take.stop_tx);
+        } else {
+            take.status.playing = false;
+            take.status.message.clear();
+        }
+        take.status
+    }
+
+    /// Why the tone does not sound (told once).
+    pub fn tone_problem(&self) -> Option<String> {
+        self.tone_problem.as_ref()?.try_recv().ok()
     }
 
     pub fn stop_tone(&mut self) {
@@ -63,17 +98,27 @@ impl AudioPlaybackEngine {
     /// Start or stop a live 1 kHz `-20 dBFS` reference sine tone on the selected output device.
     pub fn set_tone_active(&mut self, active: bool, output_device_id: &str) {
         self.stop_tone();
+        self.tone_problem = None;
         if !active {
             return;
         }
         let target = output_device_id.to_owned();
         let (stop_tx, stop_rx) = mpsc::channel::<()>();
+        let (problem_tx, problem_rx) = mpsc::channel::<String>();
+        self.tone_problem = Some(problem_rx);
         std::thread::spawn(move || {
-            let Some(dev) = resolve_output_device(&target) else {
-                return;
-            };
-            let Ok(cfg) = dev.default_output_config() else {
-                return;
+            let found = resolve_output_device(&target).and_then(|dev| {
+                let cfg = dev
+                    .default_output_config()
+                    .map_err(|e| format!("Default output config error: {e}"))?;
+                Ok((dev, cfg))
+            });
+            let (dev, cfg) = match found {
+                Ok(found) => found,
+                Err(e) => {
+                    let _ = problem_tx.send(e);
+                    return;
+                }
             };
             let ch = cfg.channels() as usize;
             let sr = f64::from(cfg.sample_rate().0.max(8_000));
@@ -84,70 +129,87 @@ impl AudioPlaybackEngine {
                 for frame in buf.chunks_mut(ch) {
                     let s = (phase.sin() as f32) * TONE_AMPLITUDE;
                     phase = (phase + step) % (2.0 * std::f64::consts::PI);
-                    frame.fill(s);
+                    to_phones(frame, s, s);
                 }
             };
-            if let Ok(stream) =
-                build_f32_adapter_stream(&dev, &stream_cfg, cfg.sample_format(), fill)
-            {
-                if stream.play().is_ok() {
+            let started = build_f32_adapter_stream(&dev, &stream_cfg, cfg.sample_format(), fill)
+                .and_then(|stream| {
+                    stream
+                        .play()
+                        .map_err(|e| format!("Failed to start output stream: {e}"))?;
+                    Ok(stream)
+                });
+            match started {
+                Ok(_stream) => {
                     let _ = stop_rx.recv();
+                }
+                Err(e) => {
+                    let _ = problem_tx.send(e);
                 }
             }
         });
         self.stop_tone_tx = Some(stop_tx);
     }
+}
 
-    /// Stream and play a real recorded BWF `.WAV` file from `offset_secs` through `cpal`.
-    pub fn play_take(
-        &mut self,
-        file_path: &str,
-        offset_secs: f64,
-        output_device_id: &str,
-        solo_track: Option<usize>,
-    ) -> Result<PlaybackStatusDto, String> {
-        self.stop_playback();
-        let path = Path::new(file_path);
-        if !path.exists() {
-            return Err(format!("Take WAV file not found on disk: {file_path}"));
-        }
-        let probe = BwfReader::open(path).map_err(|e| format!("Failed to open WAV: {e}"))?;
-        let duration_secs = probe.metadata().duration_secs();
-        let clamped_offset = offset_secs.clamp(0.0, duration_secs.max(0.0));
-        drop(probe);
+/// Play a take while the engine keeps running: finding the file and the output can take
+/// seconds, and timecode, meters and REC must not wait for that.
+pub fn play_take(
+    shared: &Mutex<DesktopEngine>,
+    file_path: &str,
+    offset_secs: f64,
+    solo_track: Option<usize>,
+) -> Result<PlaybackStatusDto, String> {
+    let lock = || shared.lock().map_err(|_| "engine lock poisoned".to_owned());
+    let (turn, output) = lock()?.prepare_playback()?;
+    let take = start_take(file_path, offset_secs, &output, solo_track)?;
+    Ok(lock()?.playback.install(turn, take))
+}
 
-        let (path_owned, target_dev) = (file_path.to_owned(), output_device_id.to_owned());
-        let playing_flag = Arc::clone(&self.is_playing);
-        let (ready_tx, ready_rx) = mpsc::channel::<Result<String, String>>();
-        let (stop_tx, stop_rx) = mpsc::channel::<()>();
+/// Stream and play a real recorded BWF `.WAV` file from `offset_secs` through `cpal`.
+fn start_take(
+    file_path: &str,
+    offset_secs: f64,
+    output_device_id: &str,
+    solo_track: Option<usize>,
+) -> Result<StartedTake, String> {
+    let path = Path::new(file_path);
+    if !path.exists() {
+        return Err(format!("Take WAV file not found on disk: {file_path}"));
+    }
+    let probe = BwfReader::open(path).map_err(|e| format!("Failed to open WAV: {e}"))?;
+    let duration_secs = probe.metadata().duration_secs();
+    let clamped_offset = offset_secs.clamp(0.0, duration_secs.max(0.0));
+    drop(probe);
 
-        std::thread::spawn(move || {
-            run_take_playback_worker(
-                &path_owned,
-                clamped_offset,
-                &target_dev,
-                solo_track,
-                playing_flag,
-                ready_tx,
-                stop_rx,
-            );
-        });
+    let (path_owned, target_dev) = (file_path.to_owned(), output_device_id.to_owned());
+    let (ready_tx, ready_rx) = mpsc::channel::<Result<String, String>>();
+    let (stop_tx, stop_rx) = mpsc::channel::<()>();
 
-        match ready_rx.recv_timeout(std::time::Duration::from_secs(3)) {
-            Ok(Ok(device_label)) => {
-                self.stop_playback_tx = Some(stop_tx);
-                self.is_playing.store(true, Ordering::Relaxed);
-                Ok(PlaybackStatusDto {
-                    playing: true,
-                    file_path: Some(file_path.to_owned()),
-                    offset_secs: clamped_offset,
-                    duration_secs,
-                    message: format!("Playing on {device_label}"),
-                })
-            }
-            Ok(Err(e)) => Err(e),
-            Err(_) => Err("Timed out starting audio playback output stream".into()),
-        }
+    std::thread::spawn(move || {
+        run_take_playback_worker(
+            &path_owned,
+            clamped_offset,
+            &target_dev,
+            solo_track,
+            ready_tx,
+            stop_rx,
+        );
+    });
+
+    match ready_rx.recv_timeout(Duration::from_secs(3)) {
+        Ok(Ok(device_label)) => Ok(StartedTake {
+            status: PlaybackStatusDto {
+                playing: true,
+                file_path: Some(file_path.to_owned()),
+                offset_secs: clamped_offset,
+                duration_secs,
+                message: format!("Playing on {device_label}"),
+            },
+            stop_tx,
+        }),
+        Ok(Err(e)) => Err(e),
+        Err(_) => Err("Timed out starting audio playback output stream".into()),
     }
 }
 
@@ -209,13 +271,46 @@ where
     res.map_err(|e| format!("Failed to build output stream: {e}"))
 }
 
-fn resolve_output_device(output_id: &str) -> Option<OpenDevice> {
-    if !output_id.is_empty() && output_id != "none" {
-        if let Ok(found) = find_device(output_id, false) {
-            return Some(found);
+/// The chosen output, or the system default while none is chosen. A chosen one that is missing
+/// is an error: a take must not suddenly play from the laptop's speakers on set.
+fn resolve_output_device(output_id: &str) -> Result<OpenDevice, String> {
+    if !output_id.is_empty() && output_id != NONE_DEVICE_ID {
+        return find_device(output_id, false);
+    }
+    cpal::default_host()
+        .default_output_device()
+        .map(Into::into)
+        .ok_or_else(|| "No audio output device available".to_owned())
+}
+
+/// Until the sound is stopped, whoever could stop it is gone, or it is over.
+fn play_until_stopped(stop: &Receiver<()>, done: &AtomicBool) {
+    while stop.recv_timeout(Duration::from_millis(40)) == Err(RecvTimeoutError::Timeout) {
+        if done.load(Ordering::Relaxed) {
+            break;
         }
     }
-    cpal::default_host().default_output_device().map(Into::into)
+}
+
+/// Put one stereo frame on OUT 1/2 (the headphones). The other outputs of an interface carry
+/// mix, IFB and LTC, so they stay silent.
+fn to_phones(frame: &mut [f32], l: f32, r: f32) {
+    frame.fill(0.0);
+    match frame {
+        [one] => *one = 0.5 * (l + r),
+        [left, right, ..] => (*left, *right) = (l, r),
+        [] => {}
+    }
+}
+
+/// For a take without a mix: every track at the same level, in the middle. Returns the length.
+fn fold_to_mono(raw: &mut [f32], channels: usize) -> usize {
+    let frames = raw.len() / channels.max(1);
+    for i in 0..frames {
+        let all: f32 = raw[i * channels..(i + 1) * channels].iter().sum();
+        raw[i] = all / channels as f32;
+    }
+    frames
 }
 
 fn run_take_playback_worker(
@@ -223,13 +318,15 @@ fn run_take_playback_worker(
     offset_secs: f64,
     output_device_id: &str,
     solo_track: Option<usize>,
-    playing_flag: Arc<AtomicBool>,
     ready_tx: Sender<Result<String, String>>,
     stop_rx: Receiver<()>,
 ) {
-    let Some(dev) = resolve_output_device(output_device_id) else {
-        let _ = ready_tx.send(Err("No audio output device available".into()));
-        return;
+    let dev = match resolve_output_device(output_device_id) {
+        Ok(d) => d,
+        Err(e) => {
+            let _ = ready_tx.send(Err(e));
+            return;
+        }
     };
     let device_label = dev.name().unwrap_or_else(|_| "Default Output".into());
     let cfg = match dev.default_output_config() {
@@ -251,6 +348,14 @@ fn run_take_playback_worker(
     };
     let src_sr = reader.metadata().format.sample_rate.max(8_000);
     let src_ch = reader.metadata().format.channels as usize;
+    let is_mix = |at: u16| {
+        reader.metadata().ixml.as_ref().is_some_and(|x| {
+            x.tracks
+                .iter()
+                .any(|t| t.interleave_index == at && t.function == TrackFunction::Mix)
+        })
+    };
+    let fold = solo_track.is_none() && !(is_mix(1) && is_mix(2));
     let _ = reader.seek_frame((offset_secs * f64::from(src_sr)) as u64);
 
     let (pcm_tx, pcm_rx) = mpsc::sync_channel::<Vec<f32>>(16);
@@ -264,14 +369,12 @@ fn run_take_playback_worker(
                 Ok(n) if n > 0 => n,
                 _ => break,
             };
-            let mixed = mix_and_resample(
-                &raw[..frames * src_ch],
-                src_ch,
-                src_sr,
-                out_ch,
-                out_sr,
-                solo_track,
-            );
+            let (len, ch) = if fold {
+                (fold_to_mono(&mut raw[..frames * src_ch], src_ch), 1)
+            } else {
+                (frames * src_ch, src_ch)
+            };
+            let mixed = mix_and_resample(&raw[..len], ch, src_sr, out_ch, out_sr, solo_track);
             if pcm_tx.send(mixed).is_err() {
                 break;
             }
@@ -298,20 +401,11 @@ fn run_take_playback_worker(
         return;
     }
     let _ = ready_tx.send(Ok(device_label));
-
-    while stop_rx
-        .recv_timeout(std::time::Duration::from_millis(40))
-        .is_err()
-    {
-        if done_flag.load(Ordering::Relaxed) {
-            break;
-        }
-    }
+    play_until_stopped(&stop_rx, &done_flag);
 
     feeder_stop.store(true, Ordering::Relaxed);
     drop(stream);
     let _ = feeder.join();
-    playing_flag.store(false, Ordering::Relaxed);
 }
 
 fn fill_output_f32(
@@ -358,22 +452,11 @@ fn mix_and_resample(
         } else if src_ch == 1 {
             (frame[0], frame[0])
         } else {
-            let (mut ml, mut mr) = (frame[0], frame[1]);
-            if ml.abs() < 1e-6 && mr.abs() < 1e-6 && src_ch > 2 {
-                let avg = frame.iter().copied().sum::<f32>() / src_ch as f32;
-                ml = avg;
-                mr = avg;
-            }
-            (ml, mr)
+            (frame[0], frame[1])
         };
-        for c in 0..out_ch {
-            let s = match c {
-                0 => l,
-                1 => r,
-                _ => 0.5 * (l + r),
-            };
-            mixed.push(s.clamp(-1.0, 1.0));
-        }
+        let at = mixed.len();
+        mixed.resize(at + out_ch, 0.0);
+        to_phones(&mut mixed[at..], l.clamp(-1.0, 1.0), r.clamp(-1.0, 1.0));
     }
     if src_sr == out_sr || in_frames < 2 {
         return mixed;
@@ -398,6 +481,69 @@ fn mix_and_resample(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_take_plays_on_out_1_and_2_only() {
+        let out = mix_and_resample(&[0.5, 0.25], 2, 48_000, 8, 48_000, None);
+        assert_eq!(out[..2], [0.5, 0.25]);
+        assert_eq!(out[2..], [0.0; 6], "OUT 3-8 carry mix, IFB and LTC");
+        let mono = mix_and_resample(&[0.5, 0.25], 2, 48_000, 1, 48_000, None);
+        assert_eq!(mono, [0.375], "both sides on a one-channel output");
+    }
+
+    #[test]
+    fn other_tracks_never_creep_into_the_mix() {
+        // Every quiet moment and zero crossing of the mix used to let the lavs through.
+        let src = [0.2, 0.2, 0.9, 0.9, 0.0, 0.0, 0.9, 0.9];
+        let out = mix_and_resample(&src, 4, 48_000, 2, 48_000, None);
+        assert_eq!(out, [0.2, 0.2, 0.0, 0.0]);
+    }
+
+    #[test]
+    fn a_take_without_a_mix_plays_all_its_tracks() {
+        let mut raw = [0.3, 0.0, 0.6, 0.0, 0.9, 0.0];
+        assert_eq!(fold_to_mono(&mut raw, 3), 2);
+        assert!((raw[0] - 0.3).abs() < 1e-6 && (raw[1] - 0.3).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_take_nobody_can_stop_any_more_stops_by_itself() {
+        let (tx, rx) = mpsc::channel::<()>();
+        drop(tx); // PLAY gave up waiting after 3 s
+        let worker = std::thread::spawn(move || play_until_stopped(&rx, &AtomicBool::new(false)));
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(worker.is_finished());
+    }
+
+    #[test]
+    fn a_take_that_starts_after_stop_or_rec_is_silenced() {
+        let mut p = AudioPlaybackEngine::new();
+        let started = |stop_tx| StartedTake {
+            status: PlaybackStatusDto {
+                playing: true,
+                file_path: None,
+                offset_secs: 0.0,
+                duration_secs: 1.0,
+                message: "Playing on X".into(),
+            },
+            stop_tx,
+        };
+        let turn = p.next_turn();
+        p.stop_playback();
+        let (tx, rx) = mpsc::channel();
+        assert!(!p.install(turn, started(tx)).playing);
+        assert_eq!(rx.try_recv(), Err(mpsc::TryRecvError::Disconnected));
+
+        let turn = p.next_turn();
+        let (tx, rx) = mpsc::channel();
+        assert!(p.install(turn, started(tx)).playing);
+        assert_eq!(rx.try_recv(), Err(mpsc::TryRecvError::Empty));
+    }
+
+    #[test]
+    fn a_missing_output_is_never_replaced_by_the_system_default() {
+        assert!(resolve_output_device("no such output").is_err());
+    }
 
     #[test]
     fn mix_and_resample_handles_iso_solo_and_rate_conversion() {

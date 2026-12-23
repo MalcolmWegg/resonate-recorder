@@ -132,6 +132,34 @@ fn hw_out_disabled_stays_silent_even_with_live_input() {
 }
 
 #[test]
+fn timecode_only_counts_as_sent_on_an_output_the_interface_has() {
+    let mut m = OutputBusMixer::new(2);
+    m.state.enabled = true;
+    m.state.ltc_out_enabled = true;
+    m.state.output_channels = 8;
+    assert!(m.state.sending_ltc(), "OUT 8 of 8");
+    m.state.output_channels = 2;
+    assert!(!m.state.sending_ltc(), "there is no OUT 8");
+    m.set_bus_route(BUS_LTC, 2);
+    assert!(m.state.sending_ltc());
+}
+
+#[test]
+fn the_bottom_of_the_master_fader_is_off() {
+    let mut m = OutputBusMixer::new(16);
+    m.state.enabled = true;
+    m.apply_options(&OutputBusOptionsPatchDto {
+        ltc_out_enabled: None,
+        thumper_out_enabled: None,
+        master_mix_db: Some(-60.0),
+    });
+    arrive(&mut m, 0.9, 0.9);
+    let mut out = vec![0.0f32; 64 * 8];
+    m.render_live_block(&mut out, 8, 48_000);
+    assert!(out.as_chunks::<8>().0.iter().all(|f| f[2] == 0.0));
+}
+
+#[test]
 fn ltc_out_bus_generates_valid_smpte_frames() {
     let mut mixer = OutputBusMixer::new(2);
     mixer.state.enabled = true;

@@ -89,7 +89,7 @@ impl OutputMatrixStateDto {
             && self
                 .bus_routes
                 .get(BUS_LTC)
-                .is_some_and(|r| r.physical_channel > 0)
+                .is_some_and(|r| (1..=self.output_channels).contains(&r.physical_channel))
     }
 
     /// Why PRIVATE LINE would not reach the boom op alone, if it would not.

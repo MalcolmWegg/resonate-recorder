@@ -369,15 +369,15 @@ pub fn format_duration_tc(duration_secs: f64, fps: FrameRate) -> String {
     } else {
         0.0
     };
-    let nominal = fps.nominal_fps() as u64;
     let total_frames = (clamped * fps.exact_fps_f64()).round() as u64;
-    let ff = total_frames % nominal;
-    let total_secs = total_frames / nominal;
-    let ss = total_secs % 60;
-    let mm = (total_secs / 60) % 60;
-    let hh = total_secs / 3600;
+    // Drop frame skips numbers in a duration too, or Start + Duration is not End.
+    let tc = Timecode::from_frame_count(total_frames, fps);
+    let hh = u64::from(tc.hours) + 24 * (total_frames / fps.frames_per_day());
     let sep = if fps.is_drop_frame() { ';' } else { ':' };
-    format!("{hh:02}:{mm:02}:{ss:02}{sep}{ff:02}")
+    format!(
+        "{hh:02}:{:02}:{:02}{sep}{:02}",
+        tc.minutes, tc.seconds, tc.frames
+    )
 }
 
 /// Validate a production roll report has non-empty roll name.

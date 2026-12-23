@@ -4,6 +4,7 @@
 //! mode, per-user AppData otherwise).
 
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -14,6 +15,8 @@ use crate::tc_settings::TcSettings;
 const SETTINGS_FILE: &str = "desktop-settings.json";
 /// Serialises load-modify-save (the timecode clock saves from its own thread).
 static UPDATE_LOCK: Mutex<()> = Mutex::new(());
+/// Why the last save failed. `None` = the settings are on the disk.
+static SAVE_ERROR: Mutex<Option<String>> = Mutex::new(None);
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -31,6 +34,8 @@ pub struct AppSettings {
     pub companion_view_without_pin: bool,
     /// Format, tracks, patching and output routing (`None` = never saved yet).
     pub cart: Option<crate::cart_setup::CartSetup>,
+    /// The Always-Record safety tape (`None` = never set up).
+    pub always_record: Option<crate::always_record_bridge::AlwaysRecordConfigDto>,
     /// Timecode mode, user bits and the running clock.
     pub tc: TcSettings,
 }
@@ -41,14 +46,39 @@ fn settings_path() -> PathBuf {
         .join(SETTINGS_FILE)
 }
 
+fn read(path: &Path) -> Option<AppSettings> {
+    serde_json::from_str(&fs::read_to_string(path).ok()?).ok()
+}
+
+/// The settings as they were one save earlier.
+fn older(path: &Path) -> PathBuf {
+    path.with_extension("json.bak")
+}
+
 pub fn load_from(path: &Path) -> AppSettings {
-    fs::read_to_string(path)
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
+    read(path)
+        .or_else(|| read(&older(path)))
         .unwrap_or_default()
 }
 
-/// Atomic write (temp file + rename) so a crash never leaves a half-written file.
+/// What to tell the operator when the settings could not be read. `None` = all is well.
+fn problem_with(path: &Path) -> Option<&'static str> {
+    if read(path).is_some() {
+        None
+    } else if read(&older(path)).is_some() {
+        Some("SETTINGS FILE DAMAGED — the copy from one save earlier is used. Check folders and tracks before you roll")
+    } else if path.exists() || older(path).exists() {
+        Some("SETTINGS FILE DAMAGED — default folder, no backup, no interface. Set them again before you roll")
+    } else {
+        None
+    }
+}
+
+pub fn problem() -> Option<&'static str> {
+    problem_with(&settings_path())
+}
+
+/// Write to a temp file, then rename. The old file stays as a second copy.
 pub fn save_to(path: &Path, settings: &AppSettings) -> Result<(), String> {
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir).map_err(|e| format!("create settings dir: {e}"))?;
@@ -56,8 +86,20 @@ pub fn save_to(path: &Path, settings: &AppSettings) -> Result<(), String> {
     let json =
         serde_json::to_string_pretty(settings).map_err(|e| format!("encode settings: {e}"))?;
     let tmp = path.with_extension("json.tmp");
-    fs::write(&tmp, json).map_err(|e| format!("write settings: {e}"))?;
+    let mut file = fs::File::create(&tmp).map_err(|e| format!("write settings: {e}"))?;
+    // Without the sync a power cut can leave an empty file behind.
+    file.write_all(json.as_bytes())
+        .and_then(|()| file.sync_all())
+        .map_err(|e| format!("write settings: {e}"))?;
+    drop(file);
+    if read(path).is_some() {
+        fs::rename(path, older(path)).map_err(|e| format!("keep old settings: {e}"))?;
+    }
     fs::rename(&tmp, path).map_err(|e| format!("save settings: {e}"))
+}
+
+pub fn save_error() -> Option<String> {
+    SAVE_ERROR.lock().ok()?.clone()
 }
 
 pub fn load() -> AppSettings {
@@ -70,12 +112,42 @@ pub fn update(f: impl FnOnce(&mut AppSettings)) -> Result<(), String> {
     let path = settings_path();
     let mut s = load_from(&path);
     f(&mut s);
-    save_to(&path, &s)
+    let res = save_to(&path, &s);
+    if let Ok(mut e) = SAVE_ERROR.lock() {
+        *e = res.as_ref().err().cloned();
+    }
+    res
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_file_cut_off_by_a_power_cut_does_not_reset_the_cart() {
+        let dir = std::env::temp_dir().join(format!("rr-settings-cut-{}", std::process::id()));
+        let path = dir.join(SETTINGS_FILE);
+        let _ = fs::remove_dir_all(&dir);
+        assert_eq!(problem_with(&path), None, "a first start is no problem");
+        let s = AppSettings {
+            primary_dir: Some("/media/rec".into()),
+            backup_dir: Some("/media/backup".into()),
+            ..AppSettings::default()
+        };
+        assert!(save_to(&path, &s).is_ok());
+        assert!(save_to(&path, &s).is_ok());
+        assert_eq!(problem_with(&path), None);
+
+        for rest in ["", "{\"primaryDir\": \"/med"] {
+            fs::write(&path, rest).expect("cut");
+            assert_eq!(load_from(&path), s, "folders lost after {rest:?}");
+            assert!(problem_with(&path).is_some(), "the operator is not told");
+        }
+        // Saving again must not replace the good copy with the damaged file.
+        assert!(save_to(&path, &s).is_ok());
+        assert_eq!(read(&older(&path)), Some(s));
+        let _ = fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn round_trips_and_defaults_to_companion_off() {
@@ -99,6 +171,11 @@ mod tests {
             companion_enabled: true,
             companion_view_without_pin: true,
             cart: Some(crate::cart_setup::CartSetup::default()),
+            always_record: Some(crate::always_record_bridge::AlwaysRecordConfigDto {
+                enabled: true,
+                target_dir: "/media/scratch".into(),
+                ..Default::default()
+            }),
             tc: TcSettings {
                 mode: crate::tc_settings::TcMode::FreeRun,
                 saved: Some(crate::tc_settings::SavedTc {

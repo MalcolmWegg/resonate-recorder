@@ -26,6 +26,48 @@ fn send_http(addr: SocketAddr, req: &str) -> (u16, String) {
     (status, body)
 }
 
+fn open_server() -> HttpControlServer {
+    let (tx, _rx) = unbounded();
+    let cfg = HttpServerConfig {
+        bind_mode: BindMode::LocalhostOnly,
+        port: 0,
+        read_only_companion: true,
+        initial_pin: None,
+    };
+    HttpControlServer::start(cfg, tx).expect("start HTTP server")
+}
+
+#[test]
+fn an_endless_request_is_cut_off() {
+    let server = open_server();
+    let mut s = TcpStream::connect(server.local_addr()).expect("connect");
+    s.set_write_timeout(Some(Duration::from_secs(2)))
+        .expect("timeout");
+    let (chunk, mut sent) = ([b'a'; 64 * 1024], 0usize);
+    while sent < 64 << 20 {
+        match s.write(&chunk) {
+            Ok(n) => sent += n,
+            Err(_) => break,
+        }
+    }
+    assert!(sent < 64 << 20, "the cart keeps {sent} bytes in memory");
+}
+
+#[test]
+fn a_web_site_cannot_read_the_cart() {
+    let server = open_server();
+    let addr = server.local_addr();
+    let get = |host: &str, origin: &str| {
+        let req = format!("GET /api/status HTTP/1.1\r\nHost: {host}\r\n{origin}\r\n");
+        send_http(addr, &req).0
+    };
+    let own = addr.to_string();
+    assert_eq!(get(&own, ""), 200, "Stream Deck");
+    assert_eq!(get(&own, &format!("Origin: http://{own}\r\n")), 200);
+    assert_eq!(get(&own, "Origin: https://evil.example\r\n"), 403);
+    assert_eq!(get("evil.example:8787", ""), 403, "DNS rebinding");
+}
+
 #[test]
 fn localhost_stream_deck_rest_endpoints_and_latency() {
     let (tx, rx) = unbounded();

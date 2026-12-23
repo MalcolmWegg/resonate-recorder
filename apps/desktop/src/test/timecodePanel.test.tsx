@@ -4,6 +4,7 @@ import { TimecodeDisplay } from '../components/hero/TimecodeDisplay';
 import { digitsFrom, formatTc, formatUb, popDigit, pushDigit } from '../components/timecode/tcEntry';
 import { TimecodePanel } from '../components/timecode/TimecodePanel';
 import * as commands from '../ipc/commands';
+import { getLatestMeterFrame, publishMeterFrame } from '../ipc/meterBus';
 import { DEFAULT_UBITS, useTcStore } from '../stores/tcStore';
 import { useTransportStore } from '../stores/transportStore';
 
@@ -59,6 +60,17 @@ describe('timecode panel', () => {
     fireEvent.click(screen.getByText('SET USER BITS'));
     expect(cfg).toHaveBeenLastCalledWith('follow_ltc', expect.objectContaining({ custom: '0000CAFE' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('nope');
+  });
+
+  it('counts the take at the rate it is recorded at', () => {
+    // Project 96 kHz, but the interface runs at 48 kHz: 90 seconds are 4,320,000 samples.
+    useTransportStore.setState({ transport: 'recording', sampleRate: 96_000 });
+    render(<TimecodeDisplay />);
+    const idle = getLatestMeterFrame();
+    publishMeterFrame({ ...idle, framesRecorded: 4_320_000, recSampleRate: 48_000 });
+    expect(screen.getByTestId('take-elapsed-timer')).toHaveTextContent('01:30');
+    publishMeterFrame(idle);
+    useTransportStore.setState({ sampleRate: 48_000 });
   });
 
   it('is locked while recording', () => {

@@ -166,6 +166,37 @@ describe('desktop backend is the source of truth', () => {
     expect((armCall?.[1] as { armed: boolean[] }).armed[0]).toBe(false);
   });
 
+  it('a loaded name template reaches the recorder, which writes the names into the files', async () => {
+    useTracksStore.setState((s) => ({ tracks: s.tracks.map((t) => ({ ...t, name: `CH ${t.index + 1}` })) }));
+    useTracksStore.getState().applyTemplate('Standard 8ch Narrative');
+    await flushBackendSync();
+    const sent = invokeMock.mock.calls.filter((c) => c[0] === 'set_track_name').map((c) => c[1]);
+    expect(sent).toHaveLength(8);
+    expect(sent).toContainEqual({ index: 4, name: 'LAV 1' });
+  });
+
+  it('a take that cannot be played is not shown as playing', async () => {
+    const take = { ...createInitialSnapshot().takes[0], filePath: 'E:/gone.wav' };
+    useTakesStore.setState({ takes: [take], playingTakeId: null });
+    invokeMock.mockImplementation(async (cmd: string) => {
+      if (cmd === 'play_take') throw 'The file is not there';
+      return state;
+    });
+    useTakesStore.getState().startTakePlayback(take.id, false);
+    await vi.waitFor(() =>
+      expect(useTakesStore.getState().playbackStatus).toContain('The file is not there'),
+    );
+    expect(useTakesStore.getState().playingTakeId).toBeNull();
+  });
+
+  it('tells the recorder to keep the tone on when REC starts', async () => {
+    useTransportStore.setState({ holdToneOnRec: false });
+    useTransportStore.getState().toggleHoldToneOnRec();
+    await vi.waitFor(() =>
+      expect(invokeMock.mock.calls).toContainEqual(['set_monitor_state', { patch: { holdToneOnRec: true } }]),
+    );
+  });
+
   it('applies backend health banners, TC source and re-reads state on stateRev change', async () => {
     handleMeterFrame(
       frame({

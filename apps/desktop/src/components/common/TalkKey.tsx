@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { useOutputMatrixStore, type TalkKeyId } from '../../stores/outputMatrixStore';
 import { dropHeldTalk, pressTalk, releaseTalk } from '../../stores/talkPress';
 
@@ -22,6 +23,8 @@ export function TalkKey({ talk, className = '' }: { talk: TalkKeyId; className?:
     talk === 'slate' ? s.matrix.slateActive : s.matrix.privateLineActive,
   );
   const key = KEYS[talk];
+  // The key can leave the screen while it is held (another view): its release never comes.
+  useEffect(() => dropHeldTalk, []);
   return (
     <button
       type="button"

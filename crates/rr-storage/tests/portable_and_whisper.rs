@@ -147,3 +147,22 @@ fn whisper_model_catalog_install_sha256_verify_and_mock_http_download() {
 
     let _ = std::fs::remove_dir_all(&models_dir);
 }
+
+#[test]
+fn a_failed_download_leaves_the_installed_model_alone() {
+    let models_dir = temp_dir("model_kept");
+    let good = vec![7u8; 4096];
+    install_model_from_reader(&models_dir, "base.en", &mut &good[..], None, 1 << 20)
+        .expect("installed before");
+    // Nobody listens on this port.
+    let free = TcpListener::bind("127.0.0.1:0").expect("bind");
+    let addr = free.local_addr().expect("addr");
+    drop(free);
+    let url = format!("https://{addr}/ggml-base.en.bin");
+    let e = download_whisper_model(&models_dir, "base.en", Some(&url), None).expect_err("fails");
+    assert!(e.to_string().contains("curl"), "says why: {e}");
+    let kept = std::fs::read(models_dir.join("ggml-base.en.bin")).expect("still there");
+    assert_eq!(kept, good);
+    assert!(!models_dir.join("ggml-base.en.bin.part").exists());
+    let _ = std::fs::remove_dir_all(&models_dir);
+}

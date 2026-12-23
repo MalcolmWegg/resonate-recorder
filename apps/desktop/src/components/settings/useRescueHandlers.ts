@@ -4,6 +4,7 @@ import {
   cmdRescueMissedTakeByTc,
   type AlwaysRecordConfig,
 } from "../../ipc/commands";
+import { refreshFromBackend } from "../../ipc/backendSync";
 import { isTauriRuntime } from "../../ipc/daemonClient";
 import { useLayoutStore } from "../../stores/layoutStore";
 import { useSlateStore } from "../../stores/slateStore";
@@ -19,6 +20,11 @@ export function useRescueHandlers(
 ) {
   const prependTake = useTakesStore((s) => s.prependTake);
   const setStatusMessage = useLayoutStore((s) => s.setStatusMessage);
+  // The recorder has logged the take and moved on to the next number: show both.
+  const showRescued = async (id: string) => {
+    await refreshFromBackend().catch(() => undefined);
+    useTakesStore.getState().selectTake(id);
+  };
   const slate = useSlateStore();
 
   const handleRescue = async (secs: number) => {
@@ -27,8 +33,10 @@ export function useRescueHandlers(
       try {
         const native = await cmdRescueMissedTake(secs);
         if (native) {
-          prependTake(native);
-          setFeedback(`Rescued ${native.filename} into Roll ${native.roll}`);
+          await showRescued(native.id);
+          setFeedback(
+            `${native.filename} in Roll ${native.roll}: ${native.notes}`,
+          );
           setStatusMessage(`Rescued missed take: ${native.filename}`);
         } else {
           setFeedback(
@@ -71,7 +79,7 @@ export function useRescueHandlers(
       try {
         const native = await cmdRescueMissedTakeByTc(tcIn, tcOut);
         if (native) {
-          prependTake(native);
+          await showRescued(native.id);
           setFeedback(`Rescued ${native.filename} (${tcIn} → ${tcOut})`);
           setStatusMessage(`Rescued TC take: ${native.filename}`);
         } else {

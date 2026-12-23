@@ -105,6 +105,7 @@ export function TakeBrowserTable() {
               <th className="px-1.5 py-1">TC START</th>
               <th className="px-1.5 py-1">DUR</th>
               <th className="px-1.5 py-1">TRKS</th>
+              <th className="px-1.5 py-1">COPIES</th>
               <th className="px-1.5 py-1">FLAGS</th>
               <th className="px-1.5 py-1">NOTES</th>
               <th className="px-1.5 py-1 text-right">PLAY</th>

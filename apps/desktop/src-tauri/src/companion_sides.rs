@@ -20,6 +20,10 @@ pub fn install_app_handle(app: AppHandle) {
     let _ = APP.set(app);
 }
 
+pub fn app_handle() -> Option<AppHandle> {
+    APP.get().cloned()
+}
+
 fn emit_tablet_cues(cues: &[CompanionPinnedCue]) {
     if let Some(app) = APP.get() {
         let _ = app.emit("companion-cues-pinned", cues);
