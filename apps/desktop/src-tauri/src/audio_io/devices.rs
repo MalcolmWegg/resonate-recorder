@@ -70,16 +70,76 @@ fn named_devices(host: &cpal::Host, input: bool) -> Vec<(String, String, cpal::D
         .collect()
 }
 
-/// Find an input (or output) device by the unique ID produced by [`unique_device_ids`].
-pub fn find_device(host: &cpal::Host, id: &str, input: bool) -> Option<cpal::Device> {
-    named_devices(host, input)
-        .into_iter()
-        .find(|(dev_id, _, _)| dev_id == id)
-        .map(|(_, _, d)| d)
+/// A device ready to open. Keep it until its streams are gone: ASIO unloads its driver after.
+pub struct OpenDevice {
+    dev: cpal::Device,
+    pub is_asio: bool,
+    _lease: Option<Box<dyn std::any::Any>>,
 }
 
-/// Enumerate input (or output) devices as DTOs with unique IDs.
-pub fn enumerate_devices(host: &cpal::Host, input: bool, id_prefix: &str) -> Vec<AudioDeviceDto> {
+impl std::ops::Deref for OpenDevice {
+    type Target = cpal::Device;
+    fn deref(&self) -> &cpal::Device {
+        &self.dev
+    }
+}
+
+impl From<cpal::Device> for OpenDevice {
+    fn from(dev: cpal::Device) -> Self {
+        Self {
+            dev,
+            is_asio: false,
+            _lease: None,
+        }
+    }
+}
+
+/// Find an input (or output) device by the unique ID it was listed with.
+pub fn find_device(id: &str, input: bool) -> Result<OpenDevice, String> {
+    #[cfg(all(windows, feature = "asio"))]
+    if id.starts_with(super::asio::PREFIX) {
+        let (dev, lease) = super::asio::open(id, input)?;
+        return Ok(OpenDevice {
+            dev,
+            is_asio: true,
+            _lease: Some(Box::new(lease)),
+        });
+    }
+    named_devices(&cpal::default_host(), input)
+        .into_iter()
+        .find(|(dev_id, _, _)| dev_id == id)
+        .map(|(_, _, d)| d.into())
+        .ok_or_else(|| format!("Device not found: {id}"))
+}
+
+pub(super) fn describe_device(
+    dev: &cpal::Device,
+    id: String,
+    name: String,
+    input: bool,
+    backend: &str,
+) -> AudioDeviceDto {
+    let cfg = if input {
+        dev.default_input_config()
+    } else {
+        dev.default_output_config()
+    };
+    let (channels, sample_rate) = cfg
+        .map(|c| (c.channels(), c.sample_rate().0))
+        .unwrap_or((2, 48_000));
+    AudioDeviceDto {
+        id,
+        name,
+        channels,
+        sample_rate,
+        is_default: false,
+        backend: backend.to_owned(),
+    }
+}
+
+/// List input (or output) devices with unique IDs, ASIO ones last.
+pub fn enumerate_devices(input: bool, id_prefix: &str) -> Vec<AudioDeviceDto> {
+    let host = cpal::default_host();
     let backend = format!("{:?}", host.id());
     let def = if input {
         host.default_input_device()
@@ -88,29 +148,22 @@ pub fn enumerate_devices(host: &cpal::Host, input: bool, id_prefix: &str) -> Vec
     }
     .and_then(|d| d.name().ok());
     let mut marked_default = false;
-    named_devices(host, input)
+    #[allow(unused_mut)]
+    let mut list: Vec<AudioDeviceDto> = named_devices(&host, input)
         .into_iter()
         .map(|(id, name, dev)| {
-            let cfg = if input {
-                dev.default_input_config()
-            } else {
-                dev.default_output_config()
-            };
-            let (ch, sr) = cfg
-                .map(|c| (c.channels(), c.sample_rate().0))
-                .unwrap_or((2, 48_000));
-            let is_default = !marked_default && def.as_deref() == Some(name.as_str());
-            marked_default |= is_default;
-            AudioDeviceDto {
-                id: format!("{id_prefix}{id}"),
-                is_default,
-                name: id,
-                channels: ch,
-                sample_rate: sr,
-                backend: backend.clone(),
-            }
+            let mut dto = describe_device(&dev, id.clone(), id, input, &backend);
+            dto.is_default = !marked_default && def.as_deref() == Some(name.as_str());
+            marked_default |= dto.is_default;
+            dto
         })
-        .collect()
+        .collect();
+    #[cfg(all(windows, feature = "asio"))]
+    list.extend(super::asio::list(input));
+    for d in &mut list {
+        d.id = format!("{id_prefix}{}", d.id);
+    }
+    list
 }
 
 /// Enumerate OS audio interfaces without holding `SharedEngine` mutex (safe off UI thread).
@@ -120,9 +173,8 @@ pub fn enumerate_cpal_devices(
     live_active: bool,
     status_message: String,
 ) -> AudioDeviceListDto {
-    let host = active_cpal_host();
-    let inputs = enumerate_devices(&host, true, "");
-    let outputs = enumerate_devices(&host, false, "");
+    let inputs = enumerate_devices(true, "");
+    let outputs = enumerate_devices(false, "");
     AudioDeviceListDto {
         inputs,
         outputs,
@@ -131,16 +183,6 @@ pub fn enumerate_cpal_devices(
         live_active,
         status_message,
     }
-}
-
-pub fn active_cpal_host() -> cpal::Host {
-    #[cfg(feature = "asio")]
-    {
-        if let Ok(asio) = cpal::host_from_id(cpal::HostId::Asio) {
-            return asio;
-        }
-    }
-    cpal::default_host()
 }
 
 #[cfg(test)]

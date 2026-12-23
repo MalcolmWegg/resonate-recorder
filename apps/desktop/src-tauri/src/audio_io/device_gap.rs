@@ -6,14 +6,14 @@
 
 /// A shift larger than this is lost audio; normal packet timing is far steadier.
 const LOST_SECS: f64 = 0.004;
-/// Packets in a row that must agree, so one badly timed packet is not reported.
-const CONFIRM: u32 = 10;
+/// How long packets must keep arriving late, so a few badly timed ones are not reported.
+const CONFIRM_SECS: f64 = 0.095;
 
 #[derive(Debug, Default)]
 pub struct DeviceGap {
     delivered_secs: f64,
     base: Option<f64>,
-    pending: u32,
+    pending: f64,
     shift: f64,
 }
 
@@ -29,21 +29,21 @@ impl DeviceGap {
         };
         let late = offset - base;
         if late <= LOST_SECS {
-            self.pending = 0;
+            self.pending = 0.0;
             // Follow the small speed difference between sound card and computer clock.
             self.base = Some(base + 0.02 * late);
             return 0;
         }
-        self.shift = if self.pending == 0 {
+        self.shift = if self.pending == 0.0 {
             late
         } else {
             self.shift.min(late)
         };
-        self.pending += 1;
-        if self.pending < CONFIRM {
+        self.pending += frames as f64 / hz;
+        if self.pending < CONFIRM_SECS {
             return 0;
         }
-        self.pending = 0;
+        self.pending = 0.0;
         self.base = Some(base + self.shift);
         (self.shift * hz).round() as u64
     }

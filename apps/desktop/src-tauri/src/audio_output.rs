@@ -13,7 +13,7 @@ use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::SampleFormat;
 use tauri::State;
 
-use crate::audio_io::{active_cpal_host, enumerate_devices, find_device, AudioDeviceDto};
+use crate::audio_io::{enumerate_devices, find_device, AudioDeviceDto};
 use crate::bus_matrix::{
     OutputBusMixer, OutputBusOptionsPatchDto, OutputMatrixStateDto, TrackMixSendPatchDto,
 };
@@ -123,7 +123,7 @@ impl LiveAudioOutput {
     }
 
     pub fn list_output_devices(&self) -> Vec<AudioDeviceDto> {
-        enumerate_devices(&active_cpal_host(), false, "out:")
+        enumerate_devices(false, "out:")
     }
 
     fn with_state(&self, f: impl FnOnce(&mut OutputBusMixer)) -> OutputMatrixStateDto {
@@ -167,19 +167,18 @@ impl LiveAudioOutput {
         let (stop_tx, stop_rx) = mpsc::channel::<()>();
 
         std::thread::spawn(move || {
-            let host = active_cpal_host();
             let device = match wanted.as_deref() {
-                Some(id) => match find_device(&host, id, false) {
-                    Some(d) => d,
-                    None => {
+                Some(id) => match find_device(id, false) {
+                    Ok(d) => d,
+                    Err(e) => {
                         let _ = ready_tx.send(Err(format!(
-                            "Output device '{id}' not found — HW OUT left OFF (no fallback to system default)"
+                            "{e} — HW OUT left OFF (no fallback to system default)"
                         )));
                         return;
                     }
                 },
-                None => match host.default_output_device() {
-                    Some(d) => d,
+                None => match cpal::default_host().default_output_device() {
+                    Some(d) => d.into(),
                     None => {
                         let _ = ready_tx.send(Err("No output device available".into()));
                         return;

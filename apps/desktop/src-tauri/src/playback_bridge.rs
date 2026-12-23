@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::Arc;
 
+use crate::audio_io::{find_device, OpenDevice};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use rr_bwf::BwfReader;
 use serde::{Deserialize, Serialize};
@@ -179,6 +180,18 @@ where
             err_fn,
             None,
         ),
+        cpal::SampleFormat::I32 => dev.build_output_stream(
+            stream_cfg,
+            move |out: &mut [i32], _| {
+                let mut tmp = vec![0.0_f32; out.len()];
+                fill_f32(&mut tmp);
+                for (dst, &s) in out.iter_mut().zip(tmp.iter()) {
+                    *dst = (f64::from(s.clamp(-1.0, 1.0)) * f64::from(i32::MAX)) as i32;
+                }
+            },
+            err_fn,
+            None,
+        ),
         cpal::SampleFormat::U16 => dev.build_output_stream(
             stream_cfg,
             move |out: &mut [u16], _| {
@@ -196,16 +209,13 @@ where
     res.map_err(|e| format!("Failed to build output stream: {e}"))
 }
 
-fn resolve_output_device(output_id: &str) -> Option<cpal::Device> {
-    let host = cpal::default_host();
+fn resolve_output_device(output_id: &str) -> Option<OpenDevice> {
     if !output_id.is_empty() && output_id != "none" {
-        if let Ok(mut devs) = host.output_devices() {
-            if let Some(found) = devs.find(|d| d.name().ok().as_deref() == Some(output_id)) {
-                return Some(found);
-            }
+        if let Ok(found) = find_device(output_id, false) {
+            return Some(found);
         }
     }
-    host.default_output_device()
+    cpal::default_host().default_output_device().map(Into::into)
 }
 
 fn run_take_playback_worker(

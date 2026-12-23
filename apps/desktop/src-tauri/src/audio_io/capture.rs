@@ -17,23 +17,31 @@ struct RtCapture {
     health: Arc<CaptureHealth>,
     channels: usize,
     sample_rate: u32,
-    /// WASAPI only: spots audio the driver discarded.
-    gap: Option<(DeviceGap, Option<cpal::StreamInstant>)>,
+    /// Windows only: spots audio lost before it reached us.
+    gap: Option<DeviceGap>,
+    /// When the first packet was captured (WASAPI) or this stream was set up (ASIO).
+    first_packet: Option<cpal::StreamInstant>,
+    /// ASIO drivers' own time stamps are unreliable, so use the time each buffer arrives.
+    arrival_clock: Option<std::time::Instant>,
 }
 
 impl RtCapture {
-    fn check_gap(&mut self, samples: usize, at: cpal::StreamInstant) {
+    fn check_gap(&mut self, samples: usize, captured: cpal::StreamInstant) {
         let ch = self.channels.max(1);
-        if let Some((gap, first)) = self.gap.as_mut() {
-            let t = at
-                .duration_since(first.get_or_insert(at))
-                .unwrap_or_default();
-            let lost = gap.packet(t.as_secs_f64(), samples / ch, self.sample_rate);
-            if lost > 0 {
-                self.health
-                    .dropped_samples
-                    .fetch_add(lost * ch as u64, Ordering::Relaxed);
-            }
+        let Some(gap) = self.gap.as_mut() else {
+            return;
+        };
+        let at = match self.arrival_clock {
+            Some(start) => start.elapsed(),
+            None => captured
+                .duration_since(self.first_packet.get_or_insert(captured))
+                .unwrap_or_default(),
+        };
+        let lost = gap.packet(at.as_secs_f64(), samples / ch, self.sample_rate);
+        if lost > 0 {
+            self.health
+                .dropped_samples
+                .fetch_add(lost * ch as u64, Ordering::Relaxed);
         }
     }
 
@@ -171,12 +179,14 @@ pub fn open_capture(req: OpenRequest) -> Result<OpenedStream, String> {
     let target_id = input_id.clone();
 
     std::thread::spawn(move || {
-        let host = active_cpal_host();
-        let wasapi = host.id().name() == "WASAPI";
-        let Some(dev) = find_device(&host, &target_id, true) else {
-            let _ = ready_tx.send(Err(format!("Input device not found: {target_id}")));
-            return;
+        let dev = match find_device(&target_id, true) {
+            Ok(d) => d,
+            Err(e) => {
+                let _ = ready_tx.send(Err(format!("Input: {e}")));
+                return;
+            }
         };
+        let wasapi = cfg!(windows) && !dev.is_asio;
         let (cfg, warning) = match pick_input_config(&dev, desired_sample_rate) {
             Ok(v) => v,
             Err(e) => {
@@ -197,7 +207,9 @@ pub fn open_capture(req: OpenRequest) -> Result<OpenedStream, String> {
             health: Arc::clone(&health),
             channels: ch,
             sample_rate: sr,
-            gap: wasapi.then(Default::default),
+            gap: cfg!(windows).then(Default::default),
+            first_packet: None,
+            arrival_clock: dev.is_asio.then(std::time::Instant::now),
         };
         let mut stream_cfg: cpal::StreamConfig = cfg.clone().into();
         if wasapi {

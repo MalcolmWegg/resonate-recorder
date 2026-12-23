@@ -7,14 +7,16 @@
 //! Everything else (pre-roll ring, LTC decode, disk sink, Always-Record, bus monitor) runs
 //! on the worker. Ring overflow is counted in [`CaptureHealth`] — never silently dropped.
 
+#[cfg(all(windows, feature = "asio"))]
+mod asio;
 mod capture;
 mod device_gap;
 mod devices;
 
 pub use capture::open_capture;
 pub use devices::{
-    active_cpal_host, enumerate_cpal_devices, enumerate_devices, find_device, unique_device_ids,
-    AudioDeviceDto, AudioDeviceListDto, NONE_DEVICE_ID,
+    enumerate_cpal_devices, enumerate_devices, find_device, unique_device_ids, AudioDeviceDto,
+    AudioDeviceListDto, OpenDevice, NONE_DEVICE_ID,
 };
 
 use crate::live_dsp_bridge::{LiveDspTap, LiveLtcSnapshot, LtcAnchor};
