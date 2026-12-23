@@ -48,7 +48,7 @@ export const useTransportStore = create<TransportStoreState>((set, get) => ({
   holdToneOnRec: false,
   prepMode: false,
   recStartedAtMs: null,
-  recStartTc: '01:23:45:00',
+  recStartTc: '00:00:00:00',
   banners: [],
   setTransport: (transport) => set({ transport }),
   setTimecode: (timecode) => set({ timecode }),

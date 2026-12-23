@@ -1,4 +1,5 @@
 import { FirstRunSetupCard } from './components/common/FirstRunSetupCard';
+import { StartupScreen } from './components/common/StartupScreen';
 import { ShortcutsOverlayModal } from './components/common/ShortcutsOverlayModal';
 import { StatusFooterBar } from './components/common/StatusFooterBar';
 import { RecStatusBanner } from './components/hero/RecStatusBanner';
@@ -24,6 +25,7 @@ import { useLiveScriptFollow } from './hooks/useLiveScriptFollow';
 import { useSidesAutoFollow } from './hooks/useSidesAutoFollow';
 import { useSidesSession } from './hooks/useSidesSession';
 import { useLayoutStore } from './stores/layoutStore';
+import { useStartupStore } from './stores/startupStore';
 
 export function App() {
   useHotkeys();
@@ -34,8 +36,11 @@ export function App() {
 
   const { activeView, uiScale, takeBrowserOpen, guestLocked, guestPin, toggleGuestLock } =
     useLayoutStore();
+  const ready = useStartupStore((s) => s.ready);
   const isPopoutSides =
     typeof window !== 'undefined' && window.location.search.includes('popout=sides');
+
+  if (!ready) return <StartupScreen />;
 
   if (isPopoutSides) {
     return (

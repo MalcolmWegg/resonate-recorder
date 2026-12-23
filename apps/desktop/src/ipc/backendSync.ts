@@ -7,6 +7,7 @@
  * outside a UI command (remote control). In the browser demo (no Tauri) this is a no-op.
  */
 import { cmdGetFullState, cmdSetSlate, cmdSyncTracks } from './commands';
+import { useStartupStore } from '../stores/startupStore';
 import { isTauriRuntime } from './daemonClient';
 import type { FullStateSnapshot, MeterFrame, StatusBanner } from './types';
 import { useDiagnosticsStore } from '../stores/diagnosticsStore';
@@ -33,6 +34,7 @@ export const BACKEND_BANNER_CODES = [
 ] as const;
 
 const SYNC_ERROR_CODE = 'BACKEND_SYNC';
+const RETRY_MS = 1000;
 
 let applying = false;
 let started = false;
@@ -220,10 +222,16 @@ export function handleMeterFrame(frame: MeterFrame): void {
 export async function initBackendSync(): Promise<void> {
   if (started || !isTauriRuntime()) return;
   started = true;
-  try {
-    await refreshFromBackend();
-  } catch (err) {
-    reportBackendError(`Could not load recorder state: ${String(err)}`);
+  while (started) {
+    try {
+      await refreshFromBackend();
+      useTransportStore.getState().dismissBanner(SYNC_ERROR_CODE);
+      useStartupStore.setState({ ready: true });
+      break;
+    } catch (err) {
+      reportBackendError(`Could not load recorder state: ${String(err)}`);
+      await new Promise((r) => setTimeout(r, RETRY_MS));
+    }
   }
   unsubscribers.push(
     useSlateStore.subscribe(() => {

@@ -59,7 +59,7 @@ export function TimecodeDisplay() {
           style={{ fontSize: `${Math.min(48, Math.max(40, tcFontSize))}px`, lineHeight: 1 }}
           className={`font-mono font-bold tracking-tight tabular-nums ${tcColor}`}
         >
-          01:23:45:00
+          --:--:--:--
         </div>
         <div className="flex items-center justify-between gap-2 mt-0.5 font-mono text-[11px] tabular-nums">
           <span className="text-text-muted uppercase">TAKE ELAPSED</span>

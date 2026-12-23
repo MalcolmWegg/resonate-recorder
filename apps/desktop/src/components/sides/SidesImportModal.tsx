@@ -2,7 +2,9 @@ import { useEffect, useRef, useState } from 'react';
 import { useIntelligenceStore } from '../../stores/intelligenceStore';
 import { useTransportStore } from '../../stores/transportStore';
 
-const SAMPLE_CALLSHEET = `Shoot Date: 12/22/26
+/** Shown as grey hint text only. */
+const EXAMPLE_CALLSHEET = `Example:
+Shoot Date: 12/22/26
 Scene,Set,D/N,Pages
 12A,EXT. LOADING DOCK,N,1 2/8
 12B,INT. CATWALK,N,6/8
@@ -11,7 +13,8 @@ Cast #,Character,Actor,Call
 2,SARAH,Maya Chen,6:30A
 3,MARCUS,Devon Brooks,7:00A`;
 
-const SAMPLE_SIDES = `42A INT. SOUND STAGE - NIGHT *
+const EXAMPLE_SIDES = `Example:
+42A INT. SOUND STAGE - NIGHT *
 ALEX
 Keep the generator quiet until we clear the dock. *
 
@@ -34,9 +37,9 @@ export function SidesImportModal() {
   } = useIntelligenceStore();
 
   const [tab, setTab] = useState<'sides' | 'callsheet'>('sides');
-  const [title, setTitle] = useState('Imported_Sides.txt');
-  const [sidesText, setSidesText] = useState(SAMPLE_SIDES);
-  const [csvText, setCsvText] = useState(SAMPLE_CALLSHEET);
+  const [title, setTitle] = useState('');
+  const [sidesText, setSidesText] = useState('');
+  const [csvText, setCsvText] = useState('');
   const [status, setStatus] = useState<string | null>(null);
   const [dragActive, setDragActive] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -186,13 +189,14 @@ export function SidesImportModal() {
             <textarea
               rows={5}
               value={sidesText}
+              placeholder={EXAMPLE_SIDES}
               onChange={(e) => setSidesText(e.target.value)}
               aria-label="Sides Content"
               className="p-2 bg-bg-inset border border-border-soft text-xs text-text-primary font-mono"
             />
             <button
               type="button"
-              disabled={busy}
+              disabled={busy || !sidesText.trim()}
               onClick={() => void handleImportSides()}
               className="hw-key min-h-[40px] border-status-ok text-status-ok font-bold"
             >
@@ -204,6 +208,7 @@ export function SidesImportModal() {
             <textarea
               rows={7}
               value={csvText}
+              placeholder={EXAMPLE_CALLSHEET}
               onChange={(e) => setCsvText(e.target.value)}
               aria-label="Call Sheet CSV"
               className="p-2 bg-bg-inset border border-border-soft text-xs text-text-primary font-mono"
@@ -211,6 +216,7 @@ export function SidesImportModal() {
             <button
               type="button"
               onClick={() => void handleImportCallSheet()}
+              disabled={!csvText.trim()}
               className="hw-key min-h-[44px] border-status-ok text-status-ok font-bold"
             >
               IMPORT CALL SHEET & FILL EMPTY TRACKS

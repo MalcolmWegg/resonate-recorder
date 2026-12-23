@@ -3,6 +3,7 @@ import { useEffect } from 'react';
 import { handleMeterFrame, initBackendSync } from '../ipc/backendSync';
 import { isTauriRuntime, subscribeTauriMeters } from '../ipc/daemonClient';
 import { publishMeterFrame, subscribeMeterFrames } from '../ipc/meterBus';
+import { isDemo } from '../ipc/demoMode';
 import { stepVirtualMeters } from '../ipc/virtualSim';
 import { cuePositionSec } from '../ipc/showPlayer';
 import type { WorkerTranscriptEvent } from '../ipc/intelligenceTypes';
@@ -39,7 +40,7 @@ export function useMeterLoop(): void {
         if (cancelled) fn();
         else unlistenTranscript = fn;
       });
-    } else {
+    } else if (isDemo()) {
       const interval = window.setInterval(() => {
         const tracks = useTracksStore.getState().tracks;
         const transport = useTransportStore.getState();

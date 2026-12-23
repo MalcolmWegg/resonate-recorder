@@ -2,6 +2,7 @@ import { loadSidesPrefs, saveSidesPrefs } from './sidesPrefs';
 import { create } from 'zustand';
 import { cmdSaveLiveTimeMachine, cmdSaveTimeMachineRehearsal } from '../ipc/commands';
 import { formatDurationTc, type ParsedCallSheet } from '../ipc/intelligenceParsers';
+import { isDemo } from '../ipc/demoMode';
 import { SEED_PINNED_CUES, SEED_QC_MARKERS, SEED_RF_OVERLAY, SEED_SIDES_DOC, SEED_TRANSCRIPTS } from '../ipc/intelligenceSeed';
 import type {
   PinnedCueItem,
@@ -83,19 +84,19 @@ export const useIntelligenceStore = create<IntelligenceStoreState>((set, get) =>
   rawPdfUrl: null,
   sidesImportOpen: false,
   sidesManualScene: null,
-  sidesDoc: (typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window) ? { title: 'No Script Loaded', revisionColor: 'White', twoUpDetected: false, watermarksStripped: 0, rawPdfAvailable: false, scenes: [] } : SEED_SIDES_DOC,
+  sidesDoc: !isDemo() ? { title: 'No Script Loaded', revisionColor: 'White', twoUpDetected: false, watermarksStripped: 0, rawPdfAvailable: false, scenes: [] } : SEED_SIDES_DOC,
   callSheet: null,
-  pinnedCues: (typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window) ? [] : SEED_PINNED_CUES,
+  pinnedCues: !isDemo() ? [] : SEED_PINNED_CUES,
   autoFollowEnabled: false,
   autoFollowManualPaused: false,
   autoFollowDpcPaused: false,
-  activeElementId: (typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window) ? null : 'el-0002',
-  activeSpeakerTracks: (typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window) ? [] : [4],
-  nextSpeakerTracks: (typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window) ? [] : [5],
-  nextSpeakerLabel: (typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window) ? null : 'NEXT: CH 06 SARAH',
-  rfByTrack: (typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window) ? {} : SEED_RF_OVERLAY,
-  qcMarkers: (typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window) ? [] : SEED_QC_MARKERS,
-  transcripts: (typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window) ? [] : SEED_TRANSCRIPTS,
+  activeElementId: !isDemo() ? null : 'el-0002',
+  activeSpeakerTracks: !isDemo() ? [] : [4],
+  nextSpeakerTracks: !isDemo() ? [] : [5],
+  nextSpeakerLabel: !isDemo() ? null : 'NEXT: CH 06 SARAH',
+  rfByTrack: !isDemo() ? {} : SEED_RF_OVERLAY,
+  qcMarkers: !isDemo() ? [] : SEED_QC_MARKERS,
+  transcripts: !isDemo() ? [] : SEED_TRANSCRIPTS,
   timeMachine: {
     armed: true,
     capacityMins: 10,

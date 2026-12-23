@@ -1,6 +1,6 @@
 import { create } from 'zustand';
+import { isDemo } from '../ipc/demoMode';
 import { createInitialSnapshot, generateLocalPreflight } from '../ipc/virtualSim';
-import { isTauriRuntime } from '../ipc/daemonClient';
 import { stopAllSamplePads } from '../ipc/playbackAudioEngine';
 import { cueHasAudio, playCue, stopCue } from '../ipc/showPlayer';
 import type { DriveInfo, PreflightReport, SamplePadItem, ShowCueItem } from '../ipc/types';
@@ -85,11 +85,11 @@ function restartPlayer(get: Get, posSec: number): boolean {
 
 export const useDiagnosticsStore = create<DiagnosticsStoreState>((set, get) => ({
   // Desktop app: drives & DPC come from the backend only (no demo values).
-  drives: isTauriRuntime() ? [] : initial.drives,
-  dpcPeakUs: isTauriRuntime() ? 0 : initial.dpcPeakUs,
-  dpcP99Us: isTauriRuntime() ? 0 : initial.dpcP99Us,
-  dpcSeverity: isTauriRuntime() ? 'GREEN' : initial.dpcSeverity,
-  preflight: isTauriRuntime() ? NOT_RUN_PREFLIGHT : generateLocalPreflight(),
+  drives: !isDemo() ? [] : initial.drives,
+  dpcPeakUs: !isDemo() ? 0 : initial.dpcPeakUs,
+  dpcP99Us: !isDemo() ? 0 : initial.dpcP99Us,
+  dpcSeverity: !isDemo() ? 'GREEN' : initial.dpcSeverity,
+  preflight: !isDemo() ? NOT_RUN_PREFLIGHT : generateLocalPreflight(),
   showCues: [],
   activeCueId: '',
   showPlaying: false,

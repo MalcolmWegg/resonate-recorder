@@ -1,3 +1,4 @@
+import { isDemo } from './demoMode';
 import type {
   FullStateSnapshot,
   PreflightReport,
@@ -46,26 +47,25 @@ export function createInitialSnapshot(): FullStateSnapshot {
     ltcChannel: ltc,
   }));
 
-  const isDesktop = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
   return {
     project: 'UNTITLED_SHOW',
     roll: 'S001',
-    scene: isDesktop ? '1' : '12A',
-    take: isDesktop ? 1 : 4,
+    scene: !isDemo() ? '1' : '12A',
+    take: !isDemo() ? 1 : 4,
     notes: '',
     fps: '23.976',
     sampleRate: 48000,
     bitDepth: 24,
     preRollSecs: 5,
     transport: 'idle',
-    timecode: isDesktop ? '00:00:00:00' : '01:23:45:00',
-    tcSource: isDesktop ? 'INT FREE-RUN' : 'LTC CH16',
-    tcLocked: !isDesktop,
+    timecode: !isDemo() ? '00:00:00:00' : '01:23:45:00',
+    tcSource: !isDemo() ? 'INT FREE-RUN' : 'LTC CH16',
+    tcLocked: isDemo(),
     toneActive: false,
     holdToneOnRec: false,
     wildArmed: false,
     prepMode: false,
-    drives: isDesktop ? [] : [
+    drives: !isDemo() ? [] : [
       {
         id: 'primary',
         role: 'PRIMARY',
@@ -92,7 +92,7 @@ export function createInitialSnapshot(): FullStateSnapshot {
       },
     ],
     tracks,
-    takes: isDesktop ? [] : [
+    takes: !isDemo() ? [] : [
       {
         id: 'tk-0003',
         scene: '12A',

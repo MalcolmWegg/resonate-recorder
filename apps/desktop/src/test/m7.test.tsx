@@ -174,7 +174,12 @@ describe('Milestone 7 Signature Differentiators UI', () => {
     fireEvent.click(screen.getByRole('button', { name: 'SIDES' }));
     fireEvent.click(screen.getByRole('button', { name: 'IMPORT' }));
     fireEvent.click(screen.getByRole('button', { name: 'CALL SHEET CSV' }));
-    fireEvent.click(screen.getByRole('button', { name: /IMPORT CALL SHEET/i }));
+    const importBtn = screen.getByRole('button', { name: /IMPORT CALL SHEET/i });
+    expect(importBtn).toBeDisabled(); // nothing is pre-filled
+    fireEvent.change(screen.getByPlaceholderText(/LOADING DOCK/), {
+      target: { value: 'Scene,Set,D/N,Pages\n12A,EXT. DOCK,N,1 2/8\n12B,INT. CATWALK,N,6/8' },
+    });
+    fireEvent.click(importBtn);
     expect(await screen.findByText(/SHOOT ORDER: 12A → 12B/i)).toBeInTheDocument();
   });
 });
