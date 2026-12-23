@@ -763,6 +763,7 @@ impl DesktopEngine {
         }
         if self.audio.live_active && self.audio.frames_captured() > 0 {
             self.clear_banner(BANNER_AUDIO_OPEN);
+            self.clear_banner(BANNER_NO_INPUT);
         }
         if self.is_recording() {
             let dropped = dropped_total.saturating_sub(self.rec_drop_base);
