@@ -150,3 +150,108 @@
   - **Desktop Frontend (`apps/desktop`):** `npm test` **12/12 Vitest tests passed** (`4/4` files); `npm run build` (`tsc --noEmit && vite build`) succeeded (`81.38 kB` gzip JS, `4.63 kB` gzip CSS).
   - **Tauri v2 Backend (`apps/desktop/src-tauri`):** `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` (0 warnings), `cargo test` (**4/4 passed**), and `cargo check --target x86_64-pc-windows-gnu --features custom-protocol` (`0.74s`) ALL PASSED.
 - **Next Up:** Continuous Hardening Mode (real-hardware Windows field testing, audio/UI polish, and edge-case hardening).
+
+## 2026-12-23 — Hardening: nothing lost, nothing frozen, nothing claimed that is not so
+Five separate reviews of the desktop app (recording, timecode, outputs, screens, restart and remote), each fault proven in the code or by a test before it was changed. All in the desktop app unless a crate is named.
+
+**Safety tape and rescue**
+1. RESCUE could hand back yesterday's sound for the same time of day.
+2. RESCUE lost everything before midnight on a night shoot.
+3. RESCUE did not see the newest five minutes.
+4. Rescued, Time-Machine and safety-tape files said 23.976 and 1970, with the wrong track names.
+5. RESCUE during a take gave the rolling take the wrong number.
+6. SAVE LAST 30S / 2M / 5M showed a take that did not exist.
+7. The safety tape was off after every restart while its card said ON.
+8. It ignored arming and patching done after it was started.
+9. Typing a new size limit deleted tape at every key.
+10. It kept the old timecode after a change of frame rate.
+11. Sound still waiting to be written was dropped when the tape restarted.
+
+**Takes and files**
+12. Notes and track names entered during a take never reached the file.
+13. A false take was not marked inside its file.
+14. Circle, notes and scene changes on an earlier take were lost while the next one rolled.
+15. After a restart, edits reached only the main copy.
+16. Every file and report was called UNTITLED_SHOW.
+17. LOAD template renamed the tracks on the screen only.
+18. The take log was tied to the drive letter.
+19. A take that could not be deleted disappeared from the list anyway.
+20. The backup check could be written to another take after a change of folder.
+21. Another recording folder changed the cart's format, or showed the old project.
+22. A bad backup was visible only until the next take, and the backup drive counted the main drive's good takes. New `COPIES` column.
+23. A take rolled just after midnight with pre-roll carried the wrong date.
+24. One damaged settings file sent the next takes to the default folder without a backup.
+25. The app could run twice on one take log.
+
+**Freezes and keys**
+26. A tablet that stopped reading froze REC and STOP.
+27. The window froze after STOP, and during any long job, while files were read.
+28. Downloading a speech model froze it.
+29. PLAY froze it until file and output were open.
+30. Holding Space or F9 started and stopped take after take.
+31. Space no longer worked as REC / STOP after a slider or list was used.
+32. A slow take could not be stopped again, not even by REC.
+
+**Timecode**
+33. LTC at another frame rate than the project showed a green lock.
+34. LTC plugged in or re-jammed during a take: no warning, no note. (Sound that was lost and replaced is not called a jump.)
+35. A corrected computer clock was ignored until the next start.
+36. Time of Day on screen and LTC OUT drifted away from the file.
+37. Drop-frame durations were wrong (`rr-reports`).
+38. Half of all takes were listed one frame late.
+39. TAKE ELAPSED ran at the wrong speed when the interface used another sample rate.
+40. Record Run could repeat timecode after a crash.
+41. The LTC clock was lost if the app died within 30 s of the first lock.
+42. A slow output device could make LTC OUT and sound run at the wrong speed.
+
+**Outputs, phones, talkback**
+43. The interface dies: the screen still said HW OUT LIVE and LTC OUT ON.
+44. REVIEW TAKE and TONE went out over LTC OUT, the IFBs and the mix.
+45. REVIEW TAKE stopped halfway; the playhead ran twice as fast.
+46. HW OUT could open another device than the one shown; takes and tone could come out of the laptop speakers.
+47. A bus patched to an output that the interface does not have looked live.
+48. Listening to a muted AUTO track turned the others down in the mix.
+49. MIX on a take without a mix put two mics hard left and right.
+50. PL and SLATE stayed lit when the mic's input was gone, or the key left the screen.
+51. A failed HW OUT gave no reason.
+52. Hold tone on REC did nothing.
+53. Old sound at HW OUT on; the last 5 ms of voice through a new patch; the master at the bottom still let the mix through; LTC OUT undoing a click after a restart; another phone output reopened the inputs.
+54. Click and thumper drifted from the cue, stopped with the screen, and played on the main outputs by default under labels that promised other ones.
+
+**Reports**
+55. GENERATE & SAVE saved nothing. Reports are now in `<recording folder>/<roll>/` on every drive.
+56. Reports mixed all rolls and described old takes with today's settings.
+57. Accents printed as `?` (`rr-reports`).
+58. REAPER sessions had the wrong time base for 23.976 and drop frame (`rr-reports`).
+
+**Remote and network**
+59. Remote buttons reported success and did nothing.
+60. Any device on the network could fill the memory; any web page could read the script (`rr-control`).
+61. Takes stopped from the tablet or with FALSE got no transcript; transcripts ran late.
+62. A failed model download removed the installed one (`rr-storage`).
+63. Pop-out windows could not be closed while recording and outlived the main window.
+
+**What the screen says**
+64. The review bar drew an invented waveform with invented clips.
+65. PRE could be pressed while rolling and showed a value that was not in force.
+66. A right-click on ARM disarmed the track.
+67. A refused change stayed on the screen as if it had worked.
+68. Link lights, automix weight and stereo links disagreed with the recorder after a refresh.
+69. Files could not be dropped on the app, and sample pads made no sound.
+70. DISMISS did nothing visible; STILL WRITING never went away.
+71. DPC was green without an interface; version, model and update cards showed built-in values.
+72. The guest lock printed a PIN that did nothing and let every setup key through.
+73. The slate keypad ignored the keyboard, and Space rolled behind it.
+74. The 64 px timecode, meter click, Ctrl+Q and PREP did nothing (PREP is gone, Q-20261223-07).
+75. Solo mode, hidden tracks, note bank, templates, automix MANUAL and stereo links were gone after a restart.
+76. A number typed into BPM was applied at every key.
+77. Small wrong texts: mixer strip numbers, drive bars, the delete question, profile and storage cards.
+78. STRICT NDA MODE and the quick start promised things that are not built; both now say what is.
+
+**Verified**
+- `./scripts/check-quality.sh`: all 6 gates; `npm test` 130/130 and `npm run build`; desktop backend clippy clean and 199/199 tests; `package-portable-dryrun.sh` passes.
+- Real app on Linux (virtual machine, loopback sound cards): keys, edits, reports and crashes 22/22; restart and LTC OUT 21/21; talkback 41/41; phones 16/16; five timecode rates 36/36; crash recovery 5/5; drives that hang, fill up or are pulled 59/59; good and bad backups 2/2; 60 s under load without a gap in file or LTC OUT.
+- Real app on Windows 11 (virtual machine, virtual sound cable): talkback, screens and take length pass; `newer.py` 15/18 and `live.py` 20/36. The cable itself drops sound (a separate recorder heard the same 7 gaps in 150 s), so LTC OUT on Windows is **not proven** there.
+- **Not tested:** a real interface, a real timecode box, Dante Virtual Soundcard, ASIO in this round, macOS.
+- **Known, not fixed:** macOS Cmd+Q may quit while recording (needs a Mac); five wrong PINs from one device lock everybody out for 30 s; the mark of a bad backup becomes `1 OK` after a restart; a sides text that the full parser refuses falls back to the simple one without a word; ALE rounds 44.1 kHz to 44; the REAPER file has not been opened in REAPER.
+- **Questions for Malcolm:** Q-20261223-01 to -10 in `QUESTIONS.md`.

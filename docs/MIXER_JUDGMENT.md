@@ -24,13 +24,13 @@ This document captures Malcolm's explicit on-set production sound judgment from 
 ## 3. Slate, Wild Track & False Take Workflows
 - **Alphanumeric Slate Controls:** Support standard film slates (`12`, `12A`, `12B`, `12AA`) with 1-tap **`+Letter`** (`12A → 12B`) and **`+Number`** (`12B → 13`) buttons that automatically reset `Take = 1`, PLUS optional **Shot List / Script CSV import**.
 - **Wild Track:** Tag `WILD_TRACK=TRUE` in iXML, suffix the filename (e.g., `12A_WILD_T01.WAV`), and **do NOT advance the main Scene's Take counter**.
-- **False Take:** Never delete audio. Tag `FALSE_TAKE=TRUE` in iXML (in-place), move the file to `{PROJECT}/{ROLL}/FalseTakes/` (mirrored on both drives), and **decrement the Take counter back by 1** (minimum `1`).
+- **False Take:** Never delete audio. Tag `FALSE_TAKE=TRUE` in iXML (in-place), move the file to `{PROJECT}/{ROLL}/FalseTakes/` (mirrored on both drives), and **decrement the Take counter back by 1** (minimum `1`). *Desktop app today: tagged and counted back, not moved (Q-20261223-03).*
 
 ---
 
 ## 4. Timecode, LTC & Pre-Roll Precision
 - **LTC Input Channel Safety:** When an audio input channel is assigned as the **LTC Timecode source**, automatically **exclude it from recording AND mute it from the headphone monitor mix** (no screeching LTC in ears), with an optional explicit override to record it as an Aux track.
-- **Pre-Roll Timestamping (`TimeReference` + Cue Marker):** Stamp BEXT `TimeReference` with the **exact timecode of the first pre-roll sample** (TC at Record press minus pre-roll duration) so NLE auto-sync is frame-accurate, AND write a standard WAV `cue ` chunk marker at the exact sample offset where Record was pressed.
+- **Pre-Roll Timestamping (`TimeReference` + Cue Marker):** Stamp BEXT `TimeReference` with the **exact timecode of the first pre-roll sample** (TC at Record press minus pre-roll duration) so NLE auto-sync is frame-accurate, AND write a standard WAV `cue ` chunk marker at the exact sample offset where Record was pressed. *Desktop app today: timecode yes, marker not yet (Q-20261223-04).*
 
 ---
 

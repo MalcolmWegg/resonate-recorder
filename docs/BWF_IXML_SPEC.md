@@ -338,7 +338,7 @@ A false take is triggered by the operator (hardware button, software command, or
 1. **Stop recording** (if still in progress).
 2. **Tag the file** with `FALSE_TAKE=TRUE` in iXML (in-place, per §4.2).
 3. **Append CodingHistory line**: `A=PCM,F=...,W=...,M=...,T=...,<date>,<time>,<counter>,+0000,FALSE_TAKE`
-4. **Move the file** to the `FalseTakes/` subfolder within the current Roll directory (e.g., `{PROJECT}/{ROLL}/FalseTakes/{SCENE}_{TAKE}_FALSE.WAV`, mirrored on both Primary and Backup drives).
+4. **Move the file** to the `FalseTakes/` subfolder within the current Roll directory (e.g., `{PROJECT}/{ROLL}/FalseTakes/{SCENE}_{TAKE}_FALSE.WAV`, mirrored on both Primary and Backup drives). *The desktop app does not do steps 3 and 4 yet (Q-20261223-03).*
 5. **Decrement the Take counter** back by 1 (minimum `1`) so the next valid roll reuses the intended Take number.
 
 ### 5.2 Default Path & Filename Template

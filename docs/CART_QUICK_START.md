@@ -16,7 +16,7 @@ Designed around the **30-Second First Roll** rule: launch on a fresh Windows car
 ### Option B — Zero-Install Portable USB Edition (`-win64-portable.zip`)
 1. Extract `ResonateRecorder-v<ver>-win64-portable.zip` directly onto a fast USB-C SSD or cart thumb drive.
 2. **Keep `portable.flag` beside `ResonateRecorder.exe`.** All settings, profiles, cache, and offline Whisper models stay strictly inside `./resonate-data/` with **zero writes to Windows AppData or Registry**.
-3. For studio-confidential shoots, enable **Strict Studio NDA Mode (Q54)** in `Settings → System & Models` so Sides, scripts, transcripts, and models live exclusively inside the removable shoot drive (`<PROJECT>/.resonate/`).
+3. For studio-confidential shoots: Sides, scripts and transcripts are always stored with the recordings (`.resonate/` and next to each take), never on the computer. Settings, track names and speech models do stay on the computer (or in `./resonate-data/` in the portable edition); **Strict Studio NDA Mode (Q54)** cannot move those yet.
 
 ---
 
@@ -25,9 +25,9 @@ Designed around the **30-Second First Roll** rule: launch on a fresh Windows car
 1. **Launch:** On Day 2+, Resonate Recorder automatically re-opens your last Project, Roll (`S001`), Track Template, and runs silent Crash-Recovery + DPC Pre-Flight checks (Q29).
 2. **Select Interface & Drives:** Open `Settings → Audio Engine` (WASAPI / ASIO / Dante Virtual Soundcard) and `Drive Mirroring` (bind Primary SSD + Backup SSD/SD by Windows Volume GUID, Q24).
 3. **Arm & Name Tracks:** Click track cells to edit actor names or load a saved Track Template (`64ch` / `512ch` supported). LTC channel is automatically excluded from recording and headphones.
-4. **Roll:** Press **`Space`** (or **`Ctrl+R`** / **`F9`** / Center Foot Pedal) to start recording with `5 s` pre-roll stamped at `TC_start - 5 s` and a WAV `cue ` marker at the exact roll point (Q9).
+4. **Roll:** Press **`Space`** (or **`Ctrl+R`** / **`F9`** / Center Foot Pedal) to start recording with `5 s` pre-roll. The file's timecode is that of its first sample, so of `TC_start - 5 s`. (The WAV `cue ` marker at the roll point, Q9, is not written yet.)
 5. **Cut:** Press **`Space`** / **`Ctrl+R`** again to stop. Take auto-increments immediately (`T01 → T02`, Q3).
-6. **False Take:** Press **`Ctrl+F`** or Left Foot Pedal to move the last take into `FalseTakes/`, mark it strikethrough on Sound Reports (Q21), and decrement the Take counter back by 1.
+6. **False Take:** Press **`Ctrl+F`** or Left Foot Pedal to mark the last take false: in the file itself on every drive, and struck through on Sound Reports (Q21). The Take counter goes back by 1. The file stays where it is; it is not moved to a `FalseTakes/` folder.
 
 ---
 
@@ -46,11 +46,11 @@ Designed around the **30-Second First Roll** rule: launch on a fresh Windows car
 
 ---
 
-## 4. DIT Handoff, Safe Eject & Spare-Laptop Swaps
+## 4. DIT Handoff & Spare-Laptop Swaps
 
-- **New Roll (`S001 → S002`, Q25):** Click `NEW ROLL` to auto-generate PDF/CSV/ALE Sound Reports + Silverstack `.mhl`/`.sha256`, verify `Primary == Backup`, and create `S002` preserving all Track Names.
-- **Safe Eject SD for DIT (Q32):** Click `SAFE EJECT FOR DIT` in `Reports & DPC` to drain pending writes, run true read-back SHA-256 verification (Q38), generate Roll reports, flush OS write caches, and safely eject.
-- **1-Click DIT Wrap Pack:** Generates `DELIVERY_{ROLL}/` with verified WAVs, Sound Reports (PDF/CSV/ALE/RPP), and `.mhl`/`.sha256` manifest.
+- **New Roll (`S001 → S002`, Q25):** Click `NEW ROLL` to go on in `S002` with all Track Names. It does not write the reports of the closed roll: do that in `Reports` (next line).
+- **Sound Reports:** Open `Reports`, choose the roll and `PDF`, `CSV`, `ALE` or `RPP`, then `GENERATE & SAVE`. The report is saved in the roll's folder on every recording drive; a drive that did not take it is named.
+- **Handing over a drive:** Every take is read back and compared on each drive after STOP. The take list shows it under `COPIES`: `2 OK` is the same file on both drives, `1 OK` the main drive only, `NO BACKUP` a missing or damaged copy, `--` not read back yet. Wait for the newest take, then eject the drive in Windows itself. `SAFE EJECT FOR DIT` (Q32), `.mhl` lists and the 1-Click DIT Wrap Pack are not in the app yet.
 - **Portable Cart Brain (Q59):** Export/import your entire cart config (hotkeys, note banks, templates, UI scale, Sun Mode) via `Settings → Appearance & Profile → resonate-profile.json`.
 - **Offline Whisper Models (Q53):** Pre-download `base.en` (default) or Multilingual `base`/`small` once in `Settings → System & Models` before heading to an air-gapped set.
 

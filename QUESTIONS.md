@@ -32,3 +32,67 @@ When Malcolm answers a question, change `[OPEN]` to `[ANSWERED]`, record the dec
   1. **(Recommended)** Turn it down by 20 dB while the line is open, as SLATE does.
   2. Leave it at full level and add the voice on top.
 - **Temporary Action Taken:** Option 1.
+
+### [OPEN] Q-20261223-03 — Move false takes to `FalseTakes/`
+- **Milestone / Crate:** Hardening (`apps/desktop`, takes)
+- **Context:** The spec moves a false take to its own folder. The app tags the file on every drive but leaves it in place. Moving is a second change to a finished recording, on up to three drives, and breaks links post may already have made.
+- **Options:**
+  1. **(Recommended)** Leave the file where it is; the tag, the take list and the reports say it is false.
+  2. Move it on every drive, as the spec says.
+- **Temporary Action Taken:** Option 1; the documents say so.
+
+### [OPEN] Q-20261223-04 — WAV `cue ` marker where REC was pressed
+- **Milestone / Crate:** Hardening (`rr-bwf`, recorder)
+- **Context:** Q9 asks for a marker at the end of the pre-roll. `rr-bwf` can write it, the recorder never did. It changes the header of every file, so it wants one check in the editors you deliver to.
+- **Options:**
+  1. **(Recommended)** Write it, after one test file has been opened in Resolve, Avid, Premiere and REAPER.
+  2. Leave it out; the pre-roll length is known from the settings.
+- **Temporary Action Taken:** None; not written, and the quick start says so.
+
+### [OPEN] Q-20261223-05 — Is the voice slate recorded?
+- **Milestone / Crate:** Hardening (`apps/desktop`, SLATE)
+- **Context:** Q62 sends SLATE to Mix L/R, IFBs and phones. The recorder writes the inputs, not Mix L/R, so the slate is in no file.
+- **Options:**
+  1. **(Recommended)** Record it on a track of its own, chosen in I/O Patch, off by default.
+  2. Leave it out of the files.
+- **Temporary Action Taken:** Option 2, as it was.
+
+### [OPEN] Q-20261223-06 — A real PIN for the guest lock
+- **Milestone / Crate:** Hardening (`apps/desktop`)
+- **Context:** The lock printed a PIN that did nothing. The text is now honest: no PIN, anybody can unlock.
+- **Options:**
+  1. **(Recommended)** Leave it without a PIN: a forgotten PIN on set is worse than a curious visitor.
+  2. Add a PIN.
+- **Temporary Action Taken:** Option 1.
+
+### [OPEN] Q-20261223-07 — What the PREP key should do
+- **Milestone / Crate:** Hardening (`apps/desktop`, title bar)
+- **Context:** Q64 names PREP mode. The key changed a word on the screen and nothing else.
+- **Options:**
+  1. **(Recommended)** Leave it out until it has a purpose, for example bigger cells for building the patch before the day.
+  2. Say what it should do and it comes back.
+- **Temporary Action Taken:** The key is gone.
+
+### [OPEN] Q-20261223-08 — Strict NDA mode (Q54)
+- **Milestone / Crate:** Hardening (`apps/desktop`, settings)
+- **Context:** Sides and transcripts are always stored with the recordings. Settings, track names and speech models stay on the computer, and the key cannot move them: it goes back to OFF.
+- **Options:**
+  1. **(Recommended)** Make it move settings and track names to the recording drive; models hold nothing confidential and may stay.
+  2. Move everything, models too (about 150 MB for each drive).
+- **Temporary Action Taken:** The text beside the key says what is and is not kept with the recordings.
+
+### [OPEN] Q-20261223-09 — SAFE EJECT, `.mhl`, reports at NEW ROLL, DIT Wrap Pack
+- **Milestone / Crate:** Hardening (`apps/desktop`, reports)
+- **Context:** Q25, Q32 and the quick start promised these. The parts exist in the crates, the app has no key for them.
+- **Options:**
+  1. **(Recommended)** Build them in this order: reports by themselves at NEW ROLL, `.mhl` beside them, SAFE EJECT, Wrap Pack.
+  2. Drop some of them.
+- **Temporary Action Taken:** The quick start describes what works today.
+
+### [OPEN] Q-20261223-10 — Changing the recording folder
+- **Milestone / Crate:** Hardening (`apps/desktop`, storage)
+- **Context:** Each folder has its own take list, roll and scene. Format, track names and patch belong to the cart.
+- **Options:**
+  1. **(Recommended)** As it is: choosing a folder shows that folder's takes, the cart stays patched as it was.
+  2. Take the track names from the folder as well.
+- **Temporary Action Taken:** Option 1.

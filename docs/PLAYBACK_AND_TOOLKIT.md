@@ -53,7 +53,7 @@ Route playback stems and utility signals independently to any ASIO/WASAPI output
 ### 4.3 Timecode, Toolkit & Cart UI (`rr-timecode` / `apps/desktop`)
 - **Bluetooth Timecode:** Receive wireless timecode over BLE from **Tentacle Sync** and **Ambient LockitBT** devices (Windows BLE backend behind a clean trait).
 - **Audio Toolkit Panels:** Real-time **Spectrum Analyzer** (live input or playback hum/RF troubleshooting), **Channel-by-Channel Clip/Peak Finder** across recorded takes, and **Signal/LTC Generator** (1 kHz `-20 dBFS` tone, sine sweeps, pink noise, SMPTE LTC).
-- **Advanced Cart UI Controls:** Track Pinning (pin Mix/Booms to top), Drag-and-Drop Track Reorder, List vs. Grid meter view, Modular Layout Presets saved per project, and **PIN-Locked Guest Mode** (lock config while allowing 2nd operator/A2 to roll transport).
+- **Advanced Cart UI Controls:** Track Pinning (pin Mix/Booms to top), Drag-and-Drop Track Reorder, List vs. Grid meter view, Modular Layout Presets saved per project, and **PIN-Locked Guest Mode** (lock config while allowing 2nd operator/A2 to roll transport). *Today the lock has no PIN: it stops accidental changes, not people (Q-20261223-06).*
 
 ---
 
