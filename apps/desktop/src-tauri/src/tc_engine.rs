@@ -11,6 +11,7 @@ use rr_timecode::{FrameRate, Timecode, UserBits};
 use crate::live_dsp_bridge::LtcAnchor;
 use crate::tc_clock::{ltc_time_reference_at, tc_day_samples};
 use crate::tc_settings::{SavedTc, TcMode, TcSettings};
+use crate::tod_run::TodRun;
 
 /// Input is considered stalled (device gone) when no block arrived for this long.
 const STALL: Duration = Duration::from_millis(250);
@@ -103,7 +104,11 @@ pub struct TcEngine {
     clock: Option<RunClock>,
     rate: FrameRate,
     last_pos: TapPos,
+    /// Computer clock at the last tick (samples since local midnight).
     last_tod: f64,
+    tod: TodRun,
+    /// Time-of-day timecode at the last tick.
+    tod_tr: f64,
     last_now: Instant,
     /// LTC is present and being followed right now.
     following: bool,
@@ -139,6 +144,8 @@ impl TcEngine {
             rate,
             last_pos: pos,
             last_tod: 0.0,
+            tod: TodRun::default(),
+            tod_tr: 0.0,
             last_now: now,
             following: false,
             from_ltc: false,
@@ -253,6 +260,7 @@ impl TcEngine {
         }
         self.last_pos = input.pos;
         self.last_tod = input.tod;
+        self.tod_tr = self.tod.step(input.tod, input.rate, sr);
         self.take_ltc(input);
 
         let day = tc_day_samples(input.rate, sr) as f64;
@@ -283,7 +291,7 @@ impl TcEngine {
                     _ => "TIME OF DAY",
                 };
                 let source = "TOD (system clock)".to_owned();
-                (input.tod, input.now, status, source, false, true)
+                (self.tod_tr, input.now, status, source, false, true)
             }
             (mode, Some(c)) => {
                 let (tr, at) = running(c);
@@ -344,7 +352,7 @@ impl TcEngine {
             .filter(|_| wants)
             .and_then(|a| ltc_time_reference_at(a, input.pos.abs, input.pos.sample_rate));
         if let (Some(anchor), Some(tr)) = (input.ltc, tr) {
-            let before = self.clock.as_ref().map_or(input.tod, |c| c.tr);
+            let before = self.clock.as_ref().map_or(self.tod_tr, |c| c.tr);
             let spf = f64::from(input.pos.sample_rate) / input.rate.exact_fps_f64();
             self.moved |= (tr as f64 - before).abs() > spf;
             self.clock = Some(RunClock::new(tr as f64, input.pos));
@@ -366,7 +374,7 @@ impl TcEngine {
         let day = tc_day_samples(self.rate, sr) as f64;
         let tr = match (self.settings.mode, &self.clock) {
             (TcMode::TimeOfDay | TcMode::RecRun, _) | (_, None) => {
-                self.last_tod + abs as f64 - self.last_pos.abs as f64
+                self.tod_tr + abs as f64 - self.last_pos.abs as f64
             }
             (_, Some(c)) => c.at_abs(abs),
         };
@@ -414,7 +422,7 @@ impl TcEngine {
             TcMode::TimeOfDay => None,
             _ => self.clock.map(|c| self.now_tr(&c)),
         };
-        let tr = here.unwrap_or(self.last_tod);
+        let tr = here.unwrap_or(self.tod_tr);
         match mode {
             TcMode::RecRun => self.rec_tr = self.snap(tr),
             TcMode::FreeRun => self.set_clock(tr),
@@ -423,7 +431,10 @@ impl TcEngine {
                 Some(tr) => self.set_clock(tr),
                 None => self.clock = None,
             },
-            TcMode::TimeOfDay => self.clock = None,
+            TcMode::TimeOfDay => {
+                self.clock = None;
+                self.tod.rejam();
+            }
         }
         self.jam_pending = mode == TcMode::JamOnce;
         self.from_ltc = false;

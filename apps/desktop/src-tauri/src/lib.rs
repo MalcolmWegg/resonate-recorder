@@ -34,6 +34,7 @@ pub mod tc_clock;
 pub mod tc_commands;
 pub mod tc_engine;
 pub mod tc_settings;
+pub mod tod_run;
 pub mod transcribe_queue;
 pub mod types;
 pub mod waveform_popout_bridge;

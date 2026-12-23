@@ -343,7 +343,7 @@ One clock feeds the display, the WAV TimeReference and LTC OUT. It counts captur
 |------|-----------|
 | Follow LTC (default) | Follows the LTC input. On loss it keeps counting from the last good frame (Q7). Time of day is used only if LTC was never seen. |
 | Jam Once | Takes one good LTC frame, then ignores the input. A pending jam waits until the take is cut. |
-| Time of Day | Computer clock. |
+| Time of Day | Set from the computer clock when the app opens, when the mode is picked and when the frame rate changes, then runs on. At 23.976 and 29.97 NDF it falls 3.6 s an hour behind the clock, as on any recorder. |
 | Free Run | Runs from the TC the operator set. |
 | Rec Run | Advances only by recorded audio; the next take starts on the next whole frame. Always-Record and rescue files keep time of day. |
 
