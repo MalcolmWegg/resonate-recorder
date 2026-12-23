@@ -132,7 +132,7 @@ fn dugan_mix_conditioning_and_safety_limiter_q46_q47() {
         0,
         ChannelConditioning {
             polarity_invert: true,
-            hpf_enabled: false,
+            hpf_hz: 0.0,
             delay_ms: 10.0,
         },
     )

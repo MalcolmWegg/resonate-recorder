@@ -40,7 +40,7 @@ export function createInitialSnapshot(): FullStateSnapshot {
     stereoLinkedNext: linked,
     gainDb: 0,
     pan: linked ? -1 : i > 0 && PRESET_TRACKS[i - 1][4] ? 1 : 0,
-    duganMode: role === 'ISO' && colorGroup === 'lav' ? 'AUTO' : 'OFF',
+    duganMode: 'OFF',
     duganWeightDb: 0,
     duganGrDb: 0,
     inputSource: i,

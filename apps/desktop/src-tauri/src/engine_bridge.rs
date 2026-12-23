@@ -10,7 +10,6 @@ use rr_storage::{scene_step_letter, scene_step_number};
 use crate::always_record_bridge::AlwaysRecordEngine;
 use crate::audio_io::LiveAudioSession;
 use crate::audio_output::LiveAudioOutput;
-use crate::live_monitor_dsp::LiveMonitorDsp;
 use crate::meter_engine::MeterProcessor;
 use crate::persistence_bridge::{
     load_session_from_disk, persist_take_and_manifest, save_manifest_to_disk,
@@ -45,7 +44,6 @@ pub struct DesktopEngine {
     pub recorder: DiskRecorder,
     pub playback: AudioPlaybackEngine,
     pub always_record: AlwaysRecordEngine,
-    pub monitor_dsp: LiveMonitorDsp,
     meters: MeterProcessor,
     tone: ToneGenerator,
     pub(crate) clock: TimecodeClock,
@@ -134,7 +132,6 @@ impl DesktopEngine {
             recorder,
             playback: AudioPlaybackEngine::new(),
             always_record: AlwaysRecordEngine::new(),
-            monitor_dsp: LiveMonitorDsp::new(DEFAULT_TRACK_COUNT),
             meters: MeterProcessor::new(DEFAULT_TRACK_COUNT),
             tone: ToneGenerator::new(48_000, ToneConfig::default()),
             clock,
@@ -293,8 +290,13 @@ impl DesktopEngine {
         Ok(())
     }
 
-    /// Apply the UI's arm/solo flags for all tracks at once. Arms are locked while rolling.
-    pub fn sync_tracks(&mut self, armed: &[bool], solo: &[bool]) -> Result<(), String> {
+    /// Apply the UI's arm/solo/PFL flags for all tracks at once. Arms are locked while rolling.
+    pub fn sync_tracks(
+        &mut self,
+        armed: &[bool],
+        solo: &[bool],
+        pfl: &[bool],
+    ) -> Result<(), String> {
         let arm_changed = self
             .state
             .tracks
@@ -310,6 +312,9 @@ impl DesktopEngine {
             }
             if let Some(&s) = solo.get(i) {
                 t.solo = s;
+            }
+            if let Some(&p) = pfl.get(i) {
+                t.pfl = p;
             }
         }
         self.refresh_drives();
@@ -805,6 +810,7 @@ impl DesktopEngine {
         let telemetry = self.audio.live_active.then(|| self.audio.telemetry());
         let reading = self.update_tc();
         self.publish_tc(&reading);
+        self.publish_monitor();
 
         let (dpc_peak, dpc_p99, dpc_sev) = telemetry
             .as_ref()
@@ -924,13 +930,13 @@ mod tests {
         armed[0] = true;
         armed[2] = true;
         let solo = vec![false; eng.state.tracks.len()];
-        assert!(eng.sync_tracks(&armed, &solo).is_ok());
+        assert!(eng.sync_tracks(&armed, &solo, &solo).is_ok());
 
         assert!(eng.start_record().is_ok());
         eng.recorder.try_push_frames(vec![0.0_f32; 2 * 4_800]);
         assert!(eng.set_track_arm(0, false).is_err());
         assert!(
-            eng.sync_tracks(&solo, &solo).is_err(),
+            eng.sync_tracks(&solo, &solo, &solo).is_err(),
             "arm locked while rolling"
         );
         assert!(eng
@@ -968,7 +974,7 @@ mod tests {
     fn refuses_record_with_nothing_armed_and_stays_idle() {
         let (mut eng, tmp) = temp_engine("noarm");
         let none = vec![false; eng.state.tracks.len()];
-        assert!(eng.sync_tracks(&none, &none).is_ok());
+        assert!(eng.sync_tracks(&none, &none, &none).is_ok());
         assert!(eng.start_record().is_err());
         assert_eq!(eng.state.transport, UiTransportState::Idle);
         let _ = std::fs::remove_dir_all(&tmp);

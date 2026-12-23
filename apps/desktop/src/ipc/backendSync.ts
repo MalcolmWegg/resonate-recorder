@@ -7,10 +7,12 @@
  * outside a UI command (remote control). In the browser demo (no Tauri) this is a no-op.
  */
 import { cmdGetFullState, cmdSetSlate, cmdSyncTracks } from './commands';
+import { applyMonitorSnapshot, pushMonitor, sendMeterBallistics } from './monitorSync';
 import { useStartupStore } from '../stores/startupStore';
 import { isTauriRuntime } from './daemonClient';
 import type { FullStateSnapshot, MeterFrame, StatusBanner } from './types';
 import { useDiagnosticsStore } from '../stores/diagnosticsStore';
+import { useMonitorStore } from '../stores/monitorStore';
 import { useSlateStore } from '../stores/slateStore';
 import { useTakesStore } from '../stores/takesStore';
 import { tcFields, useTcStore } from '../stores/tcStore';
@@ -53,21 +55,17 @@ interface SlateFields {
   wildArmed: boolean;
 }
 let lastSlate: SlateFields | null = null;
-let lastArmed: boolean[] = [];
-let lastSolo: boolean[] = [];
+type TrackFlags = Record<'armed' | 'solo' | 'pfl', boolean[]>;
+let lastFlags: TrackFlags = { armed: [], solo: [], pfl: [] };
 
 function pickSlate(): SlateFields {
   const s = useSlateStore.getState();
   return { scene: s.scene, take: s.take, roll: s.roll, notes: s.notes, wildArmed: s.wildArmed };
 }
 
-function trackFlags(): { armed: boolean[]; solo: boolean[] } {
+function trackFlags(): TrackFlags {
   const tracks = [...useTracksStore.getState().tracks].sort((a, b) => a.index - b.index);
-  return { armed: tracks.map((t) => t.armed), solo: tracks.map((t) => t.solo) };
-}
-
-function sameFlags(a: boolean[], b: boolean[]): boolean {
-  return a.length === b.length && a.every((v, i) => v === b[i]);
+  return { armed: tracks.map((t) => t.armed), solo: tracks.map((t) => t.solo), pfl: tracks.map((t) => t.pfl) };
 }
 
 /** Report a backend refusal/failure as a visible banner. */
@@ -109,19 +107,31 @@ export function applySnapshot(snap: FullStateSnapshot): void {
       tracks: s.tracks.map((t) => {
         const b = snap.tracks.find((bt) => bt.index === t.index);
         return b
-          ? { ...t, armed: b.armed, solo: b.solo, name: b.name, inputSource: b.inputSource, ltcChannel: b.ltcChannel }
+          ? {
+              ...t,
+              armed: b.armed,
+              solo: b.solo,
+              pfl: b.pfl,
+              mute: b.mute,
+              gainDb: b.gainDb,
+              hpfHz: b.hpfHz,
+              phaseInvert: b.phaseInvert,
+              duganMode: b.duganMode,
+              name: b.name,
+              inputSource: b.inputSource,
+              ltcChannel: b.ltcChannel,
+            }
           : t;
       }),
     }));
+    applyMonitorSnapshot(snap.monitor);
     useTakesStore.getState().setTakes(snap.takes);
     useDiagnosticsStore.getState().setDrives(snap.drives);
     applyBackendBanners(snap.banners);
     // Recording may have been stopped elsewhere (hotkey, companion, pedal): drop the close guard.
     if (snap.transport !== 'recording') useTransportStore.getState().dismissBanner('CLOSE_GUARD');
     lastSlate = pickSlate();
-    const flags = trackFlags();
-    lastArmed = flags.armed;
-    lastSolo = flags.solo;
+    lastFlags = trackFlags();
   } finally {
     applying = false;
   }
@@ -143,8 +153,16 @@ export function applyBackendBanners(banners: StatusBanner[]): void {
 
 /** Re-read the full backend state and apply it. */
 export async function refreshFromBackend(): Promise<void> {
+  const edited = () => [useTracksStore, useSlateStore, useMonitorStore].map((s) => s.getState());
+  const before = edited();
   const snap = await cmdGetFullState();
-  if (snap) applySnapshot(snap);
+  if (!snap) return;
+  if (started && edited().some((s, i) => s !== before[i])) {
+    // The operator changed something meanwhile: never show the older answer over it.
+    void enqueue(refreshFromBackend);
+    return;
+  }
+  applySnapshot(snap);
 }
 
 function enqueue<T>(job: () => Promise<T>): Promise<T> {
@@ -173,13 +191,21 @@ async function pushSlate(): Promise<void> {
 }
 
 async function pushTracks(): Promise<void> {
-  const { armed, solo } = trackFlags();
-  if (sameFlags(armed, lastArmed) && sameFlags(solo, lastSolo)) return;
-  lastArmed = armed;
-  lastSolo = solo;
+  const flags = trackFlags();
+  if (JSON.stringify(flags) === JSON.stringify(lastFlags)) return;
+  lastFlags = flags;
   try {
-    await cmdSyncTracks(armed, solo);
+    await cmdSyncTracks(flags.armed, flags.solo, flags.pfl);
     useTransportStore.getState().dismissBanner(SYNC_ERROR_CODE);
+  } catch (err) {
+    reportBackendError(String(err));
+    await refreshFromBackend().catch(() => undefined);
+  }
+}
+
+async function pushPhones(): Promise<void> {
+  try {
+    await pushMonitor();
   } catch (err) {
     reportBackendError(String(err));
     await refreshFromBackend().catch(() => undefined);
@@ -192,6 +218,7 @@ export async function flushBackendSync(): Promise<void> {
   await enqueue(async () => {
     await pushSlate();
     await pushTracks();
+    await pushPhones();
   });
 }
 
@@ -229,6 +256,7 @@ export async function initBackendSync(): Promise<void> {
     try {
       await refreshFromBackend();
       useTransportStore.getState().dismissBanner(SYNC_ERROR_CODE);
+      sendMeterBallistics();
       useStartupStore.setState({ ready: true });
       break;
     } catch (err) {
@@ -243,6 +271,9 @@ export async function initBackendSync(): Promise<void> {
     useTracksStore.subscribe(() => {
       if (!applying) void enqueue(pushTracks);
     }),
+    useMonitorStore.subscribe(() => {
+      if (!applying) void enqueue(pushPhones);
+    }),
   );
 }
 
@@ -254,7 +285,6 @@ export function resetBackendSyncForTests(): void {
   applying = false;
   lastStateRev = 0;
   lastSlate = null;
-  lastArmed = [];
-  lastSolo = [];
+  lastFlags = { armed: [], solo: [], pfl: [] };
   pending = Promise.resolve();
 }

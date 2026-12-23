@@ -1,4 +1,5 @@
 import { useMonitorStore } from '../../stores/monitorStore';
+import { useOutputMatrixStore } from '../../stores/outputMatrixStore';
 
 /**
  * Ultra-compact independent Headphone Monitor strip (Section 5 & 6: ~15% width,
@@ -9,7 +10,6 @@ export function HeadphoneMonitorPanel() {
     source,
     soloMode,
     dim,
-    slateActive,
     privateLineActive,
     mixLimiterEnabled,
     levelPct,
@@ -21,6 +21,7 @@ export function HeadphoneMonitorPanel() {
     toggleMixLimiter,
     setLevelPct,
   } = useMonitorStore();
+  const slateActive = useOutputMatrixStore((s) => s.matrix.slateActive);
 
   return (
     <aside

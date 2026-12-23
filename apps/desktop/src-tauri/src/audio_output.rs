@@ -456,12 +456,15 @@ pub fn set_track_mix_send(
     engine: State<'_, SharedEngine>,
     patch: TrackMixSendPatchDto,
 ) -> Result<OutputMatrixStateDto, String> {
-    let eng = engine
+    let mut eng = engine
         .0
         .lock()
         .map_err(|_| "engine lock poisoned".to_owned())?;
     if let Ok(mut g) = eng.audio_out.mixer.lock() {
         g.apply_track_send(&patch);
+    }
+    if let (Some(on), Some(t)) = (patch.mute, eng.state.tracks.get_mut(patch.index)) {
+        t.mute = on; // what the track list shows, also after a reload
     }
     Ok(eng.audio_out.snapshot())
 }

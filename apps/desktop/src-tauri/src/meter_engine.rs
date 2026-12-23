@@ -229,13 +229,7 @@ impl MeterProcessor {
             rms.push(self.rms[i]);
             holds.push(self.holds[i]);
             clips.push(self.clips[i]);
-            gr.push(
-                if track.dugan_mode == "AUTO" && track.armed && self.bases_buf[i] > 0.001 {
-                    -((1.0 - self.bases_buf[i]) * 6.0).clamp(0.0, 12.0)
-                } else {
-                    0.0
-                },
-            );
+            gr.push(track.dugan_gr_db);
         }
 
         // Real RTA: FFT of the live PFL/mix feed captured by the audio tap. No live input = floor.
@@ -338,6 +332,8 @@ mod rta_tests {
             mute: false,
             stereo_linked_next: false,
             gain_db: 0.0,
+            hpf_hz: 0.0,
+            phase_invert: false,
             pan: 0.0,
             dugan_mode: String::new(),
             dugan_weight_db: 0.0,

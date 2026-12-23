@@ -1,0 +1,246 @@
+//! What reaches the headphones and the mix, through the real output mixer.
+
+use std::f32::consts::TAU;
+
+use super::{MonitorControls, Source};
+use crate::bus_matrix::OutputBusMixer;
+use crate::engine_bridge::DesktopEngine;
+use crate::monitor_commands::{MonitorPatchDto, TrackDspPatchDto};
+use crate::types::FullStateDto;
+
+const TONE: f32 = 0.1;
+
+/// Track 1 carries 1 kHz, track 2 carries 3 kHz, both panned to the middle.
+struct Cart {
+    e: DesktopEngine,
+    /// The output keeps a reserve; it is built up once.
+    started: bool,
+}
+
+/// Level of (1 kHz, 3 kHz) in the left headphone and in Mix L, in dB below the tones.
+type Heard = ((f32, f32), (f32, f32));
+
+impl Cart {
+    fn new() -> Self {
+        let e = DesktopEngine::new();
+        if let Ok(mut m) = e.audio_out.mixer.lock() {
+            m.state.enabled = true;
+            for t in &mut m.state.track_sends {
+                t.pan = 0.0;
+            }
+            for t in 2..16 {
+                m.set_track_input_source(t, None);
+            }
+        }
+        Self { e, started: false }
+    }
+
+    fn state(&mut self) -> &mut FullStateDto {
+        &mut self.e.state
+    }
+
+    fn mixer(&self) -> std::sync::MutexGuard<'_, OutputBusMixer> {
+        self.e.audio_out.mixer.lock().expect("mixer")
+    }
+
+    fn strip(&mut self, patch: TrackDspPatchDto) {
+        self.e.set_track_dsp(patch).expect("track");
+    }
+
+    fn heard_at(&mut self, freqs: [f32; 2]) -> Heard {
+        self.e.publish_monitor();
+        let early = if std::mem::replace(&mut self.started, true) {
+            0
+        } else {
+            3
+        };
+        let mut m = self.mixer();
+        let (mut hp, mut mix) = ([[0.0_f32; 2]; 2], [[0.0_f32; 2]; 2]);
+        let mut n = 0;
+        for block in 0..200 + early {
+            let input: Vec<f32> = (0..480)
+                .flat_map(|i| {
+                    let t = (block * 480 + i) as f32 / 48_000.0;
+                    freqs.map(|f| (TAU * (f * t).fract()).sin() * TONE)
+                })
+                .collect();
+            m.push_live_input_at(&input, 2, 48_000);
+            if block < early {
+                continue;
+            }
+            let mut out = vec![0.0_f32; 480 * 8];
+            m.render_live_block(&mut out, 8, 48_000);
+            if block < 100 {
+                continue; // filters and gains settle
+            }
+            for (i, f) in out.as_chunks::<8>().0.iter().enumerate() {
+                let t = (block * 480 + i) as f32 / 48_000.0;
+                for (k, freq) in freqs.iter().enumerate() {
+                    let (s, c) = (TAU * (freq * t).fract()).sin_cos();
+                    hp[k][0] += f[0] * s;
+                    hp[k][1] += f[0] * c;
+                    mix[k][0] += f[2] * s;
+                    mix[k][1] += f[2] * c;
+                }
+                n += 1;
+            }
+        }
+        let db = |v: [f32; 2]| {
+            let level = 2.0 * v[0].hypot(v[1]) / n as f32;
+            20.0 * (level / TONE).max(1e-4).log10()
+        };
+        ((db(hp[0]), db(hp[1])), (db(mix[0]), db(mix[1])))
+    }
+
+    fn heard(&mut self) -> Heard {
+        self.heard_at([1_000.0, 3_000.0])
+    }
+}
+
+#[track_caller]
+fn near(got: (f32, f32), want: (f32, f32)) {
+    let ok = |g: f32, w: f32| (g - w).abs() < 0.3 || (g < -60.0 && w < -60.0);
+    assert!(
+        ok(got.0, want.0) && ok(got.1, want.1),
+        "{got:?}, wanted {want:?}"
+    );
+}
+
+const OFF: f32 = -80.0;
+/// A centred track sits 3 dB down on each side; the headphone level starts at 78 %.
+const MIX: f32 = -3.01;
+const HP: f32 = MIX - 2.16;
+
+#[test]
+fn solo_and_pfl_change_the_headphones_and_never_the_mix() {
+    let mut c = Cart::new();
+    let both = (MIX, MIX);
+    let (hp, mix) = c.heard();
+    near(hp, (HP, HP));
+    near(mix, both);
+
+    c.state().tracks[0].solo = true;
+    let (hp, mix) = c.heard();
+    near(hp, (HP, OFF));
+    near(mix, both);
+
+    c.state().tracks[0].solo = false;
+    c.state().tracks[1].pfl = true;
+    c.mixer().state.track_sends[1].mute = true;
+    let (hp, mix) = c.heard();
+    near(hp, (OFF, HP));
+    near(mix, (MIX, OFF));
+}
+
+#[test]
+fn dim_level_and_source_act_on_the_headphones_only() {
+    let mut c = Cart::new();
+    c.e.set_monitor(MonitorPatchDto {
+        dim: Some(true),
+        level_pct: Some(100),
+        ..Default::default()
+    });
+    let (hp, mix) = c.heard();
+    near(hp, (MIX - 20.0, MIX - 20.0));
+    near(mix, (MIX, MIX));
+
+    c.e.set_monitor(MonitorPatchDto {
+        source: Some("PLAYBACK".into()),
+        ..Default::default()
+    });
+    let (hp, mix) = c.heard();
+    near(hp, (OFF, OFF));
+    near(mix, (MIX, MIX));
+}
+
+#[test]
+fn gain_phase_and_low_cut_reach_phones_and_mix() {
+    let mut c = Cart::new();
+    c.strip(TrackDspPatchDto {
+        index: 0,
+        gain_db: Some(6.0),
+        ..Default::default()
+    });
+    c.strip(TrackDspPatchDto {
+        index: 1,
+        hpf_hz: Some(80.0),
+        ..Default::default()
+    });
+    let (hp, mix) = c.heard_at([1_000.0, 40.0]);
+    near(hp, (HP + 6.0, HP - 12.3));
+    near(mix, (MIX + 6.0, MIX - 12.3));
+
+    // The same microphone on two tracks, one flipped: nothing is left.
+    let mut c = Cart::new();
+    c.mixer().set_track_input_source(1, Some(0));
+    c.strip(TrackDspPatchDto {
+        index: 1,
+        phase_invert: Some(true),
+        ..Default::default()
+    });
+    near(c.heard().1, (OFF, OFF));
+}
+
+#[test]
+fn the_limiter_holds_the_mix_below_full_scale() {
+    let peak = |limiter: bool| {
+        let mut c = Cart::new();
+        c.e.set_monitor(MonitorPatchDto {
+            mix_limiter_enabled: Some(limiter),
+            ..Default::default()
+        });
+        c.e.publish_monitor();
+        let mut m = c.mixer();
+        for _ in 0..4 {
+            m.push_live_input_at(&[0.9; 960], 2, 48_000);
+        }
+        let mut out = vec![0.0_f32; 480 * 8];
+        m.render_live_block(&mut out, 8, 48_000);
+        out.as_chunks::<8>()
+            .0
+            .iter()
+            .fold(0.0_f32, |p, f| p.max(f[2]))
+    };
+    assert!((peak(true) - 0.891).abs() < 0.001, "{}", peak(true));
+    assert!(peak(false) > 0.99);
+}
+
+#[test]
+fn the_automixer_turns_the_quiet_track_down_and_says_so() {
+    let mut c = Cart::new();
+    for index in 0..2 {
+        c.strip(TrackDspPatchDto {
+            index,
+            dugan_mode: Some("AUTO".into()),
+            ..Default::default()
+        });
+    }
+    let (_, mix) = c.heard();
+    near(mix, (MIX - 6.0, MIX - 6.0));
+    c.strip(TrackDspPatchDto {
+        index: 1,
+        gain_db: Some(-24.0),
+        ..Default::default()
+    });
+    let (_, mix) = c.heard();
+    assert!(mix.0 > MIX - 1.0, "the talker stays up: {mix:?}");
+    c.e.publish_monitor();
+    assert!(c.state().tracks[1].dugan_gr_db < -15.0);
+    assert_eq!(c.state().tracks[5].dugan_gr_db, 0.0, "not on the automixer");
+}
+
+#[test]
+fn timecode_is_never_heard() {
+    let mut c = Cart::new();
+    c.state().tracks[1].ltc_channel = true;
+    c.state().tracks[1].solo = true;
+    let (hp, mix) = c.heard();
+    near(hp, (HP, OFF));
+    near(mix, (MIX, OFF));
+}
+
+#[test]
+fn a_fresh_cart_listens_to_the_mix() {
+    let c = MonitorControls::of(&DesktopEngine::new().state);
+    assert_eq!((c.source, c.level, c.limiter), (Source::Mix, 0.78, true));
+}

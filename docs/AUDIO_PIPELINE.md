@@ -314,10 +314,11 @@ The headphone output source is **exclusive** (one at a time):
 
 ### Implementation Notes
 
-- The monitor matrix runs entirely within the RT audio callback, operating on the same input buffer before it is pushed to the pre-roll ring.
-- All mix coefficients (gain, pan, mute, solo, PFL) are stored as `AtomicU32` bit-patterns of `f32` values, updated by the UI thread via atomic stores.
-- The mix bus uses explicit SIMD (AVX2/AVX-512 when available) to sum 64 channels × 2 buses in a single pass.
-- Solo/PFL state is stored as a `u64` bitmask (one bit per channel) in an `AtomicU64`, allowing O(1) branchless checks in the hot loop.
+- The desktop app mixes in the **output** callback (`bus_matrix.rs`, `monitor_bus.rs`). Recorded tracks never pass through it.
+- Every control (solo, PFL, DIM, level, source, gain, HPF, phase, automixer, limiter) lives in the engine state. The 60 Hz tick (`publish_monitor`) hands it to the mixer, so the screen, the companion page and a restart all take the same path.
+- A solo or PFL is heard at once, whatever source is selected. The LTC track is never heard, on any bus.
+- Input and output may be different devices with their own clocks. `live_bridge.rs` keeps about one input block in reserve and follows drift by at most 0.15 %; with equal clocks sound passes through untouched.
+- The callback waits up to half a block for the mixer lock instead of playing silence, so LTC OUT has no holes.
 
 ---
 

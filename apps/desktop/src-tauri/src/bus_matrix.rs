@@ -4,35 +4,16 @@
 //! - Slate Mic / Talkback ducking (-20 dB on IFB1/IFB2)
 //! - Continuous SMPTE 12M LTC audio output generator (`rr_timecode::LtcSynth`)
 
-use std::collections::VecDeque;
 use std::f32::consts::TAU;
 use std::time::{Duration, Instant};
 
 use rr_timecode::FrameRate;
 
+use crate::live_bridge::{LiveBridge, MAX_LIVE_IN_CHANNELS};
 use crate::ltc_out::{LtcOut, LtcTarget};
+use crate::monitor_bus::{MonitorBus, TrackFeed};
 
 pub use crate::bus_matrix_types::*;
-
-/// Maximum live input frames buffered between the input and output callbacks (~85 ms @ 48k).
-const LIVE_FIFO_FRAMES: usize = 4096;
-/// Maximum hardware input channels mixed per frame.
-const MAX_LIVE_IN_CHANNELS: usize = 64;
-/// Target FIFO depth for the resampling path (~21 ms @ 48k): enough to ride out callback
-/// jitter, small enough for talkback/IFB latency.
-const RESAMPLE_TARGET_FRAMES: f64 = 1024.0;
-/// Max +/- rate trim applied by the drift servo (0.5% = inaudible pitch change).
-const RESAMPLE_MAX_TRIM: f64 = 0.005;
-
-/// One track's send gains, computed once per output block (no `powf` per sample).
-#[derive(Clone, Copy)]
-struct BlockSend {
-    src: usize,
-    l: f32,
-    r: f32,
-    ifb1: f32,
-    ifb2: f32,
-}
 
 /// Real-time audio bus mixer driven by the hardware `cpal` output callback.
 pub struct OutputBusMixer {
@@ -42,16 +23,11 @@ pub struct OutputBusMixer {
     slate_phase: f32,
     /// Per-track hardware input routing (`None` = unpatched → silent on every bus).
     input_sources: Vec<Option<usize>>,
-    live_fifo: VecDeque<f32>,
-    live_in_channels: usize,
-    /// Input stream rate (0 = unknown -> assume output rate).
-    live_in_rate: u32,
-    res_t: f64,
-    res_a: [f32; MAX_LIVE_IN_CHANNELS],
-    res_b: [f32; MAX_LIVE_IN_CHANNELS],
-    res_primed: bool,
-    block_sends: Vec<BlockSend>,
-    hp_gain: f32,
+    /// Live input on its way to this output.
+    live: LiveBridge,
+    feeds: Vec<TrackFeed>,
+    /// Track strips and headphones: solo, PFL, DIM, level, gain, low cut, phase, automixer.
+    pub monitor: MonitorBus,
 }
 
 impl OutputBusMixer {
@@ -78,15 +54,9 @@ impl OutputBusMixer {
             thumper_phase: 0.0,
             slate_phase: 0.0,
             input_sources: (0..track_count).map(Some).collect(),
-            live_fifo: VecDeque::with_capacity(LIVE_FIFO_FRAMES * MAX_LIVE_IN_CHANNELS),
-            live_in_channels: 2,
-            live_in_rate: 0,
-            res_t: 0.0,
-            res_a: [0.0; MAX_LIVE_IN_CHANNELS],
-            res_b: [0.0; MAX_LIVE_IN_CHANNELS],
-            res_primed: false,
-            block_sends: Vec::with_capacity(track_count.max(64)),
-            hp_gain: 0.78,
+            live: LiveBridge::new(48_000),
+            feeds: Vec::with_capacity(track_count.max(64)),
+            monitor: MonitorBus::new(track_count, 48_000),
         }
     }
 
@@ -94,14 +64,8 @@ impl OutputBusMixer {
         let sr = sample_rate.max(8_000);
         self.state.sample_rate = sr;
         self.ltc.set_sample_rate(sr);
-        self.reset_resampler();
-    }
-
-    fn reset_resampler(&mut self) {
-        self.res_t = 0.0;
-        self.res_primed = false;
-        self.res_a = [0.0; MAX_LIVE_IN_CHANNELS];
-        self.res_b = [0.0; MAX_LIVE_IN_CHANNELS];
+        self.monitor.set_sample_rate(sr);
+        self.live.set_output_rate(sr);
     }
 
     /// Publish where the cart's timecode is; LTC OUT steers itself onto it.
@@ -174,65 +138,22 @@ impl OutputBusMixer {
         self.input_sources.get(track_idx).copied().flatten()
     }
 
-    pub fn set_hp_monitor(&mut self, dim: bool, level_pct: f32) {
-        let base = (level_pct / 100.0).clamp(0.0, 1.0);
-        self.hp_gain = if dim { base * 0.1 } else { base };
-    }
-
-    /// Queue one interleaved block from the live `cpal` input. Only whole frames are
-    /// accepted so channel alignment can never slip (a misaligned FIFO would shift
-    /// HW IN 1 onto HW IN 2 and silently mute tracks).
+    /// Queue one interleaved block from the live input (at the output's own rate).
     pub fn push_live_input(&mut self, samples: &[f32], in_channels: usize) {
         let rate = self.state.sample_rate;
         self.push_live_input_at(samples, in_channels, rate);
     }
 
-    /// Queue a live input block captured at `in_rate`. Different input/output rates are
-    /// converted in `render_live_block` (linear interpolation + FIFO-level drift servo).
+    /// Queue a live input block captured at `in_rate`.
     pub fn push_live_input_at(&mut self, samples: &[f32], in_channels: usize, in_rate: u32) {
-        if in_channels == 0 || samples.is_empty() {
-            return;
-        }
-        if self.live_in_channels != in_channels || self.live_in_rate != in_rate {
-            self.live_fifo.clear();
-            self.live_in_channels = in_channels;
-            self.live_in_rate = in_rate;
-            self.reset_resampler();
-        }
-        let whole = (samples.len() / in_channels) * in_channels;
-        self.live_fifo.extend(samples[..whole].iter().copied());
-        let max_len = in_channels * LIVE_FIFO_FRAMES;
-        if self.live_fifo.len() > max_len {
-            let drop_n = ((self.live_fifo.len() - max_len) / in_channels) * in_channels;
-            self.live_fifo.drain(..drop_n);
-        }
-    }
-
-    fn pop_live_frame(&mut self, into_b: bool) -> bool {
-        let in_ch = self.live_in_channels.max(1);
-        if self.live_fifo.len() < in_ch {
-            return false;
-        }
-        let dst = if into_b {
-            &mut self.res_b
-        } else {
-            &mut self.res_a
-        };
-        for c in 0..in_ch {
-            let v = self.live_fifo.pop_front().unwrap_or(0.0);
-            if let Some(slot) = dst.get_mut(c) {
-                *slot = if v.is_finite() { v } else { 0.0 };
-            }
-        }
-        true
+        self.live.push(samples, in_channels, in_rate);
     }
 
     /// Number of whole live input frames currently buffered (diagnostics/tests).
     pub fn live_frames_buffered(&self) -> usize {
-        self.live_fifo.len() / self.live_in_channels.max(1)
+        self.live.waiting()
     }
 
-    /// Frame-by-frame live hardware bus mixer (MIX L/R, IFB 1, IFB 2, HP L/R, Thumper, LTC).
     pub fn render_live_block(
         &mut self,
         out_buf: &mut [f32],
@@ -251,95 +172,23 @@ impl OutputBusMixer {
         let master_lin = db_to_lin(self.state.master_mix_db);
         let ifb_duck = if self.state.slate_active { 0.1 } else { 1.0 };
         let sr_f = sample_rate.max(8_000) as f32;
-        let in_ch = self.live_in_channels.clamp(1, MAX_LIVE_IN_CHANNELS);
         let mut peaks = [0.0f32; OUTPUT_BUS_COUNT];
         let mut frame_in = [0.0f32; MAX_LIVE_IN_CHANNELS];
 
-        // Per-block send gains (capacity retained -> no allocation in steady state).
-        self.block_sends.clear();
+        // Per-block track gains (capacity retained -> no allocation in steady state).
+        self.feeds.clear();
         for (i, send) in self.state.track_sends.iter().enumerate() {
-            if send.mute || send.fader_db <= -59.5 {
-                continue;
-            }
-            let Some(src) = self.input_sources.get(i).copied().flatten() else {
-                continue;
-            };
-            if src >= MAX_LIVE_IN_CHANNELS {
-                continue;
-            }
-            let g = db_to_lin(send.fader_db);
-            let pn = (send.pan + 1.0) * 0.5;
-            let (l, r) = if send.send_mix {
-                (g * (1.0 - pn).sqrt(), g * pn.sqrt())
-            } else {
-                (0.0, 0.0)
-            };
-            self.block_sends.push(BlockSend {
-                src,
-                l,
-                r,
-                ifb1: if send.send_ifb1 { g } else { 0.0 },
-                ifb2: if send.send_ifb2 { g } else { 0.0 },
-            });
-        }
-
-        let resample = self.live_in_rate != 0 && self.live_in_rate != sample_rate;
-        let mut step = 1.0f64;
-        if resample {
-            let fill = (self.live_fifo.len() / self.live_in_channels.max(1)) as f64;
-            let trim = ((fill - RESAMPLE_TARGET_FRAMES) / RESAMPLE_TARGET_FRAMES * 0.002)
-                .clamp(-RESAMPLE_MAX_TRIM, RESAMPLE_MAX_TRIM);
-            step = f64::from(self.live_in_rate) / f64::from(sample_rate.max(1)) * (1.0 + trim);
-            if !self.res_primed
-                && fill >= RESAMPLE_TARGET_FRAMES
-                && self.pop_live_frame(false)
-                && self.pop_live_frame(true)
-            {
-                self.res_primed = true;
-                self.res_t = 0.0;
+            let src = self.input_sources.get(i).copied().flatten();
+            if let Some(src) = src.filter(|s| *s < MAX_LIVE_IN_CHANNELS) {
+                self.feeds.extend(self.monitor.feed(i, src, send));
             }
         }
+        let phones_source = self.monitor.source();
 
+        self.live.begin_block(frames);
         for frame_idx in 0..frames {
-            frame_in.fill(0.0);
-            if resample {
-                if self.res_primed {
-                    while self.res_t >= 1.0 {
-                        self.res_a = self.res_b;
-                        if !self.pop_live_frame(true) {
-                            // Underrun: go silent and re-prime at the target depth.
-                            self.res_primed = false;
-                            break;
-                        }
-                        self.res_t -= 1.0;
-                    }
-                    if self.res_primed {
-                        let t = self.res_t as f32;
-                        for c in 0..in_ch {
-                            frame_in[c] = self.res_a[c] + (self.res_b[c] - self.res_a[c]) * t;
-                        }
-                        self.res_t += step;
-                    }
-                }
-            } else if self.live_fifo.len() >= self.live_in_channels.max(1) {
-                // Same rate: direct path. Underrun -> silent frame; channels beyond 64 discarded.
-                for c in 0..self.live_in_channels.max(1) {
-                    let v = self.live_fifo.pop_front().unwrap_or(0.0);
-                    if let Some(slot) = frame_in.get_mut(c) {
-                        *slot = if v.is_finite() { v } else { 0.0 };
-                    }
-                }
-            }
-            let (mut mix_l, mut mix_r, mut ifb1, mut ifb2) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
-            for bs in &self.block_sends {
-                let s = frame_in[bs.src];
-                mix_l += s * bs.l;
-                mix_r += s * bs.r;
-                ifb1 += s * bs.ifb1;
-                ifb2 += s * bs.ifb2;
-            }
-            mix_l *= master_lin;
-            mix_r *= master_lin;
+            self.live.next_frame(&mut frame_in);
+            let bus = self.monitor.mix_frame(&self.feeds, &frame_in);
             let slate_sig = if self.state.slate_active {
                 self.slate_phase = (self.slate_phase + TAU * 660.0 / sr_f) % TAU;
                 self.slate_phase.sin() * 0.18
@@ -357,15 +206,19 @@ impl OutputBusMixer {
             } else {
                 0.0
             };
-            let m_l = soft_limit(mix_l + slate_sig * 0.5);
-            let m_r = soft_limit(mix_r + slate_sig * 0.5);
+            let beep = slate_sig * 0.5;
+            let mix = self
+                .monitor
+                .limit_mix((bus.mix.0 * master_lin + beep, bus.mix.1 * master_lin + beep));
+            let solo = (bus.solo.0 + beep, bus.solo.1 + beep);
+            let phones = self.monitor.phones(mix, solo, phones_source);
             let bus_vals = [
-                soft_limit(m_l * self.hp_gain),
-                soft_limit(m_r * self.hp_gain),
-                m_l,
-                m_r,
-                soft_limit(ifb1 * ifb_duck + slate_sig),
-                soft_limit(ifb2 * ifb_duck + slate_sig),
+                phones.0,
+                phones.1,
+                mix.0,
+                mix.1,
+                soft_limit(bus.ifb1 * ifb_duck + slate_sig),
+                soft_limit(bus.ifb2 * ifb_duck + slate_sig),
                 soft_limit(thumper_sig),
                 ltc_sig,
             ];
@@ -385,6 +238,7 @@ impl OutputBusMixer {
                 }
             }
         }
+        self.live.end_block(frames);
         for (b_idx, p) in peaks.iter().enumerate() {
             self.state.bus_peaks_dbfs[b_idx] = if *p <= 1e-5 {
                 -96.0

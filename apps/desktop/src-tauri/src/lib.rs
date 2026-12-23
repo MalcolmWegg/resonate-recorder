@@ -15,12 +15,14 @@ mod companion_sides;
 pub mod control_playback_bridge;
 pub mod engine_bridge;
 pub mod input_route;
+pub mod live_bridge;
 pub mod live_dsp_bridge;
 pub mod live_follow;
-pub mod live_monitor_dsp;
 pub mod ltc_out;
 pub mod m7_bridge;
 pub mod meter_engine;
+pub mod monitor_bus;
+pub mod monitor_commands;
 pub mod persistence_bridge;
 pub mod playback_bridge;
 pub mod recorder_bridge;
@@ -149,8 +151,8 @@ pub fn run() {
             commands::get_always_record_status,
             commands::rescue_missed_take,
             commands::rescue_missed_take_by_tc,
-            commands::set_track_dsp,
-            commands::set_monitor_state,
+            monitor_commands::set_track_dsp,
+            monitor_commands::set_monitor_state,
             audio_output::list_output_devices,
             audio_output::get_output_matrix_state,
             audio_output::set_hardware_output_enabled,

@@ -206,10 +206,7 @@ export function MixerFaderStrip({ track }: MixerFaderStripProps) {
       <div className="grid grid-cols-3 gap-0.5 p-1 border-t border-border-hard/70">
         <button
           type="button"
-          onClick={() => {
-            toggleMute(track.index);
-            void patchTrackSend({ index: track.index, mute: !track.mute });
-          }}
+          onClick={() => toggleMute(track.index)}
           className={`hw-key min-h-[26px] text-[10px] font-bold ${
             track.mute ? 'bg-status-rec text-white border-status-rec' : 'text-text-secondary'
           }`}
@@ -227,7 +224,7 @@ export function MixerFaderStrip({ track }: MixerFaderStripProps) {
         </button>
         <button
           type="button"
-          onClick={() => togglePfl(track.index)}
+          onClick={(e) => togglePfl(track.index, soloMode, e.shiftKey)}
           className={`hw-key min-h-[26px] text-[10px] font-bold ${
             track.pfl ? 'bg-status-accent text-bg-base border-status-accent' : 'text-text-secondary'
           }`}

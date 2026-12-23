@@ -104,15 +104,16 @@ pub fn set_slate(
     Ok(guard.state.clone())
 }
 
-/// Push the UI's per-track Arm and Solo flags (index-aligned) in one call.
+/// Push the UI's per-track Arm, Solo and PFL flags (index-aligned) in one call.
 #[tauri::command]
 pub fn sync_tracks(
     engine: State<'_, SharedEngine>,
     armed: Vec<bool>,
     solo: Vec<bool>,
+    pfl: Vec<bool>,
 ) -> Result<FullStateDto, String> {
     let mut guard = lock_engine(&engine)?;
-    guard.sync_tracks(&armed, &solo)?;
+    guard.sync_tracks(&armed, &solo, &pfl)?;
     Ok(guard.state.clone())
 }
 
@@ -589,32 +590,4 @@ pub fn rescue_missed_take_by_tc(
     crate::persistence_bridge::persist_take_and_manifest(&take, &guard.state, &pdir);
     guard.state.takes.insert(0, take.clone());
     Ok(take)
-}
-
-#[tauri::command]
-pub fn set_track_dsp(
-    engine: State<'_, SharedEngine>,
-    patch: crate::live_monitor_dsp::TrackDspPatchDto,
-) -> Result<(), String> {
-    let mut guard = lock_engine(&engine)?;
-    let mut state_clone = guard.state.clone();
-    guard
-        .monitor_dsp
-        .apply_track_patch(&mut state_clone, patch)?;
-    guard.state = state_clone;
-    Ok(())
-}
-
-#[tauri::command]
-pub fn set_monitor_state(
-    engine: State<'_, SharedEngine>,
-    patch: crate::live_monitor_dsp::MonitorPatchDto,
-) -> Result<(), String> {
-    let mut guard = lock_engine(&engine)?;
-    let mut state_clone = guard.state.clone();
-    guard
-        .monitor_dsp
-        .apply_monitor_patch(&mut state_clone, patch);
-    guard.state = state_clone;
-    Ok(())
 }

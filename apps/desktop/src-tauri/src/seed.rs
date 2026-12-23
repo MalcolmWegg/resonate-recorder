@@ -60,12 +60,10 @@ pub fn build_default_tracks(count: usize) -> Vec<TrackDto> {
                 mute: ltc,
                 stereo_linked_next: linked,
                 gain_db: 0.0,
+                hpf_hz: 0.0,
+                phase_invert: false,
                 pan: if i % 2 == 0 && linked { -1.0 } else { 0.0 },
-                dugan_mode: if role == "ISO" && group == "lav" {
-                    "AUTO".into()
-                } else {
-                    "OFF".into()
-                },
+                dugan_mode: "OFF".into(),
                 dugan_weight_db: 0.0,
                 dugan_gr_db: 0.0,
                 input_source: Some(i),

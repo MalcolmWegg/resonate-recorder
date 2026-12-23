@@ -1,4 +1,4 @@
-//! The cart as the operator left it: format, tracks, patching, pre-roll and output routing.
+//! The cart as the operator left it: format, tracks, patching, pre-roll, headphones and output routing.
 //! Saved within a second of any change and put back at launch, so a restart in the middle of
 //! the day comes up ready to roll (decision Q108). The hardware output itself still starts
 //! OFF by design; its device and routing are remembered, so one click brings it back.
@@ -24,6 +24,17 @@ pub struct CartSetup {
     pub pre_roll_secs: u8,
     pub tracks: Vec<TrackSetup>,
     pub outputs: OutputSetup,
+    /// Absent in files from before the headphone controls were saved.
+    pub phones: Option<PhonesSetup>,
+}
+
+/// Solo and PFL are not kept: a cart must not start with half its tracks silent.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct PhonesSetup {
+    pub level_pct: u8,
+    pub dim: bool,
+    pub limiter: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -33,6 +44,10 @@ pub struct TrackSetup {
     pub armed: bool,
     #[serde(with = "crate::input_route::serde_opt_source")]
     pub input_source: Option<usize>,
+    pub gain_db: f32,
+    pub hpf_hz: f32,
+    pub phase_invert: bool,
+    pub auto_mix: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -63,6 +78,10 @@ impl DesktopEngine {
                     name: t.name.clone(),
                     armed: t.armed,
                     input_source: t.input_source,
+                    gain_db: t.gain_db,
+                    hpf_hz: t.hpf_hz,
+                    phase_invert: t.phase_invert,
+                    auto_mix: t.dugan_mode == "AUTO",
                 })
                 .collect(),
             outputs: OutputSetup {
@@ -73,6 +92,11 @@ impl DesktopEngine {
                 thumper_out: out.thumper_out_enabled,
                 master_mix_db: out.master_mix_db,
             },
+            phones: Some(PhonesSetup {
+                level_pct: s.monitor.level_pct,
+                dim: s.monitor.dim,
+                limiter: s.monitor.mix_limiter_enabled,
+            }),
         }
     }
 
@@ -86,6 +110,17 @@ impl DesktopEngine {
             }
             t.armed = saved.armed && !t.ltc_channel;
             t.input_source = saved.input_source;
+            t.gain_db = saved.gain_db.clamp(-24.0, 24.0);
+            t.hpf_hz = saved.hpf_hz.clamp(0.0, 240.0);
+            t.phase_invert = saved.phase_invert;
+            if saved.auto_mix {
+                t.dugan_mode = "AUTO".into();
+            }
+        }
+        if let Some(p) = &cart.phones {
+            self.state.monitor.level_pct = p.level_pct.min(100);
+            self.state.monitor.dim = p.dim;
+            self.state.monitor.mix_limiter_enabled = p.limiter;
         }
         let Ok(mut out) = self.audio_out.mixer.lock() else {
             return;
@@ -99,6 +134,9 @@ impl DesktopEngine {
         for send in &cart.outputs.sends {
             if let Some(s) = out.state.track_sends.get_mut(send.index) {
                 *s = send.clone();
+                if let Some(t) = self.state.tracks.get_mut(send.index) {
+                    t.mute = send.mute || t.ltc_channel;
+                }
             }
         }
         out.state.selected_device_id = cart.outputs.device_id.clone();
@@ -181,6 +219,11 @@ mod tests {
         e.state.tracks[0].name = "BOOM A".into();
         e.state.tracks[5].armed = false;
         e.state.tracks[2].input_source = None;
+        e.state.tracks[2].gain_db = -3.0;
+        e.state.tracks[2].hpf_hz = 80.0;
+        e.state.tracks[3].phase_invert = true;
+        e.state.tracks[4].dugan_mode = "AUTO".into();
+        e.state.monitor.level_pct = 40;
         let ltc = e
             .state
             .tracks
@@ -194,6 +237,7 @@ mod tests {
             m.state.enabled = true;
             m.state.selected_device_id = Some("out:US16x08".into());
             m.state.track_sends[1].fader_db = -6.0;
+            m.state.track_sends[1].mute = true;
         }
         let json = serde_json::to_string(&e.cart_setup()).expect("save");
 
@@ -205,6 +249,16 @@ mod tests {
         assert_eq!(e.state.tracks[0].name, "BOOM A");
         assert!(!e.state.tracks[5].armed && e.state.tracks[6].armed);
         assert_eq!(e.ltc_input_channel(), Some(3));
+        assert_eq!(
+            (e.state.tracks[2].gain_db, e.state.tracks[2].hpf_hz),
+            (-3.0, 80.0)
+        );
+        assert!(e.state.tracks[3].phase_invert && e.state.tracks[4].dugan_mode == "AUTO");
+        assert!(
+            e.state.tracks[1].mute && !e.state.tracks[0].mute,
+            "a mute shows"
+        );
+        assert_eq!(e.state.monitor.level_pct, 40);
         let m = e.audio_out.mixer.lock().expect("mixer");
         assert_eq!(m.track_input_source(2), None);
         assert!(m.state.ltc_out_enabled);
@@ -220,5 +274,6 @@ mod tests {
         assert_eq!((e.state.fps.clone(), e.state.sample_rate), before);
         assert_eq!(e.state.tracks.len(), 16);
         assert!(e.state.tracks[0].armed);
+        assert_eq!(e.state.monitor.level_pct, 78, "never silent headphones");
     }
 }

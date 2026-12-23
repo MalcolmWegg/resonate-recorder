@@ -2,6 +2,7 @@ import { cmdSetTrackDsp, cmdSetTrackInputSource, cmdSetTrackName } from '../ipc/
 import { create } from 'zustand';
 import { createInitialSnapshot } from '../ipc/virtualSim';
 import type { DuganMode, SoloMode, TrackInfo } from '../ipc/types';
+import { useOutputMatrixStore } from './outputMatrixStore';
 
 const ORDER_KEY = 'resonate.trackDisplayOrder.v1';
 const COLOR_KEY = 'resonate.trackColors.v1';
@@ -58,7 +59,7 @@ interface TracksStoreState {
   showAllTracks: () => void;
   toggleSolo: (index: number, soloMode: SoloMode, additive: boolean) => void;
   clearAllSolos: () => void;
-  togglePfl: (index: number) => void;
+  togglePfl: (index: number, soloMode: SoloMode, additive: boolean) => void;
   toggleMute: (index: number) => void;
   toggleStereoLink: (index: number) => void;
   setTrackName: (index: number, name: string) => void;
@@ -74,7 +75,7 @@ interface TracksStoreState {
 
 const initial = createInitialSnapshot();
 
-export const useTracksStore = create<TracksStoreState>((set) => ({
+export const useTracksStore = create<TracksStoreState>((set, get) => ({
   tracks: initial.tracks.map((t) => ({ ...t, customColor: loadSavedColors()[t.index] ?? t.customColor })),
   displayOrder: loadSavedOrder(initial.tracks.length),
   armedOnly: false,
@@ -192,23 +193,22 @@ export const useTracksStore = create<TracksStoreState>((set) => ({
     set((s) => ({
       tracks: s.tracks.map((t) => ({ ...t, solo: false, pfl: false })),
     })),
-  togglePfl: (index) =>
-    set((s) => ({
-      tracks: s.tracks.map((t, i) => (i === index ? { ...t, pfl: !t.pfl } : t)),
-    })),
-  toggleMute: (index) =>
+  togglePfl: (index, soloMode, additive) =>
     set((s) => {
-      const target = s.tracks[index];
-      if (!target || target.ltcChannel) return s;
-      const nextMute = !target.mute;
-      return {
-        tracks: s.tracks.map((t, i) => {
-          if (i === index) return { ...t, mute: nextMute };
-          if (target.stereoLinkedNext && i === index + 1) return { ...t, mute: nextMute };
-          return t;
-        }),
-      };
+      const exclusive = soloMode === 'EXCLUSIVE' && !additive;
+      return { tracks: s.tracks.map((t, i) => (i === index ? { ...t, pfl: !t.pfl } : exclusive ? { ...t, pfl: false } : t)) };
     }),
+  toggleMute: (index) => {
+    const { tracks } = get();
+    const target = tracks[index];
+    if (!target || target.ltcChannel) return;
+    const mute = !target.mute;
+    const hit = (i: number) => i === index || (target.stereoLinkedNext && i === index + 1);
+    set({ tracks: tracks.map((t, i) => (hit(i) ? { ...t, mute } : t)) });
+    tracks.forEach((_, i) => {
+      if (hit(i)) void useOutputMatrixStore.getState().patchTrackSend({ index: i, mute });
+    });
+  },
   toggleStereoLink: (index) =>
     set((s) => ({
       tracks: s.tracks.map((t, i) =>
@@ -253,17 +253,13 @@ export const useTracksStore = create<TracksStoreState>((set) => ({
     }));
     void cmdSetTrackDsp({ index, phaseInvert: nextInv }).catch(() => null);
   },
-  cycleDuganMode: (index) =>
-    set((s) => {
-      const order: DuganMode[] = ['OFF', 'AUTO', 'MANUAL'];
-      return {
-        tracks: s.tracks.map((t, i) => {
-          if (i !== index) return t;
-          const next = order[(order.indexOf(t.duganMode) + 1) % order.length];
-          return { ...t, duganMode: next };
-        }),
-      };
-    }),
+  cycleDuganMode: (index) => {
+    const order: DuganMode[] = ['OFF', 'AUTO', 'MANUAL'];
+    const cur = get().tracks[index]?.duganMode ?? 'OFF';
+    const duganMode = order[(order.indexOf(cur) + 1) % order.length];
+    set((s) => ({ tracks: s.tracks.map((t, i) => (i === index ? { ...t, duganMode } : t)) }));
+    void cmdSetTrackDsp({ index, duganMode }).catch(() => null);
+  },
   setDuganWeight: (index, weightDb) =>
     set((s) => ({
       tracks: s.tracks.map((t, i) =>

@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { createInitialSnapshot } from '../ipc/virtualSim';
 import type { MeterTap, MonitorState, SoloMode } from '../ipc/types';
+import { useOutputMatrixStore } from './outputMatrixStore';
 
 interface MonitorStoreState extends MonitorState {
   setOutputMode: (mode: MonitorState['outputMode']) => void;
@@ -23,11 +24,13 @@ export const useMonitorStore = create<MonitorStoreState>((set) => ({
   setSource: (source) => set({ source }),
   setSoloMode: (soloMode) => set({ soloMode }),
   toggleDim: () => set((s) => ({ dim: !s.dim })),
-  toggleSlate: () =>
-    set((s) => ({
-      slateActive: !s.slateActive,
-      privateLineActive: !s.slateActive ? false : s.privateLineActive,
-    })),
+  // The slate tone belongs to the output mixer; both SLATE buttons show and switch that one.
+  toggleSlate: () => {
+    const { matrix, patchOptions } = useOutputMatrixStore.getState();
+    const slateActive = !matrix.slateActive;
+    void patchOptions({ slateActive });
+    set((s) => ({ slateActive, privateLineActive: slateActive ? false : s.privateLineActive }));
+  },
   // Q62: Private Line (PL) routes strictly to Boom Op IFB — hard-blocked from Mix/REC
   togglePrivateLine: () =>
     set((s) => ({

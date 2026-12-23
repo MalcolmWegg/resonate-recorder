@@ -25,8 +25,8 @@ pub const DEFAULT_LIMITER_CEILING_DBFS: f32 = -1.0;
 pub struct ChannelConditioning {
     /// Polarity inversion (`Ø`).
     pub polarity_invert: bool,
-    /// Enable 80 Hz 2nd-order Butterworth high-pass filter.
-    pub hpf_enabled: bool,
+    /// 2nd-order Butterworth high-pass cutoff in Hz (`0.0` = off, usually [`DEFAULT_HPF_HZ`]).
+    pub hpf_hz: f32,
     /// Delay alignment in milliseconds (`0.0..=20.0 ms`).
     pub delay_ms: f32,
 }
@@ -35,7 +35,7 @@ impl Default for ChannelConditioning {
     fn default() -> Self {
         Self {
             polarity_invert: false,
-            hpf_enabled: false,
+            hpf_hz: 0.0,
             delay_ms: 0.0,
         }
     }
@@ -91,7 +91,7 @@ impl BiquadState {
 pub struct MixConditioningBank {
     channels: usize,
     sample_rate: u32,
-    hpf_coeffs: BiquadCoeffs,
+    hpf_coeffs: Vec<BiquadCoeffs>,
     max_delay_samples: usize,
     delay_stride: usize,
     delay_buf: Vec<f32>,
@@ -115,7 +115,10 @@ impl MixConditioningBank {
         Ok(Self {
             channels,
             sample_rate,
-            hpf_coeffs: BiquadCoeffs::butterworth_hpf(sample_rate, DEFAULT_HPF_HZ),
+            hpf_coeffs: vec![
+                BiquadCoeffs::butterworth_hpf(sample_rate, DEFAULT_HPF_HZ);
+                channels
+            ],
             max_delay_samples,
             delay_stride,
             delay_buf: vec![0.0; channels * delay_stride],
@@ -137,6 +140,11 @@ impl MixConditioningBank {
         cfg.delay_ms = cfg.delay_ms.clamp(0.0, MAX_DELAY_MS);
         let delay_smp = (((self.sample_rate as f32) * cfg.delay_ms * 0.001).round() as usize)
             .min(self.max_delay_samples);
+        if self.params[ch].hpf_hz != cfg.hpf_hz {
+            self.hpf_coeffs[ch] =
+                BiquadCoeffs::butterworth_hpf(self.sample_rate, f64::from(cfg.hpf_hz));
+            self.hpf_state[ch] = BiquadState::default();
+        }
         self.params[ch] = cfg;
         self.delay_samples[ch] = delay_smp;
         Ok(())
@@ -155,8 +163,8 @@ impl MixConditioningBank {
         }
         let p = self.params[ch];
         let mut x = if p.polarity_invert { -input } else { input };
-        if p.hpf_enabled {
-            x = self.hpf_state[ch].process(x, self.hpf_coeffs);
+        if p.hpf_hz > 0.0 {
+            x = self.hpf_state[ch].process(x, self.hpf_coeffs[ch]);
         }
         let delay = self.delay_samples[ch];
         if delay > 0 {

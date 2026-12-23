@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { useMonitorStore } from '../../stores/monitorStore';
 import { useOutputMatrixStore } from '../../stores/outputMatrixStore';
 import { useTracksStore } from '../../stores/tracksStore';
 import { MasterBusSection } from './MasterBusSection';
@@ -16,6 +17,7 @@ export function MixerView() {
   const [filter, setFilter] = useState<StripFilter>('all');
   const { tracks, displayOrder, clearAllSolos } = useTracksStore();
   const { matrix, refresh, setEnabled, patchOptions } = useOutputMatrixStore();
+  const toggleSlate = useMonitorStore((s) => s.toggleSlate);
 
   useEffect(() => {
     void refresh();
@@ -89,7 +91,7 @@ export function MixerView() {
 
           <button
             type="button"
-            onClick={() => void patchOptions({ slateActive: !matrix.slateActive })}
+            onClick={toggleSlate}
             className={`hw-key min-h-[30px] px-3 text-[11px] font-bold ${
               matrix.slateActive
                 ? 'bg-status-rec text-white border-status-rec'

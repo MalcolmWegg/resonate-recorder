@@ -23,7 +23,13 @@ pub struct TrackDto {
     pub pfl: bool,
     pub mute: bool,
     pub stereo_linked_next: bool,
+    /// Trim on the headphones and mix only; the recorded track stays as it came in. The same
+    /// goes for `hpf_hz` (0 = off), `phase_invert` and the automixer.
     pub gain_db: f32,
+    #[serde(default)]
+    pub hpf_hz: f32,
+    #[serde(default)]
+    pub phase_invert: bool,
     pub pan: f32,
     pub dugan_mode: String,
     pub dugan_weight_db: f32,

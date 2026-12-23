@@ -31,8 +31,8 @@ export const cmdSetSlate = (payload: {
 }) => invokeBridge<FullStateSnapshot>('set_slate', payload);
 export const cmdSetTrackArm = (index: number, armed: boolean) =>
   invokeBridge<FullStateSnapshot>('set_track_arm', { index, armed });
-export const cmdSyncTracks = (armed: boolean[], solo: boolean[]) =>
-  invokeBridge<FullStateSnapshot>('sync_tracks', { armed, solo });
+export const cmdSyncTracks = (armed: boolean[], solo: boolean[], pfl: boolean[]) =>
+  invokeBridge<FullStateSnapshot>('sync_tracks', { armed, solo, pfl });
 export const cmdSetTrackSolo = (index: number, additive: boolean) =>
   invokeBridge<FullStateSnapshot>('set_track_solo', { index, additive });
 export const cmdClearAllClips = () => invokeBridge<void>('clear_all_clips');
@@ -207,15 +207,12 @@ export const cmdSetTrackDsp = (patch: {
   gainDb?: number;
   hpfHz?: number;
   phaseInvert?: boolean;
-  mute?: boolean;
   duganMode?: 'AUTO' | 'MANUAL' | 'OFF';
 }) => invokeBridge<void>('set_track_dsp', { patch });
 export const cmdSetMonitorState = (patch: {
   source?: string;
   dim?: boolean;
   levelPct?: number;
-  slateActive?: boolean;
-  privateLineActive?: boolean;
   mixLimiterEnabled?: boolean;
 }) => invokeBridge<void>('set_monitor_state', { patch });
 
