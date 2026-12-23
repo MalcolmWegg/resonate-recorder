@@ -270,6 +270,28 @@ This catches the classic "Dante clock vs. recorder clock" mismatch before it bec
   3. Verifies checksums after copy
   4. Reports "Backup synchronized — N files copied, all checksums verified"
 
+### 4.6 What the Desktop App Does Today
+
+Sections 4.1 to 4.5 are the design. The desktop app (`apps/desktop/src-tauri`) works like this:
+
+- **Drives** (`drive_writer.rs`, `recorder_bridge.rs`): every drive has its own thread and its own queue in
+  memory: 60 s of sound, at most 512 MB. Sound, timecode and headphones never wait for a drive. After 3 s of
+  waiting sound the operator is told which drive is slow.
+- **Drive hangs for more than 60 s, fails or fills up:** the other drive carries the take. If that is the
+  backup, the take list points to the backup copy and the notes say why. If there is no other drive, whatever
+  does not fit in memory becomes silence of the same length and is counted as a dropout.
+- **REC** rolls if at least one drive can open a file. Both copies get one name that is free on both drives.
+- **STOP** waits at most 4 s. A drive that needs longer finishes on its own and is checked afterwards.
+- **Lost audio** (interface unplugged, computer stalled) is replaced by silence of the same length, so
+  everything after it stays in sync. The alert and the take's notes give the amount.
+- **Power cut or crash** (`take_journal.rs`): files are forced onto the drive every 5 s, which is the most that
+  can be lost. At the next start the cut-off take is repaired in place, on both drives, added to the take list
+  and marked. Nothing is renamed and there is no dialog.
+- **After a restart** folders, format, patching, arming, timecode and headphone settings are as before.
+  Hardware outputs, including LTC OUT, always start OFF.
+- **Not in the app yet:** auto-split (4.2), checksums while recording and roll manifests
+  (4.5).
+
 ---
 
 ## 5. Mandatory Automated Chaos & Fault-Injection CI Suite (CT 111)
