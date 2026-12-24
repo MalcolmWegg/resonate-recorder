@@ -97,10 +97,19 @@ pub fn wrap_pack(
     }
     let (files, bytes) = done?;
     Ok(format!(
-        "{}: {files} files, {:.1} GB, every one read back",
+        "{}: {files} files, {}, every one read back",
         to.display(),
-        bytes as f64 / 1e9
+        size_text(bytes)
     ))
+}
+
+fn size_text(bytes: u64) -> String {
+    let mb = bytes.div_ceil(1_000_000);
+    if mb < 1_000 {
+        format!("{mb} MB")
+    } else {
+        format!("{:.1} GB", bytes as f64 / 1e9)
+    }
 }
 
 fn build(
@@ -118,8 +127,8 @@ fn build(
     let size = |p: &PathBuf| p.metadata().map_or(0, |m| m.len());
     let need = files.iter().map(size).sum::<u64>() * if mono { 2 } else { 1 };
     if query_disk_space(parent).is_ok_and(|(free, _)| free < need) {
-        let gb = need as f64 / 1e9;
-        return Err(format!("not enough room there, {gb:.1} GB are needed"));
+        let need = size_text(need);
+        return Err(format!("not enough room there, {need} are needed"));
     }
     fs::create_dir(to).map_err(text)?;
     let mut list = RollManifest::begin(roll);
@@ -171,4 +180,15 @@ pub async fn make_wrap_pack(
 #[tauri::command]
 pub fn cancel_wrap_pack() {
     CANCELLED.store(true, Ordering::Relaxed);
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_small_pack_is_not_called_nothing() {
+        let text = super::size_text;
+        assert_eq!(text(4_200_000), "5 MB");
+        assert_eq!(text(999_000_000), "999 MB");
+        assert_eq!(text(23_450_000_000), "23.4 GB");
+    }
 }

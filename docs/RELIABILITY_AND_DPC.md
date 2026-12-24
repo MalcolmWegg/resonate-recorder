@@ -11,6 +11,11 @@
 
 ### 1.1 Overview
 
+> **Status, 2026-12-24: planned, not built.** Today the desktop app records in its own process, and
+> `rr-daemon` is a library with tests that has never opened a real interface. What works today: the
+> window (WebView2, WebKit) has a process of its own; when it dies the recording goes on and the window
+> comes back by itself. When the app itself is killed, the take is repaired at the next start.
+
 Resonate Recorder is split into two OS processes:
 
 | Process | Role | Failure Domain |
