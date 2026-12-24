@@ -341,5 +341,13 @@ Found with real clicks in the app (Linux and Windows):
 
 **Verified**
 - Items 1-16: full quality gate, and 206 checks in the real app on Linux without a failure; separate tracks 10/10.
-- Items 17-23: full quality gate and screen tests only. NOT yet tried in the real app on Windows, Linux or Mac.
-- No valid number yet for lost samples in a 30-minute take on Windows: the test player itself froze for up to 3.9 s. Whether the high priority of the app has a part in that is open.
+- Items 17-48: full quality gate (177 screen tests), then the real app with real clicks and keys.
+  - Windows (virtual machine): call sheet and fixes 20/20, cue points, keys and Space 28/28, portable version 6/6, sleep in the middle of a take 9/9, seven screens at 100, 125 and 150 %.
+  - Linux (virtual machine): all app tests; four failures in the first run came from the test setup or a busy server and were clean when repeated. One of them, LTC OUT jumping back 2 s once after a restart, happened while the server woke another machine; it did not come back in one repeat, and its cause is not proven.
+  - Real sides: 35 PDFs. Of the 22 newer ones, 166 of 167 pages are drawn as by a second PDF program, and no script line is without its place.
+- Priority: programs next to the app had no pause over 0.1 s in 16 minutes at high and 16 minutes at normal priority. High priority stays.
+- 30-minute take on Windows (1805.7 s, two drives): 0 samples lost. The two silences in it are stalls of the test player.
+- 67-minute take on Windows (4005.7 s, two drives, 4.6 GB, one RF64 file): 0 samples lost, while the server was so busy that every program in the machine stopped again and again, up to 1 s. The second recorder lost about 6 s.
+- ASIO: a build with `--features asio` and FlexASIO only: 2 takes of 80 s. The driver drops 4-5 blocks (40-50 ms) when the output is switched on in the middle of a take; they are filled exactly and reported.
+- Not tested: a real interface, a real timecode box, Dante Virtual Soundcard, a real ASIO driver, macOS.
+- Known, not fixed: auto-follow with the wrong slate often misses the first line; a take cannot be played on Linux while its `hw:` output is in use (the app says so).
