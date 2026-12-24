@@ -51,6 +51,15 @@ pub fn load_sides_session(engine: State<'_, SharedEngine>) -> Option<Value> {
     serde_json::from_slice(&std::fs::read(path).ok()?).ok()
 }
 
+/// The sides, or the call sheet that came as a PDF of its own.
+fn pdf_name(call_sheet: Option<bool>) -> &'static str {
+    if call_sheet == Some(true) {
+        "call-sheet.pdf"
+    } else {
+        "sides.pdf"
+    }
+}
+
 /// Keep the original PDF for after a restart; an empty body removes it. Other windows are
 /// told once it is on the drive.
 #[tauri::command(async)]
@@ -58,8 +67,9 @@ pub fn save_sides_pdf(
     app: AppHandle,
     engine: State<'_, SharedEngine>,
     bytes: Vec<u8>,
+    call_sheet: Option<bool>,
 ) -> Result<(), String> {
-    let path = session_dir(&engine)?.join("sides.pdf");
+    let path = session_dir(&engine)?.join(pdf_name(call_sheet));
     if bytes.is_empty() {
         let _ = std::fs::remove_file(path);
     } else {
@@ -71,10 +81,10 @@ pub fn save_sides_pdf(
 
 /// The saved PDF as raw bytes (empty when there is none).
 #[tauri::command(async)]
-pub fn load_sides_pdf(engine: State<'_, SharedEngine>) -> Response {
+pub fn load_sides_pdf(engine: State<'_, SharedEngine>, call_sheet: Option<bool>) -> Response {
     let bytes = session_dir(&engine)
         .ok()
-        .and_then(|d| std::fs::read(d.join("sides.pdf")).ok())
+        .and_then(|d| std::fs::read(d.join(pdf_name(call_sheet))).ok())
         .unwrap_or_default();
     Response::new(bytes)
 }

@@ -66,7 +66,7 @@ export function MasterBusSection() {
   return (
     <aside
       aria-label="Master Mix and Headphone Monitor"
-      className="w-[235px] shrink-0 bg-bg-panel border border-border-hard p-2.5 flex flex-col gap-2 font-mono"
+      className="w-[235px] shrink-0 overflow-y-auto bg-bg-panel border border-border-hard p-2.5 flex flex-col gap-2 font-mono"
     >
       <div className="border-b border-border-hard pb-1.5 flex items-center justify-between">
         <div className="min-w-0">

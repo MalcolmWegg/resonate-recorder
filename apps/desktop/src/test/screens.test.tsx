@@ -2,7 +2,7 @@
  * Desktop mode: every control must reach the recorder, show what the recorder answered, and
  * never show something that was made up. `@tauri-apps/api/core` is mocked.
  */
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { createEvent, act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const invokeMock = vi.fn();
@@ -80,6 +80,25 @@ describe('hotkeys', () => {
       expect(calls('stop_record')).toHaveLength(0);
     },
   );
+
+  it('a take needs a double tap of Space to stop, and the screen says so after one', async () => {
+    answer({ stop_record: () => ({ ...state, transport: 'idle' }) });
+    useTransportStore.setState({ transport: 'recording' });
+    render(<><Keys /><RecStatusBanner /></>);
+    const tap = (at: number) => {
+      const e = createEvent.keyDown(document.body, { code: 'Space', key: ' ' });
+      Object.defineProperty(e, 'timeStamp', { value: at });
+      fireEvent(document.body, e);
+    };
+    tap(1000);
+    expect(screen.getByRole('status')).toHaveTextContent('TAP SPACE TWICE QUICKLY TO STOP');
+    tap(5000);
+    tap(5601);
+    await settle();
+    expect(calls('stop_record')).toHaveLength(0);
+    tap(6100);
+    await waitFor(() => expect(calls('stop_record')).toHaveLength(1));
+  });
 
   it('S-23: Space rolls after a fader was used', async () => {
     render(<Keys />);

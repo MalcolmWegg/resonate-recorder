@@ -10,7 +10,8 @@
 
 ## 2. Display Modes & Placement
 - **Default Interactive Clean Text View:** Crisp dark-mode screenplay typography with color-coded Character blocks, `[CH ##]` Lav track pills, revision `*` markers, and live auto-follow highlighting.
-- **Original pages first:** A PDF opens as its own pages, call sheet and cover included, with the spoken line, take links, cues, track colours and ink on top. TEXT PAGE shows the extracted text.
+- **Original pages first:** A PDF opens as its own pages, with the spoken line, take links, cues, track colours and ink on top. TEXT PAGE shows the extracted text.
+- **Call sheet apart from the sides:** Pages of a call sheet attached to the sides are left out of the script and open with the CALL SHEET key, over the script, which keeps its place. A call sheet that comes as its own PDF goes to the same key and never replaces the sides. BACK TO SIDES or Esc closes it. A scanned one is imported under the CALL SHEET tab.
 - **1-Tap Raw PDF Fallback Toggle (replaced by the line above):** Instant toggle to inspect the original unmodified PDF page if unusual formatting or handwritten script-sup notes exist.
 - **Flexible UI Placement:**
   1. Collapsible right-side drawer on single-screen laptops/tablets.

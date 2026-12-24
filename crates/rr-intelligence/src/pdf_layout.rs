@@ -16,6 +16,7 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 
 use pdf_extract::{output_doc, Document, MediaBox, OutputDev, OutputError, Transform};
 
+use crate::pdf_fonts::spell_out_widths;
 use crate::pdf_layout_lines::{build_lines, char_width, render_page, Glyph};
 
 /// Text pages rebuilt from glyph positions.
@@ -109,10 +110,11 @@ impl OutputDev for Collector {
 /// Read a PDF into screenplay-indented text pages. `None` when the document cannot be
 /// opened by the structured reader (the caller then falls back to the stream scanner).
 pub fn read_pdf_layout(pdf_bytes: &[u8]) -> Option<LayoutPages> {
-    let doc = Document::load_mem(pdf_bytes).ok()?;
+    let mut doc = Document::load_mem(pdf_bytes).ok()?;
     if doc.get_pages().is_empty() {
         return None;
     }
+    spell_out_widths(&mut doc);
     let mut collector = Collector::default();
     // `pdf-extract` can panic on malformed fonts; contain it so a bad PDF is an import
     // error, never a crash. Pages read before the failure are still used.

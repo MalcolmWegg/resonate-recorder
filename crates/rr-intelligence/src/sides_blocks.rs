@@ -5,7 +5,9 @@
 //! character cue and where a speech ends; otherwise the classic capitalisation rules apply.
 
 use crate::sides_model::{DialogueBlock, ScriptElement};
-use crate::sides_parser::{clean_character_name, is_character_cue, parse_scene_heading};
+use crate::sides_parser::{
+    clean_character_name, is_character_cue, is_number_name, parse_scene_heading,
+};
 
 /// Column of the first non-space character.
 pub(crate) fn indent_of(line: &str) -> usize {
@@ -48,7 +50,9 @@ impl Reader<'_> {
     /// Whether `raw` (untrimmed) is a character cue under the active rules.
     pub fn is_cue(&self, raw: &str) -> bool {
         let t = raw.trim();
-        is_character_cue(t) && (!self.indented || indent_of(raw) >= 12)
+        let column = indent_of(raw) >= 12;
+        (is_character_cue(t) && (!self.indented || column))
+            || (self.indented && column && is_number_name(t))
     }
 
     fn ends_speech(&self, raw: &str) -> bool {

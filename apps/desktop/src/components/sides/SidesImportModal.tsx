@@ -33,6 +33,7 @@ export function SidesImportModal() {
     setSidesImportOpen,
     importSidesContent,
     importSidesPdfFile,
+    importCallSheetPdfFile,
     importCallSheet,
   } = useIntelligenceStore();
 
@@ -77,6 +78,14 @@ export function SidesImportModal() {
     } finally {
       setBusy(false);
     }
+  };
+
+  const handleCallSheetPdf = async (file: File | undefined) => {
+    if (!file) return;
+    setBusy(true);
+    const res = await importCallSheetPdfFile(file).catch((err: unknown) => ({ ok: false, message: String(err) }));
+    setStatus(res.ok ? res.message : `Import error: ${res.message}`);
+    setBusy(false);
   };
 
   const handleImportSides = async () => {
@@ -139,7 +148,7 @@ export function SidesImportModal() {
               tab === 'callsheet' ? 'border-border-active text-border-active' : 'text-text-secondary'
             }`}
           >
-            CALL SHEET CSV
+            CALL SHEET
           </button>
         </div>
 
@@ -209,6 +218,18 @@ export function SidesImportModal() {
           </>
         ) : (
           <>
+            <label className="hw-key flex items-center justify-center min-h-[40px] px-3 text-[11px] border-border-active text-border-active font-bold cursor-pointer">
+              {busy ? 'LOADING...' : 'BROWSE CALL SHEET PDF'}
+              <input
+                type="file"
+                accept=".pdf"
+                disabled={busy}
+                aria-label="Choose Call Sheet File"
+                onChange={(e) => void handleCallSheetPdf(e.target.files?.[0])}
+                className="hidden"
+              />
+            </label>
+            <div className="text-[10px] text-text-secondary">Opens with the CALL SHEET key. The sides stay loaded. Or paste a CSV to name the tracks:</div>
             <textarea
               rows={7}
               value={csvText}

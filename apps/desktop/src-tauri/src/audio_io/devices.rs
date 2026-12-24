@@ -125,7 +125,26 @@ pub fn find_device(id: &str, input: bool) -> Result<OpenDevice, String> {
             alone: super::comeback::is_alone(&ids, id),
             ..d.into()
         })
-        .ok_or_else(|| format!("Device not found: {id}"))
+        .ok_or_else(|| why_missing(std::path::Path::new("/proc/asound"), id, input))
+}
+
+/// On Linux a device that is playing already is not in the list: it is there, but taken.
+fn why_missing(asound: &std::path::Path, id: &str, input: bool) -> String {
+    let part = |key: &str| {
+        let rest = id.split_once(key)?.1;
+        Some(rest.split(',').next().unwrap_or(rest).to_owned())
+    };
+    let taken = part("CARD=").is_some_and(|card| {
+        let dev = part("DEV=").unwrap_or_else(|| "0".into());
+        let pcm = format!("pcm{dev}{}", if input { 'c' } else { 'p' });
+        std::fs::read_to_string(asound.join(card).join(pcm).join("sub0/status"))
+            .is_ok_and(|s| s.trim() != "closed")
+    });
+    if taken {
+        format!("{id} is in use already, by the outputs of this app or by another program. Turn that off or choose another device")
+    } else {
+        format!("Device not found: {id}")
+    }
 }
 
 /// The system's default output.
@@ -268,6 +287,21 @@ pub fn enumerate_cpal_devices(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_device_that_is_taken_is_not_called_missing() {
+        let dir = std::env::temp_dir().join(format!("rr-asound-{}", std::process::id()));
+        let sub = dir.join("TCOUT/pcm0p/sub0");
+        std::fs::create_dir_all(&sub).unwrap();
+        let id = "hw:CARD=TCOUT,DEV=0";
+        std::fs::write(sub.join("status"), "state: RUNNING\nowner_pid   : 7\n").unwrap();
+        assert!(why_missing(&dir, id, false).contains("in use"));
+        assert!(why_missing(&dir, id, true).contains("not found"));
+        std::fs::write(sub.join("status"), "closed\n").unwrap();
+        assert!(why_missing(&dir, id, false).contains("not found"));
+        assert!(why_missing(&dir, "Speakers", false).contains("not found"));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn duplicate_device_names_get_unique_ids() {

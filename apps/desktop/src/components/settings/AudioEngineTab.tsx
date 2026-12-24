@@ -118,7 +118,7 @@ export function AudioEngineTab() {
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
         <label className="flex flex-col gap-1">
-          <span className="text-text-muted">INPUT AUDIO INTERFACE (WASAPI / ASIO / COREAUDIO / ALSA)</span>
+          <span className="text-text-muted">INPUT AUDIO INTERFACE</span>
           <select
             disabled={isRec || busy}
             value={selectedIn}

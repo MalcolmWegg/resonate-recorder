@@ -62,10 +62,12 @@ use crate::engine_bridge::DesktopEngine;
 
 /// Launch the Tauri v2 application wired to `DesktopEngine` and the 60fps meter emitter.
 pub fn run() {
-    let config_dir = rr_storage::resolve_current_exe_paths(None, false).config_dir;
+    let paths = rr_storage::resolve_current_exe_paths(None, false);
+    let config_dir = paths.config_dir.clone();
     let Some(only_copy) = single_instance::claim(&config_dir) else {
         return;
     };
+    runtime_bridge::keep_window_data_with_app(&paths);
     // For as long as the program is open, recording or not.
     let _awake = keep_awake::KeepAwake::start();
     let power_note = config_dir.join("power-mode-before.txt");

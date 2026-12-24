@@ -4,6 +4,10 @@ import { findPlaces, pageLabel, type PdfPlaces } from '../ipc/pdfPlaces';
 import { pageWords, type PdfPageText, type TextRun } from '../ipc/pdfWords';
 import callSheetPdf from './fixtures/sides_with_call_sheet.pdf?inline';
 import callSheetDoc from './fixtures/sides_with_call_sheet.json?raw';
+import openingPdf from './fixtures/sides_opening.pdf?inline';
+import openingDoc from './fixtures/sides_opening.json?raw';
+import twicePdf from './fixtures/sides_scene_twice.pdf?inline';
+import twiceDoc from './fixtures/sides_scene_twice.json?raw';
 import twoUpPdf from './fixtures/sides_two_up.pdf?inline';
 import twoUpDoc from './fixtures/sides_two_up.json?raw';
 
@@ -58,4 +62,23 @@ it('names the page the call sheet is on', async () => {
   const pages = await read(callSheetPdf);
   const places = findPlaces(doc(callSheetDoc), pages);
   expect(pages.map((p, i) => pageLabel(i, p, places))).toEqual(['P1', 'P2 SC 12, 12A', expect.stringMatching(/^P3/), 'P4 CALL SHEET']);
+});
+
+it('marks the lines before the first heading, also when a line says "opening"', async () => {
+  const pages = await read(openingPdf);
+  const sides = doc(openingDoc);
+  const places = findPlaces(sides, pages);
+  const ids = sides.scenes.flatMap((sc) => sc.elements.map((el) => el.id));
+  expect(ids.filter((id) => !places.elements[id])).toEqual([]);
+  expect(under(pages, places, 'el-0005')).toBe('JONAS We are opening the gate at noon.');
+});
+
+it('marks a scene that goes on further back at both places', async () => {
+  const pages = await read(twicePdf);
+  const places = findPlaces(doc(twiceDoc), pages);
+  expect(places.scenes['12'].map((p) => p.page)).toEqual([0, 1]);
+  expect(under(pages, places, 'el-0001')).toMatch(/^Mara fills/);
+  expect(under(pages, places, 'el-0002')).toMatch(/^A van/);
+  expect(under(pages, places, 'el-0004')).toMatch(/^Jonas counts/);
+  expect(pages.map((p, i) => pageLabel(i, p, places))).toEqual(['P1 SC 12', 'P2 SC 12, 14']);
 });

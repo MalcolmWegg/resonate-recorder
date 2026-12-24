@@ -106,7 +106,7 @@ export function App() {
               CART LOCKED — SETTINGS, TRACKS AND SLATE
             </div>
             <div className="text-text-secondary">
-              Space or F9 still rolls and stops, Ctrl+R rolls, Ctrl+Space stops, F7 and F8 talk.
+              Space rolls and a double tap of it stops, F9 does both, Ctrl+R rolls, Ctrl+Space stops, F7 and F8 talk.
               There is no PIN: anybody can unlock.
             </div>
             <button

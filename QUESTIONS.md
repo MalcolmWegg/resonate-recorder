@@ -120,3 +120,19 @@ When Malcolm answers a question, change `[OPEN]` to `[ANSWERED]`, record the dec
   1. **(Recommended)** Windows now; Linux and Mac when they are used on a job.
   2. All three now.
 - **Temporary Action Taken:** Option 1. The app asks all three to stay awake; only Windows has been checked.
+
+### [OPEN] Q-20261224-01 — What 1-9 do on the PLAYBACK screen
+- **Milestone / Crate:** Playback (`apps/desktop`)
+- **Context:** "Playback needs a cue system 1-9." That can be places inside one recording, or files that are fired.
+- **Options:**
+  1. **(Recommended)** RECORDED TAKES: nine places in each take. SHOW CUES: 1-9 play the first nine files of the list.
+  2. SHOW CUES: 1-9 are places inside the chosen song too (verse, chorus), and files are chosen with the arrows.
+- **Temporary Action Taken:** Option 1.
+
+### [OPEN] Q-20261224-02 — ASIO in the Windows download
+- **Milestone / Crate:** Packaging (`apps/desktop`, feature `asio`)
+- **Context:** The published build has no ASIO; it uses WASAPI, for which Dante Virtual Soundcard has to be set to WDM. Since October 2025 Steinberg also offers the ASIO SDK under GPLv3, which can be combined with our AGPLv3. It does not cover our commercial licence; that needs Steinberg's own (free) agreement. A build with ASIO was tested with FlexASIO only.
+- **Options:**
+  1. **(Recommended)** Use the GPLv3 SDK for the public build, and switch it on in the release workflow after a test with a real ASIO interface.
+  2. Leave it out.
+- **Temporary Action Taken:** Option 2. The screen no longer names ASIO.

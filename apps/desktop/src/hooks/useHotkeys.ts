@@ -8,11 +8,28 @@ import {
   toggleRecordAction,
 } from '../stores/actions';
 import { closeWindow } from '../ipc/appWindow';
+import type { ActiveView } from '../ipc/types';
+import { useIntelligenceStore } from '../stores/intelligenceStore';
 import { useLayoutStore } from '../stores/layoutStore';
 import type { TalkKeyId } from '../stores/outputMatrixStore';
 import { useSlateStore } from '../stores/slateStore';
 import { dropHeldTalk, pressTalk, releaseTalk } from '../stores/talkPress';
+import { useTakesStore } from '../stores/takesStore';
+import { spaceTap } from '../stores/spaceStop';
 import { useTransportStore } from '../stores/transportStore';
+
+/** Ctrl + 1-7: the screens in the order of the keys at the top. */
+const SCREENS: ActiveView[] = ['cart', 'mixer', 'sides', 'patchbay', 'playback', 'reports', 'settings'];
+
+/** Ctrl + Shift + letter. */
+const SHIFTED: Record<string, (() => void) | undefined> = {
+  c: () => {
+    const last = useTakesStore.getState().takes[0];
+    if (last) useTakesStore.getState().toggleCircle(last.id);
+  },
+  s: () => useIntelligenceStore.getState().toggleSidesDrawer(),
+  a: () => useIntelligenceStore.getState().toggleAutoFollow(),
+};
 
 /** Q62: tap = latch, hold = push-to-talk. */
 const TALK_KEYS: Record<string, TalkKeyId | undefined> = { F7: 'private_line', F8: 'slate' };
@@ -20,7 +37,7 @@ const TALK_KEYS: Record<string, TalkKeyId | undefined> = { F7: 'private_line', F
 /** Sliders, checkboxes and lists are not typed into: Space must still roll after using one. */
 const NOT_TYPED = ['range', 'checkbox', 'radio', 'button', 'file', 'color'];
 
-function isTypingElement(target: EventTarget | null): boolean {
+export function isTypingElement(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
   if (target instanceof HTMLInputElement) return !NOT_TYPED.includes(target.type);
   return target.tagName === 'TEXTAREA' || target.isContentEditable;
@@ -49,7 +66,7 @@ export function useHotkeys(): void {
         if (typing) return;
         e.preventDefault();
         // A held key repeats: it must not start and stop take after take.
-        if (!e.repeat) toggleRecordAction();
+        if (!e.repeat) spaceTap(e.timeStamp);
         return;
       }
 
@@ -117,6 +134,27 @@ export function useHotkeys(): void {
       if (ctrl && e.shiftKey && e.key.toLowerCase() === 'n') {
         e.preventDefault();
         useSlateStore.getState().decTake();
+        return;
+      }
+
+      // By the place of the key: Ctrl + Alt is AltGr, which types a character.
+      const screen = /^Digit([1-7])$/.exec(e.code);
+      if (ctrl && !e.shiftKey && !e.altKey && screen) {
+        e.preventDefault();
+        useLayoutStore.getState().setActiveView(SCREENS[Number(screen[1]) - 1]);
+        return;
+      }
+
+      if (ctrl && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'b') {
+        e.preventDefault();
+        if (!e.repeat) useLayoutStore.getState().toggleTakeBrowser();
+        return;
+      }
+
+      const shifted = ctrl && e.shiftKey && !e.altKey ? SHIFTED[e.key.toLowerCase()] : undefined;
+      if (shifted) {
+        e.preventDefault();
+        if (!e.repeat) shifted();
         return;
       }
 

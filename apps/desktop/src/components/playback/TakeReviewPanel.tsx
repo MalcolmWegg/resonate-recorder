@@ -1,8 +1,11 @@
 import { useIntelligenceStore } from '../../stores/intelligenceStore';
+import { cueKey, useTakeCuesStore } from '../../stores/takeCuesStore';
+import { chooseTake, moveBy, playFrom, playOrStop } from '../../stores/takeDeck';
 import { useTakesStore } from '../../stores/takesStore';
 import { useTransportStore } from '../../stores/transportStore';
 import { TakeWaveformScrubber } from '../takes/TakeWaveformScrubber';
 import { formatDur } from './cueFiles';
+import { TakeCueBar } from './TakeCueBar';
 import { TranscriptPane } from './TranscriptPane';
 
 const label = (t: { scene: string; take: number }) => `${t.scene}_T${String(t.take).padStart(2, '0')}`;
@@ -11,6 +14,7 @@ const label = (t: { scene: string; take: number }) => `${t.scene}_T${String(t.ta
 export function TakeReviewPanel() {
   const recording = useTransportStore((s) => s.transport === 'recording');
   const transcripts = useIntelligenceStore((s) => s.transcripts);
+  const points = useTakeCuesStore((s) => s.points);
   const {
     takes,
     playingTakeId,
@@ -18,11 +22,7 @@ export function TakeReviewPanel() {
     playheadSec,
     playbackSoloTrack,
     playbackStatus,
-    selectTake,
-    jumpToTakeAtOffset,
-    stopTakePlayback,
     seekTakePlayback,
-    setPlayheadSec,
     setPlaybackSoloTrack,
   } = useTakesStore();
   // Newest first, as the take list is.
@@ -36,19 +36,7 @@ export function TakeReviewPanel() {
     );
   }
   const playing = playingTakeId === take.id;
-  const jump = (sec: number) => void jumpToTakeAtOffset(take.id, sec, recording);
-  const choose = (id: string) => {
-    if (id === take.id) return;
-    if (playingTakeId) stopTakePlayback();
-    setPlayheadSec(0);
-    setPlaybackSoloTrack(null);
-    selectTake(id);
-  };
-  const stop = () => {
-    // Stay where it was, so PLAY goes on from there.
-    stopTakePlayback();
-    setPlayheadSec(playheadSec);
-  };
+  const cues = points[cueKey(take)];
   const names = take.trackNames.length
     ? take.trackNames
     : Array.from({ length: take.trackCount }, (_, i) => `CH ${i + 1}`);
@@ -61,7 +49,7 @@ export function TakeReviewPanel() {
             key={t.id}
             type="button"
             aria-pressed={t.id === take.id}
-            onClick={() => choose(t.id)}
+            onClick={() => chooseTake(t.id)}
             className={`flex items-center justify-between gap-2 px-2 min-h-[42px] shrink-0 border font-mono text-left ${
               t.id === take.id
                 ? 'bg-bg-raised border-border-active text-text-primary'
@@ -91,7 +79,8 @@ export function TakeReviewPanel() {
           <button
             type="button"
             disabled={recording}
-            onClick={() => (playing ? stop() : jump(playheadSec >= take.durationSecs - 0.2 ? 0 : playheadSec))}
+            onClick={playOrStop}
+            title="Key K"
             className={`hw-key min-w-[116px] min-h-[42px] px-3 text-xs ${playing ? 'bg-status-ok text-text-inverse border-status-ok' : ''}`}
           >
             {playing ? '■ STOP' : '▶ PLAY TAKE'}
@@ -99,7 +88,8 @@ export function TakeReviewPanel() {
           <button
             type="button"
             disabled={recording}
-            onClick={() => (playing ? jump(Math.max(0, playheadSec - 5)) : seekTakePlayback(Math.max(0, playheadSec - 5)))}
+            onClick={() => moveBy(-5)}
+            title="Key J"
             className="hw-key min-h-[42px] px-3 text-xs"
           >
             BACK 5 S
@@ -129,9 +119,10 @@ export function TakeReviewPanel() {
         </div>
 
         <div className="flex-1 min-h-[90px] overflow-y-auto bg-bg-panel border border-border-hard p-2.5">
-          <TranscriptPane take={take} playheadSec={playheadSec} playing={playing} disabled={recording} onJump={jump} />
+          <TranscriptPane take={take} playheadSec={playheadSec} playing={playing} disabled={recording} onJump={playFrom} />
         </div>
 
+        <TakeCueBar key={`cues-${take.id}`} cues={cues} disabled={recording} />
         <TakeWaveformScrubber
           key={take.id}
           takeId={take.id}
@@ -140,6 +131,7 @@ export function TakeReviewPanel() {
           playheadSec={playheadSec}
           disabled={recording}
           onSeek={seekTakePlayback}
+          cues={cues}
           large
         />
       </div>

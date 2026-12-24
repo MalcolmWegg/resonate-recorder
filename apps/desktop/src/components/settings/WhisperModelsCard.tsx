@@ -54,7 +54,7 @@ export function WhisperModelsCard() {
                   </span>
                   <span className="text-[10px] text-text-secondary">~{model.approxMb} MB</span>
                   {model.installed && (
-                    <span className="px-1.5 py-0.5 bg-status-green/20 border border-status-green text-status-green text-[10px]">
+                    <span className="px-1.5 py-0.5 bg-status-ok/20 border border-status-ok text-status-ok text-[10px]">
                       INSTALLED ✓
                     </span>
                   )}
@@ -69,7 +69,7 @@ export function WhisperModelsCard() {
                     disabled={busyModelId !== null}
                     onClick={() => void removeModel(model.id)}
                     aria-label={`Remove ${model.id}`}
-                    className="hw-key px-3 min-h-[38px] text-[11px] border-status-red text-status-red"
+                    className="hw-key px-3 min-h-[38px] text-[11px] border-status-rec text-status-rec"
                   >
                     {isBusy ? 'WORKING...' : 'REMOVE'}
                   </button>

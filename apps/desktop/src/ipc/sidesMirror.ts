@@ -7,7 +7,7 @@ import { loadPdfIntoStore, WINDOW_ORIGIN } from './sidesSession';
 /** Sides state both windows share, so the pop-out shows and controls the same script. */
 const INTEL_KEYS = [
   'sidesDoc', 'pinnedCues', 'activeElementId', 'activeSpeakerTracks', 'nextSpeakerTracks', 'nextSpeakerLabel',
-  'autoFollowEnabled', 'autoFollowManualPaused', 'sidesManualScene', 'sidesHeardScene', 'transcripts',
+  'autoFollowEnabled', 'autoFollowManualPaused', 'sidesManualScene', 'sidesHeardScene', 'transcripts', 'callSheetName',
 ] as const;
 const LIVE_KEYS = ['pack', 'state', 'heard', 'message', 'installing'] as const;
 

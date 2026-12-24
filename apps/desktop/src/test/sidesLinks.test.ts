@@ -45,6 +45,30 @@ describe('take links', () => {
   });
 });
 
+describe('take links inside a long phrase', () => {
+  const said = "Turn the heater down. You're going to say it. I'm not going to say anything.".split(' ');
+  const long = (timecodes: boolean): TakeTranscriptItem => {
+    const tr = take(1, [said.join(' ')]);
+    tr.segments[0].words = said.map((text, i) => ({ text, startSec: i, endSec: i + 0.5, ...(timecodes ? { timecode: `01:00:${String(i).padStart(2, '0')}:00` } : {}) }));
+    return tr;
+  };
+  const base = doc([line('el-1', 'MARA', "You're going to say it."), line('el-2', 'JUNE', "I'm not going to say anything.")]);
+
+  it('starts at the first word of the line, with the timecode of that word', () => {
+    const [a, b] = linkTranscript(base, long(true)).scenes[0].elements;
+    expect(a.block?.takeLinks).toEqual([{ takeId: 't1', takeLabel: 'T01', timecode: '01:00:04:00', offsetSec: 4 }]);
+    expect(b.block?.takeLinks[0]).toMatchObject({ timecode: '01:00:09:00', offsetSec: 9 });
+  });
+
+  it('corrects a link saved before, and never mixes two places', () => {
+    const old = linkTranscript(base, long(false));
+    expect(old.scenes[0].elements[1].block?.takeLinks[0]).toMatchObject({ timecode: '01:00:00:00', offsetSec: 0 });
+    const now = linkTranscript(old, long(true));
+    expect(now.scenes[0].elements[1].block?.takeLinks).toEqual([{ takeId: 't1', takeLabel: 'T01', timecode: '01:00:09:00', offsetSec: 9 }]);
+    expect(linkTranscript(now, long(true))).toBe(now);
+  });
+});
+
 describe('cue anchors', () => {
   it('moves a cue to its line when a revision inserts a line before it', () => {
     const before = doc([line('el-1', 'MARA', "You're going to say it."), line('el-2', 'JUNE', "I'm not going to say anything.")]);

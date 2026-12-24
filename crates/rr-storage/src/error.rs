@@ -13,6 +13,8 @@ pub enum StorageError {
     Json(serde_json::Error),
     Xml(String),
     InvalidConfig(String),
+    /// A download did not succeed; says why.
+    Download(String),
     QueueOverflow {
         drive: String,
         dropped_frames: u64,
@@ -50,6 +52,7 @@ impl fmt::Display for StorageError {
             Self::Json(e) => write!(f, "JSON serialization error: {e}"),
             Self::Xml(m) => write!(f, "MHL XML error: {m}"),
             Self::InvalidConfig(m) => write!(f, "invalid storage config: {m}"),
+            Self::Download(m) => write!(f, "download failed: {m}"),
             Self::QueueOverflow {
                 drive,
                 dropped_frames,

@@ -4,7 +4,7 @@ import { anchorFor, remapCues } from '../ipc/cueAnchors';
 import { adaptRustCallSheet, adaptRustSidesDoc } from '../ipc/intelligenceAdapters';
 import { parseCallSheetFallback, parseSidesFallback, type ParsedCallSheet } from '../ipc/intelligenceParsers';
 import type { PinnedCueItem, SidesDocumentItem } from '../ipc/intelligenceTypes';
-import { saveSidesPdf } from '../ipc/sidesSession';
+import { saveCallSheetPdf, saveSidesPdf } from '../ipc/sidesSession';
 import { linkAll, linkTranscript } from '../ipc/takeLinks';
 import type { IntelligenceStoreState } from './intelligenceStore';
 import { useTracksStore } from './tracksStore';
@@ -33,14 +33,30 @@ export function createSidesActions(set: Set, get: Get) {
     set({
       sidesDoc: linkAll(parsed, s.transcripts),
       pinnedCues: remapCues(s.pinnedCues, parsed),
-      activeElementId: parsed.scenes[0]?.elements[0]?.id ?? null,
+      // No line is lit before one is spoken.
+      activeElementId: null,
       sidesImportOpen: false,
       sidesManualScene: null,
       sidesHeardScene: null,
       ...extra,
     });
   };
+  const loadCallSheet = (raw: Uint8Array, name: string) => {
+    set({ callSheetPdf: raw, callSheetName: name, callSheetOpen: true, sidesImportOpen: false });
+    saveCallSheetPdf(raw);
+    return { ok: true, message: `${name} is under CALL SHEET. The sides stay as they are.` };
+  };
   return {
+    setCallSheetOpen: (callSheetOpen: boolean) => set({ callSheetOpen }),
+    removeCallSheetPdf: () => {
+      set({ callSheetPdf: null, callSheetName: '' });
+      saveCallSheetPdf(null);
+    },
+    importCallSheetPdfFile: async (file: File) => {
+      const raw = new Uint8Array(await file.arrayBuffer());
+      if (!(await opensAsPdf(raw))) return { ok: false, message: `Could not read ${file.name}.` };
+      return loadCallSheet(raw, file.name);
+    },
     setSidesManualScene: (sidesManualScene: string | null) => set({ sidesManualScene, sidesHeardScene: null }),
     pinScriptCue: (sceneNumber: string, elementId: string, text: string, author = 'Mixer') => {
       const clean = text.trim();
@@ -83,12 +99,14 @@ export function createSidesActions(set: Set, get: Get) {
       }
       if (ipcDoc && ipcDoc.scenes.length > 0) {
         const parsed = adaptRustSidesDoc(ipcDoc);
-        loadDoc(parsed, { sidesPdf: raw, showPdf: true });
+        loadDoc(parsed, { sidesPdf: raw, showPdf: true, callSheetOpen: false });
         saveSidesPdf(raw);
         return { ok: true, message: `Extracted ${parsed.scenes.length} scene(s) from ${file.name}.` };
       }
       if (!(await opensAsPdf(raw))) return { ok: false, message: `Could not read ${file.name}: ${reason}.` };
-      // A scan or a call sheet on its own: no lines to follow, but the pages are there to read.
+      // It has text but no script: a call sheet that came on its own. The sides stay loaded.
+      if (/no screenplay pages/i.test(reason)) return loadCallSheet(raw, file.name);
+      // A scan: no lines to follow, but the pages are there to read.
       loadDoc({ title: file.name, revisionColor: 'White', twoUpDetected: false, watermarksStripped: 0, rawPdfAvailable: true, scenes: [] }, { sidesPdf: raw, showPdf: true, sidesImportOpen: true });
       saveSidesPdf(raw);
       return { ok: true, message: `${file.name} is shown as it is, without auto-follow: ${reason}.` };

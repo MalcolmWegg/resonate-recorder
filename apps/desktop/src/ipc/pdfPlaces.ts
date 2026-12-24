@@ -1,4 +1,4 @@
-import type { SidesDialogueBlock, SidesDocumentItem } from './intelligenceTypes';
+import type { SidesDialogueBlock, SidesDocumentItem, SidesElementItem } from './intelligenceTypes';
 import type { PageWord, PdfPageText } from './pdfWords';
 
 export type PlaceSide = 'whole' | 'left' | 'right';
@@ -16,8 +16,8 @@ export interface PdfPlace {
 export interface PdfPlaces {
   /** Element id -> its places (more than one when it runs over a page or is dual dialogue). */
   elements: Record<string, PdfPlace[]>;
-  /** Scene number -> its heading. */
-  scenes: Record<string, PdfPlace>;
+  /** Scene number -> its headings, first one first (a scene can go on further back). */
+  scenes: Record<string, PdfPlace[]>;
 }
 
 interface StreamWord extends PageWord {
@@ -96,48 +96,128 @@ function placesOf(stream: StreamWord[], hits: number[], side: PlaceSide): PdfPla
 
 const blockKeys = (b: SidesDialogueBlock) => keysOf([b.character, b.parenthetical ?? '', ...b.lines].join(' '));
 
-/** Find every element of the script on the printed pages, in the order of the script. */
+const partsOf = (el: SidesElementItem): [string[], PlaceSide][] =>
+  el.kind === 'action'
+    ? [[keysOf(el.text ?? ''), 'whole']]
+    : ([[el.block, 'whole'], [el.left, 'left'], [el.right, 'right']] as [SidesDialogueBlock | undefined, PlaceSide][])
+        .filter((p): p is [SidesDialogueBlock, PlaceSide] => Boolean(p[0]))
+        .map(([b, side]) => [blockKeys(b), side]);
+
+/** Heading the reader gives to lines before the first scene heading: it is not printed. */
+const NOT_PRINTED = 'OPENING';
+const HEADING = /^(INT\.?|EXT\.?|I\/E|E\/I)([./\s]|$)/i;
+
+interface Step {
+  order: number;
+  scene: string;
+  heading: boolean;
+  /** Null for the first heading of a scene. */
+  id: string | null;
+  parts: [string[], PlaceSide][];
+}
+
+/** Headings and lines in the order they are printed: line ids count up through the pages. */
+function printedOrder(doc: SidesDocumentItem): Step[] {
+  const steps: Step[] = [];
+  const count = (el: SidesElementItem) => Number(/(\d+)$/.exec(el.id)?.[1] ?? NaN);
+  let order = 0;
+  for (const sc of doc.scenes) {
+    const scene = sc.sceneNumber;
+    const first = sc.elements.length ? count(sc.elements[0]) : NaN;
+    if (!Number.isNaN(first)) order = first - 0.5;
+    if (sc.heading !== NOT_PRINTED) steps.push({ order, scene, heading: true, id: null, parts: [[keysOf(sc.heading), 'whole']] });
+    for (const el of sc.elements) {
+      const n = count(el);
+      order = Number.isNaN(n) ? order : n;
+      steps.push({ order, scene, heading: el.kind === 'action' && HEADING.test(el.text ?? ''), id: el.id, parts: partsOf(el) });
+    }
+  }
+  return steps.sort((a, b) => a.order - b.order);
+}
+
+interface Spot {
+  step: number;
+  hits: number[];
+  /** Words matched by the best chain that ends here, and the spot before it. */
+  sum: number;
+  before: Spot | null;
+}
+
+/** Pages between two neighbours that cost nothing, and the most a bigger jump costs (in words). */
+const FREE_LEAVES = 2;
+const MAX_JUMP = 3;
+/** What a word in between costs: a speech starts at its own name, not at the one before. */
+const LOOSE = 0.05;
+
+/**
+ * The clear places that agree with each other on the order of the script. Sets and lines are
+ * printed more than once (call sheet, scene list, a page twice), so no single place is trusted:
+ * the chain that explains the most words wins, and the one that stays together on a tie.
+ */
+function chain(stream: StreamWord[], steps: Step[]): Map<number, number[]> {
+  const at = new Map<string, number[]>();
+  stream.forEach((w, i) => at.set(w.key, [...(at.get(w.key) ?? []), i]));
+  const spots: Spot[] = [];
+  let best = null as Spot | null;
+  steps.forEach((step, n) => {
+    const keys = step.parts[0]?.[0] ?? [];
+    if (keys.length < 3) return;
+    const known = spots.length;
+    for (const start of at.get(keys[0]) ?? []) {
+      const hits = walk(stream, keys, start, stream.length);
+      if (hits.length < keys.length * CLEAR) continue;
+      const worth = hits.length - LOOSE * (hits[hits.length - 1] - start + 1 - hits.length);
+      const spot: Spot = { step: n, hits, sum: worth, before: null };
+      for (let i = 0; i < known; i += 1) {
+        const last = spots[i].hits[spots[i].hits.length - 1];
+        if (last >= start) continue;
+        const jump = Math.min(MAX_JUMP, Math.max(0, stream[start].leaf - stream[last].leaf - FREE_LEAVES));
+        const sum = spots[i].sum + worth - jump;
+        if (sum > spot.sum) Object.assign(spot, { sum, before: spots[i] });
+      }
+      spots.push(spot);
+      if (!best || spot.sum > best.sum) best = spot;
+    }
+  });
+  const out = new Map<number, number[]>();
+  for (let s: Spot | null = best; s; s = s.before) out.set(s.step, s.hits);
+  return out;
+}
+
+/** Find every element of the script on the printed pages. */
 export function findPlaces(doc: SidesDocumentItem, pages: PdfPageText[]): PdfPlaces {
   const stream: StreamWord[] = pages.flatMap((p, page) =>
     p.words.map((w) => ({ ...w, page, leaf: page * 2 + w.half, key: keyOf(w.text) })).filter((w) => w.key),
   );
   const out: PdfPlaces = { elements: {}, scenes: {} };
-  const starts: (number | null)[] = [];
-  let from = 0;
-  for (const sc of doc.scenes) {
-    const hits = locate(stream, keysOf(sc.heading), from, stream.length);
-    starts.push(hits ? hits[0] : null);
-    if (!hits) continue;
-    [out.scenes[sc.sceneNumber]] = placesOf(stream, hits, 'whole');
-    from = hits[hits.length - 1] + 1;
+  const steps = printedOrder(doc);
+  const fixed = chain(stream, steps);
+  const ends: number[] = [];
+  let end = stream.length;
+  for (let i = steps.length - 1; i >= 0; i -= 1) {
+    ends[i] = end;
+    end = fixed.get(i)?.[0] ?? end;
   }
+  // Short lines, and lines that are not printed quite as they were read, lie in between.
   let cursor = 0;
-  doc.scenes.forEach((sc, i) => {
-    cursor = Math.max(cursor, starts[i] ?? 0);
-    const end = starts.slice(i + 1).find((s) => s !== null) ?? stream.length;
-    for (const el of sc.elements) {
-      const parts: [string[], PlaceSide][] =
-        el.kind === 'action'
-          ? [[keysOf(el.text ?? ''), 'whole']]
-          : ([[el.block, 'whole'], [el.left, 'left'], [el.right, 'right']] as [SidesDialogueBlock | undefined, PlaceSide][])
-              .filter((p): p is [SidesDialogueBlock, PlaceSide] => Boolean(p[0]))
-              .map(([b, side]) => [blockKeys(b), side]);
-      let next = cursor;
-      for (const [keys, side] of parts) {
-        const hits = locate(stream, keys, cursor, end);
-        if (!hits) continue;
-        out.elements[el.id] = [...(out.elements[el.id] ?? []), ...placesOf(stream, hits, side)];
-        next = Math.max(next, hits[hits.length - 1] + 1);
-      }
-      cursor = next;
-    }
+  steps.forEach((step, i) => {
+    let next = cursor;
+    step.parts.forEach(([keys, side], n) => {
+      const hits = (n === 0 && fixed.get(i)) || locate(stream, keys, cursor, ends[i]);
+      if (!hits) return;
+      const places = placesOf(stream, hits, side);
+      if (step.heading) out.scenes[step.scene] = [...(out.scenes[step.scene] ?? []), places[0]];
+      if (step.id) out.elements[step.id] = [...(out.elements[step.id] ?? []), ...places];
+      next = Math.max(next, hits[hits.length - 1] + 1);
+    });
+    cursor = next;
   });
   return out;
 }
 
 /** What to call a page in the page list. */
 export function pageLabel(index: number, page: PdfPageText | undefined, places: PdfPlaces): string {
-  const scenes = Object.entries(places.scenes).filter(([, p]) => p.page === index).map(([n]) => n);
+  const scenes = Object.entries(places.scenes).filter(([, ps]) => ps.some((p) => p.page === index)).map(([n]) => n);
   if (scenes.length) return `P${index + 1} SC ${scenes.join(', ')}`;
   const text = page?.words.map((w) => w.text).join(' ') ?? '';
   return /call\s*sheet/i.test(text) ? `P${index + 1} CALL SHEET` : `P${index + 1}`;

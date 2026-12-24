@@ -29,6 +29,11 @@ export interface IntelligenceStoreState {
   /** The original PDF pages are shown instead of the extracted text. */
   showPdf: boolean;
   sidesPdf: Uint8Array | null;
+  /** A call sheet that came as a PDF of its own. */
+  callSheetPdf: Uint8Array | null;
+  callSheetName: string;
+  /** The call sheet lies over the script (each window for itself). */
+  callSheetOpen: boolean;
   sidesImportOpen: boolean;
   /** Scene picked by hand in the drawer (cleared when the slate scene changes). */
   sidesManualScene: string | null;
@@ -72,6 +77,9 @@ export interface IntelligenceStoreState {
   setSidesDocument: (doc: SidesDocumentItem) => void;
   importSidesContent: (title: string, content: string, format?: SidesFormat) => Promise<void>;
   importSidesPdfFile: (file: File) => Promise<{ ok: boolean; message: string }>;
+  importCallSheetPdfFile: (file: File) => Promise<{ ok: boolean; message: string }>;
+  removeCallSheetPdf: () => void;
+  setCallSheetOpen: (open: boolean) => void;
   importCallSheet: (csvText: string, applyToTracks?: boolean) => Promise<ParsedCallSheet>;
   dismissQcMarker: (id: string) => void;
   setTimeMachineWindow: (secs: 30 | 120 | 300) => void;
@@ -86,6 +94,9 @@ export const useIntelligenceStore = create<IntelligenceStoreState>((set, get) =>
   sidesPopOut: false,
   showPdf: false,
   sidesPdf: null,
+  callSheetPdf: null,
+  callSheetName: '',
+  callSheetOpen: false,
   sidesImportOpen: false,
   sidesManualScene: null,
   sidesHeardScene: null,

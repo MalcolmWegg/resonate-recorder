@@ -2,6 +2,7 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { PlaybackView } from '../components/playback/PlaybackView';
 import { pieceAt, TranscriptWords } from '../components/playback/TranscriptWords';
+import * as daemon from '../ipc/daemonClient';
 import { createInitialSnapshot } from '../ipc/seedData';
 import { useIntelligenceStore } from '../stores/intelligenceStore';
 import { useTakeReviewStore } from '../stores/takeReviewStore';
@@ -50,6 +51,17 @@ describe('listening back to takes', () => {
     const s = useTakesStore.getState();
     expect([s.playingTakeId, s.selectedTakeId, s.playheadSec]).toEqual([null, second.id, 0]);
     expect(screen.getByRole('button', { name: 'MAKE TRANSCRIPT' })).toBeInTheDocument();
+  });
+
+  it('forgets that speech recognition was missing once it is there', async () => {
+    const failed = (takeId: string, message: string) => ({ takeId, state: 'failed' as const, message });
+    useTakeReviewStore.setState({
+      engineReady: false,
+      status: { a: failed('a', 'no speech recognition is installed'), b: failed('b', 'the file is damaged') },
+    });
+    vi.spyOn(daemon, 'invokeBridge').mockResolvedValueOnce(true);
+    await useTakeReviewStore.getState().refreshEngine();
+    expect(Object.keys(useTakeReviewStore.getState().status)).toEqual(['b']);
   });
 
   it('never plays while recording', () => {

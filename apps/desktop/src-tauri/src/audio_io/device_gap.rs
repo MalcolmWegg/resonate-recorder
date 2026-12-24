@@ -9,6 +9,14 @@ const LOST_SECS: f64 = 0.004;
 /// Every packet must be late for this long, and at least this many of them.
 const CONFIRM_SECS: f64 = 0.19;
 const CONFIRM_PACKETS: u32 = 6;
+/// ASIO has no time stamps, only the moment a block arrives. A driver that also plays may hand
+/// over its blocks late for a second and then catch up, with nothing lost.
+const CONFIRM_ASIO_SECS: f64 = 2.0;
+/// ASIO drivers drop whole blocks. Allow for this much of one in the timing.
+const PART_OF_BLOCK: f64 = 0.2;
+/// Late by less than a block: only follow what the clock of the card can explain. Taking the
+/// whole shift would hide a block lost in the same moment.
+const ASIO_SLOW: f64 = 0.0002;
 /// The slowest sound card to expect: 0.1 % pull-down, with room to spare.
 const MAX_SLOW: f64 = 0.003;
 /// Share of an early packet to believe, so that one wrong time stamp does little harm.
@@ -21,9 +29,18 @@ pub struct DeviceGap {
     pending_secs: f64,
     pending: u32,
     shift: f64,
+    asio: bool,
 }
 
 impl DeviceGap {
+    /// For blocks timed by their arrival, all of one size.
+    pub fn for_asio() -> Self {
+        Self {
+            asio: true,
+            ..Self::default()
+        }
+    }
+
     /// A packet of `frames` whose first sample was captured at `at` seconds. Returns frames now
     /// known to be lost.
     pub fn packet(&mut self, at: f64, frames: usize, sample_rate: u32) -> u64 {
@@ -51,10 +68,25 @@ impl DeviceGap {
         self.pending += 1;
         self.pending_secs += secs;
         self.shift = self.shift.min(late);
-        if self.pending < CONFIRM_PACKETS || self.pending_secs < CONFIRM_SECS {
+        let wait = if self.asio {
+            CONFIRM_ASIO_SECS
+        } else {
+            CONFIRM_SECS
+        };
+        if self.pending < CONFIRM_PACKETS || self.pending_secs < wait {
             return 0;
         }
         self.pending = 0;
+        if self.asio {
+            let blocks = (self.shift / secs.max(1e-6) + PART_OF_BLOCK).floor();
+            let by = if blocks >= 1.0 {
+                blocks * secs
+            } else {
+                self.shift.min(ASIO_SLOW * self.pending_secs)
+            };
+            self.base = Some(base + by);
+            return blocks as u64 * frames as u64;
+        }
         self.base = Some(base + self.shift);
         (self.shift * hz).round() as u64
     }
@@ -102,6 +134,40 @@ mod tests {
             let uneven = |i: u32| if i.is_multiple_of(7) { 2_400 } else { 1_200 };
             assert_eq!(feed(uneven, ppm, |_| 0, |_| 0.0), 0, "{ppm}");
         }
+    }
+
+    /// Measured on an ASIO driver that recorded and played: for up to a second and a half every
+    /// block came 4 to 8 ms late, then on time again. The sound was complete.
+    #[test]
+    fn asio_blocks_that_come_late_for_a_while_are_not_lost_but_dropped_blocks_are() {
+        let run = |mut g: DeviceGap, dropped: u32, ppm: f64| {
+            let (mut card, mut lost) = (0.0, 0);
+            for i in 0..6_000_u32 {
+                if i == 3_333 {
+                    card += f64::from(dropped * 480) / f64::from(SR);
+                }
+                let late = if i % 400 < 150 { 0.0068 } else { 0.0 };
+                lost += g.packet(card * (1.0 + ppm * 1e-6) + late, 480, SR);
+                card += 0.01;
+            }
+            lost
+        };
+        for ppm in [-150.0, 0.0, 150.0] {
+            for blocks in [0, 1, 2, 9] {
+                let lost = run(DeviceGap::for_asio(), blocks, ppm);
+                assert_eq!(lost, u64::from(blocks) * 480, "{blocks} {ppm}");
+            }
+        }
+        assert!(run(DeviceGap::default(), 0, 0.0) > 0, "the case itself");
+        // A driver whose delay grows for good, by less than a block.
+        let mut g = DeviceGap::for_asio();
+        let shifted = |i: u32| f64::from(i) * 0.01 + if i > 500 { 0.007 } else { 0.0 };
+        assert_eq!(
+            (0..2_000)
+                .map(|i| g.packet(shifted(i), 480, SR))
+                .sum::<u64>(),
+            0
+        );
     }
 
     #[test]

@@ -172,7 +172,7 @@ describe('Milestone 7 Signature Differentiators UI', () => {
     // Call Sheet CSV Import via Sides modal
     fireEvent.click(screen.getByRole('button', { name: 'SIDES' }));
     fireEvent.click(screen.getByRole('button', { name: 'IMPORT' }));
-    fireEvent.click(screen.getByRole('button', { name: 'CALL SHEET CSV' }));
+    fireEvent.click(screen.getByRole('button', { name: 'CALL SHEET' }));
     const importBtn = screen.getByRole('button', { name: /IMPORT CALL SHEET/i });
     expect(importBtn).toBeDisabled(); // nothing is pre-filled
     fireEvent.change(screen.getByPlaceholderText(/LOADING DOCK/), {

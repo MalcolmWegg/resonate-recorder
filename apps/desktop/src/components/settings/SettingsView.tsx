@@ -49,7 +49,7 @@ export function SettingsView() {
             {id === 'system' && updateAvailable && (
               <span
                 aria-label="Update available indicator"
-                className="w-2 h-2 rounded-full bg-status-amber"
+                className="w-2 h-2 rounded-full bg-status-warn"
               />
             )}
           </button>

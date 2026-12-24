@@ -47,7 +47,10 @@ export const useLiveFollowStore = create<LiveFollowStore>((set) => ({
     set({ pack });
   },
   install: async () => {
-    const got = (n = 0) => set({ message: `Downloading speech recognition: ${Math.round(n / 1e6)} of about 60 MB` });
+    const got = (n = 0) => set({
+      // More than the download itself: it is being taken out of its archive.
+      message: n > 60e6 ? 'Downloaded. Unpacking speech recognition…' : `Downloading speech recognition: ${Math.round(n / 1e6)} of about 60 MB`,
+    });
     set({ installing: true });
     got();
     const tick = setInterval(() => void invokeBridge<LiveFollowPack>('live_follow_status').then((p) => { if (p && useLiveFollowStore.getState().installing) got(p.bytesOnDisk); }).catch(() => null), 1000);

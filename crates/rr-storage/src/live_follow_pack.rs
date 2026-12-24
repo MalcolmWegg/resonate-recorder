@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::error::{Result, StorageError};
-use crate::whisper_models::curl;
+use crate::whisper_models::{curl, why_curl_stopped};
 
 /// sherpa-onnx release the bindings in the desktop app were checked against.
 pub const SHERPA_ONNX_VERSION: &str = "2.0.4";
@@ -199,10 +199,8 @@ fn download_verified(url: &str, dest: &Path, sha256: &str) -> Result<()> {
         .output()?;
     if !out.status.success() {
         let _ = fs::remove_file(&part);
-        return Err(StorageError::InvalidConfig(format!(
-            "download failed ({url}): {}",
-            String::from_utf8_lossy(&out.stderr).trim()
-        )));
+        let why = why_curl_stopped(&out.stderr, out.status);
+        return Err(StorageError::Download(format!("{why} ({url})")));
     }
     let actual = sha256_file(&part)?;
     if actual != sha256 {
@@ -332,6 +330,10 @@ mod tests {
             "{err:?}"
         );
         assert!(!dest.exists());
+        let gone = download_verified(&format!("{url}.gone"), &dest, "").unwrap_err();
+        let said = gone.to_string();
+        assert!(said.starts_with("download failed: curl"), "{said}");
+        assert!(said.ends_with(&format!("({url}.gone)")), "{said}");
         let ok = download_verified(
             &url,
             &dest,

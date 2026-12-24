@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use rr_diagnostics::{check_for_update, UpdateCheckResult, UpdateConfig};
 use rr_storage::{
     download_whisper_model, list_whisper_models, remove_whisper_model, resolve_current_exe_paths,
-    AppDataPaths, WhisperModelStatus,
+    AppDataPaths, RuntimeMode, WhisperModelStatus,
 };
 use serde::{Deserialize, Serialize};
 
@@ -72,6 +72,28 @@ impl From<WhisperModelStatus> for WhisperModelDto {
             sha256: m.sha256,
         }
     }
+}
+
+/// Portable: what the window itself remembers (layout, cue points, ink on the sides) goes into
+/// the app's folder too. WebView2 would leave it on the computer. Call it before any window.
+pub fn keep_window_data_with_app(paths: &AppDataPaths) {
+    if let Some(dir) = window_data_dir(paths) {
+        std::env::set_var("WEBVIEW2_USER_DATA_FOLDER", dir);
+    }
+}
+
+/// `None` = leave it to the system: not portable, or a drive that cannot be written. WebView2
+/// does not open a window at all if it cannot write there.
+fn window_data_dir(paths: &AppDataPaths) -> Option<PathBuf> {
+    if !cfg!(any(windows, test)) || paths.mode != RuntimeMode::Portable {
+        return None;
+    }
+    let dir = paths.root_dir.join("window");
+    let probe = dir.join("write-test");
+    std::fs::create_dir_all(&dir).ok()?;
+    std::fs::write(&probe, b"ok").ok()?;
+    let _ = std::fs::remove_file(probe);
+    Some(dir)
 }
 
 /// The release this build was made for (set by the release workflow).
@@ -261,5 +283,25 @@ mod tests {
 
         let disabled = map_update_result(UpdateCheckResult::Disabled);
         assert_eq!(disabled.status, "disabled");
+    }
+
+    #[test]
+    fn a_portable_copy_keeps_the_window_data_beside_the_app() {
+        let app = std::env::temp_dir().join(format!("rr-window-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&app);
+        std::fs::create_dir_all(&app).expect("folder");
+        assert_eq!(
+            window_data_dir(&resolve_runtime_paths(&app, None, false)),
+            None
+        );
+        std::fs::write(app.join(rr_storage::PORTABLE_FLAG_FILENAME), "").expect("flag");
+        let paths = resolve_runtime_paths(&app, None, false);
+        let dir = window_data_dir(&paths).expect("portable");
+        assert!(dir.starts_with(&app) && dir.is_dir());
+        // A drive that cannot be written: the window still has to open.
+        std::fs::remove_dir_all(&paths.root_dir).expect("clean");
+        std::fs::write(&paths.root_dir, "in the way").expect("file");
+        assert_eq!(window_data_dir(&paths), None);
+        let _ = std::fs::remove_dir_all(&app);
     }
 }

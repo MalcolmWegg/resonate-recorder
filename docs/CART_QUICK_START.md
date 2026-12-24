@@ -23,10 +23,10 @@ Designed around the **30-Second First Roll** rule: launch on a fresh Windows car
 ## 2. First Roll in 30 Seconds
 
 1. **Launch:** On Day 2+, Resonate Recorder automatically re-opens your last Project, Roll (`S001`), Track Template, and runs silent Crash-Recovery + DPC Pre-Flight checks (Q29).
-2. **Select Interface & Drives:** Open `Settings → Audio Engine` (WASAPI / ASIO / Dante Virtual Soundcard) and `Drive Mirroring` (bind Primary SSD + Backup SSD/SD by Windows Volume GUID, Q24).
+2. **Select Interface & Drives:** Open `Settings → Audio Engine` (on Windows the download uses WASAPI, so set Dante Virtual Soundcard to WDM; ASIO needs a build of your own, see `ASIO_BUILD_GUIDE.md`) and `Drive Mirroring` (bind Primary SSD + Backup SSD/SD by Windows Volume GUID, Q24).
 3. **Arm & Name Tracks:** Click track cells to edit actor names or load a saved Track Template (`64ch` / `512ch` supported). LTC channel is automatically excluded from recording and headphones.
 4. **Roll:** Press **`Space`** (or **`Ctrl+R`** / **`F9`** / Center Foot Pedal) to start recording with `5 s` pre-roll. The file's timecode is that of its first sample, so of `TC_start - 5 s`. (The WAV `cue ` marker at the roll point, Q9, is not written yet.)
-5. **Cut:** Press **`Space`** / **`Ctrl+R`** again to stop. Take auto-increments immediately (`T01 → T02`, Q3).
+5. **Cut:** Double-tap **`Space`**, or press **`F9`** or **`Ctrl+Space`** once, to stop. Take auto-increments immediately (`T01 → T02`, Q3).
 6. **False Take:** Press **`Ctrl+F`** or Left Foot Pedal to mark the last take false: in the file itself on every drive, and struck through on Sound Reports (Q21). The Take counter goes back by 1. The file stays where it is; it is not moved to a `FalseTakes/` folder.
 
 ---
@@ -35,7 +35,7 @@ Designed around the **30-Second First Roll** rule: launch on a fresh Windows car
 
 | Trigger | Action | Safe While Typing Notes? (Q26) |
 | :--- | :--- | :--- |
-| `Space` | Record / Stop | Disabled when typing in text fields |
+| `Space` | Tap = Record, double tap = Stop | Disabled when typing in text fields |
 | `Ctrl+R` / `F9` | Record / Stop (always active) | **Yes — always works** |
 | `Ctrl+F` | False Take | **Yes** |
 | `Ctrl+W` | Wild Track toggle | **Yes** |

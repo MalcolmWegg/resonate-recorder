@@ -177,7 +177,11 @@ pub fn open_capture(req: OpenRequest) -> Result<OpenedStream, String> {
             health: Arc::clone(&health),
             channels: ch,
             sample_rate: sr,
-            gap: DeviceGap::default(),
+            gap: if dev.is_asio {
+                DeviceGap::for_asio()
+            } else {
+                DeviceGap::default()
+            },
             started: std::time::Instant::now(),
             wasapi: cfg!(windows) && !dev.is_asio,
             first_packet: None,

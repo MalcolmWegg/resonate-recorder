@@ -8,6 +8,9 @@ export interface TranscriptStatus {
   message: string;
 }
 
+/** Said by `transcribe_queue.rs`. */
+const NOT_INSTALLED = 'no speech recognition is installed';
+
 export type PlaybackTab = 'takes' | 'cues';
 
 interface TakeReviewStore {
@@ -28,7 +31,11 @@ export const useTakeReviewStore = create<TakeReviewStore>((set) => ({
   engineReady: null,
   refreshEngine: async () => {
     const ready = await invokeBridge<boolean>('speech_engine_ready').catch(() => false);
-    set({ engineReady: ready ?? false });
+    set((st) => ({
+      engineReady: ready ?? false,
+      // It is installed now: nothing failed any more, these takes just have no transcript yet.
+      status: ready ? Object.fromEntries(Object.entries(st.status).filter(([, s]) => s.message !== NOT_INSTALLED)) : st.status,
+    }));
   },
   status: {},
   applyStatus: (s) => set((st) => ({ status: { ...st.status, [s.takeId]: s } })),

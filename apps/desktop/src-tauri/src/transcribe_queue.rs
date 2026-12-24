@@ -54,6 +54,9 @@ pub struct WorkerWord {
     pub start_sec: f64,
     pub end_sec: f64,
     pub text: String,
+    /// Absent in older transcripts; `load_saved` works it out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timecode: Option<String>,
 }
 
 /// `transcript-status`: what became of a take that has no transcript (yet).
@@ -88,15 +91,20 @@ impl TranscribeJob {
     pub fn for_take(state: &FullStateDto, id: &str, fps: Option<String>) -> Option<Self> {
         let t = state.takes.iter().find(|t| t.id == id)?;
         let wav = PathBuf::from(t.file_path.as_deref()?);
-        (!sidecar_path(&wav).exists()).then(|| Self {
+        let fps = fps.unwrap_or_else(|| state.fps.clone());
+        (!sidecar_path(&wav).exists()).then(|| Self::new(t, wav, fps))
+    }
+
+    fn new(t: &TakeDto, wav: PathBuf, fps: String) -> Self {
+        Self {
             wav,
             take_id: t.id.clone(),
             roll: t.roll.clone(),
             scene: t.scene.clone(),
             take: t.take,
             tc_start: t.tc_start.clone(),
-            fps: fps.unwrap_or_else(|| state.fps.clone()),
-        })
+            fps,
+        }
     }
 
     /// Timecode `secs` of real time into the take.
@@ -144,10 +152,27 @@ pub fn sidecar_path(wav: &Path) -> PathBuf {
 pub fn load_saved(takes: &[TakeDto]) -> Vec<TranscriptReadyEvent> {
     takes
         .iter()
-        .filter_map(|t| t.file_path.as_deref())
-        .filter_map(|fp| std::fs::read_to_string(sidecar_path(Path::new(fp))).ok())
-        .filter_map(|json| serde_json::from_str(&json).ok())
+        .filter_map(|t| {
+            let wav = PathBuf::from(t.file_path.as_deref()?);
+            let json = std::fs::read_to_string(sidecar_path(&wav)).ok()?;
+            let mut said: TranscriptReadyEvent = serde_json::from_str(&json).ok()?;
+            time_the_words(&mut said, t, wav);
+            Some(said)
+        })
         .collect()
+}
+
+/// Give the words of an older transcript their timecode, at the frame rate of the take's file.
+fn time_the_words(said: &mut TranscriptReadyEvent, t: &TakeDto, wav: PathBuf) {
+    let words = || said.segments.iter().flat_map(|s| &s.words);
+    if words().all(|w| w.timecode.is_some()) {
+        return;
+    }
+    let Some(fps) = fps_of(&wav) else { return };
+    let job = TranscribeJob::new(t, wav, fps);
+    for w in said.segments.iter_mut().flat_map(|s| &mut s.words) {
+        w.timecode = job.timecode_at(w.start_sec);
+    }
 }
 
 #[tauri::command]
@@ -303,6 +328,7 @@ fn transcribe(job: &TranscribeJob, engine: &Mutex<DesktopEngine>) -> Outcome {
     }
     let pack = live_follow_pack_status(&dir);
     if !pack.installed {
+        // `takeReviewStore.ts` knows these words: they are no longer true after an install.
         return Outcome::Failed("no speech recognition is installed".into());
     }
     // This thread does nothing but transcripts.
@@ -328,6 +354,7 @@ fn ready(job: &TranscribeJob, model_id: &str, said: Vec<TranscriptSegment>) -> O
                 .words
                 .into_iter()
                 .map(|w| WorkerWord {
+                    timecode: job.timecode_at(w.start_sec),
                     start_sec: w.start_sec,
                     end_sec: w.end_sec,
                     text: w.text,
@@ -522,5 +549,30 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(got.len(), 1);
         assert_eq!(got[0].take_id, "t1");
+    }
+
+    /// Written before words had their own timecode: worked out at the frame rate of the file.
+    #[test]
+    fn words_of_an_older_transcript_get_the_timecode_of_the_file() {
+        let dir = std::env::temp_dir().join(format!("rr-tq-old-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let wav = dir.join("14_T01.WAV");
+        let fmt = rr_bwf::WavFormat::new(1, 48_000, rr_bwf::SampleFormat::Pcm24).expect("format");
+        let mut ixml = rr_bwf::IxmlMetadata::default();
+        ixml.speed.timecode_rate = "24000/1001".into();
+        let cfg = rr_bwf::WriterConfig::new(fmt, rr_bwf::BextChunk::default(), ixml);
+        let w = rr_bwf::BwfWriter::create(&wav, cfg).expect("wav");
+        w.finalize().expect("closed");
+        let old = r#"{"takeId":"t1","roll":"R","scene":"14","take":1,"text":"hi","modelId":"m",
+            "segments":[{"startSec":0.0,"endSec":1202.0,"timecode":"10:00:00:00","text":"hi",
+            "confidence":1.0,"words":[{"startSec":1201.2,"endSec":1201.5,"text":"hi"}]}]}"#;
+        std::fs::write(sidecar_path(&wav), old).expect("transcript");
+        let mut take = crate::seed::test_take();
+        take.file_path = Some(wav.display().to_string());
+        take.tc_start = "10:00:00:00".into();
+        let got = load_saved(&[take]);
+        let _ = std::fs::remove_dir_all(&dir);
+        let tc = got[0].segments[0].words[0].timecode.as_deref();
+        assert_eq!(tc, Some("10:20:00:00"));
     }
 }

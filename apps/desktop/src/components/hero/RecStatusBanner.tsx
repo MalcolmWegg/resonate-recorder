@@ -1,8 +1,10 @@
+import { useSpaceHint } from '../../stores/spaceStop';
 import { useTransportStore } from '../../stores/transportStore';
 
 export function RecStatusBanner() {
   const { transport, preRollEnabled, preRollSecs, toneActive, banners, hideBanner } =
     useTransportStore();
+  const spaceHint = useSpaceHint((s) => s.shown);
 
   return (
     <div className="flex flex-col">
@@ -11,7 +13,11 @@ export function RecStatusBanner() {
           role="status"
           className="flex items-center justify-between px-3 py-1 bg-status-rec text-white font-mono text-xs font-bold tracking-wider uppercase"
         >
-          <span>● RECORDING ACTIVE — LIVE-ROLL LOCKS ENGAGED (SR / DRIVES / ARM LOCKED)</span>
+          <span>
+            {spaceHint
+              ? '● STILL RECORDING — TAP SPACE TWICE QUICKLY TO STOP'
+              : '● RECORDING ACTIVE — LIVE-ROLL LOCKS ENGAGED (SR / DRIVES / ARM LOCKED)'}
+          </span>
           <span>PRE-ROLL {preRollEnabled ? `${preRollSecs}s` : 'OFF'}</span>
         </div>
       )}

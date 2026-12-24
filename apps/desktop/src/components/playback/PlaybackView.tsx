@@ -1,3 +1,4 @@
+import { usePlaybackKeys } from '../../hooks/usePlaybackKeys';
 import { useTakeReviewStore, type PlaybackTab } from '../../stores/takeReviewStore';
 import { ShowPlaybackPanel } from './ShowPlaybackPanel';
 import { TakeReviewPanel } from './TakeReviewPanel';
@@ -10,6 +11,7 @@ const TABS: { id: PlaybackTab; label: string }[] = [
 /** Screen 3: listen back to takes, or play cues to the set. */
 export function PlaybackView() {
   const { tab, setTab } = useTakeReviewStore();
+  usePlaybackKeys();
   return (
     <div className="flex flex-col flex-1 min-h-0">
       <div role="tablist" aria-label="Playback" className="flex gap-1 px-2 pt-2 bg-bg-base">

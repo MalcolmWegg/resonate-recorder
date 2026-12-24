@@ -142,6 +142,14 @@ pub(crate) fn curl() -> Command {
     cmd
 }
 
+/// What curl said, or how it ended when it was stopped before it could say anything.
+pub(crate) fn why_curl_stopped(said: &[u8], status: std::process::ExitStatus) -> String {
+    match String::from_utf8_lossy(said).trim() {
+        "" => format!("it was stopped before it was complete, {status}"),
+        said => said.to_owned(),
+    }
+}
+
 /// What curl fetches. A download that breaks off ends in an error and not like a complete
 /// file, so it never replaces a model that is already there.
 struct CurlOutput(Child);
@@ -152,15 +160,21 @@ impl Read for CurlOutput {
             Some(out) => out.read(buf)?,
             None => 0,
         };
-        if n > 0 || buf.is_empty() || self.0.wait()?.success() {
+        if n > 0 || buf.is_empty() {
             return Ok(n);
         }
-        let mut why = String::new();
-        if let Some(err) = &mut self.0.stderr {
-            let _ = err.read_to_string(&mut why);
+        let status = self.0.wait()?;
+        if status.success() {
+            return Ok(0);
         }
-        let why = format!("model download failed: {}", why.trim());
-        Err(std::io::Error::other(why))
+        let mut said = Vec::new();
+        if let Some(err) = &mut self.0.stderr {
+            let _ = err.read_to_end(&mut said);
+        }
+        let why = why_curl_stopped(&said, status);
+        Err(std::io::Error::other(format!(
+            "model download failed: {why}"
+        )))
     }
 }
 
@@ -292,4 +306,21 @@ fn hex_lower(bytes: &[u8]) -> String {
         let _ = write!(s, "{b:02x}");
     }
     s
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::os::unix::process::ExitStatusExt;
+
+    #[test]
+    fn a_stopped_download_says_so() {
+        let killed = std::process::ExitStatus::from_raw(9);
+        let why = why_curl_stopped(b"", killed);
+        assert!(why.contains("stopped") && why.contains("signal"), "{why}");
+        assert_eq!(
+            why_curl_stopped(b"curl: (6) no host\n", killed),
+            "curl: (6) no host"
+        );
+    }
 }

@@ -36,6 +36,8 @@ interface DiagnosticsStoreState {
   setPreflight: (report: PreflightReport) => void;
   selectCue: (id: string) => void;
   toggleShowPlaying: () => void;
+  /** Play cue `n` (1 = first in the list) from its beginning. */
+  fireCue: (n: number) => void;
   /** Player reached the end of the cue. */
   showEnded: () => void;
   panicCutShow: () => void;
@@ -134,6 +136,12 @@ export const useDiagnosticsStore = create<DiagnosticsStoreState>((set, get) => (
     }
     if (!cueHasAudio(get().activeCueId)) return;
     set({ showPlaying: restartPlayer(get, get().showPositionSec) });
+  },
+  fireCue: (n) => {
+    const cue = get().showCues[n - 1];
+    if (!cue || !cueHasAudio(cue.id)) return;
+    get().selectCue(cue.id);
+    set({ showPlaying: restartPlayer(get, 0) });
   },
   showEnded: () => set({ showPlaying: false, showPositionSec: 0 }),
   panicCutShow: () => {

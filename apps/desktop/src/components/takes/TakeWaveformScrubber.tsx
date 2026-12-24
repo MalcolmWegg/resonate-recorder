@@ -11,6 +11,8 @@ interface TakeWaveformScrubberProps {
   onSeek: (sec: number) => void;
   /** Fills the width of the PLAYBACK screen. */
   large?: boolean;
+  /** Cue points 1-9, in seconds. */
+  cues?: Record<number, number>;
 }
 
 const BAR_COUNT = 48;
@@ -42,6 +44,7 @@ export function TakeWaveformScrubber({
   disabled,
   onSeek,
   large = false,
+  cues,
 }: TakeWaveformScrubberProps) {
   const fallback = useMemo(() => buildFallbackEnvelope(takeId), [takeId]);
   const [realBins, setRealBins] = useState<WaveformBinDto[] | null>(null);
@@ -110,6 +113,17 @@ export function TakeWaveformScrubber({
           />
         );
       })}
+      {Object.entries(cues ?? {}).map(([n, sec]) => (
+        <span
+          key={n}
+          data-cue={n}
+          aria-hidden="true"
+          className="absolute top-0 bottom-0 border-l border-status-warn pointer-events-none"
+          style={{ left: `${Math.min(1, sec / safeDur) * 100}%` }}
+        >
+          <span className="bg-status-warn text-text-inverse px-1 font-mono text-[10px] font-bold">{n}</span>
+        </span>
+      ))}
       <span
         aria-hidden="true"
         className="absolute top-0 bottom-0 w-[2px] bg-white pointer-events-none"

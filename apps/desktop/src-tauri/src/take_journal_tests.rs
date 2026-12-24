@@ -286,3 +286,20 @@ fn a_copy_that_looks_whole_after_a_crash_still_matches_the_other_one() {
     let _ = fs::remove_dir_all(&dir);
     let _ = fs::remove_dir_all(&mirror);
 }
+
+/// It says what the recording does, so it is not true after STOP.
+#[test]
+fn the_warning_about_unpatched_tracks_ends_with_the_take() {
+    let dir = std::env::temp_dir().join(format!("rr-unpatched-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("dir");
+    let mut e = rolling(&dir, None, 1);
+    let code = crate::engine_bridge::BANNER_UNPATCHED;
+    e.push_banner(
+        "WARNING",
+        code,
+        "Recording silence on unpatched track(s): 2",
+    );
+    e.stop_record().expect("stop");
+    assert!(e.state.banners.iter().all(|b| b.code != code));
+    let _ = std::fs::remove_dir_all(&dir);
+}

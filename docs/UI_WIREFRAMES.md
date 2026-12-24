@@ -285,7 +285,8 @@ Resonate Recorder is a professional location sound tool. The UI must reject the 
 
 | Action | Hotkey | Notes |
 |--------|--------|-------|
-| Record / Stop | `Space` | Toggles record. |
+| Record / Stop | `Space` | One tap records, a double tap (within 0.6 s) stops. |
+| Record / Stop | `F9` | One press each. |
 | Record (Start) | `Ctrl+R` | |
 | Stop | `Ctrl+Space` | |
 | Pre-Roll Toggle | `Ctrl+P` | |
@@ -296,7 +297,9 @@ Resonate Recorder is a professional location sound tool. The UI must reject the 
 | Previous Take | `Ctrl+Shift+N` | Decrements take number. |
 | Clear All Clips | `Alt+C` | Clears clip latch on all channels. |
 | Clear Clip (Ch N) | `Ctrl+Alt+<N>` | N = 1-9 for channels 1-9, 0 for 10. |
-| Open Take Browser | `Ctrl+B` | |
+| Open Take Browser | `Ctrl+B` | Shows or hides it. |
+| Screens | `Ctrl+1` ... `Ctrl+7` | In the order of the keys at the top. |
+| Sides / Auto-Follow | `Ctrl+Shift+S` / `Ctrl+Shift+A` | |
 | Open Sound Report | `Ctrl+Shift+R` | |
 | Open Settings | `Ctrl+,` | |
 | Toggle Meter View | `Ctrl+M` | Horizontal/Vertical. |

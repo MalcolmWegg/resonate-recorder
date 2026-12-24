@@ -626,6 +626,7 @@ impl DesktopEngine {
         self.tc.take_ended(recorded);
         self.tc_saved_at = None;
         self.clear_banner(BANNER_LTC_LOST);
+        self.clear_banner(BANNER_UNPATCHED);
         self.state.transport = UiTransportState::Idle;
         self.clear_banner("CLOSE_GUARD");
         let summary = match summary {

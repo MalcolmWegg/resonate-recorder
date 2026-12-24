@@ -8,6 +8,7 @@ import { useSlateStore } from '../../stores/slateStore';
 import { useTakesStore } from '../../stores/takesStore';
 import { useTracksStore } from '../../stores/tracksStore';
 import { useTransportStore } from '../../stores/transportStore';
+import { CallSheetView } from './CallSheetView';
 import { PdfSidesView } from './pdf/PdfSidesView';
 import { SidesElementView } from './SidesElementView';
 import { SidesMarkupCanvas, type MarkupStroke, type MarkupTool } from './SidesMarkupCanvas';
@@ -47,11 +48,19 @@ export function SidesDrawer({ mode = 'drawer' }: { mode?: 'drawer' | 'full' }) {
 
   const pdfView = showPdf && sidesPdf !== null;
   const [pdfInk, setPdfInk] = useState('');
+  // Which sides PDF was seen to carry a call sheet, so a new one is not taken for the old.
+  const [sheetIn, setSheetIn] = useState<Uint8Array | null>(null);
+  const tellSheet = useCallback((has: boolean) => setSheetIn(has ? sidesPdf : null), [sidesPdf]);
+  const attached = sidesPdf !== null && sheetIn === sidesPdf;
+  const { callSheetPdf, callSheetOpen, setCallSheetOpen } = useIntelligenceStore();
+  const sheetShown = callSheetOpen && (attached || callSheetPdf !== null);
+  const [sheetInk, setSheetInk] = useState('');
+  const [sheetZoom, setSheetZoom] = useState(100);
   const addStroke = useCallback((key: string, s: MarkupStroke) => setStrokesByScene((prev) => ({ ...prev, [key]: [...(prev[key] ?? []), s] })), []);
   const activeScene = resolveActiveScene(sidesDoc, manualScene, slateScene, heardScene);
 
   useEffect(() => { saveSidesMarkup(strokesByScene); }, [strokesByScene]);
-  const sceneKey = pdfView ? pdfInk : `${sidesDoc.title}::${activeScene?.sceneNumber ?? 'default'}`;
+  const sceneKey = sheetShown ? sheetInk : pdfView ? pdfInk : `${sidesDoc.title}::${activeScene?.sceneNumber ?? 'default'}`;
   const sceneStrokes = strokesByScene[sceneKey] ?? [];
 
   const latestSceneTake = useMemo(() => {
@@ -158,15 +167,18 @@ export function SidesDrawer({ mode = 'drawer' }: { mode?: 'drawer' | 'full' }) {
         activeSceneNumber={activeScene?.sceneNumber ?? ''}
         hasPdf={sidesPdf !== null}
         showPdf={pdfView}
-        sidesZoomPct={sidesZoomPct}
+        hasCallSheet={attached || callSheetPdf !== null}
+        callSheetOpen={sheetShown}
+        onToggleCallSheet={() => setCallSheetOpen(!sheetShown)}
+        sidesZoomPct={sheetShown ? sheetZoom : sidesZoomPct}
         autoFollowEnabled={autoFollowEnabled}
         autoFollowManualPaused={autoFollowManualPaused}
         markupTool={markupTool}
         strokeCount={sceneStrokes.length}
         onSelectScene={setManualScene}
         onToggleShowPdf={toggleShowPdf}
-        onZoomIn={zoomSidesIn}
-        onZoomOut={zoomSidesOut}
+        onZoomIn={sheetShown ? () => setSheetZoom((z) => Math.min(300, z + 25)) : zoomSidesIn}
+        onZoomOut={sheetShown ? () => setSheetZoom((z) => Math.max(75, z - 25)) : zoomSidesOut}
         onToggleAutoFollow={autoFollowManualPaused ? resumeAutoFollow : toggleAutoFollow}
         onSetMarkupTool={setMarkupTool}
         onUndoStroke={() =>
@@ -186,8 +198,11 @@ export function SidesDrawer({ mode = 'drawer' }: { mode?: 'drawer' | 'full' }) {
         </div>
       )}
 
+      <div className="relative flex-1 flex flex-col min-h-0">
       {pdfView && sidesPdf ? (
         <PdfSidesView
+          part="script"
+          onCallSheet={tellSheet}
           bytes={sidesPdf}
           doc={sidesDoc}
           sceneNumber={activeScene?.sceneNumber ?? null}
@@ -254,6 +269,10 @@ export function SidesDrawer({ mode = 'drawer' }: { mode?: 'drawer' | 'full' }) {
           )}
         </div>
       )}
+      {sheetShown && (
+        <CallSheetView attached={attached} scene={activeScene} zoomPct={sheetZoom} tool={markupTool} strokes={strokesByScene} onAddStroke={addStroke} onPage={setSheetInk} />
+      )}
+      </div>
     </aside>
   );
 }

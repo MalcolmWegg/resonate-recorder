@@ -61,7 +61,7 @@ export function UpdateRuntimeCard() {
             type="button"
             onClick={() => void toggleStrictNda()}
             className={`hw-key px-3 min-h-[40px] text-[11px] ${
-              strictNdaMode ? 'border-status-amber text-status-amber' : ''
+              strictNdaMode ? 'border-status-warn text-status-warn' : ''
             }`}
           >
             {strictNdaMode ? 'STRICT NDA MODE: ON' : 'STRICT NDA MODE: OFF'}
@@ -78,7 +78,7 @@ export function UpdateRuntimeCard() {
           <div className="flex items-center gap-2">
             <span className="font-bold">UPDATE CHECK (Q27)</span>
             {hasUpdate && (
-              <span className="px-2 py-0.5 bg-status-amber text-black font-bold text-[10px]">
+              <span className="px-2 py-0.5 bg-status-warn text-black font-bold text-[10px]">
                 UPDATE AVAILABLE: v{updateStatus.latestVersion}
               </span>
             )}
@@ -91,7 +91,7 @@ export function UpdateRuntimeCard() {
             <button
               type="button"
               onClick={() => openPage(updateStatus.releaseUrl ?? '')}
-              className="hw-key px-3 min-h-[38px] text-[11px] border-status-amber text-status-amber"
+              className="hw-key px-3 min-h-[38px] text-[11px] border-status-warn text-status-warn"
             >
               OPEN DOWNLOAD PAGE
             </button>
@@ -100,7 +100,7 @@ export function UpdateRuntimeCard() {
             type="button"
             onClick={toggleUpdateCheck}
             className={`hw-key px-2.5 min-h-[38px] text-[11px] ${
-              updateCheckEnabled ? 'border-status-green text-status-green' : 'text-text-secondary'
+              updateCheckEnabled ? 'border-status-ok text-status-ok' : 'text-text-secondary'
             }`}
           >
             {updateCheckEnabled ? 'CHECK ON REQUEST' : 'AIR-GAPPED: OFF'}

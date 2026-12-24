@@ -11,7 +11,7 @@ export function SpeechPackCard() {
     <div className="bg-bg-panel border border-border-hard p-3 flex flex-col gap-2.5 font-mono text-xs">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="font-bold text-border-active uppercase">SPEECH RECOGNITION</span>
-        <span className={`px-2 py-0.5 border text-[10px] ${pack?.installed ? 'border-status-green text-status-green' : 'border-border-soft text-text-secondary'}`}>
+        <span className={`px-2 py-0.5 border text-[10px] ${pack?.installed ? 'border-status-ok text-status-ok' : 'border-border-soft text-text-secondary'}`}>
           {pack?.installed ? 'INSTALLED ✓' : pack?.supported === false ? 'NOT FOR THIS COMPUTER' : 'NOT INSTALLED'}
         </span>
       </div>
@@ -21,7 +21,7 @@ export function SpeechPackCard() {
           download of about 60 MB, after that it works without internet. Nothing you record leaves this computer.
         </div>
         {pack?.installed ? (
-          <button type="button" onClick={() => void remove()} className="hw-key px-3 min-h-[38px] text-[11px] border-status-red text-status-red">
+          <button type="button" onClick={() => void remove()} className="hw-key px-3 min-h-[38px] text-[11px] border-status-rec text-status-rec">
             REMOVE
           </button>
         ) : (

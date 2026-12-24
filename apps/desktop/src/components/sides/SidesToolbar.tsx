@@ -7,6 +7,9 @@ interface SidesToolbarProps {
   activeSceneNumber: string;
   hasPdf: boolean;
   showPdf: boolean;
+  hasCallSheet: boolean;
+  callSheetOpen: boolean;
+  onToggleCallSheet: () => void;
   sidesZoomPct: number;
   autoFollowEnabled: boolean;
   autoFollowManualPaused: boolean;
@@ -27,6 +30,9 @@ export function SidesToolbar({
   activeSceneNumber,
   hasPdf,
   showPdf,
+  hasCallSheet,
+  callSheetOpen,
+  onToggleCallSheet,
   sidesZoomPct,
   autoFollowEnabled,
   autoFollowManualPaused,
@@ -63,9 +69,20 @@ export function SidesToolbar({
               type="button"
               onClick={onToggleShowPdf}
               className="hw-key px-1.5 py-0.5 text-[9px] text-text-secondary"
-              title={showPdf ? 'Show the text that was read from the PDF' : 'Show the original pages, call sheet included'}
+              title={showPdf ? 'Show the text that was read from the PDF' : 'Show the original pages'}
             >
               {showPdf ? 'TEXT PAGE' : 'ORIGINAL PDF'}
+            </button>
+          )}
+          {hasCallSheet && (
+            <button
+              type="button"
+              aria-pressed={callSheetOpen}
+              onClick={onToggleCallSheet}
+              title="Look something up on the call sheet; the script stays where it is"
+              className={`hw-key px-1.5 py-0.5 text-[9px] font-bold ${callSheetOpen ? 'border-border-active text-border-active' : 'text-text-primary'}`}
+            >
+              CALL SHEET
             </button>
           )}
           <button

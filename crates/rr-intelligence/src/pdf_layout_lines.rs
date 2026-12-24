@@ -1,5 +1,7 @@
 //! Line building and screenplay-column rendering for positioned PDF glyphs.
 
+use crate::sides_parser::{is_scene_number, is_slug};
+
 /// One visible glyph in page space (points, y grows upward).
 #[derive(Debug, Clone, Copy)]
 pub struct Glyph {
@@ -91,14 +93,6 @@ pub fn build_lines(glyphs: &[Glyph]) -> Vec<Line> {
         .collect()
 }
 
-fn is_scene_number(text: &str) -> bool {
-    let t = text.trim_end_matches('.');
-    !t.is_empty()
-        && t.len() <= 5
-        && t.starts_with(|c: char| c.is_ascii_digit())
-        && t.chars().all(|c| c.is_ascii_alphanumeric())
-}
-
 fn is_marker(text: &str) -> bool {
     text == "*" || is_scene_number(text)
 }
@@ -108,7 +102,9 @@ fn body_spans(line: &Line) -> (Option<&Span>, &[Span], Option<&Span>) {
     let mut spans: &[Span] = &line.spans;
     let mut lead = None;
     let mut trail = None;
-    if spans.len() >= 2 && is_scene_number(&spans[0].text) {
+    // A name that is a number, with a revision mark behind it, is no scene number.
+    let only_mark = spans.len() == 2 && spans[1].text == "*";
+    if spans.len() >= 2 && !only_mark && is_scene_number(&spans[0].text) {
         lead = spans.first();
         spans = &spans[1..];
     }
@@ -141,12 +137,15 @@ pub fn render_page(lines: &[Line], cw: f64) -> Option<String> {
         .map(|w| w[0].y - w[1].y)
         .filter(|d| *d > 0.5)
         .collect();
+    if is_table(lines) {
+        return None;
+    }
     let line_h = median(steps).unwrap_or(cw * 2.0);
 
     let mut out: Vec<(usize, String)> = Vec::new();
     let mut dual_split: Option<f64> = None;
     let mut prev_y: Option<f64> = None;
-    for line in lines {
+    for (i, line) in lines.iter().enumerate() {
         if prev_y.is_some_and(|py| py - line.y > line_h * 1.6) {
             out.push((0, String::new()));
             dual_split = None;
@@ -160,11 +159,16 @@ pub fn render_page(lines: &[Line], cw: f64) -> Option<String> {
             text.push_str(&l.text);
             text.push(' ');
         }
-        if body.len() >= 2 && (indent >= 5 || dual_split.is_some()) {
+        if body.len() >= 2 && indent >= 5 {
             let split = (first.x + body[1].x) / 2.0;
-            if indent >= 5 && is_cue_text(&first.text) && is_cue_text(&body[1].text) {
+            if is_cue_text(&first.text)
+                && is_cue_text(&body[1].text)
+                && has_two_columns(&lines[i + 1..], split)
+            {
                 dual_split = Some(split);
             }
+        }
+        if body.len() >= 2 && dual_split.is_some() {
             text.push_str(&first.text);
             text.push_str("  //  ");
             let rest: Vec<&str> = body[1..].iter().map(|s| s.text.as_str()).collect();
@@ -193,10 +197,29 @@ pub fn render_page(lines: &[Line], cw: f64) -> Option<String> {
     Some(rendered.join("\n"))
 }
 
-/// Most common start of long body text: the action margin.
+/// Two speakers side by side talk in two columns; two titles on one row do not.
+fn has_two_columns(below: &[Line], split: f64) -> bool {
+    below.iter().take(2).any(|l| {
+        let (_, body, _) = body_spans(l);
+        body.first().is_some_and(|s| s.x < split) && body.iter().any(|s| s.x >= split)
+    })
+}
+
+/// Call sheets, crew lists and schedules: more rows than a script page holds, or most rows
+/// in several columns.
+fn is_table(lines: &[Line]) -> bool {
+    const SCRIPT_ROWS: usize = 62;
+    let wide = lines.iter().filter(|l| body_spans(l).1.len() >= 3).count();
+    lines.len() > SCRIPT_ROWS || (lines.len() >= 12 && wide * 4 >= lines.len())
+}
+
+/// Most common start of long body text: the action margin. Headers and footers have their own.
 fn action_margin(lines: &[Line], cw: f64) -> f64 {
+    let top = lines.first().map_or(0.0, |l| l.y);
+    let bottom = lines.last().map_or(0.0, |l| l.y);
     let starts: Vec<f64> = lines
         .iter()
+        .filter(|l| top - l.y >= cw * 5.5 && l.y - bottom >= cw * 2.0)
         .filter_map(|l| {
             let (_, body, _) = body_spans(l);
             // Dialogue is at most ~35 characters wide; longer rows are action or headings.
@@ -225,21 +248,24 @@ fn action_margin(lines: &[Line], cw: f64) -> f64 {
 
 /// A screenplay page has a scene heading, a cue followed by dialogue, or action prose.
 fn looks_like_script(out: &[(usize, String)]) -> bool {
-    let heading = out.iter().any(|(_, t)| {
-        let up = t.to_uppercase();
-        up.split_whitespace()
-            .take(2)
-            .any(|w| matches!(w, "INT." | "EXT." | "INT./EXT." | "I/E."))
-    });
+    /// More headings than this on a page where nobody speaks: a list of scenes.
+    const MOST_HEADINGS: usize = 7;
+    let headings = out
+        .iter()
+        .filter(|(_, t)| t.split_whitespace().take(2).any(is_slug))
+        .count();
     let cue = out.windows(2).any(|w| {
         (15..=32).contains(&w[0].0)
             && is_cue_text(&w[0].1)
             && !w[1].1.is_empty()
             && (6..=18).contains(&w[1].0)
     });
+    if headings > MOST_HEADINGS && !cue {
+        return false;
+    }
     let prose = out
         .iter()
         .filter(|(i, t)| *i == 0 && t.chars().count() >= 40 && t.chars().any(|c| c.is_lowercase()))
         .count();
-    heading || cue || prose >= 4
+    headings > 0 || cue || prose >= 4
 }

@@ -1,23 +1,12 @@
 //! Courier Screenplay Sides parser: 2-up text splitting, watermark stripping, revision `*`
 //! & color detection, Scene/Character/Dialogue/Action AST, and Q51 Dual Dialogue extraction.
 
-use std::collections::HashMap;
-
 use crate::error::{IntelligenceError, Result};
 use crate::pdf_extract::extract_pdf_text;
 use crate::pdf_layout::read_pdf_layout;
 use crate::sides_blocks::{continues_previous, strip_revision_asterisk, Reader};
-use crate::sides_model::{RevisionColor, ScriptElement, SidesDocument, SidesScene};
-
-/// Known production watermark phrases stripped automatically (`SIDES_INTEGRATION.md` §1).
-const WATERMARK_PHRASES: &[&str] = &[
-    "DO NOT COPY",
-    "DO NOT DISTRIBUTE",
-    "CONFIDENTIAL",
-    "PROPERTY OF",
-    "WATERMARK",
-    "FOR INTERNAL USE ONLY",
-];
+use crate::sides_clean::clean_pages;
+use crate::sides_model::{ScriptElement, SidesDocument, SidesScene};
 
 /// Parse either raw PDF bytes (`%PDF-...`) or plain Courier screenplay text into a `SidesDocument`.
 pub fn parse_sides_bytes(title: impl Into<String>, bytes: &[u8]) -> Result<SidesDocument> {
@@ -118,16 +107,37 @@ fn split_two_up_line(line: &str) -> Option<(String, String)> {
     None
 }
 
+/// Heading given to lines printed before the first scene heading.
+const OPENING: &str = "OPENING";
+
+fn put_back(scenes: &mut Vec<SidesScene>, scene: SidesScene, at: &mut Option<usize>) {
+    let at = at.take().unwrap_or(scenes.len()).min(scenes.len());
+    scenes.insert(at, scene);
+}
+
+/// Number for a heading printed without one: its place in the script.
+fn free_number(scenes: &[SidesScene]) -> String {
+    let mut n = scenes.iter().filter(|s| s.heading != OPENING).count() + 1;
+    while scenes
+        .iter()
+        .any(|s| s.heading != OPENING && s.scene_number == n.to_string())
+    {
+        n += 1;
+    }
+    n.to_string()
+}
+
 fn parse_sides_pages(title: impl Into<String>, pages: &[String], two_up: bool) -> SidesDocument {
-    let (cleaned_lines, watermarks_stripped, revision_color) = clean_and_strip_watermarks(pages);
+    let (cleaned_lines, watermarks_stripped, revision_color) = clean_pages(pages);
     let mut scenes: Vec<SidesScene> = Vec::new();
     let mut current_scene = SidesScene {
         scene_number: "1".to_owned(),
-        heading: "OPENING".to_owned(),
+        heading: OPENING.to_owned(),
         revised: false,
         elements: Vec::new(),
     };
     let mut has_explicit_scene = false;
+    let mut resume_at: Option<usize> = None;
     let mut elem_counter = 0usize;
     let mut next_id = || {
         elem_counter += 1;
@@ -146,11 +156,30 @@ fn parse_sides_pages(title: impl Into<String>, pages: &[String], two_up: bool) -
 
         if let Some((scene_num, heading)) = parse_scene_heading(trimmed) {
             if has_explicit_scene || !current_scene.elements.is_empty() {
-                scenes.push(current_scene);
+                put_back(&mut scenes, current_scene, &mut resume_at);
             }
             has_explicit_scene = true;
+            let number = scene_num.unwrap_or_else(|| free_number(&scenes));
+            if let Some(at) = scenes
+                .iter()
+                .position(|s| s.scene_number == number && s.heading != OPENING)
+            {
+                // The scene goes on further back (or is printed twice): one scene, its
+                // heading repeated as a line. Every screen finds a scene by its number.
+                current_scene = scenes.remove(at);
+                resume_at = Some(at);
+                current_scene.elements.push(ScriptElement::Action {
+                    id: next_id(),
+                    text: heading,
+                    revised,
+                });
+                continue;
+            }
+            if let Some(opening) = scenes.iter_mut().find(|s| s.scene_number == number) {
+                opening.scene_number = "0".to_owned();
+            }
             current_scene = SidesScene {
-                scene_number: scene_num,
+                scene_number: number,
                 heading,
                 revised,
                 elements: Vec::new(),
@@ -190,7 +219,8 @@ fn parse_sides_pages(title: impl Into<String>, pages: &[String], two_up: bool) -
             continue;
         }
 
-        let (text, revised) = rd.read_action(trimmed, revised);
+        let one_line = trimmed.split_whitespace().collect::<Vec<_>>().join(" ");
+        let (text, revised) = rd.read_action(&one_line, revised);
         current_scene.elements.push(ScriptElement::Action {
             id: next_id(),
             text,
@@ -199,7 +229,7 @@ fn parse_sides_pages(title: impl Into<String>, pages: &[String], two_up: bool) -
     }
 
     if !current_scene.elements.is_empty() || has_explicit_scene {
-        scenes.push(current_scene);
+        put_back(&mut scenes, current_scene, &mut resume_at);
     }
 
     SidesDocument {
@@ -212,101 +242,52 @@ fn parse_sides_pages(title: impl Into<String>, pages: &[String], two_up: bool) -
     }
 }
 
-fn clean_and_strip_watermarks(pages: &[String]) -> (Vec<String>, usize, RevisionColor) {
-    let mut rev_color = RevisionColor::White;
-    let mut stripped = 0usize;
-
-    // Count exact trimmed lines appearing across >= 2 pages (repeated headers/footers/watermarks).
-    let mut page_freq: HashMap<String, usize> = HashMap::new();
-    if pages.len() >= 2 {
-        for page in pages {
-            let mut seen = Vec::new();
-            for line in page.lines() {
-                let key = line.trim().to_uppercase();
-                if !key.is_empty() && !seen.contains(&key) {
-                    seen.push(key.clone());
-                    *page_freq.entry(key).or_insert(0) += 1;
-                }
-            }
-        }
+/// `INT.`, `EXT.`, `INT./EXT.`, `INT/EXT`, `I/E.` and the like.
+pub(crate) fn is_slug(token: &str) -> bool {
+    let bare = token.to_uppercase().replace('.', "");
+    match bare.as_str() {
+        "INT" | "EXT" => token.ends_with('.'),
+        "INT/EXT" | "EXT/INT" | "I/E" | "E/I" => true,
+        _ => false,
     }
-
-    let mut out = Vec::new();
-    for page in pages {
-        for raw in page.lines() {
-            let trimmed = raw.trim();
-            if trimmed.is_empty() {
-                out.push(String::new());
-                continue;
-            }
-            let up = trimmed.to_uppercase();
-            if up.contains("REV") || up.contains("DRAFT") || up.contains("PAGES") {
-                if let Some(c) = RevisionColor::from_header_text(&up) {
-                    rev_color = c;
-                    stripped += 1;
-                    continue;
-                }
-            }
-            if WATERMARK_PHRASES.iter().any(|w| up.contains(w))
-                || is_page_marker(&up)
-                || (pages.len() >= 2
-                    && page_freq.get(&up).copied().unwrap_or(0) >= 2
-                    && !is_character_cue(trimmed)
-                    && parse_scene_heading(trimmed).is_none())
-            {
-                stripped += 1;
-                continue;
-            }
-            out.push(raw.to_owned());
-        }
-        out.push(String::new());
-    }
-    (out, stripped, rev_color)
 }
 
-fn is_page_marker(up: &str) -> bool {
-    if up == "(MORE)" || up == "CONTINUED:" || up.starts_with("CONTINUED:") {
-        return true;
-    }
-    let no_dot = up.trim_end_matches('.');
-    !no_dot.is_empty() && no_dot.len() <= 4 && no_dot.chars().all(|c| c.is_ascii_digit())
-}
-
-pub(crate) fn parse_scene_heading(line: &str) -> Option<(String, String)> {
-    let up = line.to_uppercase();
-    let tokens: Vec<&str> = up.split_whitespace().collect();
+/// The number (if one is printed) and text of a scene heading.
+pub(crate) fn parse_scene_heading(line: &str) -> Option<(Option<String>, String)> {
+    let tokens: Vec<&str> = line.split_whitespace().collect();
     if tokens.len() < 2 {
         return None;
     }
-    let slug_markers = ["INT.", "EXT.", "INT./EXT.", "I/E."];
-    if slug_markers.contains(&tokens[0]) {
-        let last = tokens[tokens.len() - 1];
-        let scene_num = if is_scene_num_token(last) {
-            last.to_owned()
-        } else {
-            "1".to_owned()
-        };
-        return Some((scene_num, line.to_owned()));
+    let last = tokens[tokens.len() - 1];
+    if is_slug(tokens[0]) {
+        let number = is_scene_number(last).then(|| last.to_uppercase());
+        return Some((number, line.to_owned()));
     }
-    if is_scene_num_token(tokens[0]) && slug_markers.contains(&tokens[1]) {
-        let scene_num = tokens[0].to_owned();
-        let heading_end = if tokens.len() > 2 && tokens[tokens.len() - 1] == tokens[0] {
-            line.rfind(tokens[0]).unwrap_or(line.len())
+    if is_scene_number(tokens[0]) && is_slug(tokens[1]) {
+        let end = if tokens.len() > 2 && last == tokens[0] {
+            line.rfind(last).unwrap_or(line.len())
         } else {
             line.len()
         };
-        let heading = line[tokens[0].len()..heading_end].trim().to_owned();
-        return Some((scene_num, heading));
+        let start = line.find(tokens[1]).unwrap_or(0).min(end);
+        return Some((
+            Some(tokens[0].to_uppercase()),
+            line[start..end].trim().to_owned(),
+        ));
     }
     None
 }
 
-fn is_scene_num_token(tok: &str) -> bool {
-    let clean = tok.trim_matches(|c: char| c == '.' || c == '#');
-    !clean.is_empty()
-        && clean.len() <= 6
-        && clean.chars().next().is_some_and(|c| c.is_ascii_digit())
-        && clean.chars().all(|c| c.is_ascii_alphanumeric())
+/// `12`, `12A`, `A29`, `8.24`, `108-12`, with or without a full stop or `#` around it.
+pub(crate) fn is_scene_number(token: &str) -> bool {
+    let t = token.trim_matches(|c: char| c == '.' || c == '#');
+    let digits = t.trim_start_matches(|c: char| c.is_ascii_uppercase());
+    t.len() <= 8
+        && t.len() - digits.len() <= 2
+        && digits.starts_with(|c: char| c.is_ascii_digit())
+        && digits
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-')
 }
 
 fn parse_dual_character_header(line: &str) -> Option<(String, String)> {
@@ -329,7 +310,9 @@ pub(crate) fn is_character_cue(line: &str) -> bool {
         return false;
     }
     let base = clean_character_name(t);
+    // Two texts with a wide gap between them are a title card, not a name.
     !base.is_empty()
+        && !base.contains("  ")
         && base.chars().any(|c| c.is_ascii_alphabetic())
         && base
             .chars()
@@ -343,4 +326,10 @@ pub(crate) fn clean_character_name(raw: &str) -> String {
         .trim_end_matches('^')
         .trim()
         .to_uppercase()
+}
+
+/// A character known by a number ("11"). Only its place on the page tells it from a page number.
+pub(crate) fn is_number_name(line: &str) -> bool {
+    let base = clean_character_name(line);
+    !base.is_empty() && base.len() <= 4 && base.chars().all(|c| c.is_ascii_digit())
 }

@@ -47,7 +47,7 @@ export interface TranscriptSegmentItem {
   text: string;
   confidence: number;
   /** Absent when only the time of the whole phrase is known. */
-  words?: { startSec: number; endSec: number; text: string }[];
+  words?: { startSec: number; endSec: number; text: string; timecode?: string }[];
 }
 
 /** `transcript-ready` payload from the post-take Whisper worker. */

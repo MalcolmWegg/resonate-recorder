@@ -73,7 +73,7 @@ export function MixerFaderStrip({ track }: MixerFaderStripProps) {
       style={{ borderTopWidth: '3px', borderTopColor: stripeColor }}
       aria-label={`Mixer Strip ${track.name}`}
     >
-      <div className="px-1.5 py-1 border-b border-border-hard/70 bg-bg-surface">
+      <div className="px-1.5 py-1 border-b border-border-hard/70 bg-bg-raised">
         <div className="flex items-center justify-between text-[9px] text-text-muted">
           <span className="flex items-center gap-1">
             <span>TRK {String(track.index + 1).padStart(2, '0')}</span>
@@ -201,7 +201,7 @@ export function MixerFaderStrip({ track }: MixerFaderStripProps) {
         </div>
       </div>
 
-      <div className="text-center text-[10px] font-bold tabular-nums py-0.5 bg-bg-surface border-t border-border-hard/70 text-text-primary">
+      <div className="text-center text-[10px] font-bold tabular-nums py-0.5 bg-bg-raised border-t border-border-hard/70 text-text-primary">
         {faderDb <= -59.5 ? '-∞ dB' : `${faderDb > 0 ? '+' : ''}${faderDb.toFixed(1)} dB`}
       </div>
 

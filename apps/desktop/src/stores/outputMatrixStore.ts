@@ -151,7 +151,7 @@ export const useOutputMatrixStore = create<OutputMatrixStore>((set, get) => ({
       channels: 16,
       sampleRate: 48000,
       isDefault: true,
-      backend: 'WASAPI / ASIO',
+      backend: 'System',
     },
   ],
 

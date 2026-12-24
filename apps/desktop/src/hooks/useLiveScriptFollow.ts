@@ -55,6 +55,9 @@ export function useLiveScriptFollow(): void {
     const script = useIntelligenceStore.getState().sidesDoc;
     const active = resolveActiveScene(script, null, scene);
     if (!active) return undefined;
+    // It starts from the slate and has heard nothing yet, so what was heard before goes away.
+    useIntelligenceStore.setState({ sidesHeardScene: null });
+    useIntelligenceStore.getState().setActiveElement(null, [], [], null);
     const lines = script.scenes.flatMap(spokenLines);
     let cancelled = false;
     let unlisten: (() => void) | null = null;

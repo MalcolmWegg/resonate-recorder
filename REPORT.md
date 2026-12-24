@@ -297,8 +297,41 @@ Five separate reviews of the desktop app (recording, timecode, outputs, screens,
 22. The speech download used the computer's `tar`, which cannot read this format on older Windows versions. The app now unpacks it itself, shows how far the download is, and gives up on a dead line.
 23. The original PDF was a bare viewer without the script's marks, and pages without script (call sheet, cover, scans) were dropped or refused.
 
+*Real sides (35 PDFs of several productions, read on this server only)*
+24. Most script lines had no mark in 3 files: the made-up heading for lines before the first scene was looked for on the page and found in the dialogue.
+25. A scene number that comes twice hid the first or the second half of the scene. It is now one scene, marked at both places.
+26. Scene headings such as 8.24, A29 and INT/EXT. were not recognised (96 headings in 9 files).
+27. Call sheet pages were read as script (about 450 lines), and so was a list of scenes.
+28. Lines that come twice were taken for page headers and deleted, real speeches among them; so was speech with the word "confidential".
+29. A long page header set the left margin, and the whole script page was dropped.
+30. Two titles on one row became dual dialogue.
+31. A character called by a number lost the name, and the speech went to the one before.
+32. A heading or line found in the wrong place (call sheet, second copy of a page) cost whole pages their marks. The places are now chosen so that they agree with the order of the script.
+33. Letters of neighbouring words were mixed up in bold headings: the PDF library misreads fonts that give one width for a range of letters. The table is now put into the form it reads.
+
+Found with real clicks in the app (Linux and Windows):
+
+34. The waveform could not be seen until it had played, and about 30 other see-through or misnamed colours were missing. A test now checks that every colour used exists.
+35. The sides said "Opening the PDF" for ever when nothing was loaded.
+36. A take link played from the beginning of the phrase, up to 11 s before the line, and several lines had the same timecode. It now starts at the first word of the line, with the timecode of that word. Links saved before are corrected.
+37. Linux: an output that is in use was called "not found".
+38. A failed speech download was called "invalid storage config" and gave no reason.
+39. After installing speech recognition an older take still said that it was not installed.
+40. "Recording silence on unpatched track(s)" stayed after STOP.
+41. A script line was lit before anybody spoke: after an import, and when auto-follow was turned on.
+42. Auto-follow that was turned on again stayed on the scene heard last instead of the one on the slate.
+43. The speech download counted to "70 of about 60 MB".
+44. Portable version: the window's own data (layout, cue points, ink on the sides) stayed behind in the computer's AppData folder. It now lies in `resonate-data/window`.
+45. Cue points were kept under the take ID, and every show starts at tk-0001: they could turn up on a take of another show (new in this round, never released).
+46. Settings and the quick start named ASIO, but the published Windows build has none.
+47. ASIO with an output on the same driver: blocks that came 4 to 8 ms late were taken for lost sound, and silence was put into a take that was complete (about 20 times a minute). ASIO now waits 2 s and counts whole blocks only.
+48. On a 1366 x 768 screen at 125 % the headphone level and DIM in the mixer were below the edge, out of reach.
+
 **Asked for by Malcolm**
-- The original PDF pages are now the normal view, call sheet and cover included. The spoken line, take links, cues, track colours and ink lie on the page itself; the extracted text is one key away.
+- Space stops a take only with a double tap; one tap still records. F9 and Ctrl + Space stop with one press.
+- Cue points 1-9 in recorded takes (set, play, clear; kept after a restart), show cues on 1-9, keys to play and move, and keys for the screens, sides, auto-follow, take list and circled take. All are in the list under F1.
+- The call sheet is apart from the script: its pages are taken out of the sides and lie behind the CALL SHEET key, over the script, which stays where it is and goes on following. A call sheet that comes as its own PDF goes behind the same key and never replaces the sides.
+- The original PDF pages are now the normal view. The spoken line, take links, cues, track colours and ink lie on the page itself; the extracted text is one key away.
 - PLAYBACK shows the recorded takes with the transcript above the waveform; a click on a word jumps to it.
 - REPORTS & DPC: the pre-flight check is a bar at the bottom, FFT and waterfall fill the rest. The waterfall shows 5 s to 10 min, can be changed at any time, and never hides a short sound at a slow setting.
 

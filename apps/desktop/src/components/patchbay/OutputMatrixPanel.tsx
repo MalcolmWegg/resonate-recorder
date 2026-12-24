@@ -75,7 +75,7 @@ export function OutputMatrixPanel() {
       {/* Bus -> Physical Hardware Outputs 1..16 Crosspoint Table */}
       <div className="flex-1 min-h-0 overflow-auto border border-border-hard bg-bg-panel">
         <table className="w-full border-collapse font-mono text-xs">
-          <thead className="sticky top-0 z-10 bg-bg-surface border-b border-border-hard">
+          <thead className="sticky top-0 z-10 bg-bg-raised border-b border-border-hard">
             <tr>
               <th className="text-left px-3 py-2 text-text-secondary border-r border-border-hard min-w-[190px]">
                 OUTPUT BUS / LEVEL

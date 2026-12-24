@@ -47,7 +47,7 @@ export function TrackTable() {
     >
       <MeterScaleHeader />
       {isReordered && (
-        <div className="flex items-center justify-between px-2 py-0.5 bg-bg-surface border-b border-border-hard font-mono text-[10px]">
+        <div className="flex items-center justify-between px-2 py-0.5 bg-bg-raised border-b border-border-hard font-mono text-[10px]">
           <span className="text-status-accent">
             CUSTOM DISPLAY ORDER ACTIVE (BWF poly WAV channel order remains fixed 1..{tracks.length})
           </span>

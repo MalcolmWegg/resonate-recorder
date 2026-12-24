@@ -230,7 +230,7 @@ export function ShowPlaybackPanel() {
           </div>
 
           <div className="flex flex-col gap-1 overflow-y-auto">
-            {showCues.map((c) => {
+            {showCues.map((c, i) => {
               const active = c.id === activeCue?.id;
               return (
                 <button
@@ -243,7 +243,10 @@ export function ShowPlaybackPanel() {
                       : 'bg-bg-inset border-border-soft text-text-secondary'
                   }`}
                 >
-                  <span className="font-bold truncate">{c.title}</span>
+                  {i < 9 && (
+                    <kbd title={`Key ${i + 1} plays this cue`} className="mr-2 px-1.5 border border-border-active text-border-active text-[11px]">{i + 1}</kbd>
+                  )}
+                  <span className="font-bold truncate mr-auto">{c.title}</span>
                   <span className="text-[11px] text-text-muted tabular-nums ml-2 shrink-0">
                     {c.bpm ?? '—'} BPM • {formatDur(c.durationSec)}
                   </span>

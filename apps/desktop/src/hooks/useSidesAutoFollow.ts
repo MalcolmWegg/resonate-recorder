@@ -33,14 +33,16 @@ export function useSidesAutoFollow(): void {
     const steps = buildFollowSteps(active, tracks);
     if (steps.length === 0) return undefined;
     let state: FollowState = initialFollowState();
-    let lastIdx = -1;
+    let lastIdx: number | null = null;
     let lastSample = 0;
     const publish = () => {
-      if (state.stepIdx === lastIdx) return;
-      lastIdx = state.stepIdx;
-      const step = steps[state.stepIdx];
-      const next = nextSpeakerLabel(steps, state.stepIdx, tracks);
-      useIntelligenceStore.getState().setActiveElement(step.elementId, step.trackIndices, next.tracks, next.label);
+      // Until the first speaker is heard no line is lit, only who comes next.
+      const idx = state.heard ? state.stepIdx : -1;
+      if (idx === lastIdx) return;
+      lastIdx = idx;
+      const step = steps[idx];
+      const next = nextSpeakerLabel(steps, idx, tracks);
+      useIntelligenceStore.getState().setActiveElement(step?.elementId ?? null, step?.trackIndices ?? [], next.tracks, next.label);
     };
     publish();
     return subscribeMeterFrames((frame) => {
