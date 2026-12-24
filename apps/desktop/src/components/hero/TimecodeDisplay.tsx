@@ -55,7 +55,9 @@ export function TimecodeDisplay() {
       onClick={() => openPanel(true)}
       className="flex flex-1 items-center gap-3 px-3 py-1 bg-bg-inset border border-border-hard whitespace-nowrap text-left cursor-pointer hover:border-border-active"
     >
-      <div className="flex flex-col justify-center">
+      {/* The digits change all the time. A press that begins on text which is gone at its end is no
+          click in WebKit, so the presses go to the key itself. */}
+      <div className="flex flex-col justify-center pointer-events-none">
         <div
           ref={tcRef}
           data-testid="hero-timecode"
@@ -75,7 +77,7 @@ export function TimecodeDisplay() {
           </span>
         </div>
       </div>
-      <div className="flex flex-col justify-center gap-1 self-stretch border-l border-border-soft pl-2.5">
+      <div className="flex flex-col justify-center gap-1 self-stretch border-l pointer-events-none border-border-soft pl-2.5">
         <span
           className={`min-w-[84px] text-center font-mono text-[11px] font-bold px-1.5 py-0.5 border ${
             tcLocked

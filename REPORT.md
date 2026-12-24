@@ -352,12 +352,15 @@ Found by a search through the code (after 0.1.5, never released unless it says s
 68. Loud positive samples (above half of full scale) were written one step of 24 bit too low, in every take. Not audible (about -138 dB), but not what the converter gave. 16 bit had the same.
 69. Splitting a take into mono files, joining parts and merging by timecode repeated the sound: from more than 4096 samples on, the files were many times too long. No key in the app had led there before the wrap pack.
 70. The `.mhl` list of the storage crate was not valid by the official format, and its Catch-Up could copy a damaged main file over a good backup, copied deleted takes as well, and made a folder on the system drive if the backup drive was missing. No key in the app had led there before either.
+71. On Linux and macOS a click on the digits of the big timecode did nothing (0 of 20); beside them it opened the panel. The digits change all the time, and a press on text that is gone at its end is no click there.
+72. rr-daemon (not part of the desktop app) lost sound when takes followed each other: STOP closed and read back both files on the thread that also empties the input, and what piled up went into the next take. Ten takes of a second in a row lost 470,272 frames, now none; both drives are closed at the same time. This was the `chaos_ct111_a_stress` drop. Its memory check now tells a leak from one step of the disk queue: 30 takes, flat after 13.
 
 **Asked for by Malcolm**
 - After 0.1.5: **a closed roll delivers itself.** NEW ROLL writes PDF, CSV, ALE and RPP and the checksum lists `.mhl` and `.sha256` into the roll's folder on every drive, after reading every file back. An edit or another take later brings them up to date.
 - After 0.1.5: **a backup drive that was away gets the takes it missed**, by itself, read back. What was in their place is kept in `_Replaced`.
 - After 0.1.5: **SAFE EJECT** and **WRAP PACK** in REPORTS & DPC. All of this waits as soon as a take rolls.
 - After 0.1.5: **FIND WHAT STUTTERS** in REPORTS & DPC (Windows). It asks for administrator rights, measures for a moment, and names the driver that holds the computer up longest, with advice. Not possible while recording. Only a helper runs as administrator, never the recorder.
+- After 0.1.5: **AUTO-ROLL**, in the timecode panel, with a badge beside the timecode: a take begins when the timecode of the camera starts, with the pre-roll before its first frame, and ends 2 s after it stops. Timecode that runs already starts nothing, STOP works as always, and a take begun by hand is only ended by hand.
 - After 0.1.5: **a marker `REC START`** in the file where REC was pressed, when there is a pre-roll. On the exact sample, on every drive, kept when notes are changed.
 - After 0.1.5: **battery in the title bar**, only on a computer that has one (a UPS that Windows can read counts too). Red alarm when the supply goes, at 25 % and at 10 %. When Windows goes to sleep because the battery is empty, the take is closed first.
 - After 0.1.5: **INSTALL UPDATE** in Settings. After a second press the app fetches the installer from the release page, checks size and SHA-256, starts it, closes, and is opened again by it. Refused while recording, and no take can start once the installer is about to run. Copies that were not installed (portable, Linux, macOS) still get the download page.
@@ -371,7 +374,6 @@ Found by a search through the code (after 0.1.5, never released unless it says s
 - REPORTS & DPC: the pre-flight check is a bar at the bottom, FFT and waterfall fill the rest. The waterfall shows 5 s to 10 min, can be changed at any time, and never hides a short sound at a slow setting.
 
 **Not explained**
-- `chaos_ct111_a_stress` (rr-daemon, not part of the desktop app) drops samples in about 1 of 10 runs, on the previous commit too, from disk and from memory.
 - One LTC OUT frame was skipped once at 25 fps on Linux; 16 repeats, old and new build, were clean.
 
 **Verified**

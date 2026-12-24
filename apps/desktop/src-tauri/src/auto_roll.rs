@@ -274,6 +274,10 @@ impl DesktopEngine {
                 }
             },
             Some(Do::Stop) => {
+                if !self.tc.back_in_take {
+                    // The camera was cut. That is no loss to write into the sound report.
+                    self.tc.lost_in_take = false;
+                }
                 // What went wrong is on the screen already.
                 let _ = self.stop_record();
                 self.bump_state_rev();

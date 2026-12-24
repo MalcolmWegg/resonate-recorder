@@ -291,7 +291,7 @@ across restarts. Works in every timecode mode: the LTC input is the trigger, wha
   patched, when the program opens or after a STOP by hand is waited out (`AUTO-ROLL WAITS`). It has to
   stand still for 500 ms first. A frozen timecode counts as standing still.
 - **Pre-roll** counts back from the first timecode frame, not from the moment the 500 ms are over.
-  The `cue ` marker is on that first frame.
+  The `cue ` marker is on that frame, or one later: the very first one is sometimes needed to lock on.
 - **A take begun by hand is only ended by hand.** STOP during an automatic take works as always.
 - **A start that fails** (no drive, no armed track) puts a red banner up and is tried again every
   second for as long as the timecode runs.

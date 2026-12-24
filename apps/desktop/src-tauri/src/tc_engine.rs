@@ -170,6 +170,8 @@ pub struct TcEngine {
     rolling: bool,
     /// LTC dropped out while the current take was rolling (Q7 sound report note).
     pub lost_in_take: bool,
+    /// ... and came back before its end: a hole, not the camera that was cut.
+    pub back_in_take: bool,
     /// How far LTC has moved away from the rolling take (samples), and the capture frame at
     /// which it did. The file cannot follow.
     jump: Option<(f64, u64)>,
@@ -209,6 +211,7 @@ impl TcEngine {
             rec_clock: None,
             rolling: false,
             lost_in_take: false,
+            back_in_take: false,
             jump: None,
             moved: false,
             sound: RunClock::new(0.0, pos),
@@ -509,6 +512,7 @@ impl TcEngine {
         if was && !self.following && self.rolling {
             self.lost_in_take = true;
         }
+        self.back_in_take |= self.lost_in_take && self.following;
     }
 
     /// TC position of capture frame `abs` for files stamped outside a normal take.
@@ -528,6 +532,7 @@ impl TcEngine {
     pub fn take_started(&mut self, abs: u64) -> u64 {
         self.rolling = true;
         self.lost_in_take = false;
+        self.back_in_take = false;
         self.jump = None;
         if self.settings.mode != TcMode::RecRun {
             return self.position_at(abs);

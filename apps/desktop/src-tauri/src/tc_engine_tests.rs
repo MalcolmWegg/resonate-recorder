@@ -113,10 +113,14 @@ fn loss_is_noted_only_if_it_happens_while_rolling() {
     r.run(100, Some(a));
     assert!(!r.e.lost_in_take);
     r.run(100, None);
-    assert!(r.e.lost_in_take);
+    assert!(r.e.lost_in_take && !r.e.back_in_take);
+    // It comes back: a hole in the take, not its end.
+    let b = anchor(Timecode::new(1, 0, 0, 0), 0);
+    r.run(100, Some(b));
+    assert!(r.e.lost_in_take && r.e.back_in_take);
     r.e.take_ended(0);
     r.e.take_started(r.abs);
-    assert!(!r.e.lost_in_take);
+    assert!(!r.e.lost_in_take && !r.e.back_in_take);
 }
 
 #[test]
