@@ -15,4 +15,5 @@ if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne $sha256) {
 Expand-Archive -Path $zip -DestinationPath $OutDir -Force
 $sdk = Get-ChildItem $OutDir -Directory | Where-Object { Test-Path (Join-Path $_.FullName "common/asio.h") } | Select-Object -First 1
 if (-not $sdk) { throw "No asio.h in the ASIO SDK." }
-$sdk.FullName
+# Forward slashes: bindgen takes a backslash in its arguments for an escape.
+$sdk.FullName.Replace('\', '/')

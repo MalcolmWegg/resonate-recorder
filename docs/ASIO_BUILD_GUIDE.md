@@ -20,12 +20,14 @@ On Windows, with Visual Studio's C++ tools and LLVM (for `libclang`):
 
 ```powershell
 $env:CPAL_ASIO_DIR = ./scripts/get-asio-sdk.ps1
+$env:CXXFLAGS_x86_64_pc_windows_msvc = "-I$env:CPAL_ASIO_DIR"
+$env:BINDGEN_EXTRA_CLANG_ARGS = "-I$env:CPAL_ASIO_DIR"
 $env:LIBCLANG_PATH = "C:\Program Files\LLVM\bin"
 cd apps/desktop
 npx @tauri-apps/cli@2 build --bundles msi,nsis --features asio
 ```
 
-`release.yml` and `ci.yml` do the same. Without `--features asio` the app lists the WASAPI devices only.
+`release.yml` and `ci.yml` do the same. The two `-I` lines are needed because the SDK's headers name each other from its top folder (2.3.5: `host/pc/asiolist.h`), which `asio-sys` does not pass on. The path must not contain a space. Without `--features asio` the app lists the WASAPI devices only.
 
 ---
 

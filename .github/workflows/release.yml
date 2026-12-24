@@ -93,7 +93,11 @@ jobs:
         if: matrix.platform == 'windows-latest'
         shell: pwsh
         run: |
-          "CPAL_ASIO_DIR=$(./scripts/get-asio-sdk.ps1)" >> $env:GITHUB_ENV
+          $sdk = ./scripts/get-asio-sdk.ps1
+          "CPAL_ASIO_DIR=$sdk" >> $env:GITHUB_ENV
+          # The SDK's headers name each other from its top folder, which asio-sys does not pass on.
+          "CXXFLAGS_x86_64_pc_windows_msvc=-I$sdk" >> $env:GITHUB_ENV
+          "BINDGEN_EXTRA_CLANG_ARGS=-I$sdk" >> $env:GITHUB_ENV
           "LIBCLANG_PATH=C:\Program Files\LLVM\bin" >> $env:GITHUB_ENV
 
       - name: Install frontend dependencies & run tests
