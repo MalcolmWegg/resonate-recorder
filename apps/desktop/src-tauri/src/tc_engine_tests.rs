@@ -389,6 +389,65 @@ fn ltc_that_moves_the_clock_during_a_take_is_noted() {
     assert!(!r.e.jumped_in_take(0), "steady LTC is fine");
 }
 
+/// The input stops for `gap_ms` (unplugged, or the computer slept) and comes back. The missing
+/// sound is known 200 ms later; then silence takes its place, or never (`filled`).
+fn after_a_gap(gap_ms: u64, filled: bool) -> f64 {
+    let mut r = Rig::new(TcMode::FreeRun);
+    r.tick(None);
+    r.e.set_timecode(Timecode::new(1, 0, 0, 0)).expect("set");
+    r.run(1000, None);
+    let begin = (r.tick(None).tr, r.ms);
+    r.ms += gap_ms;
+    r.run(200, None);
+    if filled {
+        // It is written in pieces, with ticks in between.
+        for _ in 0..4 {
+            r.abs += gap_ms * 48 / 4;
+            r.run(10, None);
+        }
+    }
+    let end = r.run(8000, None);
+    let real = (r.ms - begin.1) as f64 / 1000.0;
+    (end.tr - begin.0) / f64::from(SR) - real
+}
+
+/// The sound after a gap comes in a burst, so for a moment the clock of the input is ahead of
+/// the time and then set back. The digits must end up where the samples of the file are.
+#[test]
+fn a_burst_after_a_gap_leaves_the_clock_on_the_samples_of_the_file() {
+    let mut r = Rig::new(TcMode::FreeRun);
+    r.tick(None);
+    r.e.set_timecode(Timecode::new(1, 0, 0, 0)).expect("set");
+    r.run(1000, None);
+    let begin = (r.tick(None).tr, r.abs);
+    for _ in 0..3 {
+        r.ms += 5_000;
+        r.run(50, None);
+        r.ms += 180;
+        r.run(10, None);
+        r.ms -= 180;
+        r.run(100, None);
+        r.abs += 5_000 * 48;
+        r.run(8_000, None);
+    }
+    let end = r.tick(None).tr;
+    let off = (end - begin.0) - (r.abs - begin.1) as f64;
+    assert!(off.abs() < 1.0, "{} s off", off / f64::from(SR));
+}
+
+#[test]
+fn a_gap_in_the_input_is_counted_once() {
+    for gap in [300, 1_000, 11_000, 76_000] {
+        let off = after_a_gap(gap, true);
+        assert!(
+            off.abs() < 0.001,
+            "{gap} ms, silence filled in: {off} s off"
+        );
+        let off = after_a_gap(gap, false);
+        assert!(off.abs() < 0.001, "{gap} ms, never filled: {off} s off");
+    }
+}
+
 #[test]
 fn lost_sound_that_was_replaced_is_not_called_a_jump_of_the_ltc() {
     let mut r = Rig::new(TcMode::FollowLtc);

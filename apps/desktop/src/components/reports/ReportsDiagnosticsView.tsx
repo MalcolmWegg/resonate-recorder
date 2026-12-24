@@ -24,6 +24,7 @@ export function ReportsDiagnosticsView() {
       </div>
 
       <SpectrumCanvas />
+      {/* Stays at the bottom; the graphs take all the room that is left. */}
       <PreflightPanel />
     </section>
   );

@@ -1,5 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import { useIntelligenceStore } from '../stores/intelligenceStore';
+import { reportBackendError } from './backendSync';
 import { isTauriRuntime } from './daemonClient';
 import type { PinnedCueItem, SidesDocumentItem, TakeTranscriptItem } from './intelligenceTypes';
 import { linkAll } from './takeLinks';
@@ -7,6 +8,10 @@ import { linkAll } from './takeLinks';
 /** This window's name in session/mirror events. */
 export const WINDOW_ORIGIN =
   typeof window !== 'undefined' && window.location.search.includes('popout=sides') ? 'popout' : 'main';
+
+/** What is on the screen is not on the drive: it would be gone after a restart. */
+const notSaved = (what: string) => (err: unknown) =>
+  reportBackendError(`${what} NOT SAVED, it will be gone after a restart: ${String(err)}`, 'SIDES');
 
 interface SavedSession {
   doc: SidesDocumentItem;
@@ -16,7 +21,7 @@ interface SavedSession {
 /** Keep the original PDF in the project folder (empty bytes remove it). */
 export function saveSidesPdf(bytes: Uint8Array | null): void {
   if (!isTauriRuntime()) return;
-  void invoke('save_sides_pdf', { bytes: Array.from(bytes ?? []) }).catch(() => null);
+  void invoke('save_sides_pdf', { bytes: Array.from(bytes ?? []) }).catch(notSaved('SCRIPT PDF'));
 }
 
 async function pdfUrl(): Promise<string | null> {
@@ -56,7 +61,7 @@ export function startSidesPersistence(): () => void {
     if (timer) clearTimeout(timer);
     timer = setTimeout(() => {
       const session: SavedSession = { doc: s.sidesDoc, cues: s.pinnedCues };
-      void invoke('save_sides_session', { session, origin: WINDOW_ORIGIN }).catch(() => null);
+      void invoke('save_sides_session', { session, origin: WINDOW_ORIGIN }).catch(notSaved('SCRIPT AND CUES'));
     }, 300);
   });
 }

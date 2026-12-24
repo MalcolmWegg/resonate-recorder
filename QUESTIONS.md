@@ -96,3 +96,27 @@ When Malcolm answers a question, change `[OPEN]` to `[ANSWERED]`, record the dec
   1. **(Recommended)** As it is: choosing a folder shows that folder's takes, the cart stays patched as it was.
   2. Take the track names from the folder as well.
 - **Temporary Action Taken:** Option 1.
+
+### [OPEN] Q-20261223-11 — MSI and EXE installers side by side
+- **Milestone / Crate:** Hardening (packaging)
+- **Context:** Both installers use the same folder. With both installed, removing the EXE one also deletes the app of the MSI one. EXE over EXE and MSI over MSI are fine.
+- **Options:**
+  1. **(Recommended)** Publish only the EXE installer and the portable zip.
+  2. Keep both and warn on the download page.
+- **Temporary Action Taken:** None; both are still built.
+
+### [OPEN] Q-20261223-12 — Output buffer length on Windows
+- **Milestone / Crate:** Hardening (`apps/desktop`, outputs)
+- **Context:** A longer output buffer gives fewer gaps in LTC OUT on a busy computer, and more delay in the headphones.
+- **Options:**
+  1. **(Recommended)** Keep it short, and decide after the test on the real interface.
+  2. Longer buffer for LTC OUT only, if it has its own device.
+- **Temporary Action Taken:** Option 1.
+
+### [OPEN] Q-20261223-13 — High priority on Linux and Mac
+- **Milestone / Crate:** Hardening (`rr-diagnostics`)
+- **Context:** The high priority and the power mode are done on Windows only. Linux needs a right given by the system (rtkit or a group) to raise priority.
+- **Options:**
+  1. **(Recommended)** Windows now; Linux and Mac when they are used on a job.
+  2. All three now.
+- **Temporary Action Taken:** Option 1. The app asks all three to stay awake; only Windows has been checked.

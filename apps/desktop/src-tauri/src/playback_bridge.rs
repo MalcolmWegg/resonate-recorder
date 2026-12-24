@@ -7,6 +7,7 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use crate::audio_io::pro_audio::ProAudio;
 use crate::audio_io::{find_device, OpenDevice, NONE_DEVICE_ID};
 use crate::engine_bridge::DesktopEngine;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
@@ -217,11 +218,16 @@ fn build_f32_adapter_stream<F>(
     dev: &cpal::Device,
     stream_cfg: &cpal::StreamConfig,
     fmt: cpal::SampleFormat,
-    mut fill_f32: F,
+    mut fill: F,
 ) -> Result<cpal::Stream, String>
 where
     F: FnMut(&mut [f32]) + Send + 'static,
 {
+    let mut priority = ProAudio::default();
+    let mut fill_f32 = move |out: &mut [f32]| {
+        priority.raise();
+        fill(out);
+    };
     let err_fn = |err| eprintln!("resonate-desktop audio output error: {err}");
     let res = match fmt {
         cpal::SampleFormat::F32 => dev.build_output_stream(

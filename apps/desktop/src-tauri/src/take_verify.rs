@@ -30,11 +30,18 @@ pub fn verify_take_files(primary: &Path, backup: Option<&Path>) -> TakeVerificat
     let p = match hash_file_readback(primary) {
         Ok(h) => h,
         Err(e) => {
+            // The list shows NO BACKUP, so say it when the only good copy is that one.
+            let whole = backup.filter(|b| hash_file_readback(b).is_ok());
+            let rest = whole.map(|b| format!(". The backup copy can be read: {}", b.display()));
             return TakeVerification {
                 sha256: None,
                 mirror_ok: backup.map(|_| false),
-                error: Some(format!("read-back of {} failed: {e}", primary.display())),
-            }
+                error: Some(format!(
+                    "read-back of {} failed: {e}{}",
+                    primary.display(),
+                    rest.unwrap_or_default()
+                )),
+            };
         }
     };
     let (mirror_ok, error) = match backup {
@@ -180,6 +187,13 @@ mod tests {
         let bad = verify_take_files(&a, Some(&c));
         assert_eq!(bad.mirror_ok, Some(false));
         assert!(bad.error.is_some());
+        let gone = verify_take_files(&dir.join("gone.wav"), Some(&b));
+        assert_eq!((gone.sha256, gone.mirror_ok), (None, Some(false)));
+        let text = gone.error.unwrap_or_default();
+        assert!(
+            text.contains("backup copy can be read") && text.contains("b.wav"),
+            "{text}"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

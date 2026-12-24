@@ -255,3 +255,42 @@ Five separate reviews of the desktop app (recording, timecode, outputs, screens,
 - **Not tested:** a real interface, a real timecode box, Dante Virtual Soundcard, ASIO in this round, macOS.
 - **Known, not fixed:** macOS Cmd+Q may quit while recording (needs a Mac); five wrong PINs from one device lock everybody out for 30 s; the mark of a bad backup becomes `1 OK` after a restart; a sides text that the full parser refuses falls back to the simple one without a word; ALE rounds 44.1 kHz to 44; the REAPER file has not been opened in REAPER.
 - **Questions for Malcolm:** Q-20261223-01 to -10 in `QUESTIONS.md`.
+
+---
+
+## 2026-12-23 (second round) — Windows: unplugging, sleep, drives, power cuts, priority
+
+**Errors found and fixed**
+
+*Timecode and sound*
+1. After the inputs stopped and came back (interface unplugged, computer asleep), the timecode ran ahead of the file by the length of the gap: 11.66 s after an 11 s unplug, 77 s after a sleep. The gap was counted twice.
+2. After such a gap the counter of lost samples was too high: silence that had been filled in was counted as lost again.
+3. Windows gives an interface a new name when it comes back on another port (`Speakers (2- X)`); the app went on waiting for the old name. It now follows the new name, but only if there was never a second one of the same model.
+4. The sound threads ran at normal priority on Windows. They now ask for "Pro Audio".
+5. The app could be slowed down by the computer: normal priority, saving power, and sleep allowed when not recording. While the app is open the computer now stays awake, and on Windows it runs at high priority with "Best performance"; the earlier power mode is put back on closing.
+
+*Takes and drives*
+6. A second interrupted take overwrote the description of the first, so only one could be recovered after a power cut.
+7. The NO BACKUP mark of a take became `1 OK` after a restart.
+8. Folders too long for Windows failed without a reason; they are now refused with one.
+9. When the main copy cannot be read, the text now says that the backup can.
+
+*What the screen says*
+10. A device that had stopped was still shown as live; it now says NOT RUNNING and why.
+11. The message after a sample rate change in Windows did not say how to put it right.
+
+*Remote, sides, reports*
+12. Five wrong PINs from one device locked everybody out for 30 s; now only that device.
+13. Script import fell back to the simpler reader without a word, and errors when saving sides were dropped.
+14. The ALE report rounded 44.1 kHz to 44.
+
+*Found while repeating the tests*
+15. The writer waited while a drive secured the file, once a second. Sound stayed in the app's memory for that long, and was lost if the app died just then (0.6 s in 1 of 13 forced crashes). It now goes on writing while a second thread secures the file, for 2 s at most.
+16. After a crash one copy could look whole by chance and only the other one was repaired, so two good copies were no longer the same file. Both now get the same repair.
+
+**Asked for by Malcolm**
+- REPORTS & DPC: the pre-flight check is a bar at the bottom, FFT and waterfall fill the rest. The waterfall shows 5 s to 10 min, can be changed at any time, and never hides a short sound at a slow setting.
+
+**Not explained**
+- `chaos_ct111_a_stress` (rr-daemon, not part of the desktop app) drops samples in about 1 of 10 runs, on the previous commit too, from disk and from memory.
+- One LTC OUT frame was skipped once at 25 fps on Linux; 16 repeats, old and new build, were clean.

@@ -112,7 +112,7 @@ fn a_take_cut_off_by_a_crash_is_repaired_logged_and_marked() {
     assert!(dir.join(JOURNAL_FILE).is_file());
     pull_the_plug(&dir, e);
 
-    let mut e = reopen(&dir, Some(&mirror));
+    let e = reopen(&dir, Some(&mirror));
     let t = e
         .state
         .takes
@@ -141,7 +141,7 @@ fn a_take_cut_off_by_a_crash_is_repaired_logged_and_marked() {
         fs::read(copy).expect("b"),
         "backup matches"
     );
-    assert_eq!(e.recovered_take.take().as_deref(), Some("tk-0001"));
+    assert_eq!(e.recovered_takes, ["tk-0001"]);
     assert_eq!(
         (e.state.scene.as_str(), e.state.take),
         ("12A", 4),
@@ -177,6 +177,35 @@ fn the_backup_is_used_when_the_main_file_is_gone() {
     assert_eq!(t.mirror_verified, Some(false));
     assert!(t.notes.contains("using the backup"), "{}", t.notes);
     let _ = (fs::remove_dir_all(&dir), fs::remove_dir_all(&mirror));
+}
+
+/// REC again while the drive is still busy with the log: both takes are described.
+#[test]
+fn a_take_started_right_after_stop_is_described_as_well() {
+    let dir = temp("quick");
+    let mut first = crate::seed::test_take();
+    let file = |n: &str| Some(dir.join(n).display().to_string());
+    (first.scene, first.file_path) = ("1".into(), file("a.wav"));
+    let mut second = first.clone();
+    (second.scene, second.file_path) = ("2".into(), file("b.wav"));
+    let one = TakeJournal::begin(&dir, &first).expect("first");
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    let two = TakeJournal::begin(&dir, &second).expect("the first is not in the log yet");
+    assert!(TakeJournal::left_behind(&dir).is_empty(), "both are in use");
+    // The first take reaches the log: only its own description goes.
+    let keep = fs::read(dir.join(JOURNAL_FILE)).expect("first");
+    one.finish();
+    assert!(!dir.join(JOURNAL_FILE).exists());
+    // The computer stops: whatever is left is found, oldest first.
+    drop(two);
+    let left = |dir: &Path| -> Vec<String> {
+        let all = TakeJournal::left_behind(dir).into_iter();
+        all.map(|(_, t)| t.expect("readable").scene).collect()
+    };
+    assert_eq!(left(&dir), ["2"]);
+    fs::write(dir.join(JOURNAL_FILE), keep).expect("restore");
+    assert_eq!(left(&dir), ["2", "1"], "by age, not by name");
+    let _ = fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -225,4 +254,35 @@ fn a_missing_drive_is_reported_and_not_created() {
         .any(|b| b.code == BANNER_FOLDER && b.message.contains("NO BACKUP")));
     assert!(!gone.exists());
     let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_copy_that_looks_whole_after_a_crash_still_matches_the_other_one() {
+    let (dir, mirror) = (temp("whole"), temp("whole-mirror"));
+    let e = rolling(&dir, Some(&mirror), 3);
+    let main = e
+        .recorder
+        .active_files()
+        .and_then(|(p, ..)| fs::canonicalize(p).ok())
+        .expect("rolling");
+    pull_the_plug(&dir, e);
+    // The sizes in the main copy had just been brought up to date.
+    let mut b = fs::read(&main).expect("main");
+    let len = b.len() as u32;
+    let data = b.windows(4).position(|w| w == b"data").expect("data chunk");
+    b[4..8].copy_from_slice(&(len - 8).to_le_bytes());
+    b[data + 4..data + 8].copy_from_slice(&(len - data as u32 - 8).to_le_bytes());
+    fs::write(&main, b).expect("write");
+    assert!(!needs_recovery(&main).expect("readable"));
+
+    let e = reopen(&dir, Some(&mirror));
+    let t = e.state.takes.first().expect("the take is in the list");
+    let copy = t.backup_path.clone().expect("as long as the main file");
+    assert_eq!(
+        fs::read(&main).expect("a"),
+        fs::read(copy).expect("b"),
+        "backup matches"
+    );
+    let _ = fs::remove_dir_all(&dir);
+    let _ = fs::remove_dir_all(&mirror);
 }

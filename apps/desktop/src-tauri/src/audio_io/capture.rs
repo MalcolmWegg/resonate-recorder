@@ -273,12 +273,15 @@ impl WorkerSinks {
         let block = vec![0.0; ch * 4096];
         let mut left = samples as usize - samples as usize % ch;
         let bus = std::mem::take(&mut self.bus_slot);
+        // This sound is counted as lost already, also if the drives have no room for its silence.
+        let health = std::mem::take(&mut self.health);
         while left > 0 {
             let n = left.min(block.len());
             self.process(live_dsp, &block[..n], ch, sr);
             left -= n;
         }
         self.bus_slot = bus;
+        self.health = health;
     }
 
     fn process(&mut self, live_dsp: &LiveDspTap, block: &[f32], ch: usize, sr: u32) {

@@ -2,6 +2,7 @@
 //! EBU Tech 3285 v2 BEXT + iXML 2.10 metadata engine, crash recovery, and atomic re-tagging.
 
 pub mod atomic_io;
+mod background_sync;
 pub mod bext;
 pub mod crash_recovery;
 pub mod cue;

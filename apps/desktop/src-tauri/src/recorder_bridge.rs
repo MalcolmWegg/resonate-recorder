@@ -187,6 +187,10 @@ impl DiskRecorder {
         if trimmed.is_empty() {
             return Err("Primary recording directory cannot be empty".into());
         }
+        let folders = std::iter::once(trimmed).chain(backup_dir.as_deref().map(str::trim));
+        for f in folders {
+            fits_windows(f)?;
+        }
         let primary = PathBuf::from(trimmed);
         std::fs::create_dir_all(&primary)
             .map_err(|e| format!("Cannot access primary dir '{}': {e}", primary.display()))?;
@@ -552,6 +556,20 @@ impl DiskRecorder {
             .iter()
             .any(|l| !l.status.is_closed() && l.since.elapsed() < CLOSE_PATIENCE)
     }
+}
+
+/// Windows would record into a folder with a longer path, but not keep the take list there or
+/// say how much room is left.
+const LONGEST_FOLDER: usize = 230;
+
+fn fits_windows(folder: &str) -> Result<(), String> {
+    let n = folder.encode_utf16().count();
+    if cfg!(windows) && n > LONGEST_FOLDER {
+        return Err(format!(
+            "This folder's path has {n} characters and Windows needs {LONGEST_FOLDER} or fewer. Choose one closer to the top of the drive"
+        ));
+    }
+    Ok(())
 }
 
 /// Build recording parameters from the cart state. `live` = Some((channels, sample_rate))

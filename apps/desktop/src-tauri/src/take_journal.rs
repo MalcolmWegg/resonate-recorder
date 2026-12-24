@@ -7,10 +7,14 @@
 //!
 //! The file is locked while recording, so a second copy of the app never "repairs" a take
 //! that is still rolling. The lock disappears with the process, however it ended.
+//!
+//! The file of a stopped take stays until that take is in the log, which can last on a slow
+//! drive. A take started meanwhile is described in a second file (`take-in-progress-2.json`).
 
 use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 
 use rr_bwf::{needs_recovery, read_metadata, recover_file, RecoveryOptions};
 
@@ -23,22 +27,62 @@ pub const JOURNAL_FILE: &str = "take-in-progress.json";
 pub const BANNER_TAKE_RECOVERED: &str = "TAKE_RECOVERED";
 pub const BANNER_FOLDER: &str = "REC_FOLDER";
 
+/// Takes that can wait for the log at once. The next one is told it has no description.
+const JOURNAL_FILES: usize = 20;
+
+fn journal_paths(dir: &Path) -> impl Iterator<Item = PathBuf> + '_ {
+    (1..=JOURNAL_FILES).map(|n| match n {
+        1 => dir.join(JOURNAL_FILE),
+        n => dir.join(format!("take-in-progress-{n}.json")),
+    })
+}
+
+/// Descriptions this copy of the app holds, or is about to remove.
+static OWN: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+fn own() -> std::sync::MutexGuard<'static, Vec<PathBuf>> {
+    OWN.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Keeps the name taken until the file is really gone.
+struct Name(PathBuf);
+
+impl Name {
+    /// `None` = this copy of the app is using it.
+    fn take(path: PathBuf) -> Option<Self> {
+        let mut own = own();
+        if own.contains(&path) {
+            return None;
+        }
+        own.push(path.clone());
+        Some(Self(path))
+    }
+}
+
+impl Drop for Name {
+    fn drop(&mut self) {
+        own().retain(|p| *p != self.0);
+    }
+}
+
 /// The open, locked description of the take being recorded.
 pub struct TakeJournal {
     file: File,
-    path: PathBuf,
+    name: Name,
 }
 
 impl TakeJournal {
     /// Describe a take that has just started rolling. Safely on disk when this returns.
     pub fn begin(dir: &Path, take: &TakeDto) -> Result<Self, String> {
-        let path = dir.join(JOURNAL_FILE);
+        let name = journal_paths(dir)
+            .find_map(Name::take)
+            .ok_or("too many takes are still waiting for the drive")?;
         let mut file = OpenOptions::new()
             .create(true)
             .truncate(false)
             .read(true)
             .write(true)
-            .open(&path)
+            .open(&name.0)
             .map_err(|e| e.to_string())?;
         if let Err(TryLockError::WouldBlock) = file.try_lock() {
             return Err("another copy of the app is recording to this folder".into());
@@ -48,22 +92,32 @@ impl TakeJournal {
             .and_then(|()| file.write_all(&json))
             .and_then(|()| file.sync_all())
             .map_err(|e| e.to_string())?;
-        Ok(Self { file, path })
+        Ok(Self { file, name })
     }
 
     /// The take is finished. The description goes once the take is in the log.
     pub fn finish(self) {
         save_later(move || {
             drop(self.file);
-            let _ = fs::remove_file(&self.path);
+            let _ = fs::remove_file(&self.name.0);
         });
     }
 
-    /// The description left behind by a take that never finished. `None` = nothing was cut off
-    /// (or another copy of the app is recording it right now).
-    fn left_behind(dir: &Path) -> Option<(Self, Result<TakeDto, String>)> {
-        let path = dir.join(JOURNAL_FILE);
-        let mut file = OpenOptions::new().read(true).write(true).open(&path).ok()?;
+    /// The descriptions left behind by takes that never finished, oldest take first. Nothing
+    /// that this or another copy of the app is recording right now.
+    fn left_behind(dir: &Path) -> Vec<(Self, Result<TakeDto, String>)> {
+        let mut paths: Vec<PathBuf> = journal_paths(dir).filter(|p| p.is_file()).collect();
+        paths.sort_by_key(|p| fs::metadata(p).and_then(|m| m.modified()).ok());
+        paths.into_iter().filter_map(Self::read_back).collect()
+    }
+
+    fn read_back(path: PathBuf) -> Option<(Self, Result<TakeDto, String>)> {
+        let name = Name::take(path)?;
+        let mut file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&name.0)
+            .ok()?;
         if let Err(TryLockError::WouldBlock) = file.try_lock() {
             return None;
         }
@@ -73,16 +127,16 @@ impl TakeJournal {
             .and_then(|_| file.read_to_string(&mut text))
             .map_err(|e| e.to_string())
             .and_then(|_| serde_json::from_str(&text).map_err(|e| e.to_string()));
-        Some((Self { file, path }, take))
+        Some((Self { file, name }, take))
     }
 }
 
 /// Make one interrupted WAV whole again and return `(frames, sample rate)` on disk.
-fn repair(path: &Path, opts: &RecoveryOptions) -> Result<(u64, u32), String> {
+fn repair(path: &Path, opts: &RecoveryOptions, broken: bool) -> Result<(u64, u32), String> {
     if !path.is_file() {
         return Err(format!("{} is missing", path.display()));
     }
-    if needs_recovery(path).map_err(|e| e.to_string())? {
+    if broken || needs_recovery(path).map_err(|e| e.to_string())? {
         recover_file(path, opts).map_err(|e| e.to_string())?;
     }
     let meta = read_metadata(path).map_err(|e| e.to_string())?;
@@ -104,8 +158,14 @@ fn repair_take(take: &mut TakeDto) -> Result<(), String> {
     };
     let primary = take.file_path.clone().unwrap_or_default();
     let backup = take.backup_path.clone();
-    let copy = backup.as_ref().map(|b| repair(Path::new(b), &opts));
-    let (frames, sample_rate) = match repair(Path::new(&primary), &opts) {
+    // One copy may look whole by chance. The repair leaves a line in the file, so both get it
+    // or they would no longer be the same.
+    let broken = [Some(&primary), backup.as_ref()]
+        .into_iter()
+        .flatten()
+        .any(|p| needs_recovery(p).unwrap_or(false));
+    let copy = backup.as_ref().map(|b| repair(Path::new(b), &opts, broken));
+    let (frames, sample_rate) = match repair(Path::new(&primary), &opts, broken) {
         Ok(v) => v,
         // The main drive lost it, but the backup drive has it.
         Err(e) => match (&copy, &backup) {
@@ -149,11 +209,22 @@ pub fn join_notes(notes: &str, add: &str) -> String {
 }
 
 impl DesktopEngine {
-    /// If the last take in the current recording folder was cut off, repair it, log it and tell
-    /// the operator. Returns its ID so the caller can have it hashed and checked.
-    pub(crate) fn recover_interrupted_take(&mut self) -> Option<String> {
+    /// If a take in the current recording folder was cut off, repair it, log it and tell the
+    /// operator. Returns the IDs, newest last, so the caller can have them hashed and checked.
+    pub(crate) fn recover_interrupted_takes(&mut self) -> Vec<String> {
         let dir = PathBuf::from(self.recorder_primary_dir());
-        let (journal, take) = TakeJournal::left_behind(&dir)?;
+        TakeJournal::left_behind(&dir)
+            .into_iter()
+            .filter_map(|(journal, take)| self.recover_take(&dir, journal, take))
+            .collect()
+    }
+
+    fn recover_take(
+        &mut self,
+        dir: &Path,
+        journal: TakeJournal,
+        take: Result<TakeDto, String>,
+    ) -> Option<String> {
         let mut take = match take {
             Ok(t) => t,
             Err(_) => {
@@ -205,7 +276,7 @@ impl DesktopEngine {
         }
         let id = take.id.clone();
         self.state.takes.insert(0, take.clone());
-        persist_take_and_manifest(&take, &self.state, &dir);
+        persist_take_and_manifest(&take, &self.state, dir);
         journal.finish();
         Some(id)
     }

@@ -56,7 +56,7 @@ impl DesktopEngine {
 
     fn skip_recovered_take(&mut self) {
         let newest = self.state.takes.first();
-        let Some(t) = newest.filter(|t| Some(&t.id) == self.recovered_take.as_ref()) else {
+        let Some(t) = newest.filter(|t| Some(&t.id) == self.recovered_takes.last()) else {
             return;
         };
         let sr = self.effective_sample_rate();

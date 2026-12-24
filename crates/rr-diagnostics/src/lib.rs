@@ -4,6 +4,7 @@
 
 pub mod error;
 pub mod etw_dpc;
+pub mod full_speed;
 pub mod host_probe;
 pub mod jitter;
 pub mod power_ups;
@@ -18,6 +19,7 @@ pub use etw_dpc::{
     aggregate_etw_events, remediation_for_driver, tracer_helper_args, DriverDpcOffender,
     EtwDpcEvent, EtwDpcReport,
 };
+pub use full_speed::{full_speed, normal_speed, FullSpeed};
 pub use host_probe::{probe_host, HostProbe};
 pub use jitter::{
     create_jitter_monitor, DpcSeverity, JitterAnalyzer, JitterProbe, JitterSample, JitterSummary,

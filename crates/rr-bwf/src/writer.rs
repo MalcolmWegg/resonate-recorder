@@ -5,6 +5,7 @@ use std::io::{Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use crate::background_sync::BackgroundSync;
 use crate::bext::BextChunk;
 use crate::cue::CueChunk;
 use crate::error::{BwfError, Result};
@@ -20,6 +21,8 @@ pub use crate::writer_config::WriterConfig;
 pub struct BwfWriter {
     path: PathBuf,
     file: File,
+    /// `None` = the writer secures the file itself, and waits for the drive.
+    sync: Option<BackgroundSync>,
     format: WavFormat,
     bext: BextChunk,
     ixml: IxmlMetadata,
@@ -94,6 +97,7 @@ impl BwfWriter {
         Ok(Self {
             path: path.as_ref().to_path_buf(),
             file,
+            sync: BackgroundSync::open(&target).ok(),
             format: config.format,
             bext: config.bext,
             ixml: config.ixml,
@@ -238,9 +242,20 @@ impl BwfWriter {
     }
 
     fn maybe_periodic_flush(&mut self) -> Result<()> {
-        if self.last_flush.elapsed() >= self.flush_interval {
-            self.flush_header()?;
+        let Some(sync) = self.sync.as_mut() else {
+            if self.last_flush.elapsed() >= self.flush_interval {
+                self.flush_header()?;
+            }
+            return Ok(());
+        };
+        if !sync.is_idle()? || self.last_flush.elapsed() < self.flush_interval {
+            return Ok(());
         }
+        self.write_header_to_disk(false)?;
+        if let Some(sync) = self.sync.as_mut() {
+            sync.begin()?;
+        }
+        self.last_flush = Instant::now();
         Ok(())
     }
 
@@ -279,6 +294,8 @@ impl BwfWriter {
         if self.finalized {
             return Ok(());
         }
+        // The file is closed properly either way; what went wrong before is told afterwards.
+        let earlier = self.sync.take().map_or(Ok(()), |mut s| s.wait());
         self.check_rf64_upgrade(0)?;
         if (self.data_bytes_written & 1) == 1 {
             self.file.write_all(&[0u8])?;
@@ -286,12 +303,90 @@ impl BwfWriter {
         self.write_header_to_disk(true)?;
         self.file.sync_all()?;
         self.finalized = true;
-        Ok(())
+        Ok(earlier?)
     }
 }
 
 impl Drop for BwfWriter {
     fn drop(&mut self) {
         let _ = self.finalize_inner();
+    }
+}
+
+#[cfg(test)]
+mod sync_tests {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    use std::sync::Arc;
+
+    use super::*;
+    use crate::samples::SampleFormat;
+
+    const BLOCK: usize = 480;
+
+    fn writer(name: &str) -> BwfWriter {
+        let dir = std::env::temp_dir().join(format!("rr-sync-{}-{name}", std::process::id()));
+        let fmt = WavFormat::new(2, 48_000, SampleFormat::Pcm24).unwrap();
+        let mut cfg = WriterConfig::new(fmt, BextChunk::default(), IxmlMetadata::default());
+        cfg.flush_interval_secs = 1;
+        BwfWriter::create(dir.join("a.wav"), cfg).unwrap()
+    }
+
+    fn on_disk(w: &BwfWriter) -> u64 {
+        std::fs::metadata(w.path()).unwrap().len() - w.data_payload_offset
+    }
+
+    /// Writes for `ms`; the longest one block took.
+    fn write_for(w: &mut BwfWriter, ms: u64) -> Result<Duration> {
+        let (t, mut longest) = (Instant::now(), Duration::ZERO);
+        while t.elapsed() < Duration::from_millis(ms) {
+            let a = Instant::now();
+            w.write_interleaved_f32(&[0.25; BLOCK * 2])?;
+            longest = longest.max(a.elapsed());
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        Ok(longest)
+    }
+
+    #[test]
+    fn a_slow_drive_does_not_keep_sound_in_the_app() {
+        let mut w = writer("slow");
+        let asked = Arc::new(AtomicU32::new(0));
+        let n = Arc::clone(&asked);
+        w.sync = BackgroundSync::start(move || {
+            n.fetch_add(1, Ordering::SeqCst);
+            std::thread::sleep(Duration::from_millis(900));
+            Ok(())
+        })
+        .ok();
+        let longest = write_for(&mut w, 1_700).unwrap();
+        assert_eq!(asked.load(Ordering::SeqCst), 1);
+        assert!(longest < Duration::from_millis(400), "{longest:?}");
+        assert_eq!(on_disk(&w), w.data_bytes_written());
+    }
+
+    #[test]
+    fn a_drive_that_hangs_holds_the_writer_after_two_seconds() {
+        let mut w = writer("hung");
+        w.sync = BackgroundSync::start(|| {
+            std::thread::sleep(Duration::from_millis(3_500));
+            Ok(())
+        })
+        .ok();
+        let longest = write_for(&mut w, 3_300).unwrap();
+        assert!(longest > Duration::from_millis(1_000), "{longest:?}");
+    }
+
+    #[test]
+    fn an_error_of_the_drive_reaches_the_writer() {
+        let mut w = writer("error");
+        w.sync = BackgroundSync::start(|| Err(std::io::Error::other("drive is full"))).ok();
+        let e = write_for(&mut w, 1_500).unwrap_err();
+        assert!(e.to_string().contains("drive is full"), "{e}");
+
+        let mut w = writer("error-at-the-end");
+        w.sync = BackgroundSync::start(|| Err(std::io::Error::other("drive is full"))).ok();
+        w.write_interleaved_f32(&[0.25; BLOCK * 2]).unwrap();
+        w.sync.as_mut().unwrap().begin().unwrap();
+        assert!(w.finalize().is_err());
     }
 }

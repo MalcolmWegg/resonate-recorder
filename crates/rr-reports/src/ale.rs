@@ -26,7 +26,11 @@ pub fn render_avid_ale(data: &RollReportData) -> Result<String> {
     out.push_str("Heading\r\n");
     out.push_str("FIELD_DELIM\tTABS\r\n");
     out.push_str("VIDEO_FORMAT\t1080\r\n");
-    let _ = writeln!(out, "AUDIO_FORMAT\t{}kHz\r", p.sample_rate / 1000);
+    let _ = writeln!(
+        out,
+        "AUDIO_FORMAT\t{}kHz\r",
+        f64::from(p.sample_rate) / 1000.0
+    );
     let _ = writeln!(out, "FPS\t{}\r", ale_fps_header(p.fps));
     out.push_str("\r\n");
 

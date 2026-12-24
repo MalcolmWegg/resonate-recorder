@@ -22,7 +22,7 @@ pub mod ws;
 
 pub use auth::{
     validate_safe_route_path, BindMode, CompanionAuth, CompanionRole, DEFAULT_HTTP_PORT,
-    DEFAULT_OSC_PORT, PIN_FAILURES_BEFORE_LOCKOUT,
+    DEFAULT_OSC_PORT, PIN_FAILURES_BEFORE_LOCKOUT, PIN_FAILURES_OF_ALL,
 };
 pub use command::{ControlAction, ControlEvent, ControlSource, ControlStatus, MetadataPatch};
 pub use error::{ControlError, Result};

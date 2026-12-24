@@ -408,7 +408,7 @@ pub fn set_storage_paths(
 ) -> Result<StoragePathsDto, String> {
     let mut guard = lock_engine(&engine)?;
     let paths = guard.set_storage_paths(primary_dir, backup_dir)?;
-    if let Some(id) = guard.recovered_take.take() {
+    for id in std::mem::take(&mut guard.recovered_takes) {
         crate::take_verify::spawn_take_verification(Arc::clone(&engine.0), id);
     }
     // Come back to the same drives after a restart.

@@ -48,8 +48,14 @@ export function createSidesActions(set: Set, get: Get) {
     removeScriptCue: (cueId: string) => set((s) => ({ pinnedCues: s.pinnedCues.filter((c) => c.id !== cueId) })),
     setSidesDocument: (sidesDoc: SidesDocumentItem) => set({ sidesDoc }),
     importSidesContent: async (title: string, content: string, format?: SidesFormat) => {
-      const ipcDoc = await cmdImportSidesDocument(title, content, format).catch(() => null);
-      loadDoc(ipcDoc ? adaptRustSidesDoc(ipcDoc) : parseSidesFallback(title, content), { rawPdfFallback: false });
+      // Null only without the recorder behind the page. A refusal goes to the operator, and the
+      // script that is loaded stays.
+      const ipcDoc = await cmdImportSidesDocument(title, content, format).catch((err) => {
+        throw new Error(`Could not read ${title}: ${String(err).replace(/^(Error: )?parser error: /, '')}`);
+      });
+      const parsed = ipcDoc ? adaptRustSidesDoc(ipcDoc) : parseSidesFallback(title, content);
+      if (!parsed.scenes.length) throw new Error(`Could not read ${title}: no scenes found`);
+      loadDoc(parsed, { rawPdfFallback: false });
       saveSidesPdf(null);
     },
     importSidesPdfFile: async (file: File) => {

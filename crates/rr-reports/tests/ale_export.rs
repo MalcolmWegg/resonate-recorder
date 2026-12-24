@@ -67,6 +67,10 @@ fn ale_export_conforms_to_avid_media_composer_structure() {
     assert!(ale.starts_with("Heading\r\nFIELD_DELIM\tTABS\r\n"));
     assert!(ale.contains("AUDIO_FORMAT\t48kHz\r\n"));
     assert!(ale.contains("FPS\t29.97\r\n"));
+    let mut cd = roll.clone();
+    cd.production.sample_rate = 44_100;
+    let cd = render_avid_ale(&cd).expect("render ALE");
+    assert!(cd.contains("AUDIO_FORMAT\t44.1kHz\r\n"));
 
     let col_marker = ale.find("Column\r\n").expect("Column section");
     let data_marker = ale.find("Data\r\n").expect("Data section");

@@ -147,6 +147,8 @@ mod windows_set_mode {
     const ES_SYSTEM_REQUIRED: u32 = 0x0000_0001;
     const ES_DISPLAY_REQUIRED: u32 = 0x0000_0002;
     const AVRT_PRIORITY_CRITICAL: i32 = 2;
+    /// `Pro Audio` in UTF-16 with its closing zero; a constant, because sound callbacks ask too.
+    const PRO_AUDIO: [u16; 10] = [80, 114, 111, 32, 65, 117, 100, 105, 111, 0];
 
     #[link(name = "kernel32")]
     extern "system" {
@@ -180,10 +182,10 @@ mod windows_set_mode {
 
         let mut mmcss_handle = 0isize;
         if config.enable_mmcss_pro_audio {
-            let task: Vec<u16> = "Pro Audio\0".encode_utf16().collect();
             let mut task_index = 0u32;
             // SAFETY: NUL-terminated UTF-16 string and valid mutable task_index.
-            mmcss_handle = unsafe { AvSetMmThreadCharacteristicsW(task.as_ptr(), &mut task_index) };
+            mmcss_handle =
+                unsafe { AvSetMmThreadCharacteristicsW(PRO_AUDIO.as_ptr(), &mut task_index) };
             if mmcss_handle != 0 {
                 // SAFETY: Valid handle returned by AvSetMmThreadCharacteristicsW.
                 unsafe {

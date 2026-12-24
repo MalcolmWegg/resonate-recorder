@@ -61,12 +61,21 @@ pub struct CompanionAuth {
     pin: String,
     session_ttl: Duration,
     sessions: HashMap<String, SessionEntry>,
-    failed_logins: u32,
+    wrong: HashMap<IpAddr, WrongPins>,
+}
+
+/// Wrong PINs in a row from one device.
+#[derive(Debug, Clone, Copy, Default)]
+struct WrongPins {
+    count: u32,
     locked_until: Option<Instant>,
 }
 
-/// Wrong PINs tolerated before logins are locked out.
+/// Wrong PINs tolerated from one device before it is locked out.
 pub const PIN_FAILURES_BEFORE_LOCKOUT: u32 = 5;
+/// Wrong PINs from all devices together before nobody new gets in for a while: somebody is
+/// guessing with many addresses.
+pub const PIN_FAILURES_OF_ALL: u32 = 60;
 const LOCKOUT_BASE_SECS: u64 = 30;
 const LOCKOUT_MAX_SECS: u64 = 15 * 60;
 
@@ -79,8 +88,7 @@ impl CompanionAuth {
             pin: generate_6digit_pin(),
             session_ttl: Duration::from_secs(12 * 3600),
             sessions: HashMap::new(),
-            failed_logins: 0,
-            locked_until: None,
+            wrong: HashMap::new(),
         }
     }
 
@@ -102,8 +110,7 @@ impl CompanionAuth {
             pin: pin_str,
             session_ttl: Duration::from_secs(12 * 3600),
             sessions: HashMap::new(),
-            failed_logins: 0,
-            locked_until: None,
+            wrong: HashMap::new(),
         })
     }
 
@@ -135,30 +142,35 @@ impl CompanionAuth {
     }
 
     /// Exchange the current 6-digit PIN for a Mixer Mode bearer token.
-    /// After [`PIN_FAILURES_BEFORE_LOCKOUT`] consecutive wrong PINs every further attempt —
-    /// right or wrong — is refused for an exponentially growing window (30 s .. 15 min), so the
-    /// 6-digit PIN cannot be brute-forced from the LAN.
-    pub fn login_with_pin(&mut self, submitted_pin: &str) -> Result<String> {
+    /// After [`PIN_FAILURES_BEFORE_LOCKOUT`] consecutive wrong PINs every further attempt of
+    /// that device — right or wrong — is refused for an exponentially growing window (30 s ..
+    /// 15 min), so the 6-digit PIN cannot be brute-forced from the LAN. Other devices still get
+    /// in: one mistyping visitor must not keep the boom op out.
+    pub fn login_with_pin(&mut self, from: IpAddr, submitted_pin: &str) -> Result<String> {
         let now = Instant::now();
-        if let Some(until) = self.locked_until {
-            if until > now {
-                return Err(ControlError::RateLimited(
-                    until.saturating_duration_since(now).as_secs().max(1),
-                ));
-            }
+        let all: u32 = self.wrong.values().map(|w| w.count).sum();
+        let until = if all >= PIN_FAILURES_OF_ALL {
+            self.wrong.values().filter_map(|w| w.locked_until).max()
+        } else {
+            self.wrong.get(&from).and_then(|w| w.locked_until)
+        };
+        if let Some(until) = until.filter(|u| *u > now) {
+            return Err(ControlError::RateLimited(
+                until.saturating_duration_since(now).as_secs().max(1),
+            ));
         }
         if !constant_time_eq(self.pin.as_bytes(), submitted_pin.trim().as_bytes()) {
-            self.failed_logins = self.failed_logins.saturating_add(1);
-            if self.failed_logins >= PIN_FAILURES_BEFORE_LOCKOUT {
-                let exp = (self.failed_logins - PIN_FAILURES_BEFORE_LOCKOUT).min(5);
+            let wrong = self.wrong.entry(from).or_default();
+            wrong.count = wrong.count.saturating_add(1);
+            if wrong.count >= PIN_FAILURES_BEFORE_LOCKOUT {
+                let exp = (wrong.count - PIN_FAILURES_BEFORE_LOCKOUT).min(5);
                 let secs = (LOCKOUT_BASE_SECS << exp).min(LOCKOUT_MAX_SECS);
-                self.locked_until = Some(now + Duration::from_secs(secs));
+                wrong.locked_until = Some(now + Duration::from_secs(secs));
                 return Err(ControlError::RateLimited(secs));
             }
             return Err(ControlError::AuthDenied("invalid 6-digit PIN".into()));
         }
-        self.failed_logins = 0;
-        self.locked_until = None;
+        self.wrong.remove(&from);
         let token = Uuid::new_v4().to_string();
         self.sessions.insert(
             token.clone(),

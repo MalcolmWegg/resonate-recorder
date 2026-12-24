@@ -3,7 +3,9 @@
 //! [`StallWatch`].
 
 use super::capture::*;
+use super::comeback::Comeback;
 use super::devices::OpenDevice;
+use super::pro_audio::ProAudio;
 use super::*;
 use std::sync::mpsc::{RecvTimeoutError, TryRecvError};
 
@@ -89,9 +91,11 @@ fn build<T>(
 where
     T: cpal::SizedSample + Copy + Send + 'static,
 {
+    let mut priority = ProAudio::default();
     dev.build_input_stream(
         cfg,
         move |data: &[T], info: &cpal::InputCallbackInfo| {
+            priority.raise();
             if let Some(rt) = loan.rt.as_mut() {
                 rt.check_gap(data.len(), info.timestamp());
                 rt.process(data, conv);
@@ -148,8 +152,12 @@ fn restart(
     (back_tx, back_rx): &(Sender<RtCapture>, Receiver<RtCapture>),
 ) -> Result<cpal::Stream, String> {
     let (cfg, _) = pick_config(dev, true, sr)?;
-    if (usize::from(cfg.channels()), cfg.sample_rate().0) != (ch, sr) {
-        return Err("it came back with other settings, select it again".to_owned());
+    let now = (usize::from(cfg.channels()), cfg.sample_rate().0);
+    if now != (ch, sr) {
+        return Err(format!(
+            "it is set to {}ch @ {} Hz now: set it back to {ch}ch @ {sr} Hz, or select it again when stopped",
+            now.0, now.1
+        ));
     }
     let rt = back_rx
         .recv_timeout(Duration::from_secs(1))
@@ -166,6 +174,7 @@ pub(super) fn keep_alive(
     loans: (Sender<RtCapture>, Receiver<RtCapture>),
     stop: &Receiver<()>,
 ) {
+    let mut known = Comeback::new(id, true, &dev);
     let (mut stream, mut dev) = (Some(stream), Some(dev));
     let (mut watch, mut restarted) = (StallWatch::default(), false);
     while stop.recv_timeout(WATCH_EVERY) == Err(RecvTimeoutError::Timeout) {
@@ -185,17 +194,20 @@ pub(super) fn keep_alive(
         drop(stream.take());
         // Restarting the same device is quickest. If that did not help, look for it afresh.
         let again = dev.take().filter(|_| look == Look::Stopped);
-        let state = match again
-            .map_or_else(|| find_device(id, true), Ok)
-            .and_then(|d| {
-                stream = Some(restart(&d, format, health, &loans)?);
-                Ok(d)
-            }) {
+        let state = match again.map_or_else(|| known.find(), Ok).and_then(|d| {
+            stream = Some(restart(&d, format, health, &loans)?);
+            Ok(d)
+        }) {
             Ok(d) => {
                 dev = Some(d);
                 "restarting it".to_owned()
             }
-            Err(e) => format!("trying again ({e})"),
+            Err(e) => {
+                if look == Look::Stopped {
+                    known.gone();
+                }
+                format!("trying again ({e})")
+            }
         };
         if stop.try_recv() != Err(TryRecvError::Empty) {
             break; // another input was chosen meanwhile: leave its status alone

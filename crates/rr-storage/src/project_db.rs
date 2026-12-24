@@ -86,6 +86,8 @@ pub struct TakeRecord {
     pub relative_path: String,
     pub sha256_hex: String,
     pub verified_mirror: bool,
+    /// The backup copy is missing or differs from the main one.
+    pub mirror_failed: bool,
 }
 
 /// Append-only audit event written to `audit.jsonl`.
@@ -143,6 +145,13 @@ impl ProjectTakeDb {
             CREATE INDEX IF NOT EXISTS idx_takes_roll ON takes(roll);
             CREATE INDEX IF NOT EXISTS idx_takes_scene ON takes(scene);",
         )?;
+        // Logs from before this column was there.
+        let has = "SELECT COUNT(*) FROM pragma_table_info('takes') WHERE name = 'mirror_failed'";
+        if conn.query_row(has, [], |r| r.get::<_, i64>(0))? == 0 {
+            conn.execute_batch(
+                "ALTER TABLE takes ADD COLUMN mirror_failed INTEGER NOT NULL DEFAULT 0;",
+            )?;
+        }
         Ok(Self { conn, db_path })
     }
 
@@ -156,8 +165,8 @@ impl ProjectTakeDb {
             "INSERT INTO takes (
                 file_uid, roll, scene, take, tc_start, tc_end, duration_frames,
                 sample_rate, channels, circled, wild_track, false_take, notes,
-                relative_path, sha256_hex, verified_mirror
-            ) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16)
+                relative_path, sha256_hex, verified_mirror, mirror_failed
+            ) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17)
             ON CONFLICT(file_uid) DO UPDATE SET
                 roll=excluded.roll, scene=excluded.scene, take=excluded.take,
                 tc_start=excluded.tc_start, tc_end=excluded.tc_end,
@@ -165,7 +174,8 @@ impl ProjectTakeDb {
                 channels=excluded.channels, circled=excluded.circled,
                 wild_track=excluded.wild_track, false_take=excluded.false_take,
                 notes=excluded.notes, relative_path=excluded.relative_path,
-                sha256_hex=excluded.sha256_hex, verified_mirror=excluded.verified_mirror",
+                sha256_hex=excluded.sha256_hex, verified_mirror=excluded.verified_mirror,
+                mirror_failed=excluded.mirror_failed",
             params![
                 rec.file_uid,
                 rec.roll,
@@ -183,6 +193,7 @@ impl ProjectTakeDb {
                 rec.relative_path,
                 rec.sha256_hex,
                 i32::from(rec.verified_mirror),
+                i32::from(rec.mirror_failed),
             ],
         )?;
         Ok(())
@@ -203,7 +214,7 @@ impl ProjectTakeDb {
             let mut stmt = self.conn.prepare(
                 "SELECT file_uid, roll, scene, take, tc_start, tc_end, duration_frames,
                         sample_rate, channels, circled, wild_track, false_take, notes,
-                        relative_path, sha256_hex, verified_mirror
+                        relative_path, sha256_hex, verified_mirror, mirror_failed
                  FROM takes
                  WHERE roll = ?1 AND (scene LIKE ?2 OR take LIKE ?2 OR notes LIKE ?2 OR relative_path LIKE ?2)
                  ORDER BY rowid ASC",
@@ -216,7 +227,7 @@ impl ProjectTakeDb {
             let mut stmt = self.conn.prepare(
                 "SELECT file_uid, roll, scene, take, tc_start, tc_end, duration_frames,
                         sample_rate, channels, circled, wild_track, false_take, notes,
-                        relative_path, sha256_hex, verified_mirror
+                        relative_path, sha256_hex, verified_mirror, mirror_failed
                  FROM takes
                  WHERE scene LIKE ?1 OR take LIKE ?1 OR notes LIKE ?1 OR roll LIKE ?1 OR relative_path LIKE ?1
                  ORDER BY rowid ASC",
@@ -267,5 +278,6 @@ fn map_take_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<TakeRecord> {
         relative_path: row.get(13)?,
         sha256_hex: row.get(14)?,
         verified_mirror: row.get::<_, i32>(15)? != 0,
+        mirror_failed: row.get::<_, i32>(16)? != 0,
     })
 }

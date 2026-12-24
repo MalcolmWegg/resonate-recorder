@@ -172,6 +172,7 @@ pub fn persist_take_and_manifest(take: &TakeDto, state: &FullStateDto, primary_d
             .map_or_else(|| take.filename.clone(), |p| inside(primary_dir, p)),
         sha256_hex: take.sha256.clone().unwrap_or_default(),
         verified_mirror: take.mirror_verified == Some(true),
+        mirror_failed: take.mirror_verified == Some(false),
     };
     let manifest = manifest_of(state);
     let dir = primary_dir.to_path_buf();
@@ -240,7 +241,11 @@ fn take_record_to_dto(r: TakeRecord, primary_dir: &Path) -> TakeDto {
         track_names: Vec::new(),
         sample_rate: (r.sample_rate > 0).then_some(r.sample_rate),
         sha256: (!r.sha256_hex.is_empty()).then_some(r.sha256_hex),
-        mirror_verified: r.verified_mirror.then_some(true),
+        mirror_verified: match (r.verified_mirror, r.mirror_failed) {
+            (_, true) => Some(false),
+            (true, _) => Some(true),
+            _ => None,
+        },
         backup_path: None,
     }
 }
@@ -281,6 +286,23 @@ mod tests {
                 .is_some_and(|p| Path::new(p).starts_with(&new)));
         }
         let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_missing_backup_is_still_missing_after_a_restart() {
+        let dir = std::env::temp_dir().join(format!("rr-nobackup-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let state = DesktopEngine::new().state.clone();
+        for (id, mark) in [("bad", Some(false)), ("good", Some(true)), ("single", None)] {
+            let mut take = crate::seed::test_take();
+            take.id = id.into();
+            take.mirror_verified = mark;
+            persist_take_and_manifest(&take, &state, &dir);
+            let mut again = DesktopEngine::new().state.clone();
+            load_session_from_disk(&mut again, &dir);
+            assert_eq!(again.takes[0].mirror_verified, mark, "{id}");
+        }
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

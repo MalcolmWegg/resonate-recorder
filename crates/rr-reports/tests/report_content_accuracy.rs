@@ -189,6 +189,7 @@ fn report_builds_cleanly_from_sqlite_take_records() {
         relative_path: "S004/9A_T01.WAV".into(),
         sha256_hex: "f".repeat(64),
         verified_mirror: true,
+        mirror_failed: false,
     };
     let prod = ProductionInfo {
         production_name: "SQLite Project".into(),

@@ -5,9 +5,10 @@ import {
   AXIS_LEFT,
   AXIS_RIGHT,
   drawFftPane,
-  drawWaterfallPane,
   FLOOR_DB,
 } from './spectrumRenderer';
+import { loadSpan, saveSpan, WATERFALL_SPANS, WaterfallHistory } from './waterfallHistory';
+import { drawWaterfallPane, type WaterfallView } from './waterfallRenderer';
 
 interface HoverReadout {
   normX: number;
@@ -23,43 +24,45 @@ export function SpectrumCanvas() {
   const [mode, setMode] = useState<'both' | 'fft' | 'waterfall'>('both');
   const [peakHoldOn, setPeakHoldOn] = useState(true);
   const [paused, setPaused] = useState(false);
+  const [spanSecs, setSpanSecs] = useState(loadSpan);
   const [hover, setHover] = useState<HoverReadout | null>(null);
 
-  const containerRef = useRef<HTMLDivElement | null>(null);
   const fftRef = useRef<HTMLCanvasElement | null>(null);
   const wfRef = useRef<HTMLCanvasElement | null>(null);
   const peakBadgeRef = useRef<HTMLSpanElement | null>(null);
 
   const peakBinsRef = useRef<Float32Array>(new Float32Array(64).fill(FLOOR_DB));
   const smoothBinsRef = useRef<Float32Array>(new Float32Array(64).fill(FLOOR_DB));
+  const historyRef = useRef(new WaterfallHistory(64));
+  const viewRef = useRef<WaterfallView | null>(null);
+  const pausedAtRef = useRef(0);
+  const spanRef = useRef(spanSecs);
   const hoverNormXRef = useRef<number | null>(null);
   const pausedRef = useRef(paused);
   const peakHoldRef = useRef(peakHoldOn);
 
   pausedRef.current = paused;
+  spanRef.current = spanSecs;
   peakHoldRef.current = peakHoldOn;
 
   useEffect(() => {
     const syncSizes = () => {
-      const widthCss = Math.max(480, Math.floor(containerRef.current?.clientWidth ?? 900) - 20);
       const dpr = Math.min(2, window.devicePixelRatio || 1);
-      for (const [el, hCss] of [
-        [fftRef.current, mode === 'fft' ? 280 : 185],
-        [wfRef.current, mode === 'waterfall' ? 280 : 155],
-      ] as const) {
+      for (const el of [fftRef.current, wfRef.current]) {
         if (!el) continue;
-        const targetW = Math.floor(widthCss * dpr);
-        const targetH = Math.floor(hCss * dpr);
+        const targetW = Math.max(1, Math.floor((el.clientWidth || 900) * dpr));
+        const targetH = Math.max(1, Math.floor((el.clientHeight || 200) * dpr));
         if (el.width !== targetW || el.height !== targetH) {
           el.width = targetW;
           el.height = targetH;
         }
       }
     };
+    viewRef.current = null;
     syncSizes();
     if (typeof ResizeObserver === 'undefined') return;
     const ro = new ResizeObserver(syncSizes);
-    if (containerRef.current) ro.observe(containerRef.current);
+    for (const el of [fftRef.current, wfRef.current]) if (el) ro.observe(el);
     return () => ro.disconnect();
   }, [mode]);
 
@@ -74,10 +77,13 @@ export function SpectrumCanvas() {
       if (smoothBinsRef.current.length !== n) {
         smoothBinsRef.current = new Float32Array(n).fill(FLOOR_DB);
         peakBinsRef.current = new Float32Array(n).fill(FLOOR_DB);
+        historyRef.current = new WaterfallHistory(n);
+        viewRef.current = null;
       }
       const smooth = smoothBinsRef.current;
       const peaks = peakBinsRef.current;
 
+      const now = performance.now();
       if (!pausedRef.current) {
         let domIdx = 0;
         let domDb = FLOOR_DB;
@@ -92,7 +98,8 @@ export function SpectrumCanvas() {
             domIdx = i;
           }
         }
-        const now = performance.now();
+        historyRef.current.push(now, smooth);
+        pausedAtRef.current = now;
         if (peakBadgeRef.current && now - lastPeakLabelMs > 180) {
           lastPeakLabelMs = now;
           const hz = binIndexToHz(domIdx, n);
@@ -104,8 +111,16 @@ export function SpectrumCanvas() {
       if (fftRef.current && (mode === 'both' || mode === 'fft')) {
         drawFftPane(fftRef.current, dpr, smooth, peaks, peakHoldRef.current, hoverNormXRef.current);
       }
-      if (wfRef.current && (mode === 'both' || mode === 'waterfall') && !pausedRef.current) {
-        drawWaterfallPane(wfRef.current, dpr, smooth);
+      if (wfRef.current && (mode === 'both' || mode === 'waterfall')) {
+        // Paused: the picture stands still, but another time setting can still be drawn.
+        viewRef.current = drawWaterfallPane(
+          wfRef.current,
+          dpr,
+          historyRef.current,
+          pausedAtRef.current,
+          spanRef.current,
+          viewRef.current,
+        );
       }
 
       rafId = window.requestAnimationFrame(render);
@@ -132,7 +147,7 @@ export function SpectrumCanvas() {
   };
 
   return (
-    <div ref={containerRef} className="bg-bg-panel border border-border-hard p-2.5 flex flex-col gap-1.5">
+    <div className="bg-bg-panel border border-border-hard p-2.5 flex flex-col gap-1.5 flex-1 min-h-[300px]">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2.5">
           <span className="font-mono text-xs font-bold uppercase text-border-active">
@@ -177,6 +192,28 @@ export function SpectrumCanvas() {
           >
             {paused ? 'PAUSED' : 'LIVE'}
           </button>
+          {mode !== 'fft' && (
+            <div role="group" aria-label="Waterfall time" className="flex items-center gap-1 mx-1.5">
+              <span className="font-mono text-[10px] text-text-muted">TIME</span>
+              {WATERFALL_SPANS.map((s) => (
+                <button
+                  key={s.secs}
+                  type="button"
+                  aria-pressed={spanSecs === s.secs}
+                  title={`Show the last ${s.secs < 60 ? `${s.secs} seconds` : `${s.secs / 60} min`} in the waterfall`}
+                  onClick={() => {
+                    setSpanSecs(s.secs);
+                    saveSpan(s.secs);
+                  }}
+                  className={`hw-key px-2 py-1 text-[10px] font-mono ${
+                    spanSecs === s.secs ? 'border-border-active text-border-active' : 'text-text-secondary'
+                  }`}
+                >
+                  {s.label}
+                </button>
+              ))}
+            </div>
+          )}
           {(['both', 'fft', 'waterfall'] as const).map((m) => (
             <button
               key={m}
@@ -197,7 +234,7 @@ export function SpectrumCanvas() {
           ref={fftRef}
           onMouseMove={handleMouseMove}
           onMouseLeave={handleMouseLeave}
-          className={`w-full ${mode === 'fft' ? 'h-[280px]' : 'h-[185px]'} border border-border-soft block cursor-crosshair bg-[#07080D]`}
+          className="w-full h-0 flex-[2] min-h-[90px] border border-border-soft block cursor-crosshair bg-[#07080D]"
         />
       )}
       {(mode === 'both' || mode === 'waterfall') && (
@@ -205,7 +242,7 @@ export function SpectrumCanvas() {
           ref={wfRef}
           onMouseMove={handleMouseMove}
           onMouseLeave={handleMouseLeave}
-          className={`w-full ${mode === 'waterfall' ? 'h-[280px]' : 'h-[155px]'} border border-border-soft block cursor-crosshair bg-[#05060E]`}
+          className="w-full h-0 flex-[3] min-h-[110px] border border-border-soft block cursor-crosshair bg-[#05060E]"
         />
       )}
     </div>

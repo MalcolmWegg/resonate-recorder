@@ -73,7 +73,7 @@ export function SidesImportModal() {
         setStatus(`Imported ${file.name}.`);
       }
     } catch (err) {
-      setStatus(`Import error: ${String(err)}`);
+      setStatus(`Import error: ${String(err).replace(/^Error: /, '')}`);
     } finally {
       setBusy(false);
     }
@@ -81,8 +81,12 @@ export function SidesImportModal() {
 
   const handleImportSides = async () => {
     const fmt = sidesText.trimStart().startsWith('<?xml') ? 'fdx' : 'text';
-    await importSidesContent(title.trim() || 'Sides.txt', sidesText, fmt);
-    setStatus('Sides imported.');
+    try {
+      await importSidesContent(title.trim() || 'Sides.txt', sidesText, fmt);
+      setStatus('Sides imported.');
+    } catch (err) {
+      setStatus(`Import error: ${String(err).replace(/^Error: /, '')}`);
+    }
   };
 
   const handleImportCallSheet = async () => {

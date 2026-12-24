@@ -12,12 +12,16 @@ use std::sync::mpsc::{self, RecvTimeoutError, Sender, TryRecvError};
 use std::sync::{Arc, Mutex, TryLockError};
 use std::time::{Duration, Instant};
 
-use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+use cpal::traits::{DeviceTrait, StreamTrait};
 use cpal::SampleFormat;
 use tauri::State;
 
+use crate::audio_io::comeback::Comeback;
 use crate::audio_io::keep_alive::{Look, StallWatch, WATCH_EVERY};
-use crate::audio_io::{enumerate_devices, find_device, pick_config, AudioDeviceDto, OpenDevice};
+use crate::audio_io::pro_audio::ProAudio;
+use crate::audio_io::{
+    default_output, enumerate_devices, find_device, pick_config, AudioDeviceDto, OpenDevice,
+};
 use crate::bus_matrix::{
     OutputBusMixer, OutputBusOptionsPatchDto, OutputMatrixStateDto, TrackMixSendPatchDto,
 };
@@ -147,9 +151,11 @@ where
     T: cpal::SizedSample + Copy + Send + 'static,
 {
     let pulse = Arc::clone(&rt.pulse);
+    let mut priority = ProAudio::default();
     dev.build_output_stream(
         cfg,
         move |data: &mut [T], info: &cpal::OutputCallbackInfo| {
+            priority.raise();
             let ts = info.timestamp();
             let reported = ts.playback.duration_since(&ts.callback).unwrap_or_default();
             let frames = data.len() / rt.channels.max(1);
@@ -197,10 +203,7 @@ fn open_output(
         (Some(d), _) => d,
         (None, Some(id)) => find_device(id, false)
             .map_err(|e| format!("{e} — HW OUT left OFF (no fallback to system default)"))?,
-        (None, None) => cpal::default_host()
-            .default_output_device()
-            .ok_or("No output device available")?
-            .into(),
+        (None, None) => default_output().ok_or("No output device available")?,
     };
     let name = match wanted {
         Some(id) => id.to_owned(),
@@ -300,6 +303,7 @@ impl OutputJob {
             {
                 return;
             }
+            let mut known = Comeback::new(&name, false, &first.dev);
             // Keep it running: open it again when the sound card stops taking audio.
             let mut open = Some(first);
             let mut watch = StallWatch::default();
@@ -314,15 +318,25 @@ impl OutputJob {
                 // Restarting the same device is quickest. If that did not help, find it afresh.
                 let dev = open.take().map(|o| o.dev);
                 pulse.failed.store(false, Ordering::Relaxed);
-                let again = dev.filter(|_| look == Look::Stopped);
-                let msg = match open_output(Some(&name), again, session_rate, &mixer, &rx, &pulse) {
+                let again = dev
+                    .filter(|_| look == Look::Stopped)
+                    .map_or_else(|| known.find(), Ok);
+                let again = again.and_then(|d| {
+                    open_output(Some(&known.id), Some(d), session_rate, &mixer, &rx, &pulse)
+                });
+                let msg = match again {
                     Ok(o) => {
                         let ltc_only = mixer.lock().is_ok_and(|g| g.state.ltc_only);
-                        let msg = live_message(ltc_only, &name, o.channels, o.sample_rate);
+                        let msg = live_message(ltc_only, &o.name, o.channels, o.sample_rate);
                         open = Some(o);
                         msg
                     }
-                    Err(e) => format!("HW OUT stopped, trying again: {e}"),
+                    Err(e) => {
+                        if look == Look::Stopped {
+                            known.gone();
+                        }
+                        format!("HW OUT stopped, trying again: {e}")
+                    }
                 };
                 if stop_rx.try_recv() != Err(TryRecvError::Empty) {
                     break; // switched off meanwhile: leave its status alone
@@ -333,6 +347,8 @@ impl OutputJob {
                         // It may come back with another rate or fewer channels.
                         g.configure_sample_rate(o.sample_rate);
                         g.state.output_channels = o.channels as u16;
+                        g.state.selected_device_id = Some(format!("out:{}", o.name));
+                        g.state.selected_device_name = o.name.clone();
                     }
                     g.state.live_stream_active = open.is_some();
                     g.state.status_message = msg;

@@ -10,14 +10,16 @@
 #[cfg(all(windows, feature = "asio"))]
 mod asio;
 mod capture;
+pub(crate) mod comeback;
 mod device_gap;
 mod devices;
 pub(crate) mod keep_alive;
+pub(crate) mod pro_audio;
 
 pub use capture::open_capture;
 pub use devices::{
-    enumerate_cpal_devices, enumerate_devices, find_device, pick_config, unique_device_ids,
-    AudioDeviceDto, AudioDeviceListDto, OpenDevice, NONE_DEVICE_ID,
+    default_output, enumerate_cpal_devices, enumerate_devices, find_device, pick_config,
+    unique_device_ids, AudioDeviceDto, AudioDeviceListDto, OpenDevice, NONE_DEVICE_ID,
 };
 
 use crate::drive_writer::TakeFeed;
@@ -566,11 +568,17 @@ impl LiveAudioSession {
     }
 
     pub fn device_status_tuple(&self) -> (String, String, bool, String) {
+        // It may have stopped since it was opened.
+        let error = self.live_active.then(|| self.telemetry().stream_error);
+        let error = error.flatten();
         (
             self.active_input_id.clone(),
             self.active_output_id.clone(),
-            self.live_active,
-            self.status_message.clone(),
+            self.live_active && error.is_none(),
+            match error {
+                Some(e) => format!("NOT RUNNING: {}: {e}", self.active_input_id),
+                None => self.status_message.clone(),
+            },
         )
     }
 
@@ -609,6 +617,22 @@ mod tests {
         tap.reset();
         tap.snapshot_rta(&mut out);
         assert!(out.iter().all(|&v| v == 0.0));
+    }
+
+    #[test]
+    fn an_input_that_stopped_is_not_called_live() {
+        let mut a = LiveAudioSession::new(2);
+        (a.live_active, a.active_input_id) = (true, "Line".into());
+        a.status_message = "LIVE: Line".into();
+        assert_eq!(a.device_status_tuple().3, "LIVE: Line");
+        a.health.report_stream_error("unplugged".into());
+        let (_, _, live, text) = a.device_status_tuple();
+        assert_eq!(
+            (live, text.as_str()),
+            (false, "NOT RUNNING: Line: unplugged")
+        );
+        a.health.clear_stream_error();
+        assert!(a.device_status_tuple().2, "it came back");
     }
 
     #[test]

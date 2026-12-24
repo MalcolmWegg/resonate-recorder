@@ -81,6 +81,8 @@ fn one_at_a_time() -> std::sync::MutexGuard<'static, ()> {
 pub struct OpenDevice {
     dev: cpal::Device,
     pub is_asio: bool,
+    /// No second one of the same model is connected (`comeback`).
+    pub(super) alone: bool,
     _lease: Option<Box<dyn std::any::Any>>,
 }
 
@@ -96,6 +98,7 @@ impl From<cpal::Device> for OpenDevice {
         Self {
             dev,
             is_asio: false,
+            alone: false,
             _lease: None,
         }
     }
@@ -109,15 +112,36 @@ pub fn find_device(id: &str, input: bool) -> Result<OpenDevice, String> {
         return Ok(OpenDevice {
             dev,
             is_asio: true,
+            alone: false,
             _lease: Some(Box::new(lease)),
         });
     }
     let _turn = one_at_a_time();
-    named_devices(&cpal::default_host(), input)
-        .into_iter()
+    let devs = named_devices(&cpal::default_host(), input);
+    let ids: Vec<String> = devs.iter().map(|(i, _, _)| i.clone()).collect();
+    devs.into_iter()
         .find(|(dev_id, _, _)| dev_id == id)
-        .map(|(_, _, d)| d.into())
+        .map(|(_, _, d)| OpenDevice {
+            alone: super::comeback::is_alone(&ids, id),
+            ..d.into()
+        })
         .ok_or_else(|| format!("Device not found: {id}"))
+}
+
+/// The system's default output.
+pub fn default_output() -> Option<OpenDevice> {
+    let dev = cpal::default_host().default_output_device()?;
+    // By name, so it is known whether it is the only one of its model.
+    let named = dev.name().ok().filter(|_| cfg!(windows));
+    let found = named.and_then(|n| find_device(&n, false).ok());
+    Some(found.unwrap_or_else(|| dev.into()))
+}
+
+/// The IDs of what is connected now, without ASIO.
+pub(super) fn device_ids(input: bool) -> Vec<String> {
+    let _turn = one_at_a_time();
+    let devs = named_devices(&cpal::default_host(), input);
+    devs.into_iter().map(|(id, _, _)| id).collect()
 }
 
 /// Choose an input (or output) config at `desired_sr` if the device has it, else its default.

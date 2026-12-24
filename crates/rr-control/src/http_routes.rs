@@ -126,13 +126,12 @@ pub(crate) fn handle_connection(
     }
 
     let bearer = extract_bearer(&headers);
-    let is_loopback = peer.ip().is_loopback();
     dispatch_http(
         method,
         safe_path,
         &body,
         bearer,
-        is_loopback,
+        peer.ip(),
         &mut stream,
         &shared,
     );
@@ -143,10 +142,11 @@ fn dispatch_http(
     path: &str,
     body: &[u8],
     bearer: Option<&str>,
-    is_loopback: bool,
+    peer: IpAddr,
     stream: &mut TcpStream,
     shared: &SharedHttpState,
 ) {
+    let is_loopback = peer.is_loopback();
     if method == "GET" {
         if let Some((content_type, bytes)) = companion_asset(path) {
             let _ = write_http_bytes(stream, 200, content_type, bytes);
@@ -155,7 +155,7 @@ fn dispatch_http(
     }
 
     if method == "POST" && path == "/api/auth/login" {
-        handle_login(body, stream, shared);
+        handle_login(peer, body, stream, shared);
         return;
     }
 
@@ -241,7 +241,7 @@ fn dispatch_http(
     let _ = write_http(stream, 200, "application/json", r#"{"ok":true}"#);
 }
 
-fn handle_login(body: &[u8], stream: &mut TcpStream, shared: &SharedHttpState) {
+fn handle_login(peer: IpAddr, body: &[u8], stream: &mut TcpStream, shared: &SharedHttpState) {
     let Ok(req) = serde_json::from_slice::<PinLoginReq>(body) else {
         let _ = write_http(
             stream,
@@ -255,7 +255,7 @@ fn handle_login(body: &[u8], stream: &mut TcpStream, shared: &SharedHttpState) {
         .auth
         .lock()
         .map_err(|_| ControlError::AuthDenied("auth lock poisoned".into()))
-        .and_then(|mut a| a.login_with_pin(&req.pin));
+        .and_then(|mut a| a.login_with_pin(peer, &req.pin));
     match auth_res {
         Ok(token) => {
             let resp = format!(r#"{{"token":"{token}","role":"mixer_unlocked"}}"#);

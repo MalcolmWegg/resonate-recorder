@@ -17,6 +17,7 @@ pub mod drive_space;
 pub mod drive_writer;
 pub mod engine_bridge;
 pub mod input_route;
+pub mod keep_awake;
 pub mod live_bridge;
 pub mod live_dsp_bridge;
 pub mod live_follow;
@@ -64,6 +65,13 @@ pub fn run() {
     let Some(only_copy) = single_instance::claim(&config_dir) else {
         return;
     };
+    // For as long as the program is open, recording or not.
+    let _awake = keep_awake::KeepAwake::start();
+    let power_note = config_dir.join("power-mode-before.txt");
+    let speed = rr_diagnostics::full_speed(&power_note);
+    if cfg!(windows) {
+        eprintln!("resonate-desktop: {speed:?}");
+    }
     let settings_problem = app_settings::problem();
     let settings = app_settings::load();
     let shared = Arc::new(Mutex::new(DesktopEngine::with_folders(
@@ -84,7 +92,7 @@ pub fn run() {
         if let Some(tape) = &settings.always_record {
             g.always_record.config = tape.clone();
         }
-        if let Some(id) = g.recovered_take.take() {
+        for id in std::mem::take(&mut g.recovered_takes) {
             take_verify::spawn_take_verification(Arc::clone(&shared), id);
         }
     }
@@ -123,8 +131,10 @@ pub fn run() {
             cart_setup::keep_saved(Arc::clone(&restore_engine), settings.cart.clone());
             drive_space::watch(Arc::clone(&restore_engine));
             let front = app.handle().clone();
+            let sound = Arc::clone(&emitter_engine);
             std::thread::spawn(move || loop {
                 std::thread::sleep(Duration::from_secs(1));
+                audio_io::comeback::follow_new_names(&sound);
                 if only_copy.asked_to_show() {
                     if let Some(w) = front.get_webview_window("main") {
                         let _ = w.unminimize();
@@ -253,11 +263,12 @@ pub fn run() {
         ]);
 
     match builder.build(tauri::generate_context!()) {
-        Ok(app) => app.run(|app, event| {
+        Ok(app) => app.run(move |app, event| {
             if let tauri::RunEvent::Exit = event {
                 let engine = Arc::clone(&app.state::<SharedEngine>().0);
                 persistence_bridge::save_later(move || cart_setup::save_now(&engine));
                 persistence_bridge::finish_saving(Duration::from_secs(10));
+                rr_diagnostics::normal_speed(&power_note);
             }
         }),
         Err(err) => eprintln!("resonate-desktop runtime error: {err}"),

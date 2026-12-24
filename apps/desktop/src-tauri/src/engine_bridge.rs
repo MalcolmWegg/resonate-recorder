@@ -71,7 +71,7 @@ pub struct DesktopEngine {
     /// Description of the rolling take, left on the drive if the app or computer stops.
     journal: Option<TakeJournal>,
     /// A take that was repaired after an interruption and still has to be hashed.
-    pub(crate) recovered_take: Option<String>,
+    pub(crate) recovered_takes: Vec<String>,
     /// Incremented whenever backend state changes outside a UI command (remote control).
     pub(crate) state_rev: u64,
 }
@@ -153,14 +153,14 @@ impl DesktopEngine {
             rec_drop_base: 0,
             last_take_seq: 0,
             journal: None,
-            recovered_take: None,
+            recovered_takes: Vec::new(),
             state_rev: 0,
         };
         engine.reopen_folders(primary, backup);
         let pdir = std::path::PathBuf::from(engine.recorder.storage_paths().primary_dir);
         load_session_from_disk(&mut engine.state, &pdir);
         engine.find_backup_copies();
-        engine.recovered_take = engine.recover_interrupted_take();
+        engine.recovered_takes = engine.recover_interrupted_takes();
         engine.refresh_drives();
         engine.update_tc();
         engine
@@ -249,7 +249,7 @@ impl DesktopEngine {
             track.name = name;
         }
         self.find_backup_copies();
-        self.recovered_take = self.recover_interrupted_take();
+        self.recovered_takes = self.recover_interrupted_takes();
         self.refresh_drives();
         // Scene, take, roll and take list may all be different now.
         self.bump_state_rev();
@@ -639,7 +639,7 @@ impl DesktopEngine {
                 self.push_banner("CRITICAL", BANNER_REC_FAIL, &e);
                 // Whatever reached the drive is still a take.
                 drop(self.journal.take());
-                self.recovered_take = self.recover_interrupted_take();
+                self.recovered_takes = self.recover_interrupted_takes();
                 return Err(e);
             }
         };

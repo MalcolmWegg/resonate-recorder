@@ -1,4 +1,4 @@
-import { DB_TICKS, dbToNorm, FREQ_TICKS, hzToNormX, SPECTROID_LUT } from './spectrumPalette';
+import { DB_TICKS, dbToNorm, FREQ_TICKS, hzToNormX } from './spectrumPalette';
 
 export const AXIS_LEFT = 42;
 export const AXIS_RIGHT = 10;
@@ -117,52 +117,5 @@ export function drawFftPane(
     ctx.setLineDash([]);
   }
 
-  ctx.restore();
-}
-
-export function drawWaterfallPane(
-  c: HTMLCanvasElement,
-  dpr: number,
-  smooth: Float32Array,
-): void {
-  const ctx = c.getContext('2d');
-  if (!ctx || typeof ctx.save !== 'function' || typeof ctx.createImageData !== 'function') return;
-  const n = smooth.length;
-  if (n < 2) return;
-
-  const plotX = Math.round(AXIS_LEFT * dpr);
-  const plotW = Math.max(10, c.width - Math.round((AXIS_LEFT + AXIS_RIGHT) * dpr));
-  const stepY = Math.max(1, Math.round(1.5 * dpr));
-
-  ctx.fillStyle = '#05060E';
-  ctx.fillRect(0, 0, plotX, c.height);
-  ctx.drawImage(c, plotX, 0, plotW, c.height - stepY, plotX, stepY, plotW, c.height - stepY);
-
-  const img = ctx.createImageData(plotW, stepY);
-  const data = img.data;
-  for (let px = 0; px < plotW; px += 1) {
-    const fBin = (px / Math.max(1, plotW - 1)) * (n - 1);
-    const i0 = Math.floor(fBin);
-    const i1 = Math.min(n - 1, i0 + 1);
-    const db = smooth[i0] + (smooth[i1] - smooth[i0]) * (fBin - i0);
-    const lutIdx = Math.max(0, Math.min(255, Math.round(dbToNorm(db, FLOOR_DB) * 255)));
-    const [r, g, b] = SPECTROID_LUT[lutIdx];
-    for (let row = 0; row < stepY; row += 1) {
-      const off = (row * plotW + px) * 4;
-      data[off] = r;
-      data[off + 1] = g;
-      data[off + 2] = b;
-      data[off + 3] = 255;
-    }
-  }
-  ctx.putImageData(img, plotX, 0);
-
-  ctx.save();
-  ctx.scale(dpr, dpr);
-  ctx.fillStyle = '#64748B';
-  ctx.font = '9px ui-monospace, SFMono-Regular, Menlo, monospace';
-  ctx.textAlign = 'right';
-  ctx.fillText('TIME', AXIS_LEFT - 5, 12);
-  ctx.fillText('↓', AXIS_LEFT - 14, 24);
   ctx.restore();
 }

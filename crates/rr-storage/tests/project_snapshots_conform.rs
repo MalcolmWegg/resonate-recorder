@@ -39,6 +39,7 @@ fn portable_project_db_wal_search_q55_and_mirror_swap() {
         relative_path: "S001/12A_T01.WAV".into(),
         sha256_hex: "abc".into(),
         verified_mirror: true,
+        mirror_failed: false,
     })
     .unwrap();
     db.upsert_take(&TakeRecord {
@@ -58,6 +59,7 @@ fn portable_project_db_wal_search_q55_and_mirror_swap() {
         relative_path: "S002/12A_T02.WAV".into(),
         sha256_hex: "def".into(),
         verified_mirror: true,
+        mirror_failed: false,
     })
     .unwrap();
 

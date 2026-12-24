@@ -12,6 +12,7 @@ export function PreflightPanel() {
   const desktop = isTauriRuntime();
   const [error, setError] = useState<string | null>(null);
   const [running, setRunning] = useState(false);
+  const [open, setOpen] = useState(false);
 
   const handleRunAudit = async () => {
     setRunning(true);
@@ -20,6 +21,7 @@ export function PreflightPanel() {
       // null only outside the desktop app (browser preview) — never substitute a fake audit.
       const res = await cmdRunPreflight();
       setPreflight(res ?? generateLocalPreflight());
+      setOpen(true);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -30,20 +32,43 @@ export function PreflightPanel() {
   const overallLabel =
     preflight.items.length === 0 ? 'NOT RUN' : preflight.overall === 'Unknown' ? 'N/A' : preflight.overall.toUpperCase();
 
+  const troubles = preflight.items.filter((i) => i.status === 'Fail' || i.status === 'Warn');
+
   return (
-    <div className="bg-bg-panel border border-border-hard p-2.5 flex flex-col gap-2.5">
-      <div className="flex items-center justify-between">
+    <div className="shrink-0 bg-bg-panel border border-border-hard px-2.5 py-1.5 flex flex-col gap-1.5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="font-mono text-xs font-bold uppercase text-border-active">
           DPC / ISR PRE-FLIGHT CART HEALTH CHECK ({overallLabel})
         </span>
-        <button
-          type="button"
-          onClick={() => void handleRunAudit()}
-          disabled={running}
-          className="hw-key px-3 min-h-[34px] text-[11px] font-mono"
-        >
-          {running ? 'AUDITING…' : 'RUN PRE-FLIGHT AUDIT'}
-        </button>
+        {!open && troubles.length > 0 && (
+          <span
+            className={`flex-1 min-w-0 truncate font-mono text-[11px] ${
+              troubles.some((i) => i.status === 'Fail') ? 'text-status-rec' : 'text-status-warn'
+            }`}
+          >
+            {troubles.map((i) => `${i.status.toUpperCase()}: ${i.label}`).join(' · ')}
+          </span>
+        )}
+        <div className="flex items-center gap-1.5">
+          {preflight.items.length > 0 && (
+            <button
+              type="button"
+              aria-expanded={open}
+              onClick={() => setOpen((v) => !v)}
+              className="hw-key px-3 min-h-[34px] text-[11px] font-mono text-text-secondary"
+            >
+              {open ? 'HIDE RESULTS' : 'SHOW RESULTS'}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => void handleRunAudit()}
+            disabled={running}
+            className="hw-key px-3 min-h-[34px] text-[11px] font-mono"
+          >
+            {running ? 'AUDITING…' : 'RUN PRE-FLIGHT AUDIT'}
+          </button>
+        </div>
       </div>
 
       {error && (
@@ -57,7 +82,8 @@ export function PreflightPanel() {
         </div>
       )}
 
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-1.5">
+      {open && (
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-1.5 max-h-[26vh] overflow-y-auto">
         {preflight.items.map((item) => {
           const color =
             item.status === 'Fail'
@@ -83,8 +109,9 @@ export function PreflightPanel() {
           );
         })}
       </div>
+      )}
 
-      <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-border-soft">
+      <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-border-soft">
         <span className="font-mono text-[11px] text-text-secondary uppercase">
           {desktop ? 'RECORDING DRIVES' : 'DIT DRIVE VERIFICATION & SAFE EJECT'}
         </span>
