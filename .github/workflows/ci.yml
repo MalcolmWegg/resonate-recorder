@@ -96,9 +96,15 @@ jobs:
           npm test
           npm run build
 
+      - name: Get the ASIO SDK (Windows)
+        shell: pwsh
+        run: |
+          "CPAL_ASIO_DIR=$(./scripts/get-asio-sdk.ps1)" >> $env:GITHUB_ENV
+          "LIBCLANG_PATH=C:\Program Files\LLVM\bin" >> $env:GITHUB_ENV
+
       - name: Build Windows x64 Tauri v2 MSI & NSIS bundles
         working-directory: apps/desktop
-        run: npx @tauri-apps/cli@2 build --bundles msi,nsis
+        run: npx @tauri-apps/cli@2 build --bundles msi,nsis --features asio
 
       - name: Assemble zero-install Portable ZIP (portable.flag) & SHA256SUMS
         shell: pwsh

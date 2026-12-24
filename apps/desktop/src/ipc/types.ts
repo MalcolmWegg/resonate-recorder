@@ -229,6 +229,10 @@ export interface UpdateStatusInfo {
   status: UpdateStatusKind;
   currentVersion: string;
   latestVersion: string | null;
+  /** Name of the newer build. */
+  tag?: string | null;
+  /** Size of its installer, when this copy can install it by itself. */
+  installBytes?: number | null;
   releaseUrl: string | null;
   notesSummary: string | null;
   message: string;
@@ -250,6 +254,8 @@ export interface AudioDeviceList {
   activeOutput: string;
   liveActive: boolean;
   statusMessage: string;
+  /** Why some ASIO drivers are not in the lists. */
+  asioProblems?: string[];
 }
 
 export interface StoragePaths {

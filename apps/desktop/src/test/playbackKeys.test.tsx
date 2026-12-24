@@ -7,7 +7,7 @@ import { createInitialSnapshot } from '../ipc/seedData';
 import * as player from '../ipc/showPlayer';
 import { useDiagnosticsStore } from '../stores/diagnosticsStore';
 import { useLayoutStore } from '../stores/layoutStore';
-import { cueKey, useTakeCuesStore } from '../stores/takeCuesStore';
+import { cueKey, songKey, useSongCuesStore, useTakeCuesStore } from '../stores/takeCuesStore';
 import { useTakeReviewStore } from '../stores/takeReviewStore';
 import { useTakesStore } from '../stores/takesStore';
 import { useTransportStore } from '../stores/transportStore';
@@ -113,23 +113,57 @@ describe('cue points 1-9 in a take', () => {
   });
 });
 
-describe('show cues on 1-9', () => {
-  it('plays that cue from its beginning, also while recording', () => {
+describe('nine places in a song', () => {
+  const songs = () => useSongCuesStore.getState().points;
+  const at = (sec: number) => act(() => useDiagnosticsStore.setState({ showPositionSec: sec }));
+  const setup = () => {
     vi.spyOn(player, 'cueHasAudio').mockReturnValue(true);
-    const play = vi.spyOn(player, 'playCue').mockReturnValue(true);
+    const play = vi.spyOn(player, 'playCue').mockReset().mockReturnValue(true);
+    useSongCuesStore.setState({ points: {} });
     useTakeReviewStore.setState({ tab: 'cues' });
-    useDiagnosticsStore.setState({ showCues: [cue(1), cue(2)], activeCueId: 'c1', showPositionSec: 9 });
+    useDiagnosticsStore.setState({ showCues: [cue(1), cue(2)], activeCueId: 'c1', showPositionSec: 9, showPlaying: false, abLoopEnabled: false });
     render(<Screen />);
-    useTransportStore.setState({ transport: 'recording' });
+    return play;
+  };
+
+  it('sets an empty number, plays from a set one, also while recording, and clears', () => {
+    const play = setup();
+    act(() => useTransportStore.setState({ transport: 'recording' }));
     digit(2);
-    expect(play).toHaveBeenLastCalledWith('c2', 0, expect.anything(), null);
+    expect(songs()).toEqual({ [songKey(cue(1))]: { 2: 9 } });
+    expect(play).not.toHaveBeenCalled();
+    at(20);
+    digit(2);
+    expect(play).toHaveBeenLastCalledWith('c1', 9, expect.anything(), null);
     expect(useDiagnosticsStore.getState().showPlaying).toBe(true);
     digit(2, { repeat: true });
-    digit(7);
     expect(play).toHaveBeenCalledTimes(1);
     digit(0);
     expect(useDiagnosticsStore.getState().showPlaying).toBe(false);
     expect(useTransportStore.getState().transport).toBe('recording');
+    fireEvent.keyDown(document.body, { key: '@', code: 'Digit2', shiftKey: true });
+    expect(songs()).toEqual({});
+  });
+
+  it('belong to their own song, whatever its place in the list', () => {
+    setup();
+    digit(1);
+    key('ArrowDown');
+    expect(useDiagnosticsStore.getState().activeCueId).toBe('c2');
+    fireEvent.click(screen.getByRole('button', { name: 'Set cue 1 here' }));
+    expect(Object.values(songs())).toEqual([{ 1: 9 }, { 1: 0 }]);
+    expect(songKey({ title: '01 — OPENER', durationSec: 30 })).toBe(songKey({ title: '04 — OPENER', durationSec: 30 }));
+    expect(songKey({ title: '01 — 1999', durationSec: 30 })).not.toBe(songKey({ title: '01 — 2000', durationSec: 30 }));
+    expect(JSON.parse(window.localStorage.getItem('resonate.songCues.v1') ?? '')).toEqual(songs());
+    expect(useTakeCuesStore.getState().points).toEqual({});
+  });
+
+  it('leaves an A-B loop that ends before the place', () => {
+    const play = setup();
+    digit(5);
+    act(() => useDiagnosticsStore.setState({ abLoopEnabled: true, abLoopStartSec: 2, abLoopEndSec: 6 }));
+    digit(5);
+    expect(play).toHaveBeenLastCalledWith('c1', 9, expect.anything(), null);
   });
 });
 

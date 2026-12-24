@@ -115,6 +115,13 @@ export function AudioEngineTab() {
         </span>
         {errorMsg && <span className="text-status-rec font-bold">{errorMsg}</span>}
       </div>
+      {!!devices?.asioProblems?.length && (
+        <ul aria-label="ASIO Drivers Left Out" className="px-2.5 text-[11px] text-status-warn">
+          {devices.asioProblems.map((p) => (
+            <li key={p}>{p}</li>
+          ))}
+        </ul>
+      )}
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
         <label className="flex flex-col gap-1">

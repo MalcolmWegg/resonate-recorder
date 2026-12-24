@@ -8,11 +8,13 @@
 //! on the worker. Ring overflow is counted in [`CaptureHealth`] — never silently dropped.
 
 #[cfg(all(windows, feature = "asio"))]
-mod asio;
+pub(crate) mod asio;
 mod capture;
 pub(crate) mod comeback;
 mod device_gap;
 mod devices;
+#[cfg(any(test, all(windows, feature = "asio")))]
+pub(crate) mod driver_trial;
 pub(crate) mod keep_alive;
 pub(crate) mod pro_audio;
 

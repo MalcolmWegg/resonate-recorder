@@ -14,7 +14,7 @@ use crate::types::{FullStateDto, ReportExportResultDto};
 
 pub struct SharedEngine(pub Arc<Mutex<DesktopEngine>>);
 
-fn lock_engine<'a>(
+pub(crate) fn lock_engine<'a>(
     shared: &'a State<'_, SharedEngine>,
 ) -> Result<std::sync::MutexGuard<'a, DesktopEngine>, String> {
     shared

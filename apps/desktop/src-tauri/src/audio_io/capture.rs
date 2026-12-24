@@ -144,6 +144,8 @@ pub fn open_capture(req: OpenRequest) -> Result<OpenedStream, String> {
         talkback,
     } = req;
     let target_id = input_id.clone();
+    #[cfg(all(windows, feature = "asio"))]
+    super::asio::prepare(&target_id);
 
     std::thread::spawn(move || {
         let dev = match find_device(&target_id, true) {

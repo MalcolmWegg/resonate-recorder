@@ -12,7 +12,8 @@ Record Date, Tester, Windows Build, Laptop/Cart CPU, and Interface Firmware for 
 - [ ] **NSIS Setup:** Verify per-user and per-machine install modes on `-setup.exe`.
 - [ ] **Portable USB Zero-AppData Audit:** Extract `-win64-portable.zip` (with `portable.flag`) to a USB drive, launch, change Settings, save a `resonate-profile.json`, and download `tiny.en` Whisper model. Confirm **0 files created** in `%LOCALAPPDATA%\ResonateRecorder` or `%APPDATA%`.
 - [ ] **Strict Studio NDA Mode (Q54):** Enable Strict NDA Mode on a removable shoot SSD; verify Sides, transcripts, and models reside exclusively inside `<PROJECT>/.resonate/` and vanish cleanly when the SSD is ejected.
-- [ ] **Silent Update Check (Q27/Q28):** Verify non-blocking `Update Available` badge appears when pointed at a newer release JSON, degrades silently when Wi-Fi/Ethernet is unplugged, never auto-downloads, and sends zero telemetry headers (confirmed via Wireshark/Fiddler).
+- [ ] **Silent Update Check (Q27/Q28):** Verify non-blocking `Update Available` badge appears when pointed at a newer release JSON, degrades silently when Wi-Fi/Ethernet is unplugged, downloads nothing before `YES, INSTALL`, and sends zero telemetry headers (confirmed via Wireshark/Fiddler).
+- [ ] **Install Update:** With a copy from `-setup.exe` and one from the `.msi`: `CHECK FOR UPDATE`, `INSTALL UPDATE`, `YES, INSTALL`; the app closes and comes back as the newer build, with settings and takes. Locked while recording; saying no to Windows leaves the old build.
 - [ ] **SHA-256 Checksums:** Verify `SHA256SUMS.txt` matches every `.msi`, `.exe`, and `.zip` artifact.
 
 ---

@@ -39,7 +39,7 @@ Every decision below is authoritative and overrides any generic default.
 
 ## Control, Updates, Privacy, Startup & Exterior Mode (Q26–Q30)
 - **Q26 (Hotkey Safety While Typing):** Bare `Space` disables automatically whenever any text field has focus; modifier/hardware triggers (`Ctrl+R`, `F9`, MIDI, Foot Pedal, Stream Deck) **always** work even while typing Notes.
-- **Q27 (Updates):** Silent background check on startup when online showing a subtle non-blocking `Update Available` badge in Settings (**never** auto-download or auto-install).
+- **Q27 (Updates):** Silent background check on startup when online showing a subtle non-blocking `Update Available` badge in Settings (**never** auto-download or auto-install). *Changed 2026-12-24:* `INSTALL UPDATE` downloads and installs after the user has confirmed it, never while recording.
 - **Q28 (Telemetry & Privacy):** **100% zero telemetry, zero analytics, zero phone-home** — strictly offline-first.
 - **Q29 (Day-2 Startup):** Auto-reopen last active Project/Roll/Track Template immediately (ready to roll in 2s), run silent Crash-Recovery & Pre-Flight check, with 1-click `Switch / New Project` in title bar.
 - **Q30 (Outdoor Legibility):** 1-tap **`Sun / Exterior Mode`** toggle (ultra-high-contrast daylight theme with bold black monospace numerals & heavy borders for direct sunlight).

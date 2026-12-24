@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { useDiagnosticsStore } from '../stores/diagnosticsStore';
 import { clearTakeCue, moveBy, playOrStop, stepTake, stopTake, takeCue } from '../stores/takeDeck';
+import { clearSongCue, songCue } from '../stores/songDeck';
 import { useTakeReviewStore } from '../stores/takeReviewStore';
 import { isTypingElement } from './useHotkeys';
 
@@ -63,10 +64,8 @@ export function usePlaybackKeys(): void {
       else if (digit === 0) {
         if (takes) stopTake();
         else show().panicCutShow();
-      } else if (!takes) {
-        if (!e.shiftKey) show().fireCue(digit);
-      } else if (e.shiftKey) clearTakeCue(digit);
-      else takeCue(digit);
+      } else if (e.shiftKey) (takes ? clearTakeCue : clearSongCue)(digit);
+      else (takes ? takeCue : songCue)(digit);
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);

@@ -1,13 +1,15 @@
 import { useEffect, useRef } from 'react';
 import type { ShowCueItem } from '../../ipc/types';
+import type { CuePoints } from '../../stores/takeCuesStore';
 import { useDiagnosticsStore } from '../../stores/diagnosticsStore';
 
 interface CueMarkerBarProps {
   cue: ShowCueItem;
+  points?: CuePoints;
 }
 
 /** Show Playback waveform (real decoded peaks) + beat grid + A-B loop region + cue markers. */
-export function CueMarkerBar({ cue }: CueMarkerBarProps) {
+export function CueMarkerBar({ cue, points }: CueMarkerBarProps) {
   const { showPositionSec, seekShow, abLoopEnabled, abLoopStartSec, abLoopEndSec } =
     useDiagnosticsStore();
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -78,11 +80,24 @@ export function CueMarkerBar({ cue }: CueMarkerBarProps) {
       ctx.fillText(m.label, mx + 4, 12);
     }
 
+    // Cue points 1-9
+    ctx.font = 'bold 11px monospace';
+    for (const [n, sec] of Object.entries(points ?? {})) {
+      const x = Math.round((sec / dur) * w);
+      ctx.fillStyle = '#FFB000';
+      ctx.fillRect(x, 0, 2, h);
+      // At the end of the song the flag points back, or it would be cut off.
+      const flag = x > w - 16 ? x - 14 : x;
+      ctx.fillRect(flag, h - 15, 14, 15);
+      ctx.fillStyle = '#0D1015';
+      ctx.fillText(n, flag + 4, h - 4);
+    }
+
     // Crisp playhead cursor
     const px = Math.round(playPct * w);
     ctx.fillStyle = '#FFFFFF';
     ctx.fillRect(px, 0, 2, h);
-  }, [cue, envelope, dur, showPositionSec, abLoopEnabled, abLoopStartSec, abLoopEndSec]);
+  }, [cue, points, envelope, dur, showPositionSec, abLoopEnabled, abLoopStartSec, abLoopEndSec]);
 
   const handleCanvasClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();

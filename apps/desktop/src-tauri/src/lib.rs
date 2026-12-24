@@ -50,6 +50,7 @@ pub mod tc_settings;
 pub mod tod_run;
 pub mod transcribe_queue;
 pub mod types;
+pub mod update_install;
 pub mod waveform_popout_bridge;
 
 use std::sync::{Arc, Mutex};
@@ -59,6 +60,22 @@ use tauri::{Emitter, Manager};
 
 use crate::commands::SharedEngine;
 use crate::engine_bridge::DesktopEngine;
+
+/// Started only to try out an ASIO driver (`audio_io::driver_trial`)? Then this does it.
+pub fn was_a_driver_trial() -> bool {
+    #[cfg(all(windows, feature = "asio"))]
+    {
+        let mut args = std::env::args().skip(1);
+        if args.next().as_deref() == Some(audio_io::asio::FLAG) {
+            println!(
+                "{}",
+                audio_io::asio::on_trial(&args.next().unwrap_or_default())
+            );
+            return true;
+        }
+    }
+    false
+}
 
 /// Launch the Tauri v2 application wired to `DesktopEngine` and the 60fps meter emitter.
 pub fn run() {
@@ -251,6 +268,7 @@ pub fn run() {
             runtime_bridge::get_runtime_env,
             runtime_bridge::check_for_updates,
             runtime_bridge::open_release_page,
+            update_install::install_update,
             runtime_bridge::get_whisper_models,
             runtime_bridge::install_whisper_model,
             runtime_bridge::delete_whisper_model,

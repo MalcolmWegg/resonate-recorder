@@ -1,7 +1,10 @@
 import { fireEvent, render, screen } from '@testing-library/react';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { act } from 'react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { SettingsView } from '../components/settings/SettingsView';
+import * as commands from '../ipc/commands';
 import { useRuntimeStore } from '../stores/runtimeStore';
+import { useTransportStore } from '../stores/transportStore';
 
 describe('Milestone 6 System, Portable Runtime, Updates & Whisper Models UI', () => {
   beforeEach(() => {
@@ -68,5 +71,43 @@ describe('Milestone 6 System, Portable Runtime, Updates & Whisper Models UI', ()
     expect(screen.getByLabelText('Update available indicator')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /SYSTEM & MODELS/i }));
     expect(screen.getByText(/UPDATE AVAILABLE: v0\.2\.0/i)).toBeInTheDocument();
+  });
+
+  const found = {
+    status: 'update_available' as const,
+    currentVersion: 'v0.1.5',
+    latestVersion: '0.1.6',
+    tag: 'v0.1.6',
+    installBytes: 6_400_000,
+    releaseUrl: 'https://github.com/MalcolmWegg/resonate-recorder/releases/tag/v0.1.6',
+    notesSummary: null,
+    message: 'Newer build: v0.1.6',
+  };
+
+  it('installs a found update only after a second press, and never while recording', async () => {
+    const install = vi.spyOn(commands, 'cmdInstallUpdate').mockRejectedValue('the download is damaged');
+    useRuntimeStore.setState({ updateStatus: found, installingUpdate: false });
+    render(<SettingsView />);
+    fireEvent.click(screen.getByRole('button', { name: /SYSTEM & MODELS/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'INSTALL UPDATE' }));
+    act(() => useTransportStore.setState({ transport: 'recording' }));
+    expect(screen.queryByRole('button', { name: 'YES, INSTALL' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'NO UPDATE WHILE RECORDING' })).toBeDisabled();
+    act(() => useTransportStore.setState({ transport: 'idle' }));
+    fireEvent.click(screen.getByRole('button', { name: 'NOT NOW' }));
+    expect(install).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'INSTALL UPDATE' }));
+    fireEvent.click(screen.getByRole('button', { name: 'YES, INSTALL' }));
+    expect(install).toHaveBeenCalledWith('v0.1.6');
+    expect(await screen.findByText(/Not installed: the download is damaged/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'INSTALL UPDATE' })).toBeEnabled();
+  });
+
+  it('only opens the page when this copy cannot install it', () => {
+    useRuntimeStore.setState({ updateStatus: { ...found, installBytes: null }, installingUpdate: false });
+    render(<SettingsView />);
+    fireEvent.click(screen.getByRole('button', { name: /SYSTEM & MODELS/i }));
+    expect(screen.queryByRole('button', { name: 'INSTALL UPDATE' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'OPEN DOWNLOAD PAGE' })).toBeInTheDocument();
   });
 });

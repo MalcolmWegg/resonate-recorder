@@ -35,7 +35,8 @@ const SHORTCUTS: Array<{ title: string; rows: Row[] }> = [
   {
     title: 'PLAYBACK: SHOW CUES',
     rows: [
-      { keys: '1 – 9', action: 'Play That Cue From Its Beginning' },
+      { keys: '1 – 9', action: 'Set a Place in the Song; Once Set, Play From It' },
+      { keys: 'Shift + 1 – 9', action: 'Clear the Place' },
       { keys: '0', action: 'Stop Cues and Pads' },
       { keys: 'A', action: 'A-B Loop: Set A, Set B, Off' },
       { keys: 'B', action: 'Tap BPM' },

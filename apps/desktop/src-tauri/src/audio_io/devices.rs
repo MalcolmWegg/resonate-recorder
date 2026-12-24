@@ -27,6 +27,9 @@ pub struct AudioDeviceListDto {
     pub active_output: String,
     pub live_active: bool,
     pub status_message: String,
+    /// Why some ASIO drivers are not in the lists.
+    #[serde(default)]
+    pub asio_problems: Vec<String>,
 }
 
 /// Stable, unique device IDs: the device name, with ` (2)`, ` (3)` … appended for duplicates.
@@ -210,7 +213,7 @@ pub fn pick_config(
     ))
 }
 
-pub(super) fn describe_device(
+fn describe_device(
     dev: &cpal::Device,
     id: String,
     name: String,
@@ -281,6 +284,10 @@ pub fn enumerate_cpal_devices(
         active_output,
         live_active,
         status_message,
+        #[cfg(all(windows, feature = "asio"))]
+        asio_problems: super::asio::problems(),
+        #[cfg(not(all(windows, feature = "asio")))]
+        asio_problems: Vec::new(),
     }
 }
 

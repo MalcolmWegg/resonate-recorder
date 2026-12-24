@@ -1,7 +1,8 @@
 //! Silent, non-blocking update check (Q27) with 100% Zero Telemetry guarantee (Q28).
 //!
 //! Strictly performs a read-only release metadata lookup when enabled and online;
-//! NEVER sends machine identifiers/analytics, NEVER auto-downloads, and NEVER auto-installs.
+//! NEVER sends machine identifiers/analytics. Nothing is downloaded or installed unless the
+//! user confirms it (`installer.rs`).
 
 use std::io::{Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
@@ -27,6 +28,9 @@ pub struct ReleaseAsset {
     pub name: String,
     pub download_url: String,
     pub size_bytes: u64,
+    /// Lower-case hex, as the release page gives it.
+    #[serde(default)]
+    pub sha256: Option<String>,
 }
 
 /// Parsed release metadata returned by Forgejo, GitHub, or static `latest.json`.
@@ -130,6 +134,9 @@ pub(crate) fn parse_release_value(v: &serde_json::Value) -> Result<ReleaseInfo> 
                     name,
                     download_url,
                     size_bytes,
+                    sha256: str_field(item, &["digest"])
+                        .strip_prefix("sha256:")
+                        .map(str::to_ascii_lowercase),
                 });
             }
         }
@@ -185,6 +192,19 @@ fn str_field(v: &serde_json::Value, keys: &[&str]) -> String {
         .to_owned()
 }
 
+/// The download program every Windows, macOS and Linux desktop comes with.
+pub(crate) fn curl() -> Command {
+    #[allow(unused_mut)]
+    let mut curl = Command::new("curl");
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // CREATE_NO_WINDOW: no black window flashing up.
+        curl.creation_flags(0x0800_0000);
+    }
+    curl
+}
+
 fn fetch_release_json(url: &str, timeout: Duration) -> std::result::Result<String, String> {
     if let Some(rest) = url.strip_prefix("http://") {
         return fetch_plain_http(rest, timeout);
@@ -193,14 +213,7 @@ fn fetch_release_json(url: &str, timeout: Duration) -> std::result::Result<Strin
         return Err(format!("unsupported update endpoint scheme: {url}"));
     }
     let secs = timeout.as_secs().max(1).to_string();
-    let mut curl = Command::new("curl");
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        // CREATE_NO_WINDOW: no black window flashing up.
-        curl.creation_flags(0x0800_0000);
-    }
-    let output = curl
+    let output = curl()
         .args([
             "--fail",
             "--silent",

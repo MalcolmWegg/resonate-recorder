@@ -1,11 +1,11 @@
 import { useIntelligenceStore } from '../../stores/intelligenceStore';
 import { cueKey, useTakeCuesStore } from '../../stores/takeCuesStore';
-import { chooseTake, moveBy, playFrom, playOrStop } from '../../stores/takeDeck';
+import { chooseTake, clearTakeCue, moveBy, playFrom, playOrStop, takeCue } from '../../stores/takeDeck';
 import { useTakesStore } from '../../stores/takesStore';
 import { useTransportStore } from '../../stores/transportStore';
 import { TakeWaveformScrubber } from '../takes/TakeWaveformScrubber';
 import { formatDur } from './cueFiles';
-import { TakeCueBar } from './TakeCueBar';
+import { CueBar } from './CueBar';
 import { TranscriptPane } from './TranscriptPane';
 
 const label = (t: { scene: string; take: number }) => `${t.scene}_T${String(t.take).padStart(2, '0')}`;
@@ -122,7 +122,7 @@ export function TakeReviewPanel() {
           <TranscriptPane take={take} playheadSec={playheadSec} playing={playing} disabled={recording} onJump={playFrom} />
         </div>
 
-        <TakeCueBar key={`cues-${take.id}`} cues={cues} disabled={recording} />
+        <CueBar key={`cues-${take.id}`} cues={cues} disabled={recording} onCue={takeCue} onClear={clearTakeCue} />
         <TakeWaveformScrubber
           key={take.id}
           takeId={take.id}

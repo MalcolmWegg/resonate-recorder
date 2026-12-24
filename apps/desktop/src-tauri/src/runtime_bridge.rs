@@ -3,7 +3,9 @@
 
 use std::path::PathBuf;
 
-use rr_diagnostics::{check_for_update, UpdateCheckResult, UpdateConfig};
+use rr_diagnostics::{
+    check_for_update, find_installer, InstallerKind, UpdateCheckResult, UpdateConfig,
+};
 use rr_storage::{
     download_whisper_model, list_whisper_models, remove_whisper_model, resolve_current_exe_paths,
     AppDataPaths, RuntimeMode, WhisperModelStatus,
@@ -43,13 +45,17 @@ pub struct WhisperModelDto {
     pub sha256: Option<String>,
 }
 
-/// DTO summarizing Q27 silent update status without ever auto-downloading/installing.
+/// DTO summarizing the update check (Q27). Nothing is installed until the user confirms it.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdateStatusDto {
     pub status: String,
     pub current_version: String,
     pub latest_version: Option<String>,
+    /// Name of the newer build.
+    pub tag: Option<String>,
+    /// Size of its installer, when this copy can install it by itself.
+    pub install_bytes: Option<u64>,
     pub release_url: Option<String>,
     pub notes_summary: Option<String>,
     pub message: String,
@@ -116,7 +122,11 @@ pub fn build_runtime_env_dto(paths: &AppDataPaths) -> RuntimeEnvDto {
     }
 }
 
-pub fn map_update_result(res: UpdateCheckResult) -> UpdateStatusDto {
+/// `installed_by`: see `update_install`. `None` = only the download page can be opened.
+pub fn map_update_result(
+    res: UpdateCheckResult,
+    installed_by: Option<InstallerKind>,
+) -> UpdateStatusDto {
     match res {
         UpdateCheckResult::UpToDate {
             current_version,
@@ -124,7 +134,9 @@ pub fn map_update_result(res: UpdateCheckResult) -> UpdateStatusDto {
         } => UpdateStatusDto {
             status: "up_to_date".to_owned(),
             current_version,
-            latest_version: Some(latest_version.clone()),
+            latest_version: Some(latest_version),
+            tag: None,
+            install_bytes: None,
             release_url: None,
             notes_summary: None,
             message: "This is the newest build.".to_owned(),
@@ -136,18 +148,29 @@ pub fn map_update_result(res: UpdateCheckResult) -> UpdateStatusDto {
             status: "update_available".to_owned(),
             current_version: current.clone(),
             latest_version: Some(release.version.clone()),
-            release_url: Some(release.release_url),
-            notes_summary: Some(release.notes_summary),
+            install_bytes: installed_by
+                .and_then(|kind| find_installer(&release, kind))
+                .map(|a| a.size_bytes),
+            tag: Some(release.tag_name.clone()),
+            release_url: Some(release.release_url.clone()),
+            notes_summary: Some(release.notes_summary.clone()),
             message: format!(
-                "Newer build: {} ({}). This is {current}. Nothing is installed by itself.",
+                "Newer build: {} ({}). This is {current}.{}",
                 release.tag_name,
                 release.published_at.get(..10).unwrap_or_default(),
+                match installed_by {
+                    Some(kind) if find_installer(&release, kind).is_none() =>
+                        " Its installer is not there yet: try again in half an hour.",
+                    _ => "",
+                }
             ),
         },
         UpdateCheckResult::OfflineSkipped { reason } => UpdateStatusDto {
             status: "offline_skipped".to_owned(),
             current_version: env!("CARGO_PKG_VERSION").to_owned(),
             latest_version: None,
+            tag: None,
+            install_bytes: None,
             release_url: None,
             notes_summary: None,
             message: format!("Could not check: {reason}."),
@@ -156,6 +179,8 @@ pub fn map_update_result(res: UpdateCheckResult) -> UpdateStatusDto {
             status: "disabled".to_owned(),
             current_version: env!("CARGO_PKG_VERSION").to_owned(),
             latest_version: None,
+            tag: None,
+            install_bytes: None,
             release_url: None,
             notes_summary: None,
             message: "Update check disabled (air-gapped cart mode).".to_owned(),
@@ -179,24 +204,35 @@ pub fn get_runtime_env(
     Ok(build_runtime_env_dto(&paths))
 }
 
-#[tauri::command]
-pub async fn check_for_updates(
-    enabled: Option<bool>,
-    endpoint_url: Option<String>,
-) -> Result<UpdateStatusDto, String> {
+/// Asks the release page, or `endpoint_url`. Waits for the network.
+pub(crate) fn look_for_update(endpoint_url: Option<String>) -> UpdateCheckResult {
     let mut cfg = UpdateConfig {
-        enabled: enabled.unwrap_or(true),
-        current_version: env!("CARGO_PKG_VERSION").to_owned(),
         build: build_name(),
+        current_version: env!("CARGO_PKG_VERSION").to_owned(),
         ..UpdateConfig::default()
     };
     if let Some(url) = endpoint_url.filter(|u| !u.trim().is_empty()) {
         cfg.endpoint_url = url;
     }
+    check_for_update(&cfg)
+}
+
+#[tauri::command]
+pub async fn check_for_updates(
+    enabled: Option<bool>,
+    endpoint_url: Option<String>,
+) -> Result<UpdateStatusDto, String> {
     // The network may take its time: never on the window's thread.
-    tauri::async_runtime::spawn_blocking(move || map_update_result(check_for_update(&cfg)))
-        .await
-        .map_err(|e| format!("update check join error: {e}"))
+    tauri::async_runtime::spawn_blocking(move || {
+        let found = if enabled.unwrap_or(true) {
+            look_for_update(endpoint_url)
+        } else {
+            UpdateCheckResult::Disabled
+        };
+        map_update_result(found, crate::update_install::installed_by())
+    })
+    .await
+    .map_err(|e| format!("update check join error: {e}"))
 }
 
 /// Open the page a newer build was found on in the computer's browser. Only this app's own
@@ -281,8 +317,37 @@ mod tests {
         assert!(env.zero_telemetry);
         assert_eq!(env.version, env!("CARGO_PKG_VERSION"));
 
-        let disabled = map_update_result(UpdateCheckResult::Disabled);
+        let disabled = map_update_result(UpdateCheckResult::Disabled, None);
         assert_eq!(disabled.status, "disabled");
+    }
+
+    #[test]
+    fn offers_to_install_only_what_this_copy_can_install() {
+        let found = |digest: &str| {
+            UpdateCheckResult::UpdateAvailable {
+            current_version: "v0.1.5".to_owned(),
+            release: rr_diagnostics::parse_release_json(&format!(
+                r#"{{"tag_name":"v0.1.6","published_at":"2026-12-24T10:00:00Z","assets":[
+                {{"name":"R_x64-setup.exe","browser_download_url":"https://x","size":9{digest}}}]}}"#
+            ))
+            .expect("release"),
+        }
+        };
+        let digest = format!(r#","digest":"sha256:{}""#, "a".repeat(64));
+        let own = map_update_result(found(&digest), Some(InstallerKind::Setup));
+        assert_eq!(
+            (own.tag.as_deref(), own.install_bytes),
+            (Some("v0.1.6"), Some(9))
+        );
+        assert!(!own.message.contains("not there yet"));
+        let portable = map_update_result(found(&digest), None);
+        assert_eq!(portable.install_bytes, None);
+        assert!(!portable.message.contains("not there yet"));
+        for (digest, kind) in [("", InstallerKind::Setup), (&*digest, InstallerKind::Msi)] {
+            let early = map_update_result(found(digest), Some(kind));
+            assert_eq!(early.install_bytes, None);
+            assert!(early.message.contains("not there yet"), "{}", early.message);
+        }
     }
 
     #[test]

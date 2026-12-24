@@ -57,6 +57,7 @@ jobs:
           - platform: windows-latest
             target: x86_64-pc-windows-msvc
             name: windows-x64
+            features: --features asio
           - platform: macos-latest
             target: aarch64-apple-darwin
             name: macos-arm64
@@ -88,6 +89,13 @@ jobs:
         with:
           targets: ${{ matrix.target }}
 
+      - name: Get the ASIO SDK (Windows)
+        if: matrix.platform == 'windows-latest'
+        shell: pwsh
+        run: |
+          "CPAL_ASIO_DIR=$(./scripts/get-asio-sdk.ps1)" >> $env:GITHUB_ENV
+          "LIBCLANG_PATH=C:\Program Files\LLVM\bin" >> $env:GITHUB_ENV
+
       - name: Install frontend dependencies & run tests
         working-directory: apps/desktop
         run: |
@@ -102,7 +110,7 @@ jobs:
           RR_BUILD_TAG: ${{ needs.plan.outputs.tag }}
         with:
           projectPath: apps/desktop
-          args: --target ${{ matrix.target }}
+          args: --target ${{ matrix.target }} ${{ matrix.features }}
           tagName: ${{ needs.plan.outputs.tag }}
           releaseName: ${{ needs.plan.outputs.name }}
           releaseCommitish: ${{ github.sha }}

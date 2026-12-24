@@ -1,38 +1,40 @@
 # ASIO Build & Driver Architecture Guide (`rr-core`)
 
-Resonate Recorder is **MIT-licensed from day one** and compiles cleanly on Linux and Windows **without any proprietary Steinberg ASIO SDK headers**. This guide explains both the default MIT-clean driver path and optional Steinberg ASIO SDK integration (`--features asio`).
+The published Windows installers contain ASIO. Everything else, and a plain `cargo build`, does without it and needs no Steinberg files.
 
 ---
 
-## 1. Zero-Proprietary Default Build (Recommended)
+## 1. Licence
 
-Out of the box, `cargo build --release` builds with:
-1. **Virtual Test Signal Backend (`virtual-backend`, default):** Deterministic 64-channel sine, pink noise, and SMPTE LTC generator for hardware-free CI and Offline Prep Mode (Q58).
-2. **Windows WASAPI Backend (`rr-core::wasapi`):** Native Windows Audio Session API (Shared & Exclusive mode) with zero third-party SDK dependencies, ideal for laptop headphone monitoring, USB interfaces, and fallback operation.
-3. **MIT-Clean Windows ASIO Discovery (`rr-core::asio`):** Enumerates installed Windows ASIO drivers directly from the Windows Registry (`HKLM\SOFTWARE\ASIO`) via clean-room COM CLSID discovery — zero Steinberg SDK headers required in the repository.
+Steinberg offers the ASIO SDK under its own licence **or under the GPLv3** (SDK 2.3.5, `LICENSE.txt`). The public build uses it under the **GPLv3**, which may be combined with our AGPLv3 (section 13 of both). So:
+
+- The SDK is fetched when building and **never committed** (`asio-sdk/` and `ASIOSDK*/` are in `.gitignore`). The version, its address and its checksum are in `scripts/get-asio-sdk.ps1`; that is also where its source can be had.
+- A build under our **commercial licence** must not contain it, unless Steinberg's own licence agreement has been signed.
+- ASIO is a trademark and software of Steinberg Media Technologies GmbH.
 
 ---
 
-## 2. Optional Steinberg ASIO SDK Build (`--features asio`)
+## 2. Building With ASIO (`--features asio`, desktop app)
 
-If you are building locally on Windows and want to link against the official **Steinberg ASIO SDK 2.3+** (which carries Steinberg's proprietary redistribution license and therefore **MUST NEVER** be committed to this repository):
+On Windows, with Visual Studio's C++ tools and LLVM (for `libclang`):
 
-1. Download the official Steinberg ASIO SDK directly from Steinberg's developer portal and accept Steinberg's license terms.
-2. Extract it to a local folder outside git tracking (note: `asio-sdk/` and `ASIOSDK*/` are explicitly listed in `.gitignore`), e.g.:
-   ```powershell
-   $env:ASIO_SDK_DIR = "C:\SDKs\ASIOSDK2.3.3"
-   ```
-3. Build with the `asio` feature enabled:
-   ```powershell
-   cargo test -p rr-core --features asio
-   cargo build --release -p rr-daemon --features rr-core/asio
-   ```
-4. Verify no proprietary headers are tracked by Git:
-   ```powershell
-   git status
-   ```
+```powershell
+$env:CPAL_ASIO_DIR = ./scripts/get-asio-sdk.ps1
+$env:LIBCLANG_PATH = "C:\Program Files\LLVM\bin"
+cd apps/desktop
+npx @tauri-apps/cli@2 build --bundles msi,nsis --features asio
+```
 
-> **Licensing Notice:** Public CI builds and MIT releases ship without Steinberg SDK headers. If you distribute custom binaries compiled against the Steinberg ASIO SDK, you are solely responsible for complying with Steinberg's ASIO SDK License Agreement.
+`release.yml` and `ci.yml` do the same. Without `--features asio` the app lists the WASAPI devices only.
+
+---
+
+## 2a. Bad ASIO Drivers, And Which Line To Pick
+
+- An ASIO driver runs inside the program that uses it. So before a driver is loaded, the app tries it in a process of its own (`audio_io/driver_trial.rs`, 8 s at most). One that crashes or does not answer is left out until the app is started again, and `Settings → Audio Engine` says which and why. The other devices work as usual.
+- A driver that stops during a take is opened again within about a second; the hole is filled with silence and reported. A driver that **crashes** during a take still ends the app; the take is repaired up to that moment at the next start.
+- The plain Windows (WASAPI) line has half a second of reserve against stutter. ASIO has only the driver's own buffer. For recording, take the Windows line if it has all inputs; with ASIO, set the buffer in the driver's own panel to 512 samples or more.
+- Drivers with packed 24-bit samples are not supported yet (32-bit, which most use, and 16-bit are).
 
 ---
 

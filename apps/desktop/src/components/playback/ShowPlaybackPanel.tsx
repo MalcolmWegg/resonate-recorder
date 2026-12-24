@@ -3,6 +3,9 @@ import { addCueFiles, formatDur } from './cueFiles';
 import { useRef, useState } from 'react';
 import { useDiagnosticsStore } from '../../stores/diagnosticsStore';
 import { NumberField } from '../common/NumberField';
+import { clearSongCue, songCue } from '../../stores/songDeck';
+import { songKey, useSongCuesStore } from '../../stores/takeCuesStore';
+import { CueBar } from './CueBar';
 import { CueMarkerBar } from './CueMarkerBar';
 import { SamplePadGrid } from './SamplePadGrid';
 
@@ -33,6 +36,8 @@ export function ShowPlaybackPanel() {
   } = useDiagnosticsStore();
 
   const activeCue = showCues.find((c) => c.id === activeCueId) ?? showCues[0];
+  const allPoints = useSongCuesStore((s) => s.points);
+  const points = activeCue && allPoints[songKey(activeCue)];
   const cueBpm = activeCue?.bpm ?? null;
   const [dragActive, setDragActive] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
@@ -184,7 +189,10 @@ export function ShowPlaybackPanel() {
       )}
 
       {activeCue ? (
-        <CueMarkerBar cue={activeCue} />
+        <>
+          <CueMarkerBar cue={activeCue} points={points} />
+          <CueBar key={activeCue.id} cues={points} disabled={false} onCue={songCue} onClear={clearSongCue} />
+        </>
       ) : (
         <div className="bg-bg-panel border border-border-hard p-4 font-mono text-xs text-text-muted text-center">
           NO CUES LOADED — DROP OR BROWSE A .WAV / .MP3 / .FLAC FILE BELOW
@@ -230,7 +238,7 @@ export function ShowPlaybackPanel() {
           </div>
 
           <div className="flex flex-col gap-1 overflow-y-auto">
-            {showCues.map((c, i) => {
+            {showCues.map((c) => {
               const active = c.id === activeCue?.id;
               return (
                 <button
@@ -243,9 +251,6 @@ export function ShowPlaybackPanel() {
                       : 'bg-bg-inset border-border-soft text-text-secondary'
                   }`}
                 >
-                  {i < 9 && (
-                    <kbd title={`Key ${i + 1} plays this cue`} className="mr-2 px-1.5 border border-border-active text-border-active text-[11px]">{i + 1}</kbd>
-                  )}
                   <span className="font-bold truncate mr-auto">{c.title}</span>
                   <span className="text-[11px] text-text-muted tabular-nums ml-2 shrink-0">
                     {c.bpm ?? '—'} BPM • {formatDur(c.durationSec)}

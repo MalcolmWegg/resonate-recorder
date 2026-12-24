@@ -65,6 +65,8 @@ pub struct DesktopEngine {
     /// Test-only escape hatch: allow rolling with no interface (writes nothing but what the
     /// test pushes). Never set by the app — rolling without an input is refused.
     pub(crate) allow_offline_record: bool,
+    /// The installer of a newer build is taking over: no take may start any more.
+    pub(crate) installing_update: bool,
     rec_sample_rate: u32,
     rec_drop_base: u64,
     pub(crate) last_take_seq: u64,
@@ -149,6 +151,7 @@ impl DesktopEngine {
             rec_start_tc: "00:00:00:00".into(),
             rec_live: false,
             allow_offline_record: false,
+            installing_update: false,
             rec_sample_rate: 48_000,
             rec_drop_base: 0,
             last_take_seq: 0,
@@ -437,6 +440,9 @@ impl DesktopEngine {
     pub fn start_record(&mut self) -> Result<&FullStateDto, String> {
         if self.is_recording() {
             return Ok(&self.state);
+        }
+        if self.installing_update {
+            return Err("An update is being installed".into());
         }
         if self.audio.opening {
             return Err("Audio interface is still opening — try again in a moment".into());
@@ -991,6 +997,19 @@ mod tests {
             .is_ok());
         eng.allow_offline_record = true;
         (eng, tmp)
+    }
+
+    #[test]
+    fn no_take_starts_while_the_installer_takes_over() {
+        let (mut eng, tmp) = temp_engine("update");
+        eng.installing_update = true;
+        assert!(eng.start_record().is_err());
+        assert!(eng.check_ui_close().is_ok(), "the app still has to close");
+        // Windows was told no: everything goes on.
+        eng.installing_update = false;
+        assert!(eng.start_record().is_ok());
+        assert!(eng.stop_record().is_ok());
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 
     #[test]

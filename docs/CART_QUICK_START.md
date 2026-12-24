@@ -23,7 +23,7 @@ Designed around the **30-Second First Roll** rule: launch on a fresh Windows car
 ## 2. First Roll in 30 Seconds
 
 1. **Launch:** On Day 2+, Resonate Recorder automatically re-opens your last Project, Roll (`S001`), Track Template, and runs silent Crash-Recovery + DPC Pre-Flight checks (Q29).
-2. **Select Interface & Drives:** Open `Settings → Audio Engine` (on Windows the download uses WASAPI, so set Dante Virtual Soundcard to WDM; ASIO needs a build of your own, see `ASIO_BUILD_GUIDE.md`) and `Drive Mirroring` (bind Primary SSD + Backup SSD/SD by Windows Volume GUID, Q24).
+2. **Select Interface & Drives:** Open `Settings → Audio Engine` (on Windows an interface with an ASIO driver is listed twice: `ASIO: …` is its maker's driver, usually with all inputs; the other line is Windows' own and holds out longer when the computer stutters: take it if it has all your inputs. Only one ASIO device at a time, so take the same one for input and output. Dante Virtual Soundcard: ASIO mode for the `ASIO:` line, WDM for the other) and `Drive Mirroring` (bind Primary SSD + Backup SSD/SD by Windows Volume GUID, Q24).
 3. **Arm & Name Tracks:** Click track cells to edit actor names or load a saved Track Template (`64ch` / `512ch` supported). LTC channel is automatically excluded from recording and headphones.
 4. **Roll:** Press **`Space`** (or **`Ctrl+R`** / **`F9`** / Center Foot Pedal) to start recording with `5 s` pre-roll. The file's timecode is that of its first sample, so of `TC_start - 5 s`. (The WAV `cue ` marker at the roll point, Q9, is not written yet.)
 5. **Cut:** Double-tap **`Space`**, or press **`F9`** or **`Ctrl+Space`** once, to stop. Take auto-increments immediately (`T01 → T02`, Q3).

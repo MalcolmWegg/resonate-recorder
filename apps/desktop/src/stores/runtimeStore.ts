@@ -4,6 +4,7 @@ import {
   cmdDeleteWhisperModel,
   cmdGetRuntimeEnv,
   cmdGetWhisperModels,
+  cmdInstallUpdate,
   cmdInstallWhisperModel,
 } from '../ipc/commands';
 import { DEFAULT_RUNTIME_ENV, DEFAULT_WHISPER_CATALOG } from '../ipc/runtimeDefaults';
@@ -14,6 +15,8 @@ interface RuntimeStoreState {
   strictNdaMode: boolean;
   updateCheckEnabled: boolean;
   updateStatus: UpdateStatusInfo;
+  /** The confirmed build is being fetched; the app closes when its installer starts. */
+  installingUpdate: boolean;
   whisperModels: WhisperModelItem[];
   busyModelId: string | null;
   statusMessage: string | null;
@@ -21,6 +24,7 @@ interface RuntimeStoreState {
   toggleStrictNda: () => Promise<void>;
   toggleUpdateCheck: () => void;
   runUpdateCheck: () => Promise<void>;
+  installUpdate: () => Promise<void>;
   downloadModel: (modelId: string) => Promise<void>;
   removeModel: (modelId: string) => Promise<void>;
 }
@@ -35,8 +39,9 @@ export const useRuntimeStore = create<RuntimeStoreState>((set, get) => ({
     latestVersion: null,
     releaseUrl: null,
     notesSummary: null,
-    message: 'Looks for a newer build and opens its download page. Nothing is installed by itself.',
+    message: 'Looks for a newer build. Nothing is installed until you confirm it.',
   },
+  installingUpdate: false,
   whisperModels: DEFAULT_WHISPER_CATALOG,
   busyModelId: null,
   statusMessage: null,
@@ -128,6 +133,21 @@ export const useRuntimeStore = create<RuntimeStoreState>((set, get) => ({
         message: `Up to date (v${runtimeEnv.version}) — zero telemetry.`,
       },
     });
+  },
+
+  installUpdate: async () => {
+    const { updateStatus, installingUpdate } = get();
+    if (!updateStatus.tag || installingUpdate) return;
+    const say = (message: string) => set((s) => ({ updateStatus: { ...s.updateStatus, message } }));
+    set({ installingUpdate: true });
+    say(`Downloading ${updateStatus.tag}. If Windows asks for permission, say yes.`);
+    try {
+      await cmdInstallUpdate(updateStatus.tag);
+      say('The installer has started. This app closes now.');
+    } catch (err) {
+      say(`Not installed: ${String(err)}. This build goes on working.`);
+      set({ installingUpdate: false });
+    }
   },
 
   downloadModel: async (modelId) => {

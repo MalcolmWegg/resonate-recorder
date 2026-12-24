@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { cmdOpenReleasePage } from '../../ipc/commands';
 import { useRuntimeStore } from '../../stores/runtimeStore';
+import { InstallUpdate } from './InstallUpdate';
 
 const MODE_LABELS: Record<string, string> = {
   portable: 'PORTABLE USB (portable.flag)',
@@ -14,6 +15,7 @@ export function UpdateRuntimeCard() {
     strictNdaMode,
     updateCheckEnabled,
     updateStatus,
+    installingUpdate,
     refreshRuntime,
     toggleStrictNda,
     toggleUpdateCheck,
@@ -86,12 +88,15 @@ export function UpdateRuntimeCard() {
           <div role="status" className="text-[11px] text-text-secondary">{pageError ?? updateStatus.message}</div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {hasUpdate && updateStatus.tag && updateStatus.installBytes && (
+            <InstallUpdate key={updateStatus.tag} tag={updateStatus.tag} bytes={updateStatus.installBytes} />
+          )}
           {hasUpdate && updateStatus.releaseUrl && (
             <button
               type="button"
               onClick={() => openPage(updateStatus.releaseUrl ?? '')}
-              className="hw-key px-3 min-h-[38px] text-[11px] border-status-warn text-status-warn"
+              className="hw-key px-3 min-h-[38px] text-[11px]"
             >
               OPEN DOWNLOAD PAGE
             </button>
@@ -99,6 +104,7 @@ export function UpdateRuntimeCard() {
           <button
             type="button"
             onClick={toggleUpdateCheck}
+            disabled={installingUpdate}
             aria-pressed={updateCheckEnabled}
             title="Off: this app never asks the release page, and CHECK FOR UPDATE is locked"
             className={`hw-key px-2.5 min-h-[38px] text-[11px] ${
@@ -110,7 +116,7 @@ export function UpdateRuntimeCard() {
           <button
             type="button"
             onClick={() => void runUpdateCheck()}
-            disabled={!updateCheckEnabled || updateStatus.status === 'checking'}
+            disabled={!updateCheckEnabled || installingUpdate || updateStatus.status === 'checking'}
             className="hw-key px-3 min-h-[38px] text-[11px]"
           >
             {updateStatus.status === 'checking' ? 'CHECKING...' : 'CHECK FOR UPDATE'}

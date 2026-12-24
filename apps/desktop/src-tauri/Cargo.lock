@@ -2892,6 +2892,7 @@ dependencies = [
 name = "resonate-desktop"
 version = "0.1.5"
 dependencies = [
+ "asio-sys",
  "cpal",
  "crossbeam-channel",
  "libc",
@@ -2966,6 +2967,7 @@ dependencies = [
  "rtrb",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
 ]
 
 [[package]]

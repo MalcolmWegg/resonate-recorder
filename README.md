@@ -76,6 +76,8 @@ cd ..\..
 
 ## License & Commercial Dual-Licensing
 
+The Windows installers contain Steinberg's ASIO SDK, used under the GPLv3 ([details](docs/ASIO_BUILD_GUIDE.md)). ASIO is a trademark and software of Steinberg Media Technologies GmbH.
+
 Resonate Recorder is dual-licensed under the **GNU Affero General Public License v3.0 ([`LICENSE`](LICENSE))** and a **Commercial License ([`COMMERCIAL-LICENSE.md`](COMMERCIAL-LICENSE.md))**:
 
 - **Free for Sound Mixers:** Working production sound mixers and freelancers can download and use Resonate Recorder 100% free — including on paid commercial sets.

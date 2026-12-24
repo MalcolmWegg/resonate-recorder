@@ -6,6 +6,7 @@ pub mod error;
 pub mod etw_dpc;
 pub mod full_speed;
 pub mod host_probe;
+pub mod installer;
 pub mod jitter;
 pub mod power_ups;
 pub mod preflight;
@@ -22,6 +23,7 @@ pub use etw_dpc::{
 };
 pub use full_speed::{full_speed, normal_speed, FullSpeed};
 pub use host_probe::{probe_host, HostProbe};
+pub use installer::{download_installer, find_installer, InstallerKind};
 pub use jitter::{
     create_jitter_monitor, DpcSeverity, JitterAnalyzer, JitterProbe, JitterSample, JitterSummary,
     JitterThresholds, JITTER_RING_CAPACITY,

@@ -1,16 +1,23 @@
 import { useState } from 'react';
 import type { CuePoints } from '../../stores/takeCuesStore';
-import { clearTakeCue, takeCue } from '../../stores/takeDeck';
 import { formatDur } from './cueFiles';
 
 const NUMBERS = [1, 2, 3, 4, 5, 6, 7, 8, 9];
 
-/** Cue points 1-9 of a take, also on the number keys. */
-export function TakeCueBar({ cues: points, disabled }: { cues?: CuePoints; disabled: boolean }) {
+interface CueBarProps {
+  cues?: CuePoints;
+  disabled: boolean;
+  /** Set it, or play from it. */
+  onCue: (n: number) => void;
+  onClear: (n: number) => void;
+}
+
+/** Cue points 1-9 of a take or a song, also on the number keys. */
+export function CueBar({ cues: points, disabled, onCue, onClear }: CueBarProps) {
   const [clearing, setClearing] = useState(false);
   const press = (n: number) => {
-    if (clearing) clearTakeCue(n);
-    else takeCue(n);
+    if (clearing) onClear(n);
+    else onCue(n);
     setClearing(false);
   };
   return (
@@ -25,7 +32,7 @@ export function TakeCueBar({ cues: points, disabled }: { cues?: CuePoints; disab
             disabled={disabled || (clearing && !isSet)}
             onClick={() => press(n)}
             aria-label={isSet ? `${clearing ? 'Clear' : 'Play from'} cue ${n} at ${formatDur(at)}` : `Set cue ${n} here`}
-            title={isSet ? `Play from ${formatDur(at)} (key ${n}). Shift + ${n} clears it` : `Set cue ${n} where the take is now (key ${n})`}
+            title={isSet ? `Play from ${formatDur(at)} (key ${n}). Shift + ${n} clears it` : `Set cue ${n} where the playhead is now (key ${n})`}
             className={`hw-key flex-1 min-w-0 min-h-[42px] px-1 text-xs ${isSet ? (clearing ? 'border-status-warn text-status-warn' : 'border-border-active text-text-primary') : 'text-text-muted'}`}
           >
             <span className="block font-bold">{n}</span>

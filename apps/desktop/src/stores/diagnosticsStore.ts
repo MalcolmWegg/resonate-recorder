@@ -36,8 +36,8 @@ interface DiagnosticsStoreState {
   setPreflight: (report: PreflightReport) => void;
   selectCue: (id: string) => void;
   toggleShowPlaying: () => void;
-  /** Play cue `n` (1 = first in the list) from its beginning. */
-  fireCue: (n: number) => void;
+  /** Play the chosen cue from `sec`, playing or not. */
+  playShowFrom: (sec: number) => void;
   /** Player reached the end of the cue. */
   showEnded: () => void;
   panicCutShow: () => void;
@@ -137,11 +137,12 @@ export const useDiagnosticsStore = create<DiagnosticsStoreState>((set, get) => (
     if (!cueHasAudio(get().activeCueId)) return;
     set({ showPlaying: restartPlayer(get, get().showPositionSec) });
   },
-  fireCue: (n) => {
-    const cue = get().showCues[n - 1];
-    if (!cue || !cueHasAudio(cue.id)) return;
-    get().selectCue(cue.id);
-    set({ showPlaying: restartPlayer(get, 0) });
+  playShowFrom: (sec) => {
+    const s = get();
+    if (!cueHasAudio(s.activeCueId)) return;
+    // From behind the loop the player would jump back into it.
+    if (s.abLoopEnabled && sec >= s.abLoopEndSec) set({ abLoopEnabled: false });
+    set({ showPositionSec: sec, showPlaying: restartPlayer(get, sec) });
   },
   showEnded: () => set({ showPlaying: false, showPositionSec: 0 }),
   panicCutShow: () => {
