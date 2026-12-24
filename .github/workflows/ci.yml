@@ -96,6 +96,7 @@ jobs:
 
       - name: Install & test desktop React frontend
         working-directory: apps/desktop
+        shell: bash # see above
         run: |
           npm ci
           npm test

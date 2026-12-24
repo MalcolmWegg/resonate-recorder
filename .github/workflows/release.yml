@@ -102,6 +102,8 @@ jobs:
 
       - name: Install frontend dependencies & run tests
         working-directory: apps/desktop
+        # On Windows the default shell goes on after a failed command.
+        shell: bash
         run: |
           npm ci
           npm test
