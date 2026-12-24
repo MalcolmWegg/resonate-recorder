@@ -80,10 +80,15 @@ jobs:
           cache: npm
           cache-dependency-path: apps/desktop/package-lock.json
 
+      - name: Install the programs the tests check files with
+        run: choco install ffmpeg mediainfo-cli -y --no-progress
+
       - name: Run Windows workspace clippy & tests
+        # PowerShell goes on after a failed command, and the step was green with failed tests.
+        shell: bash
         run: |
           cargo clippy --workspace --all-targets -- -D warnings
-          cargo test --workspace
+          cargo test --workspace --no-fail-fast
           cargo check -p rr-core --features asio
 
       - name: Build rr-daemon release binary
