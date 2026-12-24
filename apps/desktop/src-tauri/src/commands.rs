@@ -24,14 +24,27 @@ pub(crate) fn lock_engine<'a>(
 }
 
 /// Start SHA-256 / mirror verification for a take that was just finished.
+/// Everything that follows a STOP, whoever pressed it.
+pub(crate) fn after_stop(
+    app: &tauri::AppHandle,
+    engine: &Arc<Mutex<DesktopEngine>>,
+    guard: &DesktopEngine,
+    newest_before: Option<String>,
+) {
+    spawn_verify_if_new(engine, guard, newest_before);
+    if let Some(job) = TranscribeJob::for_newest(&guard.state) {
+        enqueue(job, Arc::clone(engine), app.clone());
+    }
+}
+
 fn spawn_verify_if_new(
-    engine: &State<'_, SharedEngine>,
+    engine: &Arc<Mutex<DesktopEngine>>,
     guard: &DesktopEngine,
     newest_before: Option<String>,
 ) {
     let newest = guard.state.takes.first().map(|t| t.id.clone());
     if let Some(id) = newest.filter(|id| Some(id) != newest_before.as_ref()) {
-        crate::take_verify::spawn_take_verification(Arc::clone(&engine.0), id);
+        crate::take_verify::spawn_take_verification(Arc::clone(engine), id);
     }
 }
 
@@ -55,10 +68,7 @@ pub fn stop_record(
     let mut guard = lock_engine(&engine)?;
     let before = guard.state.takes.first().map(|t| t.id.clone());
     guard.stop_record()?;
-    spawn_verify_if_new(&engine, &guard, before);
-    if let Some(job) = TranscribeJob::for_newest(&guard.state) {
-        enqueue(job, Arc::clone(&engine.0), app);
-    }
+    after_stop(&app, &engine.0, &guard, before);
     Ok(guard.state.clone())
 }
 

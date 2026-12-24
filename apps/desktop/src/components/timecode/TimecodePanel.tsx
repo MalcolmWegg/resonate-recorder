@@ -3,6 +3,7 @@ import { getLatestMeterFrame, subscribeMeterFrames } from '../../ipc/meterBus';
 import type { TcMode } from '../../ipc/types';
 import { useTcStore } from '../../stores/tcStore';
 import { useTransportStore } from '../../stores/transportStore';
+import { AutoRollRow } from './AutoRollRow';
 import { DigitField } from './DigitField';
 import { formatTc } from './tcEntry';
 import { UserBitsSection } from './UserBitsSection';
@@ -87,6 +88,8 @@ export function TimecodePanel() {
             CLOSE
           </button>
         </div>
+
+        <AutoRollRow />
 
         {rolling && (
           <div role="status" className="text-xs font-bold text-status-rec">

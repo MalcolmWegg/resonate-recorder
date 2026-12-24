@@ -177,6 +177,8 @@ pub struct FullStateDto {
     pub user_bits: String,
     pub tc_mode: crate::tc_settings::TcMode,
     pub ubits_config: crate::tc_settings::UbitsConfig,
+    /// AUTO-ROLL: `off`, `armed`, `rolling`, ... (see `auto_roll.rs`).
+    pub auto_roll: String,
     pub tone_active: bool,
     pub hold_tone_on_rec: bool,
     pub wild_armed: bool,

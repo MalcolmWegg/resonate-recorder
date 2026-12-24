@@ -77,6 +77,8 @@ pub struct SavedTc {
 pub struct TcSettings {
     pub mode: TcMode,
     pub ubits: UbitsConfig,
+    /// AUTO-ROLL is switched on.
+    pub auto_roll: bool,
     pub saved: Option<SavedTc>,
 }
 

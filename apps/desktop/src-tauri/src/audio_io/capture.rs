@@ -379,12 +379,11 @@ fn run_capture_worker(
             match cmd {
                 WorkerCmd::AttachRecord {
                     mut feed,
-                    preroll_secs,
+                    preroll_frames: wanted,
                     reply,
                 } => {
-                    let (pre, _, _) = live_dsp.snapshot_last_secs(preroll_secs);
+                    let (pre, now_abs) = live_dsp.snapshot_last(wanted);
                     let preroll_frames = (pre.len() / ch) as u64;
-                    let now_abs = live_dsp.abs_frames();
                     for chunk in pre.chunks(ch * PREROLL_CHUNK_FRAMES) {
                         feed.push(chunk.to_vec());
                     }
@@ -494,7 +493,7 @@ mod tests {
             cmd_tx
                 .send(WorkerCmd::AttachRecord {
                     feed,
-                    preroll_secs: 1,
+                    preroll_frames: 48_000,
                     reply,
                 })
                 .expect("attach");
@@ -557,7 +556,7 @@ mod tests {
         cmd_tx
             .send(WorkerCmd::AttachRecord {
                 feed,
-                preroll_secs: 1,
+                preroll_frames: 48_000,
                 reply,
             })
             .expect("attach");
@@ -600,7 +599,7 @@ mod tests {
         cmd_tx
             .send(WorkerCmd::AttachRecord {
                 feed,
-                preroll_secs: 0,
+                preroll_frames: 0,
                 reply,
             })
             .expect("attach");

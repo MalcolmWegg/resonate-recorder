@@ -24,7 +24,18 @@ export interface TcReadout {
   userBits?: string;
 }
 
+/** What AUTO-ROLL is doing. */
+export type AutoRollPhase =
+  | 'off'
+  | 'armed'
+  | 'no_input'
+  | 'runs_already'
+  | 'rolling'
+  | 'stopping'
+  | 'by_hand';
+
 export interface TcSettingsFields {
+  autoRoll?: AutoRollPhase;
   tcMode?: TcMode;
   ubitsConfig?: UbitsConfig;
 }

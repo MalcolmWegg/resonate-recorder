@@ -49,6 +49,7 @@ impl DesktopEngine {
         let rate = parse_frame_rate(&self.state.fps);
         self.tc.restore(settings, rate, unix_us());
         self.skip_recovered_take();
+        self.auto_roll.set_enabled(self.tc.settings.auto_roll);
         self.persist_tc = true;
         self.tc_saved_at = Some((Instant::now(), self.tc.source()));
         self.sync_tc_state();
@@ -152,7 +153,7 @@ impl DesktopEngine {
             None
         } else if self.tc.jumped_in_take(LOST_SOUND_BACK_SECS) {
             Some("TC JUMPED: the LTC moved while rolling. This take keeps the TC it started with")
-        } else if self.tc.lost_in_take && !r.locked {
+        } else if self.tc.lost_in_take && !r.locked && !self.auto_roll.ends_the_take() {
             Some("LTC LOST — still rolling, counting on from the last good frame")
         } else {
             None

@@ -28,6 +28,7 @@ export const BACKEND_BANNER_CODES = [
   'TAKE_LOG',
   'CATCH_UP',
   'ROLL_LISTS',
+  'AUTO_ROLL',
   'LTC_OUT',
   'HW_OUT',
   'TONE',

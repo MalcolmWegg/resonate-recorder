@@ -71,6 +71,7 @@ pub struct DesktopEngine {
     pub(crate) had_mains: bool,
     /// Copies, reports and checksum lists to be made between takes.
     pub(crate) owed: crate::roll_delivery::Owed,
+    pub(crate) auto_roll: crate::auto_roll::AutoRoll,
     rec_sample_rate: u32,
     rec_drop_base: u64,
     pub(crate) last_take_seq: u64,
@@ -119,6 +120,7 @@ impl DesktopEngine {
                 user_bits: String::new(),
                 tc_mode: tc.settings.mode,
                 ubits_config: tc.settings.ubits.clone(),
+                auto_roll: "off".into(),
                 tone_active: false,
                 hold_tone_on_rec: false,
                 wild_armed: false,
@@ -159,6 +161,7 @@ impl DesktopEngine {
             installing_update: false,
             had_mains: false,
             owed: crate::roll_delivery::Owed::default(),
+            auto_roll: crate::auto_roll::AutoRoll::default(),
             rec_sample_rate: 48_000,
             rec_drop_base: 0,
             last_take_seq: 0,
@@ -452,6 +455,11 @@ impl DesktopEngine {
     }
 
     pub fn start_record(&mut self) -> Result<&FullStateDto, String> {
+        self.start_record_from(None)
+    }
+
+    /// `from`: the capture frame the take is about, already past. The pre-roll lies before it.
+    pub(crate) fn start_record_from(&mut self, from: Option<u64>) -> Result<&FullStateDto, String> {
         if self.is_recording() {
             return Ok(&self.state);
         }
@@ -484,6 +492,9 @@ impl DesktopEngine {
                 "Audio input failed ({err}) — reselect the interface in Settings before recording"
             ));
         }
+        if from.is_none() {
+            self.auto_roll.begun_by_hand();
+        }
         self.playback.stop_playback();
         self.meters.clear_clips();
         if self.state.tone_active && !self.state.hold_tone_on_rec {
@@ -513,15 +524,17 @@ impl DesktopEngine {
         let rate = parse_frame_rate(&self.state.fps);
 
         let (time_reference, pre_roll) = if live.is_some() {
-            let pre = u32::from(self.state.pre_roll_secs);
+            let pre = u64::from(self.state.pre_roll_secs);
+            let ago = from.map_or(0, |f| self.audio.live_dsp.abs_frames().saturating_sub(f));
+            let want = pre * u64::from(sample_rate) + ago;
             self.audio.live_dsp.set_frame_rate(rate);
-            let Some(info) = self.audio.attach_record(feed, pre) else {
+            let Some(info) = self.audio.attach_record(feed, want) else {
                 let _ = self.recorder.stop();
                 return Err("Audio capture is not responding — reselect the interface".into());
             };
-            let want = u64::from(pre) * u64::from(sample_rate);
             if pre > 0 && info.preroll_frames + u64::from(sample_rate) / 10 < want {
-                let got = info.preroll_frames as f64 / f64::from(sample_rate.max(1));
+                let got = info.preroll_frames.saturating_sub(ago) as f64;
+                let got = got / f64::from(sample_rate.max(1));
                 self.push_banner(
                     "WARNING",
                     BANNER_PREROLL_SHORT,
@@ -532,7 +545,8 @@ impl DesktopEngine {
             }
             self.update_tc();
             let time = self.tc.take_started(info.start_abs_frame);
-            (time, info.preroll_frames)
+            let mark = from.map(|f| f.saturating_sub(info.start_abs_frame));
+            (time, mark.unwrap_or(info.preroll_frames))
         } else {
             self.recorder.keep_feed(feed);
             let now_abs = self.audio.live_dsp.abs_frames();

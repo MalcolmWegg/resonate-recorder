@@ -15,7 +15,7 @@ export type MeterTap = 'PRE_FADER' | 'POST_FADER';
 export type SoloMode = 'EXCLUSIVE' | 'ADDITIVE';
 export type ReportFormat = 'PDF' | 'CSV' | 'ALE' | 'RPP';
 
-export type { TcAction, TcMode, UbitsConfig } from './tcTypes';
+export type { AutoRollPhase, TcAction, TcMode, UbitsConfig } from './tcTypes';
 
 export interface TrackInfo {
   index: number;

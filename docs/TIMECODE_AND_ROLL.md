@@ -282,6 +282,21 @@ Manual transport commands (Record, Stop, Pause) always take precedence over Auto
 
 When manual override is active, Auto-Roll transitions are ignored until the user explicitly re-enables Auto-Roll mode.
 
+### 4.5 In the desktop app
+
+Switched on and off in the timecode panel (click the big timecode), also while rolling; it is kept
+across restarts. Works in every timecode mode: the LTC input is the trigger, whatever the clock follows.
+
+- **Only a start rolls.** Timecode that already runs when Auto-Roll is switched on, when the input is
+  patched, when the program opens or after a STOP by hand is waited out (`AUTO-ROLL WAITS`). It has to
+  stand still for 500 ms first. A frozen timecode counts as standing still.
+- **Pre-roll** counts back from the first timecode frame, not from the moment the 500 ms are over.
+  The `cue ` marker is on that first frame.
+- **A take begun by hand is only ended by hand.** STOP during an automatic take works as always.
+- **A start that fails** (no drive, no armed track) puts a red banner up and is tried again every
+  second for as long as the timecode runs.
+- **When the interface drops out** the take goes on: nobody knows what the camera does.
+
 ---
 
 ## 5. Deterministic LTC Audio Synthesizer

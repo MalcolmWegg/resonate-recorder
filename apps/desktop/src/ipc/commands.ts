@@ -230,4 +230,7 @@ export const cmdSetAudioFormat = (sampleRate: number, bitDepth: number, fps: str
 
 export const cmdSetTcConfig = (mode: TcMode, ubits: UbitsConfig) =>
   invokeBridge<FullStateSnapshot>('set_tc_config', { mode, ubits });
+export const cmdSetAutoRoll = (enabled: boolean) =>
+  invokeBridge<FullStateSnapshot>('set_auto_roll', { enabled });
+
 export const cmdTcAction = (action: TcAction) => invokeBridge<FullStateSnapshot>('tc_action', { action });

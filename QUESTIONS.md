@@ -162,3 +162,11 @@ When Malcolm answers a question, change `[OPEN]` to `[ANSWERED]`, record the dec
   1. **(Recommended)** Only takes that a connected backup drive should have got and did not. Closing a roll also copies takes of that roll that never had a backup.
   2. Every take in the list that is not on the drive.
 - **Temporary Action Taken:** Option 1.
+
+### [OPEN] Q-20261224-06 — Auto-Roll with timecode that runs already
+- **Milestone / Crate:** Hardening (`apps/desktop`, Auto-Roll)
+- **Context:** Cameras on REC RUN start their timecode with each take. A timecode box or a camera on FREE RUN sends it all day, so it says nothing about a take.
+- **Options:**
+  1. **(Recommended)** Only a start of the timecode rolls. If it runs already, the badge says `AUTO-ROLL WAITS`, and REC works by hand.
+  2. Roll at once whenever timecode is there.
+- **Temporary Action Taken:** Option 1.

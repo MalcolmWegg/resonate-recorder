@@ -5,6 +5,7 @@ pub mod always_record_rescue;
 pub mod app_settings;
 pub mod audio_io;
 pub mod audio_output;
+mod auto_roll;
 pub mod block_clock;
 pub mod bus_matrix;
 pub mod bus_matrix_types;
@@ -178,6 +179,10 @@ pub fn run() {
             std::thread::spawn(move || loop {
                 std::thread::sleep(Duration::from_millis(16));
                 if let Ok(mut guard) = eng.lock() {
+                    let before = guard.state.takes.first().map(|t| t.id.clone());
+                    if guard.follow_camera() {
+                        commands::after_stop(&handle, &eng, &guard, before);
+                    }
                     let frame = guard.tick_meters();
                     let behind =
                         guard.audio.live_active && guard.always_record.is_behind(&guard.state);
@@ -278,6 +283,7 @@ pub fn run() {
             commands::set_audio_format,
             tc_commands::set_tc_config,
             tc_commands::tc_action,
+            auto_roll::set_auto_roll,
             commands::set_meter_ballistics,
             commands::get_storage_paths,
             commands::set_storage_paths,

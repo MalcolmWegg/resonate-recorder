@@ -1,6 +1,6 @@
 import { create } from 'zustand';
-import { cmdSetTcConfig, cmdTcAction } from '../ipc/commands';
-import type { FullStateSnapshot, TcAction, TcMode, UbitsConfig } from '../ipc/types';
+import { cmdSetAutoRoll, cmdSetTcConfig, cmdTcAction } from '../ipc/commands';
+import type { AutoRollPhase, FullStateSnapshot, TcAction, TcMode, UbitsConfig } from '../ipc/types';
 
 interface TcStoreState {
   panelOpen: boolean;
@@ -10,10 +10,12 @@ interface TcStoreState {
   status: string;
   /** User bits being stamped right now, e.g. `12 22 26 00`. */
   userBits: string;
+  autoRoll: AutoRollPhase;
   error: string | null;
   setPanelOpen: (open: boolean) => void;
   configure: (patch: { mode?: TcMode; ubits?: Partial<UbitsConfig> }) => Promise<boolean>;
   act: (action: TcAction) => Promise<boolean>;
+  setAutoRoll: (on: boolean) => Promise<boolean>;
 }
 
 export const DEFAULT_UBITS: UbitsConfig = {
@@ -31,6 +33,7 @@ export function tcFields(snap: FullStateSnapshot) {
     ubits: snap.ubitsConfig ?? cur.ubits,
     status: snap.tcStatus ?? cur.status,
     userBits: snap.userBits ?? cur.userBits,
+    autoRoll: snap.autoRoll ?? cur.autoRoll,
   };
 }
 
@@ -51,6 +54,7 @@ export const useTcStore = create<TcStoreState>((set, get) => {
     ubits: DEFAULT_UBITS,
     status: '',
     userBits: '',
+    autoRoll: 'off',
     error: null,
     setPanelOpen: (panelOpen) => set({ panelOpen, error: null }),
     configure: (patch) => {
@@ -59,5 +63,6 @@ export const useTcStore = create<TcStoreState>((set, get) => {
       return run(() => cmdSetTcConfig(mode, ubits));
     },
     act: (action) => run(() => cmdTcAction(action)),
+    setAutoRoll: (on) => run(() => cmdSetAutoRoll(on)),
   };
 });

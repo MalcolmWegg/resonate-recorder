@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react';
 import { getLatestMeterFrame, subscribeMeterFrames } from '../../ipc/meterBus';
 import type { MeterFrame } from '../../ipc/meterTypes';
 import { useLayoutStore } from '../../stores/layoutStore';
+import { AUTO_ROLL_BADGE } from '../timecode/autoRollText';
 import { useTcStore } from '../../stores/tcStore';
 import { useTransportStore } from '../../stores/transportStore';
 
@@ -22,6 +23,7 @@ export function TimecodeDisplay() {
   const tcLocked = useTransportStore((s) => s.tcLocked);
   const tcStatus = useTcStore((s) => s.status);
   const userBits = useTcStore((s) => s.userBits);
+  const autoRoll = AUTO_ROLL_BADGE[useTcStore((s) => s.autoRoll)];
   const openPanel = useTcStore((s) => s.setPanelOpen);
   const tcFontSize = useLayoutStore((s) => s.tcFontSize);
 
@@ -86,6 +88,14 @@ export function TimecodeDisplay() {
         <span className="font-mono text-[11px] text-text-secondary tabular-nums">
           {fps} FPS • {tcSource}
         </span>
+        {autoRoll && (
+          <span
+            data-testid="auto-roll-badge"
+            className={`text-center font-mono text-[11px] font-bold px-1.5 border ${autoRoll.colour}`}
+          >
+            {autoRoll.text}
+          </span>
+        )}
         {userBits && (
           <span className="font-mono text-[11px] text-text-muted tabular-nums">UB {userBits}</span>
         )}

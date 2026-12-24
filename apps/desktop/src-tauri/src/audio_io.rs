@@ -313,7 +313,7 @@ pub struct RecordAttachInfo {
 enum WorkerCmd {
     AttachRecord {
         feed: TakeFeed,
-        preroll_secs: u32,
+        preroll_frames: u64,
         reply: Sender<RecordAttachInfo>,
     },
     DetachRecord {
@@ -402,16 +402,16 @@ impl LiveAudioSession {
         }
     }
 
-    /// Attach the disk writer: the worker first hands over `preroll_secs` of buffered audio,
+    /// Attach the disk writer: the worker first hands over `preroll_frames` of buffered audio,
     /// then forwards every subsequent block — seamless, frame-aligned, no gap or overlap.
     /// Returns `None` if no live stream is running.
-    pub fn attach_record(&self, feed: TakeFeed, preroll_secs: u32) -> Option<RecordAttachInfo> {
+    pub fn attach_record(&self, feed: TakeFeed, preroll_frames: u64) -> Option<RecordAttachInfo> {
         let cmd_tx = self.cmd_tx.as_ref()?;
         let (reply, reply_rx) = mpsc::channel();
         cmd_tx
             .send(WorkerCmd::AttachRecord {
                 feed,
-                preroll_secs,
+                preroll_frames,
                 reply,
             })
             .ok()?;

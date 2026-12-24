@@ -270,13 +270,22 @@ impl LiveDspTap {
     /// Like [`Self::snapshot_last_secs`], plus the absolute capture frame just past the last
     /// returned sample (taken under the same lock, so the two always agree).
     pub fn snapshot_tail(&self, secs: u32) -> (Vec<f32>, usize, u32, u64) {
+        self.tail(|sample_rate| u64::from(secs) * u64::from(sample_rate))
+    }
+
+    /// The last `frames` frames, and the absolute frame just past them.
+    pub fn snapshot_last(&self, frames: u64) -> (Vec<f32>, u64) {
+        let (data, _, _, end) = self.tail(|_| frames);
+        (data, end)
+    }
+
+    fn tail(&self, frames: impl Fn(u32) -> u64) -> (Vec<f32>, usize, u32, u64) {
         let Ok(g) = self.inner.lock() else {
             return (Vec::new(), 2, 48_000, 0);
         };
         let ch = g.channels.max(1);
-        let want = (secs as usize)
-            .saturating_mul(g.sample_rate as usize)
-            .saturating_mul(ch);
+        let want = usize::try_from(frames(g.sample_rate)).unwrap_or(usize::MAX);
+        let want = want.saturating_mul(ch);
         let take = want.min(g.ring.len());
         let take = take - take % ch;
         let start = g.ring.len() - take;
