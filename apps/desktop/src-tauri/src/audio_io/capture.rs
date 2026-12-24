@@ -4,6 +4,7 @@
 
 use super::device_gap::DeviceGap;
 use super::keep_alive::{keep_alive, start_stream};
+use super::open_gate::{open_timeout, opening};
 use super::*;
 
 /// Longer holes than this are not filled: the computer was asleep, or the input long gone.
@@ -28,6 +29,9 @@ pub(super) struct RtCapture {
     scratch: Vec<f32>,
     tap: Arc<LiveMeterTap>,
     health: Arc<CaptureHealth>,
+    /// The device opened in time. Before that its sound and errors touch nothing: another
+    /// device may be in use.
+    pub(super) in_use: Arc<AtomicBool>,
     channels: usize,
     sample_rate: u32,
     gap: DeviceGap,
@@ -127,9 +131,9 @@ pub(super) fn conv_f64(s: f64) -> f32 {
     s as f32
 }
 
-/// Open a capture stream (blocking up to 3 s). Must NOT be called with the engine lock held.
+/// Open a capture stream (blocks for up to [`open_timeout`]). Must NOT be called with the engine lock held.
 pub fn open_capture(req: OpenRequest) -> Result<OpenedStream, String> {
-    let (ready_tx, ready_rx) = mpsc::channel::<Result<(usize, u32, Option<String>), String>>();
+    let (opener, waiting) = opening::<(usize, u32, Option<String>)>();
     let (stop_tx, stop_rx) = mpsc::channel::<()>();
     let (cmd_tx, cmd_rx) = mpsc::channel::<WorkerCmd>();
     let OpenRequest {
@@ -151,24 +155,30 @@ pub fn open_capture(req: OpenRequest) -> Result<OpenedStream, String> {
         let dev = match find_device(&target_id, true) {
             Ok(d) => d,
             Err(e) => {
-                let _ = ready_tx.send(Err(format!("Input: {e}")));
+                opener.answer(Err(format!("Input: {e}")));
                 return;
             }
         };
         let (cfg, warning) = match pick_config(&dev, true, desired_sample_rate) {
             Ok(v) => v,
             Err(e) => {
-                let _ = ready_tx.send(Err(e));
+                opener.answer(Err(e));
                 return;
             }
         };
         let ch = (cfg.channels() as usize).max(1);
         let sr = cfg.sample_rate().0;
-        live_dsp.configure_stream(ch, sr);
-        tap.reset();
+        let in_time = opener.in_time(|| {
+            live_dsp.configure_stream(ch, sr);
+            tap.reset();
+        });
+        if in_time.is_none() {
+            return;
+        }
         let (producer, consumer) =
             rtrb::RingBuffer::<f32>::new(ch * sr as usize * CAPTURE_RING_SECS);
         let (holes, hole_rx) = rtrb::RingBuffer::<Hole>::new(1024);
+        let in_use = Arc::new(AtomicBool::new(false));
         let rt = RtCapture {
             producer,
             holes,
@@ -177,6 +187,7 @@ pub fn open_capture(req: OpenRequest) -> Result<OpenedStream, String> {
             scratch: vec![0.0; ch * 16_384],
             tap: Arc::clone(&tap),
             health: Arc::clone(&health),
+            in_use: Arc::clone(&in_use),
             channels: ch,
             sample_rate: sr,
             gap: if dev.is_asio {
@@ -192,33 +203,36 @@ pub fn open_capture(req: OpenRequest) -> Result<OpenedStream, String> {
         let stream = match start_stream(&dev, &cfg, rt, &health, &back_tx) {
             Ok(s) => s,
             Err(e) => {
-                let _ = ready_tx.send(Err(e));
+                opener.answer(Err(e));
                 return;
             }
         };
         let worker_dsp = Arc::clone(&live_dsp);
         let worker_health = Arc::clone(&health);
-        let worker = std::thread::spawn(move || {
-            run_capture_worker(
-                consumer,
-                hole_rx,
-                ch,
-                sr,
-                worker_dsp,
-                WorkerSinks {
-                    take: None,
-                    ar_sink,
-                    bus_slot,
-                    health: worker_health,
-                    talkback,
-                },
-                cmd_rx,
-            )
+        let worker = opener.in_time(|| {
+            let worker = std::thread::spawn(move || {
+                run_capture_worker(
+                    consumer,
+                    hole_rx,
+                    ch,
+                    sr,
+                    worker_dsp,
+                    WorkerSinks {
+                        take: None,
+                        ar_sink,
+                        bus_slot,
+                        health: worker_health,
+                        talkback,
+                    },
+                    cmd_rx,
+                )
+            });
+            in_use.store(true, Ordering::Release);
+            opener.answer(Ok((ch, sr, warning)));
+            worker
         });
-        if ready_tx.send(Ok((ch, sr, warning))).is_err() {
-            // Caller timed out and gave up; close immediately.
-            return;
-        }
+        // Too late: close it again.
+        let Some(worker) = worker else { return };
         keep_alive(
             (stream, dev),
             &target_id,
@@ -230,19 +244,19 @@ pub fn open_capture(req: OpenRequest) -> Result<OpenedStream, String> {
         let _ = worker.join();
     });
 
-    match ready_rx.recv_timeout(OPEN_TIMEOUT) {
-        Ok(Ok((channels, sample_rate, warning))) => Ok(OpenedStream {
-            input_id,
-            output_id,
-            channels,
-            sample_rate,
-            warning,
-            stop_tx,
-            cmd_tx,
-        }),
-        Ok(Err(msg)) => Err(msg),
-        Err(_) => Err("Timed out opening audio input stream".to_owned()),
-    }
+    let (channels, sample_rate, warning) = waiting.wait(
+        open_timeout(&input_id),
+        "Timed out opening audio input stream",
+    )?;
+    Ok(OpenedStream {
+        input_id,
+        output_id,
+        channels,
+        sample_rate,
+        warning,
+        stop_tx,
+        cmd_tx,
+    })
 }
 
 /// Pull every whole frame currently in the ring into `block`. Returns frames moved.

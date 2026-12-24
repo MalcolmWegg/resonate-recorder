@@ -16,6 +16,7 @@ mod devices;
 #[cfg(any(test, all(windows, feature = "asio")))]
 pub(crate) mod driver_trial;
 pub(crate) mod keep_alive;
+mod open_gate;
 pub(crate) mod pro_audio;
 
 pub use capture::open_capture;
@@ -23,6 +24,7 @@ pub use devices::{
     default_output, enumerate_cpal_devices, enumerate_devices, find_device, pick_config,
     unique_device_ids, AudioDeviceDto, AudioDeviceListDto, OpenDevice, NONE_DEVICE_ID,
 };
+pub use open_gate::open_timeout;
 
 use crate::drive_writer::TakeFeed;
 use crate::live_dsp_bridge::{LiveDspTap, LiveLtcSnapshot, LtcAnchor};
@@ -39,7 +41,6 @@ const DC_BLOCK_R: f32 = 0.995;
 /// Seconds of audio the callback->worker ring can absorb if the worker stalls.
 const CAPTURE_RING_SECS: usize = 4;
 const JITTER_WINDOW: usize = 128;
-const OPEN_TIMEOUT: Duration = Duration::from_secs(3);
 /// Frames per chunk when handing the pre-roll buffer to the disk writer.
 const PREROLL_CHUNK_FRAMES: usize = 4096;
 

@@ -4,6 +4,7 @@ import { useOutputMatrixStore } from '../../stores/outputMatrixStore';
 import { useTracksStore } from '../../stores/tracksStore';
 import { useTransportStore } from '../../stores/transportStore';
 import { UNPATCHED_INPUT } from '../../ipc/types';
+import { ConfirmDialog } from '../common/ConfirmDialog';
 import { PatchbayHeadphoneBar } from './PatchbayHeadphoneBar';
 import { OutputMatrixPanel } from './OutputMatrixPanel';
 import { PatchbayInspectorPanel } from './PatchbayInspectorPanel';
@@ -28,6 +29,7 @@ export function CrosspointMatrix() {
   const [hoverCol, setHoverCol] = useState<number | null>(null);
   const [mode, setMode] = useState<'inputs' | 'outputs'>('inputs');
   const [bankId, setBankId] = useState(0);
+  const [askStraight, setAskStraight] = useState(false);
   const [selectedTrackIdx, setSelectedTrackIdx] = useState(0);
   const ledRefs = useRef<Record<number, HTMLSpanElement | null>>({});
 
@@ -98,7 +100,7 @@ export function CrosspointMatrix() {
           <span className="font-mono text-xs font-bold uppercase text-border-active">
             {mode === 'inputs' ? `IN ${bank.label} → ${tracks.length} CART TRACKS` : '8 BUSES → PHYSICAL OUT 1–16'}
           </span>
-          <div className="flex items-center gap-1" role="tablist" aria-label="64ch Input Banks">
+          <div className={mode === 'inputs' ? 'flex items-center gap-1' : 'hidden'} role="tablist" aria-label="64ch Input Banks">
             {BANKS.map((b) => (
               <button
                 key={b.id}
@@ -122,14 +124,28 @@ export function CrosspointMatrix() {
             </span>
           )}
         </div>
-        <button
-          type="button"
-          disabled={isRecording}
-          onClick={resetOneToOne}
-          className="hw-key px-3 min-h-[32px] text-[11px] font-mono"
-        >
-          1:1 STRAIGHT PATCH
-        </button>
+        {mode === 'inputs' && (
+          <button
+            type="button"
+            disabled={isRecording}
+            onClick={() => setAskStraight(true)}
+            className="hw-key px-3 min-h-[32px] text-[11px] font-mono"
+          >
+            1:1 STRAIGHT PATCH
+          </button>
+        )}
+        {askStraight && (
+          <ConfirmDialog
+            title="Replace the input patch"
+            message="Input 1 goes to track 1, input 2 to track 2 and so on. The patch you have now is lost."
+            confirmLabel="PATCH 1:1"
+            onCancel={() => setAskStraight(false)}
+            onConfirm={() => {
+              setAskStraight(false);
+              resetOneToOne();
+            }}
+          />
+        )}
       </div>
 
       {mode === 'outputs' ? (

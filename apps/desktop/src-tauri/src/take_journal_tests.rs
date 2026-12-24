@@ -303,3 +303,70 @@ fn the_warning_about_unpatched_tracks_ends_with_the_take() {
     assert!(e.state.banners.iter().all(|b| b.code != code));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The backup drive is not connected at the next start, and takes are recorded meanwhile.
+#[test]
+fn a_take_that_waits_for_its_drive_is_not_forgotten() {
+    let (dir, mirror) = (temp("waits"), temp("waits-mirror"));
+    let away = mirror.with_extension("away");
+    let _ = fs::remove_dir_all(&away);
+    let e = rolling(&dir, Some(&mirror), 1);
+    let main = e.recorder.active_files().expect("active").0;
+    pull_the_plug(&dir, e);
+    fs::remove_file(main).expect("lose the main file");
+    fs::rename(&mirror, &away).expect("unplug");
+
+    let e = reopen(&dir, None);
+    assert!(e.state.takes.is_empty());
+    let mut e = roll_on(e, &dir, None, 1);
+    e.stop_record().expect("stop");
+    drop(e);
+
+    fs::rename(&away, &mirror).expect("plug in");
+    let e = reopen(&dir, Some(&mirror));
+    // Both have the same scene and take, and so the same file name.
+    let takes = &e.state.takes;
+    assert_eq!(takes.len(), 2, "{:?}", e.state.banners);
+    let found = |t: &&TakeDto| t.notes.contains("using the backup");
+    let old = takes.iter().find(found).expect("the first take");
+    let file = old.file_path.as_deref().expect("file");
+    assert!(file.starts_with(&*mirror.to_string_lossy()), "{file}");
+    let _ = (fs::remove_dir_all(&dir), fs::remove_dir_all(&mirror));
+}
+
+#[test]
+fn a_take_that_is_really_gone_is_not_reported_for_ever() {
+    let dir = temp("gone");
+    let e = rolling(&dir, None, 1);
+    let main = e.recorder.active_files().expect("active").0;
+    pull_the_plug(&dir, e);
+    fs::remove_file(main).expect("lose the file");
+    let j = dir.join(JOURNAL_FILE);
+    drop(reopen(&dir, None));
+    assert!(j.exists(), "tried again at the next start");
+    let old = std::time::SystemTime::now() - TRY_AGAIN * 2;
+    let f = OpenOptions::new().write(true).open(&j).expect("open");
+    f.set_modified(old).expect("age");
+    drop(f);
+    drop(reopen(&dir, None));
+    for _ in 0..100 {
+        if !j.exists() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(!j.exists());
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_backup_saved_as_the_same_folder_is_left_out_and_said() {
+    let dir = temp("twice");
+    let d = dir.display().to_string();
+    let e = DesktopEngine::with_folders(Some(&d), Some(&format!("{d}/")));
+    assert_eq!(e.recorder_primary_dir(), d);
+    assert_eq!(e.recorder.storage_paths().backup_dir, None);
+    let said = |b: &crate::types::BannerDto| b.message.contains("ONE DRIVE");
+    assert!(e.state.banners.iter().any(said));
+    let _ = fs::remove_dir_all(&dir);
+}

@@ -474,3 +474,31 @@ fn ltc_over_midnight_is_not_a_jump() {
     assert!(r.run(1000, Some(a)).timecode.starts_with("00:00:00"));
     assert!(!r.e.take_moved(), "restarts Always-Record");
 }
+
+/// The computer slept for longer than is ever filled with silence. Always-Record counts in
+/// samples from the time it was armed, so it has to be stamped again, in every mode.
+#[test]
+fn a_gap_that_stays_open_moves_the_time_of_always_record() {
+    for mode in [TcMode::TimeOfDay, TcMode::FreeRun, TcMode::FollowLtc] {
+        for (gap_ms, filled) in [(1_800_000, false), (76_000, true)] {
+            let mut r = Rig::new(mode);
+            r.tick(None);
+            let from = Timecode::new(1, 0, 0, 0);
+            if mode == TcMode::FreeRun {
+                r.e.set_timecode(from).expect("set");
+            }
+            let ltc = |at: u64| (mode == TcMode::FollowLtc).then(|| anchor(from, at));
+            r.run(1000, ltc(0));
+            r.e.take_moved();
+            r.ms += gap_ms;
+            r.run(200, None);
+            if filled {
+                r.abs += gap_ms * 48;
+            }
+            r.run(8000, None);
+            assert_eq!(r.e.take_moved(), !filled, "{mode:?} {gap_ms} ms");
+            r.run(8000, None);
+            assert!(!r.e.take_moved(), "{mode:?}: once is enough");
+        }
+    }
+}

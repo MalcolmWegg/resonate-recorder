@@ -44,7 +44,8 @@ Record Date, Tester, Windows Build, Laptop/Cart CPU, and Interface Firmware for 
 ## 4. Windows DPC Latency, ETW & Chaos Fault-Injection
 
 - [ ] **Set Mode Verification:** Confirm `timeBeginPeriod(1)`, MMCSS `"Pro Audio"` thread elevation, and audio thread Core-0 avoidance active while armed/rolling.
-- [ ] **ETW DPC Attribution:** Trigger high DPC load (e.g. Wi-Fi toggle / GPU driver spike) and verify `rr-diagnostics` logs peak latency and identifies offending `.sys` driver.
+- [ ] **FIND WHAT STUTTERS (REPORTS & DPC):** Press it, say yes to Windows, and switch Wi-Fi on and off meanwhile. The countdown runs, and after a minute there is either "The drivers are fine" or a list with real driver names. Compare the longest block with LatencyMon (run one after the other).
+- [ ] **FIND WHAT STUTTERS, the exceptions:** "No" to Windows gives a message. STOP gives a result after a few seconds. A take started during the measurement, by key and by remote control, starts at once and ends it. Close the app during the measurement: `logman query -ets` no longer lists "Resonate Recorder driver check". Repeat with a user who is not an administrator.
 - [ ] **24-Hour Soak Test:** 64ch @ 48 kHz / 24-bit continuous rolling on real Windows cart hardware with zero memory growth, zero ring-buffer overflows, and zero dropped samples.
 - [ ] **Mid-Take Backup USB Pull & Catch-Up Sync:** Physically unplug Backup SSD while rolling; confirm Primary recording continues uninterrupted with zero dropped samples, and re-plugging triggers Catch-Up Sync + SHA-256 verification.
 - [ ] **SD Card Full Mid-Day & Safe Eject (Q32/Q35/Q38):** Fill SD card during rolling; verify Primary continues, `SD CARD FULL` alert fires, roll manifest finalizes, and true read-back SHA-256 completes before Safe Eject.

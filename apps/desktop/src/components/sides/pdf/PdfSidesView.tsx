@@ -28,7 +28,8 @@ interface Props extends LineActions {
   onCallSheet?: (has: boolean) => void;
 }
 
-const SCROLL_KEYS = ['PageUp', 'PageDown', 'ArrowUp', 'ArrowDown', 'Home', 'End', ' '];
+// Not Space: that starts a take.
+const SCROLL_KEYS = ['PageUp', 'PageDown', 'ArrowUp', 'ArrowDown', 'Home', 'End'];
 
 /** Ink belongs to a page of this PDF. */
 export const inkKey = (title: string, page: number) => `${title}::pdf-${page + 1}`;

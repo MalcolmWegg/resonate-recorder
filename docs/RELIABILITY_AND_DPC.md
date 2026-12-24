@@ -117,31 +117,29 @@ Runs automatically when the user clicks **Arm** (and manually via Diagnostics �
 | Sequential Write Benchmark | 1 GB sequential write test (direct I/O, no cache) to each record drive | WARN if sustained write < 30 MB/s per active channel count (e.g., 64ch × 24-bit × 48 kHz = 9.2 MB/s; warn if < 3× headroom) |
 | ASIO Buffer Advisor | Query ASIO driver for current buffer size | Recommend buffer ≥ 512 samples at 48 kHz if jitter p99 > 1 ms; recommend ≥ 1024 if p99 > 3 ms |
 
-### 2.4 Optional Elevated ETW Kernel-DPC / Kernel-Interrupt Tracer
+### 2.4 FIND WHAT STUTTERS: Which Driver Blocks the Computer
 
-**Feature:** "Diagnose DPC Spike" button in Diagnostics.
+**Where:** REPORTS & DPC, Windows only (`apps/desktop/src-tauri/src/driver_watch/`, arithmetic in `rr-diagnostics`: `etw_dpc.rs`, `driver_advice.rs`).
 
-**Requires:** Administrator elevation (UAC prompt). Launches a separate elevated helper process (`rr-dpc-tracer.exe`) that:
+Windows shows these numbers only to an administrator. The app stays without extra rights: it starts a second copy of itself with `--measure-drivers`, and Windows asks the operator first (UAC). "No" ends it with a message.
 
-1. Starts an **ETW kernel trace session** with providers:
-   - `Microsoft-Windows-Kernel-DPC` (DPC events)
-   - `Microsoft-Windows-Kernel-Interrupt` (ISR events)
-   - `Microsoft-Windows-Kernel-Power` (power management events)
-2. Collects for a user-specified duration (default 60 s) or until stopped.
-3. Stops the session and aggregates events by **driver name** (from the DPC/ISR event's `ImageName` field).
-4. Produces a ranked report:
+1. The helper starts a kernel trace session of its own (`EVENT_TRACE_SYSTEM_LOGGER_MODE`, DPC and interrupt events, performance counter as the clock) and reads it while it runs. Needs Windows 8 or newer.
+2. It takes the `PerfInfo` events 67 and 50 (interrupts), 68 (DPC) and 69 (timer DPC). Threaded DPCs (66) are left out: any thread can cut into them, so their length says nothing. Length = time stamp of the event minus the start time inside it. The time of an interrupt that cuts into a DPC counts for the interrupt only.
+3. The address of the routine gives the driver, through the list of loaded drivers. From Windows 11 24H2 on this list needs `SeDebugPrivilege`, which the helper switches on.
+4. Everything is added up as it comes in; no events are kept.
+5. After 60 s, or on STOP, the session is stopped and the five drivers with the longest blocks go back through `result.json` in a new temporary folder with a random name. The app checks and deletes it.
+
+The screen lists drivers that blocked for 0.5 ms or longer, with one line on what to do. If there are none, the drivers are fine.
+
+**Never while recording:** refused while a take rolls, while the last one is still being written and while ALWAYS-RECORD is on. A take that starts meanwhile, also by remote control, does not wait: the app sees it within 0.1 s and tells the helper to stop. The helper also ends when the app is gone, and in any case 12 s after its time is up.
+
+By hand, in a PowerShell opened as administrator (the folder name has to be `rr-dpc-` and 32 hex digits):
 
 ```
-Top DPC/ISR offenders (60s trace):
-  1. nvlddmkm.sys     — 1,842 DPCs, 38.2 ms total, max 4.1 ms
-  2. Netwtw10.sys     —   412 DPCs, 12.7 ms total, max 2.8 ms
-  3. ACPI.sys         —   203 DPCs,  6.1 ms total, max 1.9 ms
-  4. storport.sys     —    98 DPCs,  3.4 ms total, max 0.9 ms
+$d = "$env:TEMP\rr-dpc-" + [guid]::NewGuid().ToString("N"); mkdir $d
+Start-Process -Wait .\resonate-desktop.exe "--measure-drivers 0 60 `"$d`""
+Get-Content $d\result.json
 ```
-
-5. Maps known offenders to remediation hints (e.g., "Update NVIDIA driver", "Disable Wi-Fi adapter", "Check ACPI firmware settings").
-
-This is functionally equivalent to LatencyMon's driver attribution, but integrated into the cart workflow.
 
 ---
 

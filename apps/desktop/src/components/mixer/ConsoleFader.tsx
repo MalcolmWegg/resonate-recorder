@@ -117,7 +117,7 @@ export function ConsoleFader({
         onDoubleClick={() => onChange(0)}
         onKeyDown={handleKeyDown}
         title="Drag to adjust · Shift+drag for fine trim · Double-click for 0.0 dB Unity"
-        className="relative w-[28px] h-full flex items-center justify-center cursor-ns-resize focus:outline-none focus:ring-1 focus:ring-border-active"
+        className="relative w-[28px] h-full flex items-center justify-center touch-none cursor-ns-resize focus:outline-none focus:ring-1 focus:ring-border-active"
       >
         <div className="relative w-[5px] h-full bg-[#090B10] border border-border-hard/80 rounded-sm overflow-hidden">
           <div

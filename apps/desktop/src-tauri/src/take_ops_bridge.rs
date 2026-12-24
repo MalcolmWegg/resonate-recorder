@@ -8,6 +8,7 @@ use std::process::Command;
 use rr_bwf::{read_metadata, resolve_collision, retag_file, IxmlMetadata, RetagUpdate};
 use serde::Deserialize;
 
+use crate::transcribe_queue::sidecar_path;
 use crate::types::{FullStateDto, TakeDto, UiTransportState};
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -212,6 +213,13 @@ pub fn trash_take_on_disk(state: &mut FullStateDto, take_id: &str) -> Result<Str
     if let Some(main) = main {
         archive(Path::new(main))?;
         msg = format!("Moved {name} to _DeletedTakes/");
+        // Or the next take of this name would show these words.
+        let words = sidecar_path(Path::new(main));
+        if words.is_file() {
+            if let Err(e) = archive(&words) {
+                msg.push_str(&format!(". Its transcript is still there: {e}"));
+            }
+        }
     }
     if let Some(copy) = copy {
         let done = if twins {
@@ -333,9 +341,12 @@ mod tests {
         assert!(ixml.circled);
         assert_eq!(ixml.note, "Clean alt");
 
+        let words = sidecar_path(&wav_path);
+        fs::write(&words, "{}").expect("transcript");
         let trash_msg = trash_take_on_disk(&mut engine.state, &tid).expect("trash");
         assert!(trash_msg.contains("_DeletedTakes"));
         assert!(!wav_path.exists());
+        assert!(!words.exists(), "the next 12A take 1 has its own words");
         assert!(dir.join("_DeletedTakes").join("12A_T01.WAV").is_file());
 
         let _ = fs::remove_dir_all(&dir);

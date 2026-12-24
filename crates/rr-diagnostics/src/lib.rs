@@ -2,6 +2,7 @@
 //! Pre-Flight cart health check, ETW kernel-DPC driver attribution, wedged-driver detector with
 //! 2-in-30s anti-loop circuit breaker, battery/UPS monitoring, and silent zero-telemetry updates.
 
+pub mod driver_advice;
 pub mod error;
 pub mod etw_dpc;
 pub mod full_speed;
@@ -16,10 +17,11 @@ pub mod set_mode;
 pub mod updater;
 pub mod wedge_reset;
 
+pub use driver_advice::advice_for_driver;
 pub use error::{DiagnosticsError, Result};
 pub use etw_dpc::{
-    aggregate_etw_events, remediation_for_driver, tracer_helper_args, DriverDpcOffender,
-    EtwDpcEvent, EtwDpcReport,
+    parse_kernel_event, BlockTally, DriverBlocks, DriverReport, KernelBlock, LoadedDrivers,
+    BLOCK_LIMIT_US, PERF_INFO_GUID, UNKNOWN_DRIVER,
 };
 pub use full_speed::{full_speed, normal_speed, FullSpeed};
 pub use host_probe::{probe_host, HostProbe};

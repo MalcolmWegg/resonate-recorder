@@ -203,6 +203,9 @@ impl DiskRecorder {
             }
             _ => None,
         };
+        if backup.as_deref().is_some_and(|b| same_folder(&primary, b)) {
+            return Err("The backup folder is the same as the recording folder. Pick another one, best on another drive".into());
+        }
         self.primary_dir = primary;
         self.backup_dir = backup;
         self.rooms.clear();
@@ -654,6 +657,11 @@ fn default_primary_dir() -> PathBuf {
         }
     }
     std::env::temp_dir().join("ResonateRecordings")
+}
+
+/// Two names for one folder, for example through a link or a mapped drive.
+pub(crate) fn same_folder(a: &Path, b: &Path) -> bool {
+    matches!((a.canonicalize(), b.canonicalize()), (Ok(a), Ok(b)) if a == b)
 }
 
 #[cfg(test)]

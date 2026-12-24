@@ -17,22 +17,16 @@ interface TakeRowProps {
 export function TakeRow({ take, showRoll }: TakeRowProps) {
   const isRecording = useTransportStore((s) => s.transport === 'recording');
   const openKeypad = useSlateStore((s) => s.openKeypad);
-  const {
-    selectedTakeId,
-    playingTakeId,
-    selectTake,
-    toggleCircle,
-    deleteTake,
-    updateTakeField,
-    startTakePlayback,
-    stopTakePlayback,
-  } = useTakesStore();
+  // Only what this row shows: the store changes ten times a second while a take plays.
+  const isSelected = useTakesStore((s) => s.selectedTakeId === take.id);
+  const isPlaying = useTakesStore((s) => s.playingTakeId === take.id);
+  const { selectTake, toggleCircle, deleteTake, updateTakeField, startTakePlayback, stopTakePlayback } =
+    useTakesStore.getState();
 
   const [menuPos, setMenuPos] = useState<{ x: number; y: number } | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const exportTakeSrtLocal = useIntelligenceStore((s) => s.exportTakeSrtLocal);
-  const isSelected = selectedTakeId === take.id;
-  const isPlaying = playingTakeId === take.id;
+  const hasTranscript = useIntelligenceStore((s) => s.transcripts.some((t) => t.takeId === take.id));
   const strike = take.falseTake ? 'line-through text-text-muted' : '';
 
   return (
@@ -175,7 +169,7 @@ export function TakeRow({ take, showRoll }: TakeRowProps) {
           { label: isPlaying ? 'Stop Playback' : 'Play Take', disabled: isRecording, onSelect: () => (isPlaying ? stopTakePlayback() : startTakePlayback(take.id, isRecording)) },
           { label: take.circled ? 'Unmark ★ Circle' : 'Mark ★ Circle', onSelect: () => toggleCircle(take.id) },
           { label: take.falseTake ? 'Clear False Take' : 'Mark False Take', onSelect: () => updateTakeField(take.id, { falseTake: !take.falseTake }) },
-          { label: 'Export Transcript (.SRT)', onSelect: () => { exportTakeSrtLocal(take.id); } },
+          { label: hasTranscript ? 'Export Transcript (.SRT)' : 'Export Transcript (none yet)', disabled: !hasTranscript, onSelect: () => { exportTakeSrtLocal(take.id); } },
           { label: 'Delete Take…', danger: true, disabled: isRecording, onSelect: () => setConfirmDelete(true) },
         ]}
       />

@@ -15,11 +15,13 @@ use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
+use std::time::Duration;
 
 use rr_bwf::{needs_recovery, read_metadata, recover_file, RecoveryOptions};
 
 use crate::engine_bridge::DesktopEngine;
 use crate::persistence_bridge::{persist_take_and_manifest, save_later};
+use crate::recorder_bridge::same_folder;
 use crate::tc_clock::{format_duration_hms, local_date_time_strings, local_utc_offset_secs};
 use crate::types::TakeDto;
 
@@ -29,6 +31,9 @@ pub const BANNER_FOLDER: &str = "REC_FOLDER";
 
 /// Takes that can wait for the log at once. The next one is told it has no description.
 const JOURNAL_FILES: usize = 20;
+
+/// How long a repair is tried again at each start when no drive is missing.
+const TRY_AGAIN: Duration = Duration::from_secs(7 * 24 * 3600);
 
 fn journal_paths(dir: &Path) -> impl Iterator<Item = PathBuf> + '_ {
     (1..=JOURNAL_FILES).map(|n| match n {
@@ -74,25 +79,38 @@ pub struct TakeJournal {
 impl TakeJournal {
     /// Describe a take that has just started rolling. Safely on disk when this returns.
     pub fn begin(dir: &Path, take: &TakeDto) -> Result<Self, String> {
-        let name = journal_paths(dir)
-            .find_map(Name::take)
-            .ok_or("too many takes are still waiting for the drive")?;
-        let mut file = OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .read(true)
-            .write(true)
-            .open(&name.0)
-            .map_err(|e| e.to_string())?;
-        if let Err(TryLockError::WouldBlock) = file.try_lock() {
-            return Err("another copy of the app is recording to this folder".into());
-        }
+        let (mut file, name) = Self::unused(dir)?;
         let json = serde_json::to_vec_pretty(take).map_err(|e| e.to_string())?;
         file.set_len(0)
             .and_then(|()| file.write_all(&json))
             .and_then(|()| file.sync_all())
             .map_err(|e| e.to_string())?;
         Ok(Self { file, name })
+    }
+
+    /// A new description. One that is there already belongs to a take that could not be
+    /// repaired yet: its drive may be back at the next start.
+    fn unused(dir: &Path) -> Result<(File, Name), String> {
+        for name in journal_paths(dir).filter_map(Name::take) {
+            let waiting = name.0.exists();
+            let file = OpenOptions::new()
+                .create_new(!waiting)
+                .read(true)
+                .write(true)
+                .open(&name.0);
+            let file = match file {
+                Ok(f) => f,
+                Err(_) if waiting => continue,
+                Err(e) => return Err(e.to_string()),
+            };
+            if let Err(TryLockError::WouldBlock) = file.try_lock() {
+                return Err("another copy of the app is recording to this folder".into());
+            }
+            if !waiting {
+                return Ok((file, name));
+            }
+        }
+        Err("too many takes are still waiting for the drive".into())
     }
 
     /// The take is finished. The description goes once the take is in the log.
@@ -131,6 +149,17 @@ impl TakeJournal {
     }
 }
 
+/// Both recording folders are there and the repair failed for days: another try gives the same.
+fn is_hopeless(take: &TakeDto, journal: &TakeJournal) -> bool {
+    let mut files = [&take.file_path, &take.backup_path].into_iter().flatten();
+    // Folder, roll, file.
+    let folder = |f| Path::new(f).ancestors().nth(2);
+    let there = files.all(|f| folder(f).is_some_and(Path::is_dir));
+    let written = journal.file.metadata().and_then(|m| m.modified()).ok();
+    let age = written.and_then(|t| t.elapsed().ok());
+    there && age.is_some_and(|a| a > TRY_AGAIN)
+}
+
 /// Make one interrupted WAV whole again and return `(frames, sample rate)` on disk.
 fn repair(path: &Path, opts: &RecoveryOptions, broken: bool) -> Result<(u64, u32), String> {
     if !path.is_file() {
@@ -165,7 +194,11 @@ fn repair_take(take: &mut TakeDto) -> Result<(), String> {
         .flatten()
         .any(|p| needs_recovery(p).unwrap_or(false));
     let copy = backup.as_ref().map(|b| repair(Path::new(b), &opts, broken));
-    let (frames, sample_rate) = match repair(Path::new(&primary), &opts, broken) {
+    let main = match primary.as_str() {
+        "" => Err("a later take has its name".to_owned()),
+        p => repair(Path::new(p), &opts, broken),
+    };
+    let (frames, sample_rate) = match main {
         Ok(v) => v,
         // The main drive lost it, but the backup drive has it.
         Err(e) => match (&copy, &backup) {
@@ -237,15 +270,20 @@ impl DesktopEngine {
                 return None;
             }
         };
-        if self
+        let mut same_file = self
             .state
             .takes
             .iter()
-            .any(|t| t.file_path == take.file_path)
-        {
-            // Stopped and logged; only the clean-up was missed.
-            journal.finish();
-            return None;
+            .filter(|t| t.file_path == take.file_path)
+            .peekable();
+        if same_file.peek().is_some() {
+            if same_file.any(|t| t.tc_start == take.tc_start) {
+                // Stopped and logged; only the clean-up was missed.
+                journal.finish();
+                return None;
+            }
+            // The main file was lost, and a later take got its name. That one is not touched.
+            take.file_path = None;
         }
         let name = format!("Scene {} take {}", take.scene, take.take);
         if let Err(e) = repair_take(&mut take) {
@@ -255,6 +293,9 @@ impl DesktopEngine {
                 &format!("{name} was cut off when the app or computer stopped and could not be repaired: {e} ({})", take.filename),
             );
             // The description stays, so the next start tries again.
+            if is_hopeless(&take, &journal) {
+                journal.finish();
+            }
             return None;
         }
         let secs = take.duration_secs;
@@ -309,12 +350,19 @@ impl DesktopEngine {
             );
             return;
         }
-        let there = backup.filter(|b| Path::new(b).is_dir());
+        let twice = backup.is_some_and(|b| same_folder(Path::new(primary), Path::new(b)));
+        let there = backup.filter(|b| !twice && Path::new(b).is_dir());
         let opened = self
             .recorder
             .set_storage_paths(primary.to_owned(), there.map(str::to_owned));
         if let Err(e) = opened {
             self.push_banner("CRITICAL", BANNER_FOLDER, &e);
+        } else if twice {
+            self.push_banner(
+                "CRITICAL",
+                BANNER_FOLDER,
+                "The backup folder was the same as the recording folder. Takes go to ONE DRIVE ONLY until you pick another backup folder in Settings, Storage",
+            );
         } else if let Some(b) = backup.filter(|_| there.is_none()) {
             self.push_banner(
                 "CRITICAL",

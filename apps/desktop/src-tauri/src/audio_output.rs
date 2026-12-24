@@ -20,7 +20,8 @@ use crate::audio_io::comeback::Comeback;
 use crate::audio_io::keep_alive::{Look, StallWatch, WATCH_EVERY};
 use crate::audio_io::pro_audio::ProAudio;
 use crate::audio_io::{
-    default_output, enumerate_devices, find_device, pick_config, AudioDeviceDto, OpenDevice,
+    default_output, enumerate_devices, find_device, open_timeout, pick_config, AudioDeviceDto,
+    OpenDevice,
 };
 use crate::bus_matrix::{
     OutputBusMixer, OutputBusOptionsPatchDto, OutputMatrixStateDto, TrackMixSendPatchDto,
@@ -286,6 +287,7 @@ impl OutputJob {
         let (ready_tx, ready_rx) = mpsc::channel::<Result<(String, usize, u32), String>>();
         let (stop_tx, stop_rx) = mpsc::channel::<()>();
 
+        let limit = open_timeout(wanted.as_deref().unwrap_or_default());
         std::thread::spawn(move || {
             let pulse = Arc::new(Pulse::default());
             let first =
@@ -356,7 +358,7 @@ impl OutputJob {
             }
         });
 
-        match ready_rx.recv_timeout(Duration::from_secs(3)) {
+        match ready_rx.recv_timeout(limit) {
             Ok(Ok((name, channels, sample_rate))) => Ok(OpenOutput {
                 name,
                 channels,

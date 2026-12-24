@@ -66,7 +66,11 @@ impl RunClock {
 
     /// Roll the anchor forward to `pos`. Exact integer samples while the stream runs; OS
     /// clock only across a gap (interface reopened, unplugged, computer asleep).
-    fn advance(&mut self, pos: TapPos) {
+    ///
+    /// `true` = the sound of a gap is not coming any more, not even as silence: from here on a
+    /// position counted in samples is another time than before.
+    fn advance(&mut self, pos: TapPos) -> bool {
+        let mut left_open = false;
         let sr = f64::from(pos.sample_rate.max(1));
         if pos.sample_rate != self.pos.sample_rate {
             self.tr *= sr / f64::from(self.pos.sample_rate.max(1));
@@ -96,11 +100,14 @@ impl RunClock {
                 self.tr -= g.ahead;
             } else if g.secs < FILL_WAIT.as_secs_f64() {
                 self.gap = Some(g);
+            } else {
+                left_open = true;
             }
         } else {
             self.tr += samples;
         }
         self.pos = pos;
+        left_open
     }
 
     fn at_abs(&self, abs: u64) -> f64 {
@@ -168,6 +175,8 @@ pub struct TcEngine {
     jump: Option<(f64, u64)>,
     /// The clock jumped (jam, new TC, new mode) since [`Self::take_moved`] was last asked.
     moved: bool,
+    /// Runs with the input in every mode, only to notice gaps.
+    sound: RunClock,
 }
 
 impl TcEngine {
@@ -202,6 +211,7 @@ impl TcEngine {
             lost_in_take: false,
             jump: None,
             moved: false,
+            sound: RunClock::new(0.0, pos),
         }
     }
 
@@ -370,6 +380,8 @@ impl TcEngine {
         let sr = input.pos.sample_rate;
         self.last_now = input.now;
         self.change_rate(input.rate);
+        // Always-Record has to be stamped again after a gap that nothing filled.
+        self.moved |= self.sound.advance(input.pos);
         if let Some(c) = self.clock.as_mut() {
             c.advance(input.pos);
         }

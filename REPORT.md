@@ -331,7 +331,26 @@ Found with real clicks in the app (Linux and Windows):
 50. ASIO (never released): to list the devices, every ASIO driver on the computer was loaded into the app. One that crashes ended the app, also for someone who does not use ASIO. Each driver is now tried in a process of its own first; a bad one is left out and named in Settings.
 51. ASIO (never released): an interface used last whose driver has been uninstalled made the app load all the others at every start, a crashing one too. It now says that the driver is not installed.
 
+Found by a search through the code (after 0.1.5, never released unless it says so), each checked in the code and covered by a test where one is possible:
+
+52. A take that was cut off could be forgotten for good: the note that describes it was overwritten by the next take, also when a second copy of the app was open, or when the next take had the same file name. In 0.1.5 too.
+53. A cut-off take that can never be repaired was tried again at every start. After 7 days, with both recording folders there, it is now let go.
+54. Main and backup folder could be the same folder, so there was no second copy. The app now refuses it, and leaves the backup out with a red bar if it was saved like that.
+55. Always-Record had the wrong timecode after the computer had slept for more than 10 minutes.
+56. An ASIO driver that needs more than 3 s to open was called broken. It now has 15 s; other devices keep 3 s.
+57. A device that opened after the app had given up on it could still send sound into the next recording.
+58. The transcript of a deleted take stayed behind.
+59. The PRE-ROLL key showed the new time also when the app had refused it.
+60. BROWSE for the recording folder needed a second press to be saved, and could open two windows.
+61. The keypad on the slate added digits to the old number instead of starting a new one.
+62. The 1:1 key in the patchbay replaced all connections without a question.
+63. Space moved the sides as well as the transport.
+64. SRT could be pressed for a take without a transcript.
+65. The faders scrolled the page on a touch screen.
+66. The pre-flight check named a problem without saying what to do about it.
+
 **Asked for by Malcolm**
+- After 0.1.5: **FIND WHAT STUTTERS** in REPORTS & DPC (Windows). It asks for administrator rights, measures for a moment, and names the driver that holds the computer up longest, with advice. Not possible while recording. Only a helper runs as administrator, never the recorder.
 - After 0.1.5: **INSTALL UPDATE** in Settings. After a second press the app fetches the installer from the release page, checks size and SHA-256, starts it, closes, and is opened again by it. Refused while recording, and no take can start once the installer is about to run. Copies that were not installed (portable, Linux, macOS) still get the download page.
 - After 0.1.5: **ASIO in the Windows installers** (SDK 2.3.5 under the GPLv3).
 - After 0.1.5: **1-9 in SHOW CUES are nine places in the chosen song**, as in RECORDED TAKES. They belong to the file, not to its number in the list.
@@ -360,6 +379,7 @@ Found with real clicks in the app (Linux and Windows):
 - Places in a song, keys and Space on Windows 35/35; call sheet and fixes 20/20 on the build with ASIO; places in a song on Linux as well.
 - Two made-up ASIO drivers, one that crashes and one that never answers: the build before ended (exit code 0xC0000005) when it listed the devices; the new one goes on, names both, and records with FlexASIO and through Windows. If the bad one comes first in Windows' list, the good one behind it cannot be used until the bad one is gone, and the app says so.
 - The build with ASIO on a computer without any ASIO driver, and with one whose file is missing: starts, lists the Windows devices, records.
+- Items 52-66 and FIND WHAT STUTTERS, on Windows (virtual machine, build with ASIO): stutter finder 18/18, places in a song and keys 35/35, ASIO 5/5, playback and pre-flight 20/20. Not tried: an ASIO driver that really is slow, and a real touch screen.
 - The ASIO build of the release workflow (Microsoft's compiler) has not run yet; the tests above are with the cross-compiled one.
 - Known limit: an ASIO driver that crashes in the middle of a take still ends the app. The take is repaired at the next start. Only recording in a process of its own would prevent that.
 - Not tested: a real interface, a real timecode box, Dante Virtual Soundcard, a real ASIO driver, macOS.

@@ -92,16 +92,27 @@ where
     T: cpal::SizedSample + Copy + Send + 'static,
 {
     let mut priority = ProAudio::default();
+    let in_use = loan
+        .rt
+        .as_ref()
+        .map_or_else(Arc::default, |rt| Arc::clone(&rt.in_use));
     dev.build_input_stream(
         cfg,
         move |data: &[T], info: &cpal::InputCallbackInfo| {
             priority.raise();
-            if let Some(rt) = loan.rt.as_mut() {
+            if let Some(rt) = loan
+                .rt
+                .as_mut()
+                .filter(|rt| rt.in_use.load(Ordering::Acquire))
+            {
                 rt.check_gap(data.len(), info.timestamp());
                 rt.process(data, conv);
             }
         },
         move |err| {
+            if !in_use.load(Ordering::Acquire) {
+                return;
+            }
             // A broken stream repeats its error thousands of times a second.
             if !health.stream_failed.load(Ordering::Relaxed) {
                 eprintln!("resonate-desktop audio input error: {err}");

@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use crate::audio_io::pro_audio::ProAudio;
-use crate::audio_io::{find_device, OpenDevice, NONE_DEVICE_ID};
+use crate::audio_io::{find_device, open_timeout, OpenDevice, NONE_DEVICE_ID};
 use crate::engine_bridge::DesktopEngine;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use rr_bwf::{BwfReader, TrackFunction};
@@ -198,7 +198,7 @@ fn start_take(
         );
     });
 
-    match ready_rx.recv_timeout(Duration::from_secs(3)) {
+    match ready_rx.recv_timeout(open_timeout(output_device_id)) {
         Ok(Ok(device_label)) => Ok(StartedTake {
             status: PlaybackStatusDto {
                 playing: true,

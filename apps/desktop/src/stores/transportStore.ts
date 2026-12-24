@@ -26,6 +26,7 @@ interface TransportStoreState {
   setBitDepth: (depth: number) => boolean;
   togglePreRoll: () => void;
   cyclePreRollSecs: () => void;
+  setPreRoll: (secs: number) => void;
   toggleTone: () => void;
   toggleHoldToneOnRec: () => void;
   pushBanner: (banner: StatusBanner) => void;
@@ -34,6 +35,10 @@ interface TransportStoreState {
   forgetHidden: (stillRaised: Set<string>) => void;
   markRecStarted: (tc: string) => void;
 }
+
+/** What the recorder has, while changes of the pre-roll are on their way to it. */
+let preRollInForce: Pick<TransportStoreState, 'preRollEnabled' | 'preRollSecs'> | null = null;
+let preRollAsked = 0;
 
 export const useTransportStore = create<TransportStoreState>((set, get) => ({
   transport: 'idle',
@@ -67,24 +72,38 @@ export const useTransportStore = create<TransportStoreState>((set, get) => ({
     set({ bitDepth });
     return true;
   },
-  togglePreRoll: () =>
-    set((s) => {
-      // The recorder refuses this while a take rolls.
-      if (s.transport === 'recording') return s;
-      const nextEnabled = !s.preRollEnabled;
-      void cmdSetPreRollSecs(nextEnabled ? s.preRollSecs : 0).catch(() => null);
-      return { preRollEnabled: nextEnabled };
-    }),
-  cyclePreRollSecs: () =>
-    set((s) => {
-      if (s.transport === 'recording') return s;
-      const order = [5, 10, 15, 0];
-      const cur = s.preRollEnabled ? s.preRollSecs : 0;
-      const idx = order.indexOf(cur);
-      const next = order[(idx + 1) % order.length];
-      void cmdSetPreRollSecs(next).catch(() => null);
-      return { preRollEnabled: next > 0, preRollSecs: next > 0 ? next : s.preRollSecs };
-    }),
+  togglePreRoll: () => {
+    const { transport, preRollEnabled, preRollSecs, setPreRoll } = get();
+    // The recorder refuses this while a take rolls.
+    if (transport !== 'recording') setPreRoll(preRollEnabled ? 0 : preRollSecs);
+  },
+  cyclePreRollSecs: () => {
+    const { transport, preRollEnabled, preRollSecs, setPreRoll } = get();
+    if (transport === 'recording') return;
+    const order = [5, 10, 15, 0];
+    const idx = order.indexOf(preRollEnabled ? preRollSecs : 0);
+    setPreRoll(order[(idx + 1) % order.length]);
+  },
+  setPreRoll: (secs) => {
+    const { preRollEnabled, preRollSecs } = get();
+    const next = { preRollEnabled: secs > 0, preRollSecs: secs > 0 ? secs : preRollSecs };
+    preRollInForce ??= { preRollEnabled, preRollSecs };
+    const asked = ++preRollAsked;
+    set(next);
+    const settle = () => {
+      // Only the last answer counts for the screen.
+      if (asked !== preRollAsked) return;
+      if (preRollInForce) set(preRollInForce);
+      preRollInForce = null;
+    };
+    cmdSetPreRollSecs(secs).then(() => {
+      preRollInForce = next;
+      settle();
+    }, (err) => {
+      settle();
+      get().pushBanner({ id: 'b-PRE_ROLL', severity: 'WARNING', code: 'PRE_ROLL', message: `Pre-roll was not changed: ${String(err)}` });
+    });
+  },
   toggleTone: () => set((s) => ({ toneActive: !s.toneActive })),
   toggleHoldToneOnRec: () => {
     const holdToneOnRec = !get().holdToneOnRec;

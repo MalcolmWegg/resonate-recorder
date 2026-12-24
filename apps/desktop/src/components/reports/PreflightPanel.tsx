@@ -101,6 +101,9 @@ export function PreflightPanel() {
               <div>
                 <div className="font-bold text-text-primary">{item.label}</div>
                 <div className="text-[11px] text-text-secondary">{item.detail}</div>
+                {item.remediation && (item.status === 'Fail' || item.status === 'Warn') && (
+                  <div className="text-[11px] text-text-primary">→ {item.remediation}</div>
+                )}
               </div>
               <span className={`px-1.5 py-0.5 border text-[10px] font-bold ${color}`}>
                 {item.status === 'Unknown' ? 'N/A' : item.status.toUpperCase()}

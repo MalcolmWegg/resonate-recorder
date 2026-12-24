@@ -181,6 +181,7 @@ describe('Talkback mic input', () => {
     useOutputMatrixStore.setState({ matrix: { ...clean, talkbackInput: 3 } });
     render(<CrosspointMatrix />);
     fireEvent.click(screen.getByRole('button', { name: '1:1 STRAIGHT PATCH' }));
+    fireEvent.click(screen.getByRole('button', { name: 'PATCH 1:1' }));
     const { tracks } = useTracksStore.getState();
     expect([tracks[2].inputSource, tracks[3].inputSource, tracks[4].inputSource]).toEqual([2, -1, 4]);
   });

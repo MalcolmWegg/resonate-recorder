@@ -15,6 +15,7 @@ mod companion_sides;
 pub mod control_playback_bridge;
 pub mod drive_space;
 pub mod drive_writer;
+pub mod driver_watch;
 pub mod engine_bridge;
 pub mod input_route;
 pub mod keep_awake;
@@ -61,19 +62,25 @@ use tauri::{Emitter, Manager};
 use crate::commands::SharedEngine;
 use crate::engine_bridge::DesktopEngine;
 
-/// Started only to try out an ASIO driver (`audio_io::driver_trial`)? Then this does it.
-pub fn was_a_driver_trial() -> bool {
-    #[cfg(all(windows, feature = "asio"))]
-    {
-        let mut args = std::env::args().skip(1);
-        if args.next().as_deref() == Some(audio_io::asio::FLAG) {
-            println!(
-                "{}",
-                audio_io::asio::on_trial(&args.next().unwrap_or_default())
-            );
-            return true;
-        }
+/// Started only for a small job (measure drivers, try out an ASIO driver)? Then this does it.
+pub fn did_a_side_job() -> bool {
+    driver_watch::was_asked() || tried_a_driver()
+}
+
+#[cfg(all(windows, feature = "asio"))]
+fn tried_a_driver() -> bool {
+    let mut args = std::env::args().skip(1);
+    let asked = args.next().as_deref() == Some(audio_io::asio::FLAG);
+    if asked {
+        println!(
+            "{}",
+            audio_io::asio::on_trial(&args.next().unwrap_or_default())
+        );
     }
+    asked
+}
+#[cfg(not(all(windows, feature = "asio")))]
+fn tried_a_driver() -> bool {
     false
 }
 
@@ -255,6 +262,8 @@ pub fn run() {
             commands::request_ui_close,
             commands::export_report,
             commands::run_preflight_audit,
+            driver_watch::measure_drivers,
+            driver_watch::stop_measuring_drivers,
             commands::list_audio_devices,
             commands::select_audio_device,
             commands::set_audio_format,

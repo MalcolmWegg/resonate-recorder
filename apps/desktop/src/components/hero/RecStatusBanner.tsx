@@ -33,7 +33,8 @@ export function RecStatusBanner() {
       {banners.map((b) => {
         const style =
           b.severity === 'CRITICAL'
-            ? 'bg-status-rec text-white'
+            ? // Solid red is for a rolling take only.
+              'bg-black text-white border-2 border-status-rec'
             : b.severity === 'WARNING'
               ? 'bg-status-warn text-text-inverse'
               : 'bg-bg-raised text-border-active border-b border-border-active';

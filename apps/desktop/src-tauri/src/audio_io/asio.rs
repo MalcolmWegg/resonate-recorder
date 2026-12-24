@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
-pub const PREFIX: &str = "ASIO: ";
+pub use super::open_gate::ASIO_PREFIX as PREFIX;
 /// Starts this program to try out one driver and nothing else.
 pub const FLAG: &str = "--try-asio-driver";
 /// A sound driver that needs longer to say what it has is not fit for a recording.
@@ -37,8 +37,7 @@ struct Known {
 
 /// Input and output are listed right after each other: one trial does for both.
 const FRESH: Duration = Duration::from_secs(5);
-/// Longer than any driver may take to open or close.
-const PATIENCE: Duration = Duration::from_secs(15);
+use super::open_gate::ASIO_PATIENCE as PATIENCE;
 
 /// Also keeps drivers from being tried while one is being opened.
 fn known() -> MutexGuard<'static, Known> {

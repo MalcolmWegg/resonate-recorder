@@ -98,7 +98,7 @@ export function SidesDrawer({ mode = 'drawer' }: { mode?: 'drawer' | 'full' }) {
   // layout shifts also fire `scroll`, so listen to the inputs instead.
   const handleUserScroll = () => pauseAutoFollowFromScroll();
   const handleScrollKey = (e: React.KeyboardEvent) => {
-    if (['PageUp', 'PageDown', 'ArrowUp', 'ArrowDown', 'Home', 'End', ' '].includes(e.key)) pauseAutoFollowFromScroll();
+    if (['PageUp', 'PageDown', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(e.key)) pauseAutoFollowFromScroll();
   };
 
   return (

@@ -10,10 +10,15 @@ export function SlateKeypadModal() {
   const { keypadOpen, keypadTarget, keypadInitial, closeKeypad, setScene, setTake } =
     useSlateStore();
   const updateTakeField = useTakesStore((s) => s.updateTakeField);
-  const [value, setValue] = useState(keypadInitial);
+  const [{ value }, setEntry] = useState({ value: keypadInitial, old: true });
+  const edit = (next: (v: string) => string) => setEntry((e) => ({ value: next(e.value), old: false }));
+  // While the old value is shown, a digit starts a new number. A letter goes behind it: 12, 12A.
+  const type = (key: string) =>
+    setEntry((e) => ({ value: e.old && /\d/.test(key) ? key : e.value + key, old: false }));
 
   useEffect(() => {
-    if (keypadOpen) setValue(keypadInitial);
+    if (!keypadOpen) return;
+    setEntry({ value: keypadInitial, old: true });
   }, [keypadOpen, keypadInitial]);
 
   const isNumericOnly =
@@ -43,8 +48,8 @@ export function SlateKeypadModal() {
   useKeypadKeys(keypadOpen, (key) => {
     if (key === 'Enter') commit();
     else if (key === 'Escape') closeKeypad();
-    else if (key === 'Backspace') setValue((v) => v.slice(0, -1));
-    else if ((isNumericOnly ? /\d/ : /[\w-]/).test(key)) setValue((v) => v + key.toUpperCase());
+    else if (key === 'Backspace') edit((v) => v.slice(0, -1));
+    else if ((isNumericOnly ? /\d/ : /[\w-]/).test(key)) type(key.toUpperCase());
   });
 
   if (!keypadOpen || !keypadTarget) return null;
@@ -78,14 +83,14 @@ export function SlateKeypadModal() {
           </div>
           <button
             type="button"
-            onClick={() => setValue((v) => v.slice(0, -1))}
+            onClick={() => edit((v) => v.slice(0, -1))}
             className="hw-key min-w-[64px] min-h-[48px] text-xs"
           >
             BKSP
           </button>
           <button
             type="button"
-            onClick={() => setValue('')}
+            onClick={() => edit(() => '')}
             className="hw-key min-w-[64px] min-h-[48px] text-xs text-status-warn"
           >
             CLR
@@ -97,7 +102,7 @@ export function SlateKeypadModal() {
             <button
               key={d}
               type="button"
-              onClick={() => setValue((v) => `${v}${d}`)}
+              onClick={() => type(d)}
               className="hw-key min-h-[48px] min-w-[48px] font-mono text-lg"
             >
               {d}
@@ -111,7 +116,7 @@ export function SlateKeypadModal() {
               <button
                 key={ch}
                 type="button"
-                onClick={() => setValue((v) => `${v}${ch}`)}
+                onClick={() => type(ch)}
                 className="hw-key min-h-[48px] min-w-[48px] font-mono text-sm text-text-secondary"
               >
                 {ch}

@@ -47,7 +47,7 @@ export function StorageTab() {
   }, []);
 
   const handleSave = async (nextPrimary: string, nextBackup: string) => {
-    if (isRec) return;
+    if (useTransportStore.getState().transport === 'recording') return;
     setBusy(true);
     setErrorMsg(null);
     setStatusMsg(null);
@@ -81,6 +81,8 @@ export function StorageTab() {
   };
 
   const browseFolder = async (target: 'primary' | 'backup') => {
+    // One folder at a time: the second answer would put the first back.
+    setBusy(true);
     try {
       const title =
         target === 'primary' ? 'Select Primary Recording Folder' : 'Select Backup Mirror Folder';
@@ -88,12 +90,14 @@ export function StorageTab() {
       if (picked) {
         if (target === 'primary') setPrimaryDir(picked);
         else setBackupDir(picked);
-        setStatusMsg(`Selected ${target} folder: ${picked}`);
+        await handleSave(target === 'primary' ? picked : primaryDir, target === 'backup' ? picked : backupDir);
       } else {
         setStatusMsg('No folder selected.');
       }
     } catch (err) {
       setErrorMsg(String(err));
+    } finally {
+      setBusy(false);
     }
   };
 

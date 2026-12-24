@@ -245,3 +245,19 @@ fn the_date_in_the_file_is_that_of_its_first_sample() {
     let earlier = (now - before).rem_euclid(86_400);
     assert!((9..=10).contains(&earlier), "{earlier} s");
 }
+
+/// Both writers would write into one file, and it would be called a checked backup.
+#[test]
+fn the_backup_cannot_be_the_recording_folder() {
+    let (mut rec, base) = recorder("twice");
+    let before = rec.storage_paths();
+    let one = base.join("one");
+    let again = base.join("one").join("..").join("one");
+    let name = |p: &Path| p.display().to_string();
+    let r = rec.set_storage_paths(name(&one), Some(name(&again)));
+    assert!(r.is_err());
+    assert_eq!(rec.storage_paths().primary_dir, before.primary_dir);
+    let inside = rec.set_storage_paths(name(&one), Some(name(&one.join("backup"))));
+    assert!(inside.is_ok(), "a folder inside it is another folder");
+    let _ = std::fs::remove_dir_all(&base);
+}

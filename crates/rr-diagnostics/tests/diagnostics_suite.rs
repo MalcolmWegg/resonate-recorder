@@ -5,10 +5,9 @@
 use std::path::PathBuf;
 
 use rr_diagnostics::{
-    aggregate_etw_events, create_jitter_monitor, query_power_status, run_preflight,
-    select_non_core_zero, CheckStatus, DpcSeverity, EtwDpcEvent, HostAuditInputs, JitterThresholds,
-    PowerHealth, PowerSource, PowerStatus, SetModeConfig, SetModeGuard, WedgeAction, WedgeDetector,
-    WedgeTrigger,
+    create_jitter_monitor, query_power_status, run_preflight, select_non_core_zero, CheckStatus,
+    DpcSeverity, HostAuditInputs, JitterThresholds, PowerHealth, PowerSource, PowerStatus,
+    SetModeConfig, SetModeGuard, WedgeAction, WedgeDetector, WedgeTrigger,
 };
 
 #[test]
@@ -129,31 +128,6 @@ fn preflight_etw_set_mode_and_power_monitor() {
     let blank = run_preflight(&HostAuditInputs::default());
     assert!(blank.items.iter().all(|i| i.status != CheckStatus::Pass));
     assert_eq!(blank.overall, CheckStatus::Unknown);
-
-    // ETW aggregation ranks top offender first
-    let etw = aggregate_etw_events(
-        &[
-            EtwDpcEvent {
-                driver_image: "ACPI.sys".into(),
-                duration_us: 800,
-                is_isr: false,
-            },
-            EtwDpcEvent {
-                driver_image: "nvlddmkm.sys".into(),
-                duration_us: 4_100,
-                is_isr: false,
-            },
-            EtwDpcEvent {
-                driver_image: "nvlddmkm.sys".into(),
-                duration_us: 2_200,
-                is_isr: true,
-            },
-        ],
-        60,
-    );
-    assert_eq!(etw.offenders[0].driver_image, "nvlddmkm.sys");
-    assert_eq!(etw.offenders[0].total_us, 6_300);
-    assert!(etw.offenders[0].remediation.contains("NVIDIA"));
 
     // Set mode RAII + core-0 avoidance
     assert_eq!(select_non_core_zero(1), None);
