@@ -349,8 +349,14 @@ Found by a search through the code (after 0.1.5, never released unless it says s
 65. The faders scrolled the page on a touch screen.
 66. The pre-flight check named a problem without saying what to do about it.
 67. The title bar ran over itself on a small screen (1366 x 768 at 125 %, with two drives already at 100 %). The names give way now; drives, battery and alarms stay.
+68. Loud positive samples (above half of full scale) were written one step of 24 bit too low, in every take. Not audible (about -138 dB), but not what the converter gave. 16 bit had the same.
+69. Splitting a take into mono files, joining parts and merging by timecode repeated the sound: from more than 4096 samples on, the files were many times too long. No key in the app had led there before the wrap pack.
+70. The `.mhl` list of the storage crate was not valid by the official format, and its Catch-Up could copy a damaged main file over a good backup, copied deleted takes as well, and made a folder on the system drive if the backup drive was missing. No key in the app had led there before either.
 
 **Asked for by Malcolm**
+- After 0.1.5: **a closed roll delivers itself.** NEW ROLL writes PDF, CSV, ALE and RPP and the checksum lists `.mhl` and `.sha256` into the roll's folder on every drive, after reading every file back. An edit or another take later brings them up to date.
+- After 0.1.5: **a backup drive that was away gets the takes it missed**, by itself, read back. What was in their place is kept in `_Replaced`.
+- After 0.1.5: **SAFE EJECT** and **WRAP PACK** in REPORTS & DPC. All of this waits as soon as a take rolls.
 - After 0.1.5: **FIND WHAT STUTTERS** in REPORTS & DPC (Windows). It asks for administrator rights, measures for a moment, and names the driver that holds the computer up longest, with advice. Not possible while recording. Only a helper runs as administrator, never the recorder.
 - After 0.1.5: **a marker `REC START`** in the file where REC was pressed, when there is a pre-roll. On the exact sample, on every drive, kept when notes are changed.
 - After 0.1.5: **battery in the title bar**, only on a computer that has one (a UPS that Windows can read counts too). Red alarm when the supply goes, at 25 % and at 10 %. When Windows goes to sleep because the battery is empty, the take is closed first.
@@ -386,6 +392,8 @@ Found by a search through the code (after 0.1.5, never released unless it says s
 - Marker: on Linux with real keys, 5 and 10 s pre-roll, and none; `mediainfo` and `ffprobe` read it. Not looked at in Resolve, Avid, Premiere or REAPER.
 - Battery, with a made-up battery in the Windows machine and one in the Linux machine: supply gone, 20 %, supply back, on the screen and as an alarm. Windows went to sleep by itself with the battery empty in the middle of a take: the take had been closed first and read back whole, and REC worked after waking up. Windows 10/10, Linux 14/14 with the marker. The only miss was in the test itself: Windows looks at its battery only every one to two minutes there. Not tried on a real laptop.
 - Title bar with two drives and a battery at 1024, 1093, 1280, 1366 and 1600 px: 5/5.
+- Delivery in the real app, with a USB stick pulled out in the middle of a take and put back: the take went on on the main drive, the copy was made within 3 s (Windows) and 9 s (Linux) of the drive coming back and is the same file; lists read by `sha256sum`, the `.mhl` valid by the official schema (`xmllint`); edit, REC in the middle of the job (0 samples lost in 25 s), wrap pack, eject of a USB stick and a USB disk, a file left open, a built-in drive, plugged in again. Not tried: a real card reader, macOS, Silverstack or ShotPut Pro.
+- The round of Linux app tests on the build with marker and battery: all clean but one drive test, where 199 ms were lost when the main drive ran full while the server woke the Windows machine. The app said so to the millisecond. Four repeats of 41 s alone were clean.
 - The ASIO build of the release workflow (Microsoft's compiler) has not run yet; the tests above are with the cross-compiled one.
 - Known limit: an ASIO driver that crashes in the middle of a take still ends the app. The take is repaired at the next start. Only recording in a process of its own would prevent that.
 - Not tested: a real interface, a real timecode box, Dante Virtual Soundcard, a real ASIO driver, macOS.

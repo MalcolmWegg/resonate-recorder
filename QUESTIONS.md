@@ -81,13 +81,13 @@ When Malcolm answers a question, change `[OPEN]` to `[ANSWERED]`, record the dec
   2. Move everything, models too (about 150 MB for each drive).
 - **Temporary Action Taken:** The text beside the key says what is and is not kept with the recordings.
 
-### [OPEN] Q-20261223-09 — SAFE EJECT, `.mhl`, reports at NEW ROLL, DIT Wrap Pack
+### [ANSWERED] Q-20261223-09 — SAFE EJECT, `.mhl`, reports at NEW ROLL, DIT Wrap Pack
 - **Milestone / Crate:** Hardening (`apps/desktop`, reports)
 - **Context:** Q25, Q32 and the quick start promised these. The parts exist in the crates, the app has no key for them.
 - **Options:**
   1. **(Recommended)** Build them in this order: reports by themselves at NEW ROLL, `.mhl` beside them, SAFE EJECT, Wrap Pack.
   2. Drop some of them.
-- **Temporary Action Taken:** The quick start describes what works today.
+- **Answer (2026-12-24, work queue):** Option 1. All four are built.
 
 ### [OPEN] Q-20261223-10 — Changing the recording folder
 - **Milestone / Crate:** Hardening (`apps/desktop`, storage)
@@ -154,3 +154,11 @@ When Malcolm answers a question, change `[OPEN]` to `[ANSWERED]`, record the dec
   3. Both, in this order.
   4. Leave it.
 - **Decision (Malcolm, 2026-12-24):** Both (option 3).
+
+### [OPEN] Q-20261224-05 — Which takes are copied without asking when a drive comes back?
+- **Milestone / Crate:** Hardening (`apps/desktop`, delivery)
+- **Context:** A backup card may be changed every day. Copying all older takes to each new card would fill it.
+- **Options:**
+  1. **(Recommended)** Only takes that a connected backup drive should have got and did not. Closing a roll also copies takes of that roll that never had a backup.
+  2. Every take in the list that is not on the drive.
+- **Temporary Action Taken:** Option 1.

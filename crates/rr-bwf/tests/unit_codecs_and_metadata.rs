@@ -318,3 +318,17 @@ fn sanitizer_reserved_names_extended_paths_and_collisions() {
 
     let _ = fs::remove_dir_all(&dir);
 }
+
+/// Regression: loud positive samples came out one step too low.
+#[test]
+fn every_step_of_the_converter_comes_back_as_it_went_in() {
+    for i in (-8_388_608..=8_388_607)
+        .step_by(257)
+        .chain([8_388_606, 8_388_607])
+    {
+        assert_eq!(f32_to_i24(i as f32 / 8_388_608.0), i);
+    }
+    for i in i16::MIN..=i16::MAX {
+        assert_eq!(f32_to_i16(f32::from(i) / 32_768.0), i);
+    }
+}

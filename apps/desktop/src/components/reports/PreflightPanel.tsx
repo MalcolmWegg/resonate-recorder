@@ -6,8 +6,7 @@ import { generateLocalPreflight } from '../../ipc/virtualSim';
 import { useDiagnosticsStore } from '../../stores/diagnosticsStore';
 
 export function PreflightPanel() {
-  const { preflight, setPreflight, drives, safeEjectDrive, runCatchUpSync } =
-    useDiagnosticsStore();
+  const { preflight, setPreflight, drives } = useDiagnosticsStore();
 
   const desktop = isTauriRuntime();
   const [error, setError] = useState<string | null>(null);
@@ -116,9 +115,9 @@ export function PreflightPanel() {
 
       <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-border-soft">
         <span className="font-mono text-[11px] text-text-secondary uppercase">
-          {desktop ? 'RECORDING DRIVES' : 'DIT DRIVE VERIFICATION & SAFE EJECT'}
+          {desktop ? 'RECORDING DRIVES' : ''}
         </span>
-        {desktop ? (
+        {desktop && (
           <div className="flex flex-wrap items-center gap-1.5">
             {drives.map((d) => (
               <span
@@ -128,7 +127,9 @@ export function PreflightPanel() {
                     ? 'border-status-ok text-status-ok'
                     : d.status === 'WARN'
                       ? 'border-status-warn text-status-warn'
-                      : 'border-status-rec text-status-rec'
+                      : d.status === 'EJECTED'
+                        ? 'border-border-hard text-text-secondary'
+                        : 'border-status-rec text-status-rec'
                 }`}
               >
                 {d.label}: {d.status} · {d.freeGb} GB free · {d.remainingHhmm}
@@ -138,31 +139,11 @@ export function PreflightPanel() {
               type="button"
               onClick={() => void refreshFromBackend()}
               className="hw-key px-2.5 min-h-[34px] text-[10px] font-mono"
-              title="Re-read real drive status from the recorder. Eject drives from the OS after stopping."
+              title="Re-read real drive status from the recorder."
             >
               REFRESH DRIVE STATUS
             </button>
           </div>
-        ) : (
-        <div className="flex flex-wrap gap-1.5">
-          {drives.map((d) => (
-            <button
-              key={d.id}
-              type="button"
-              onClick={() => safeEjectDrive(d.id)}
-              className="hw-key px-2.5 min-h-[34px] text-[10px] font-mono"
-            >
-              SAFE EJECT {d.label}
-            </button>
-          ))}
-          <button
-            type="button"
-            onClick={runCatchUpSync}
-            className="hw-key px-2.5 min-h-[34px] text-[10px] font-mono border-status-ok text-status-ok"
-          >
-            CATCH-UP SYNC MIRROR
-          </button>
-        </div>
         )}
       </div>
     </div>

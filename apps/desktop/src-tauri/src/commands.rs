@@ -489,7 +489,9 @@ pub fn retag_take_metadata(
 #[tauri::command]
 pub fn trash_take(engine: State<'_, SharedEngine>, take_id: String) -> Result<String, String> {
     let mut guard = lock_engine(&engine)?;
+    let mut roll = String::new();
     if let Some(t) = guard.state.takes.iter().find(|t| t.id == take_id) {
+        roll.clone_from(&t.roll);
         let files: Vec<&str> = [&t.file_path, &t.backup_path]
             .into_iter()
             .filter_map(|p| p.as_deref())
@@ -501,6 +503,7 @@ pub fn trash_take(engine: State<'_, SharedEngine>, take_id: String) -> Result<St
     }
     let msg = crate::take_ops_bridge::trash_take_on_disk(&mut guard.state, &take_id)?;
     let pdir = std::path::PathBuf::from(guard.recorder_primary_dir());
+    guard.roll_changed(&roll);
     crate::persistence_bridge::forget_take(&take_id, &pdir)?;
     Ok(msg)
 }

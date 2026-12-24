@@ -292,8 +292,11 @@ Sections 4.1 to 4.5 are the design. The desktop app (`apps/desktop/src-tauri`) w
   source, so it does not send wrong timecode in between. If the device is missing it tries again every 3 s
   and says so.
 - **SLATE and PRIVATE LINE** always start closed.
-- **Not in the app yet:** auto-split (4.2), checksums while recording and roll manifests
-  (4.5).
+- **Delivery** (`roll_delivery/`): NEW ROLL writes reports, `{roll}.mhl` and `{roll}.sha256` into the roll's
+  folder on every drive. A take that is not what was recorded gets no list. A drive that was away gets the
+  takes it missed, read back, by itself; whatever was in their place goes to `_Replaced`. All of it runs on one
+  thread between takes and stops within 50 ms when a take begins.
+- **Not in the app yet:** auto-split (4.2) and checksums while recording (4.5).
 
 ---
 

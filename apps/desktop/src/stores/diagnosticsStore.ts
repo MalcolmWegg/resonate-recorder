@@ -33,8 +33,6 @@ interface DiagnosticsStoreState {
   samplePads: SamplePadItem[];
   setDrives: (drives: DriveInfo[]) => void;
   setPower: (power: PowerInfo | null) => void;
-  safeEjectDrive: (driveId: string) => void;
-  runCatchUpSync: () => void;
   setPreflight: (report: PreflightReport) => void;
   selectCue: (id: string) => void;
   toggleShowPlaying: () => void;
@@ -117,16 +115,6 @@ export const useDiagnosticsStore = create<DiagnosticsStoreState>((set, get) => (
   samplePads: EMPTY_PADS,
   setDrives: (drives) => set({ drives }),
   setPower: (power) => set({ power }),
-  safeEjectDrive: (driveId) =>
-    set((s) => ({
-      drives: s.drives.map((d) =>
-        d.id === driveId ? { ...d, status: 'EJECTED', queuePct: 0 } : d,
-      ),
-    })),
-  runCatchUpSync: () =>
-    set((s) => ({
-      drives: s.drives.map((d) => ({ ...d, status: 'OK', queuePct: 0 })),
-    })),
   setPreflight: (preflight) => set({ preflight }),
   selectCue: (activeCueId) => {
     stopCue();

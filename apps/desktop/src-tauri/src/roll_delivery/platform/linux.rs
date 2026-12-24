@@ -1,0 +1,82 @@
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use super::{BUILT_IN, IN_USE};
+
+/// `(mount point, device)` of the drive `folder` is on.
+fn mount(folder: &Path) -> Option<(PathBuf, String)> {
+    let folder = folder.canonicalize().ok()?;
+    let table = fs::read_to_string("/proc/self/mounts").ok()?;
+    let line = |l: &str| {
+        let mut words = l.split(' ');
+        let device = unescape(words.next()?);
+        Some((PathBuf::from(unescape(words.next()?)), device))
+    };
+    table
+        .lines()
+        .filter_map(line)
+        .filter(|(at, _)| folder.starts_with(at))
+        // The last of two on the same place lies on top.
+        .max_by_key(|(at, _)| at.components().count())
+}
+
+/// The kernel writes a space in a name as `\040`.
+fn unescape(word: &str) -> String {
+    let codes = [
+        ("\\040", " "),
+        ("\\011", "\t"),
+        ("\\012", "\n"),
+        ("\\134", "\\"),
+    ];
+    codes
+        .iter()
+        .fold(word.to_owned(), |w, (code, c)| w.replace(code, c))
+}
+
+pub fn mount_of(folder: &Path) -> Option<PathBuf> {
+    mount(folder).map(|(at, _)| at)
+}
+
+pub fn can_eject(folder: &Path) -> Result<(), String> {
+    let (at, device) = mount(folder).ok_or("the drive does not answer")?;
+    let name = Path::new(&device).file_name().unwrap_or_default();
+    let sys = fs::canonicalize(Path::new("/sys/class/block").join(name));
+    let sys = sys.map_err(|_| BUILT_IN)?;
+    // The partition lies in the folder of its disk.
+    let removable = sys
+        .ancestors()
+        .take(2)
+        .any(|d| fs::read_to_string(d.join("removable")).is_ok_and(|r| r.trim() == "1"));
+    let outside = sys.components().any(|c| {
+        let c = c.as_os_str().to_string_lossy();
+        c.starts_with("usb") || c.starts_with("mmc")
+    });
+    if at == Path::new("/") || !(removable || outside) {
+        return Err(BUILT_IN.into());
+    }
+    Ok(())
+}
+
+pub fn eject(folder: &Path) -> Result<(), String> {
+    let (_, device) = mount(folder).ok_or("the drive does not answer")?;
+    let udisks = |what: &str| {
+        Command::new("udisksctl")
+            .args([what, "--no-user-interaction", "-b", &device])
+            .env("LC_ALL", "C")
+            .output()
+            .map_err(|e| format!("udisksctl cannot be run: {e}"))
+    };
+    let out = udisks("unmount")?;
+    if !out.status.success() {
+        let why = String::from_utf8_lossy(&out.stderr);
+        return Err(if why.contains("busy") {
+            IN_USE.into()
+        } else {
+            why.trim().to_owned()
+        });
+    }
+    // Everything is on the drive now. That its light goes out as well is a courtesy.
+    let _ = udisks("power-off");
+    Ok(())
+}

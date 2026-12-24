@@ -26,6 +26,8 @@ export const BACKEND_BANNER_CODES = [
   'POWER',
   'POWER_CLOSED',
   'TAKE_LOG',
+  'CATCH_UP',
+  'ROLL_LISTS',
   'LTC_OUT',
   'HW_OUT',
   'TONE',

@@ -197,3 +197,53 @@ fn conform_place_by_timecode_stitch_and_poly_to_mono() {
 
     let _ = std::fs::remove_dir_all(&base);
 }
+
+/// Regression: longer than one read block, every file held the sound again and again.
+#[test]
+fn split_and_stitched_files_are_as_long_as_the_take_and_hold_its_samples() {
+    let dir = std::env::temp_dir().join(format!("rr-conform-long-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let frames = 48_000usize;
+    let fmt = WavFormat::new(2, 48_000, SampleFormat::Pcm24).unwrap();
+    let ixml = IxmlMetadata {
+        project: "P".into(),
+        scene: "1".into(),
+        take: "01".into(),
+        tape: "R1".into(),
+        ..IxmlMetadata::default()
+    };
+    let poly = dir.join("poly.WAV");
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut w =
+        BwfWriter::create(&poly, WriterConfig::new(fmt, BextChunk::default(), ixml)).unwrap();
+    // Every 24-bit step of its own, left and right different.
+    let step = |i: usize| (i as f32 * 100.0) / 8_388_608.0;
+    let sound: Vec<f32> = (0..frames).flat_map(|i| [step(i), -step(i)]).collect();
+    w.write_interleaved_f32(&sound).unwrap();
+    w.finalize().unwrap();
+
+    let monos = split_poly_to_mono(&poly, &dir.join("mono")).unwrap();
+    for (path, sign) in monos.iter().zip([1.0f32, -1.0]) {
+        let mut r = BwfReader::open(path).unwrap();
+        assert_eq!(r.metadata().frame_count, frames as u64);
+        let mut pcm = Vec::new();
+        r.read_frames_f32(frames, &mut pcm).unwrap();
+        let good = (0..frames).all(|i| (pcm[i] - sign * step(i)).abs() < 1e-9);
+        assert!(good, "{}", path.display());
+    }
+    let both = dir.join("both.WAV");
+    stitch_auto_split_parts(&[poly.clone(), poly.clone()], &both).unwrap();
+    assert_eq!(
+        BwfReader::open(&both).unwrap().metadata().frame_count,
+        2 * frames as u64
+    );
+    let merged = dir.join("merged.WAV");
+    place_by_timecode_merge(&[poly.clone(), poly], &merged).unwrap();
+    let mut pcm = Vec::new();
+    BwfReader::open(&merged)
+        .unwrap()
+        .read_frames_f32(frames, &mut pcm)
+        .unwrap();
+    assert!((pcm[4 * 40_000] - step(40_000)).abs() < 1e-9);
+    let _ = std::fs::remove_dir_all(&dir);
+}

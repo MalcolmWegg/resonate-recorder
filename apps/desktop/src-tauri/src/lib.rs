@@ -35,7 +35,8 @@ pub mod recorder_bridge;
 pub mod recorder_meta;
 pub mod report_bridge;
 pub mod rescue_commands;
-pub mod runtime_bridge;
+mod roll_delivery;
+mod runtime_bridge;
 pub mod seed;
 pub mod sides_session;
 pub mod single_instance;
@@ -159,6 +160,7 @@ pub fn run() {
             cart_setup::keep_saved(Arc::clone(&restore_engine), settings.cart.clone());
             drive_space::watch(Arc::clone(&restore_engine));
             power_watch::watch(Arc::clone(&restore_engine));
+            roll_delivery::watch(Arc::clone(&restore_engine));
             let front = app.handle().clone();
             let sound = Arc::clone(&emitter_engine);
             std::thread::spawn(move || loop {
@@ -263,6 +265,11 @@ pub fn run() {
             commands::toggle_tone,
             commands::request_ui_close,
             commands::export_report,
+            roll_delivery::view::get_roll_delivery,
+            roll_delivery::view::write_roll_lists,
+            roll_delivery::eject::eject_drive,
+            roll_delivery::pack::make_wrap_pack,
+            roll_delivery::pack::cancel_wrap_pack,
             commands::run_preflight_audit,
             driver_watch::measure_drivers,
             driver_watch::stop_measuring_drivers,

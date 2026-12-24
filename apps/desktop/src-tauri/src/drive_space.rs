@@ -120,6 +120,7 @@ impl DesktopEngine {
     pub(crate) fn drives_answered(&mut self, rooms: Vec<(PathBuf, Room)>) {
         let before = self.state.drives.clone();
         self.recorder.set_rooms(rooms);
+        self.watch_ejected();
         self.refresh_drives();
         if self.state.drives != before {
             self.bump_state_rev();
@@ -133,7 +134,7 @@ impl DesktopEngine {
         let missing: Vec<String> = rooms
             .iter()
             .enumerate()
-            .filter(|(_, (_, room))| room.is_none())
+            .filter(|(_, (folder, room))| room.is_none() && !self.is_ejected(folder))
             .map(|(i, (f, _))| {
                 let drive = name(i);
                 format!(

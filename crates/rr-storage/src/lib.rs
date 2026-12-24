@@ -12,6 +12,7 @@ pub mod mhl;
 pub mod mirror;
 pub mod portable;
 pub mod project_db;
+mod read_back;
 pub mod sd_card;
 pub mod snapshots;
 pub mod template;
@@ -21,10 +22,10 @@ pub mod whisper_models;
 pub mod writer_thread;
 pub mod writer_types;
 
-pub use catchup::{run_catchup_sync, CatchUpReport};
+pub use catchup::{copy_checked, run_catchup_sync, CatchUpReport, Copied, REPLACED, SET_ASIDE};
 pub use checksum::{
-    hash_file_readback, verify_file_readback_sha256, verify_mirror_pair, FileChecksums,
-    StreamHasher,
+    hash_file_readback, hash_file_while, verify_file_readback_sha256, verify_mirror_pair,
+    FileChecksums, StreamHasher,
 };
 pub use cloud_rclone::{
     build_rclone_args, CloudTarget, CloudUploadConfig, CloudUploadQueue, CloudUploadStatus,
@@ -42,7 +43,7 @@ pub use live_follow_pack::{
     install_live_follow_pack, live_follow_dir, live_follow_pack_status, remove_live_follow_pack,
     LiveFollowPackStatus, SHERPA_ONNX_VERSION,
 };
-pub use mhl::{MhlEntry, RollManifest};
+pub use mhl::{utc_string, MhlEntry, RollManifest};
 pub use mirror::{
     propagate_metadata_retag, MirrorPolicy, MirrorSession, MirrorSessionConfig, MirrorTakeSummary,
     PropagationResult,

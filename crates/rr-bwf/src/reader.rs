@@ -144,7 +144,8 @@ impl<R: Read + Seek> BwfReader<R> {
         )
     }
 
-    /// Read up to `max_frames` decoded interleaved `f32` samples into `out`; returns frames read.
+    /// Read up to `max_frames` decoded interleaved `f32` samples and add them to the end of `out`;
+    /// returns frames read. A caller that wants only the new ones clears `out` first.
     pub fn read_frames_f32(&mut self, max_frames: usize, out: &mut Vec<f32>) -> Result<usize> {
         self.raw_scratch.clear();
         let frames = read_frames_raw_from(

@@ -3,7 +3,7 @@
 //! results are written to the take list, `take_log.sqlite` and the sound report.
 
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use rr_storage::hash_file_readback;
@@ -16,6 +16,11 @@ pub const BANNER_MIRROR: &str = "MIRROR_VERIFY";
 const LATE_PATIENCE: Duration = Duration::from_secs(600);
 /// One take at a time: two jobs must never write into the same file.
 static FILE_WORK: Mutex<()> = Mutex::new(());
+
+/// Wait for the turn to work on the files of a take. Never while holding the engine.
+pub fn file_turn() -> std::sync::MutexGuard<'static, ()> {
+    FILE_WORK.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 /// Result of verifying one take on disk.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -106,7 +111,7 @@ fn spawn_file_work(shared: Arc<Mutex<DesktopEngine>>, take_id: String, edited: b
             None if !d.is_closed() => Some("the drive never answered".to_owned()),
             e => e,
         });
-        let _turn = FILE_WORK.lock();
+        let _turn = file_turn();
         let Some(take) = shared
             .lock()
             .ok()
@@ -150,6 +155,7 @@ fn spawn_file_work(shared: Arc<Mutex<DesktopEngine>>, take_id: String, edited: b
             let snapshot = t.clone();
             let state = g.state.clone();
             crate::persistence_bridge::persist_take_and_manifest(&snapshot, &state, &pdir);
+            g.roll_changed(&snapshot.roll);
         }
         match res.error {
             Some(e) => g.push_banner("CRITICAL", BANNER_MIRROR, &format!("VERIFY FAILED: {e}")),

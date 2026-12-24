@@ -191,7 +191,7 @@ export function triggerNewRollAction(): void {
     id: `roll-${nextRoll}`,
     severity: 'INFO',
     code: 'NEW_ROLL',
-    message: `Active Roll ${nextRoll} (Roll ${prevRoll} closed — export its reports from Reports)`,
+    message: `Active Roll ${nextRoll} (Roll ${prevRoll} closed: its reports and checksums are written when the drives are free)`,
   });
 }
 

@@ -106,6 +106,7 @@ pub fn place_by_timecode_merge(
         let mut samples = Vec::with_capacity((m.frame_count as usize) * ch);
         let mut scratch = Vec::new();
         loop {
+            scratch.clear();
             let read_frames = r.read_frames_f32(4096, &mut scratch)?;
             if read_frames == 0 {
                 break;
@@ -189,6 +190,7 @@ pub fn stitch_auto_split_parts(parts: &[PathBuf], output_path: &Path) -> Result<
             )));
         }
         loop {
+            scratch.clear();
             let n = reader.read_frames_f32(4096, &mut scratch)?;
             if n == 0 {
                 break;
@@ -214,6 +216,7 @@ pub fn split_poly_to_mono(poly_path: &Path, output_root: &Path) -> Result<Vec<Pa
 
     let mut scratch = Vec::new();
     loop {
+        scratch.clear();
         let n = reader.read_frames_f32(4096, &mut scratch)?;
         if n == 0 {
             break;

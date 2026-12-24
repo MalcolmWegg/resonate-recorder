@@ -69,6 +69,8 @@ pub struct DesktopEngine {
     pub(crate) installing_update: bool,
     /// The power supply was connected at some time since the start.
     pub(crate) had_mains: bool,
+    /// Copies, reports and checksum lists to be made between takes.
+    pub(crate) owed: crate::roll_delivery::Owed,
     rec_sample_rate: u32,
     rec_drop_base: u64,
     pub(crate) last_take_seq: u64,
@@ -156,6 +158,7 @@ impl DesktopEngine {
             allow_offline_record: false,
             installing_update: false,
             had_mains: false,
+            owed: crate::roll_delivery::Owed::default(),
             rec_sample_rate: 48_000,
             rec_drop_base: 0,
             last_take_seq: 0,
@@ -224,7 +227,13 @@ impl DesktopEngine {
             count(|t| t.sha256.is_some()),
             count(|t| t.mirror_verified == Some(true)),
         ];
-        self.state.drives = self.recorder.build_drive_dtos(read_back, bps);
+        let mut drives = self.recorder.build_drive_dtos(read_back, bps);
+        for d in &mut drives {
+            if self.is_ejected(std::path::Path::new(&d.path)) {
+                d.status = "EJECTED".into();
+            }
+        }
+        self.state.drives = drives;
     }
 
     pub fn get_storage_paths(&self) -> StoragePathsDto {
@@ -345,8 +354,9 @@ impl DesktopEngine {
         }
         if let Some(r) = roll {
             let r = r.trim();
-            if !r.is_empty() {
-                self.state.roll = r.to_owned();
+            if !r.is_empty() && r != self.state.roll {
+                let closed = std::mem::replace(&mut self.state.roll, r.to_owned());
+                self.roll_closed(&closed);
             }
         }
         if let Some(n) = notes {
@@ -541,6 +551,7 @@ impl DesktopEngine {
         self.clear_banner(BANNER_TAKE_RECOVERED);
         self.clear_banner("SETTINGS");
         self.clear_banner(crate::power_watch::BANNER_POWER_CLOSED);
+        self.forget_roll_news();
         self.open_journal();
         self.state.transport = UiTransportState::Recording;
         self.clear_banner("CLOSE_GUARD");
@@ -684,7 +695,7 @@ impl DesktopEngine {
             self.push_banner("CRITICAL", BANNER_REC_FAIL, e);
         }
         if let Some(ref e) = summary.backup_error {
-            self.push_banner("WARNING", BANNER_BACKUP_FAIL, e);
+            self.warn_about_backup(e);
         }
 
         let entry = TakeDto {
@@ -838,7 +849,7 @@ impl DesktopEngine {
             self.push_banner("CRITICAL", BANNER_REC_FAIL, &e);
         }
         if let Some(e) = status.backup_error() {
-            self.push_banner("WARNING", BANNER_BACKUP_FAIL, &e);
+            self.warn_about_backup(&e);
         }
     }
 

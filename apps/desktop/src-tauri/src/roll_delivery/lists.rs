@@ -1,0 +1,194 @@
+//! The reports and checksum lists of one roll, beside its takes, on every drive.
+
+use std::collections::HashMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
+
+use rr_bwf::sanitize_component;
+use rr_storage::{hash_file_while, FileChecksums, MhlEntry, RollManifest, StorageError};
+
+use crate::report_bridge::save_roll_report;
+use crate::types::FullStateDto;
+
+const REPORTS: [&str; 4] = ["pdf", "csv", "ale", "rpp"];
+/// What is handed over. The rest of the folder is the app's own.
+const HANDED_OVER: [&str; 8] = ["wav", "rf64", "srt", "txt", "pdf", "csv", "ale", "rpp"];
+
+/// Files read back since the start, so that a job a take has interrupted gets on.
+#[derive(Debug, Default)]
+pub struct Known(HashMap<PathBuf, (u64, SystemTime, FileChecksums)>);
+
+impl Known {
+    pub fn read(
+        &mut self,
+        path: &Path,
+        go_on: &mut dyn FnMut() -> bool,
+    ) -> Result<FileChecksums, StorageError> {
+        if let (Some((len, at, sums)), Some(now)) = (self.0.get(path), stamp(path)) {
+            if (*len, *at) == now {
+                return Ok(sums.clone());
+            }
+        }
+        self.read_again(path, go_on)
+    }
+
+    fn read_again(
+        &mut self,
+        path: &Path,
+        go_on: &mut dyn FnMut() -> bool,
+    ) -> Result<FileChecksums, StorageError> {
+        self.0.remove(path);
+        let before = stamp(path);
+        let sums = hash_file_while(path, go_on)?;
+        if let Some((len, at)) = before {
+            self.0.insert(path.to_path_buf(), (len, at, sums.clone()));
+        }
+        Ok(sums)
+    }
+
+    pub fn remember(&mut self, path: &Path, sums: &FileChecksums) {
+        if let Some((len, at)) = stamp(path) {
+            self.0.insert(path.to_path_buf(), (len, at, sums.clone()));
+        }
+    }
+}
+
+fn stamp(path: &Path) -> Option<(u64, SystemTime)> {
+    let meta = path.metadata().ok()?;
+    Some((meta.len(), meta.modified().ok()?))
+}
+
+pub fn has_lists(folders: &[PathBuf], roll: &str) -> bool {
+    folders.iter().any(|f| list_path(f, roll).is_file())
+}
+
+pub fn list_path(folder: &Path, roll: &str) -> PathBuf {
+    let name = sanitize_component(roll);
+    folder.join(&name).join(format!("{name}.mhl"))
+}
+
+#[derive(Debug, Default)]
+pub struct Written {
+    /// Files in the list of the first drive.
+    pub files: usize,
+    /// Drives that have a list.
+    pub drives: usize,
+    pub problems: Vec<String>,
+}
+
+/// `None` = a take began.
+pub fn write(
+    state: &FullStateDto,
+    roll: &str,
+    folders: &[PathBuf],
+    known: &mut Known,
+    tell: &dyn Fn(String),
+    go_on: &mut dyn FnMut() -> bool,
+) -> Option<Written> {
+    let mut out = Written::default();
+    if folders.is_empty() {
+        out.problems.push("no recording drive answers".into());
+        return Some(out);
+    }
+    if !state.takes.iter().any(|t| t.roll == roll) {
+        return Some(out);
+    }
+    tell(format!("Roll {roll}: writing the reports"));
+    for format in REPORTS {
+        if !go_on() {
+            return None;
+        }
+        match save_roll_report(state, roll, format, folders) {
+            Ok(done) => (done.not_saved).iter().for_each(|why| {
+                out.problems
+                    .push(format!("{format} report not saved: {why}"))
+            }),
+            Err(why) => out.problems.push(format!("no {format} report: {why}")),
+        }
+    }
+    for folder in folders {
+        let tell = |n: usize, of: usize| {
+            let drive = folder.display();
+            tell(format!(
+                "Roll {roll}: reading file {n} of {of} back from {drive}"
+            ));
+        };
+        match write_list(state, roll, folder, known, &tell, go_on) {
+            Ok(files) => {
+                out.drives += 1;
+                out.files = out.files.max(files);
+            }
+            Err(StorageError::Stopped) => return None,
+            Err(StorageError::ChecksumMismatch { path, .. }) => out.problems.push(format!(
+                "{} is not what was recorded, so this drive gets no new checksum list",
+                path.display()
+            )),
+            Err(e) => out
+                .problems
+                .push(format!("no checksum list on {}: {e}", folder.display())),
+        }
+    }
+    Some(out)
+}
+
+/// What is handed over of a roll's folder.
+pub fn files_of(dir: &Path) -> std::io::Result<Vec<PathBuf>> {
+    let all = fs::read_dir(dir)?.collect::<Result<Vec<_>, _>>()?;
+    let mut files: Vec<PathBuf> = (all.into_iter().map(|e| e.path()))
+        .filter(|p| p.is_file() && is_handed_over(p))
+        .collect();
+    files.sort();
+    Ok(files)
+}
+
+/// Read every file of the roll back from this drive and write the list. A take that is not what
+/// was recorded must not get a checksum that calls it good.
+fn write_list(
+    state: &FullStateDto,
+    roll: &str,
+    folder: &Path,
+    known: &mut Known,
+    tell: &dyn Fn(usize, usize),
+    go_on: &mut dyn FnMut() -> bool,
+) -> Result<usize, StorageError> {
+    let dir = folder.join(sanitize_component(roll));
+    let mut list = RollManifest::begin(roll);
+    let files = files_of(&dir)?;
+    for (n, path) in (1..).zip(&files) {
+        tell(n, files.len());
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        let full = path.to_string_lossy();
+        let recorded = state
+            .takes
+            .iter()
+            .find(|t| {
+                t.file_path.as_deref() == Some(&*full) || t.backup_path.as_deref() == Some(&*full)
+            })
+            .and_then(|t| t.sha256.clone());
+        let mut sums = known.read(path, go_on)?;
+        if let Some(want) = recorded {
+            if sums.sha256_hex != want {
+                sums = known.read_again(path, go_on)?;
+            }
+            if sums.sha256_hex != want {
+                return Err(StorageError::ChecksumMismatch {
+                    path: path.clone(),
+                    expected: want,
+                    actual: sums.sha256_hex,
+                });
+            }
+        }
+        list.upsert(MhlEntry::of_file(name, path, &sums));
+    }
+    list.write_to_dir(&dir)?;
+    Ok(files.len())
+}
+
+fn is_handed_over(path: &Path) -> bool {
+    let hidden = path
+        .file_name()
+        .is_some_and(|n| n.to_string_lossy().starts_with('.'));
+    let ext = path.extension().unwrap_or_default().to_string_lossy();
+    !hidden && HANDED_OVER.iter().any(|x| ext.eq_ignore_ascii_case(x))
+}

@@ -80,12 +80,10 @@ pub fn f32_to_i16(sample: f32) -> i16 {
     if sample.is_nan() {
         return 0;
     }
-    let clamped = sample.clamp(-1.0, 1.0) as f64;
-    if clamped < 0.0 {
-        (clamped * 32_768.0).round().clamp(-32_768.0, 0.0) as i16
-    } else {
-        (clamped * 32_767.0).round().clamp(0.0, 32_767.0) as i16
-    }
+    // The same scale up and down, as in `decode_to_f32_into`: what the converter gave comes back.
+    (f64::from(sample) * 32_768.0)
+        .round()
+        .clamp(-32_768.0, 32_767.0) as i16
 }
 
 /// Quantize a single normalized `f32` (`-1.0..=1.0`) to 24-bit signed integer (`-8_388_608..=8_388_607`).
@@ -94,12 +92,9 @@ pub fn f32_to_i24(sample: f32) -> i32 {
     if sample.is_nan() {
         return 0;
     }
-    let clamped = sample.clamp(-1.0, 1.0) as f64;
-    if clamped < 0.0 {
-        (clamped * 8_388_608.0).round().clamp(-8_388_608.0, 0.0) as i32
-    } else {
-        (clamped * 8_388_607.0).round().clamp(0.0, 8_388_607.0) as i32
-    }
+    (f64::from(sample) * 8_388_608.0)
+        .round()
+        .clamp(-8_388_608.0, 8_388_607.0) as i32
 }
 
 /// Encode interleaved `f32` samples into `out` (appends into caller-owned buffer).

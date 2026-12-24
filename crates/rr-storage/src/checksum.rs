@@ -1,7 +1,5 @@
 //! On-the-fly XXH64 + SHA-256 streaming checksums and true read-back flash verification (Q38).
 
-use std::fs::File;
-use std::io::Read;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
@@ -61,18 +59,20 @@ impl StreamHasher {
     }
 }
 
-/// Perform a true read-back XXH64 + SHA-256 verification directly from disk/SD flash (Q38).
+/// Read a file back and hash it (Q38). From the drive itself, not from what the system still has
+/// in memory of it, wherever the system allows that.
 pub fn hash_file_readback(path: &Path) -> Result<FileChecksums> {
-    let mut file = File::open(path)?;
+    hash_file_while(path, &mut || true)
+}
+
+/// The same for long files: `go_on` is asked before every block. It may take its time (a take is
+/// rolling and the drive has to be left alone) or say no, which ends in [`StorageError::Stopped`].
+pub fn hash_file_while(path: &Path, go_on: &mut dyn FnMut() -> bool) -> Result<FileChecksums> {
     let mut hasher = StreamHasher::new();
-    let mut buf = vec![0u8; 256 * 1024];
-    loop {
-        let n = file.read(&mut buf)?;
-        if n == 0 {
-            break;
-        }
-        hasher.update(&buf[..n]);
-    }
+    crate::read_back::read_from_drive(path, &mut |block| {
+        hasher.update(block);
+        go_on()
+    })?;
     Ok(hasher.finalize())
 }
 

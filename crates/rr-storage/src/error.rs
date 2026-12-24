@@ -41,6 +41,8 @@ pub enum StorageError {
         reason: String,
     },
     ConformError(String),
+    /// Whoever asked for it no longer wants it.
+    Stopped,
 }
 
 impl fmt::Display for StorageError {
@@ -94,6 +96,7 @@ impl fmt::Display for StorageError {
                 write!(f, "refused to format {}: {reason}", path.display())
             }
             Self::ConformError(m) => write!(f, "conform error: {m}"),
+            Self::Stopped => write!(f, "stopped"),
         }
     }
 }

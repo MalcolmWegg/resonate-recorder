@@ -1,6 +1,7 @@
 import { useLayoutStore } from '../../stores/layoutStore';
 import { DriverCheckPanel } from './DriverCheckPanel';
 import { PreflightPanel } from './PreflightPanel';
+import { RollDeliveryPanel } from './RollDeliveryPanel';
 import { SpectrumCanvas } from './SpectrumCanvas';
 
 export function ReportsDiagnosticsView() {
@@ -25,6 +26,7 @@ export function ReportsDiagnosticsView() {
       </div>
 
       <SpectrumCanvas />
+      <RollDeliveryPanel />
       {/* Stays at the bottom; the graphs take all the room that is left. */}
       <DriverCheckPanel />
       <PreflightPanel />
