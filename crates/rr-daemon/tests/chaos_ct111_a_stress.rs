@@ -38,6 +38,13 @@ fn ct111_a_64ch_stress_and_flat_rss() {
 
     let mut engine = DaemonEngine::open(cfg, &backend, None, false).unwrap();
 
+    // The pre-roll window (3 s of 64 channels) is in use from the first take on.
+    let full = Instant::now() + Duration::from_secs(4);
+    while Instant::now() < full {
+        engine.tick().unwrap();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+
     // Helper: record at least `target_frames` on the persistent engine, finalize & verify SHA-256
     let mut record_take = |hour: u8, target_frames: u64| -> (u64, std::path::PathBuf) {
         let tc = Timecode::validated(hour, 0, 0, 0, FrameRate::Fps23_976).unwrap();

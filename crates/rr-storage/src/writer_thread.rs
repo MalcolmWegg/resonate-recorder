@@ -186,6 +186,11 @@ impl DriveWriterHandle {
         Some((if sample == u64::MAX { 0 } else { sample }, msg))
     }
 
+    /// Let the writer start closing its file, without waiting for it.
+    pub(crate) fn begin_finalize(&self) {
+        let _ = self.tx.try_send(WriterCommand::Finalize);
+    }
+
     /// Flush all queued blocks, finalize BWF file cleanly, compute checksums, and join thread.
     pub fn finalize(mut self) -> Result<DriveTakeReport> {
         let _ = self.tx.send(WriterCommand::Finalize);

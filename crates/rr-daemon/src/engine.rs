@@ -2,7 +2,9 @@
 //! `rr-storage`, `rr-diagnostics`, and `rr-daemon` IPC with full UI crash survival.
 
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::RecvTimeoutError;
 use std::sync::Arc;
+use std::time::Duration;
 
 use rr_bwf::{
     default_tracks, BextChunk, CueChunk, CuePoint, IxmlMetadata, WavFormat, WriterConfig,
@@ -27,6 +29,9 @@ use crate::error::Result;
 use crate::ipc::IpcServer;
 use crate::protocol::{IpcEnvelope, IpcMessage};
 use crate::state::{AlertSeverity, DaemonStateSnapshot, StateStore, TransportState};
+
+/// How often the ring is emptied while a take is being closed.
+const DRAIN_EVERY: Duration = Duration::from_millis(20);
 
 /// Out-of-process Crashproof Audio Recording Engine Daemon.
 pub struct DaemonEngine {
@@ -113,6 +118,8 @@ impl DaemonEngine {
         if self.mirror.is_some() {
             return Ok(());
         }
+        // Everything up to now is pre-roll. What stayed in the ring would come after the marker.
+        let _ = self.pump_audio()?;
         let pre_roll_frames = self.consumer.take_pre_roll_into(&mut self.pre_roll_scratch);
         let rec_tref = record_tc
             .to_time_reference(self.cfg.frame_rate, self.cfg.sample_rate)
@@ -187,7 +194,10 @@ impl DaemonEngine {
 
         let mut session = MirrorSession::start(mcfg)?;
         if pre_roll_frames > 0 {
-            let _ = session.write_block(&self.pre_roll_scratch)?;
+            // In pieces: one block of three seconds is 37 MB, held once more by every writer.
+            for block in self.pre_roll_scratch.chunks(self.scratch.len().max(1)) {
+                let _ = session.write_block(block)?;
+            }
         }
 
         let p_str = abs_primary.to_string_lossy().to_string();
@@ -219,7 +229,7 @@ impl DaemonEngine {
         let Some(session) = self.mirror.take() else {
             return Ok(None);
         };
-        let summary = session.finalize()?;
+        let summary = self.finalize_beside_the_ring(session)?;
         self.cfg.take = self.cfg.take.saturating_add(1);
         self.state.update(|s| {
             s.transport = TransportState::Armed;
@@ -231,6 +241,28 @@ impl DaemonEngine {
         })?;
         self.broadcast_latest_delta();
         Ok(Some(summary))
+    }
+
+    /// Closing and reading back a long take lasts longer than the ring is long, so the ring is
+    /// emptied into the pre-roll of the next take meanwhile.
+    fn finalize_beside_the_ring(&mut self, session: MirrorSession) -> Result<MirrorTakeSummary> {
+        let (closing, closed) = std::sync::mpsc::channel();
+        std::thread::Builder::new()
+            .name("rr-finalize".into())
+            .spawn(move || {
+                let _ = closing.send(session.finalize());
+            })?;
+        loop {
+            match closed.recv_timeout(DRAIN_EVERY) {
+                Ok(summary) => return Ok(summary?),
+                Err(RecvTimeoutError::Timeout) => {
+                    let _ = self.pump_audio()?;
+                }
+                Err(RecvTimeoutError::Disconnected) => {
+                    return Err(std::io::Error::other("closing the take was cut off").into());
+                }
+            }
+        }
     }
 
     /// Pump one iteration of audio drain, DPC jitter evaluation, and non-blocking IPC polling.

@@ -192,6 +192,10 @@ impl MirrorSession {
     /// manifests, and optionally copy completed parts to the 3rd async mirror (Q23/Q34).
     pub fn finalize(self) -> Result<MirrorTakeSummary> {
         let mut alerts = Vec::new();
+        // Both drives at once: reading a long take back takes as long as writing it did.
+        if let Some(b) = &self.backup {
+            b.begin_finalize();
+        }
         let primary = self.primary.finalize()?;
         let backup = match self.backup {
             Some(b) => Some(b.finalize()?),
