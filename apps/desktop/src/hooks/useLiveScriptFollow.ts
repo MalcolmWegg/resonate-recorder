@@ -1,6 +1,7 @@
 import { listen } from '@tauri-apps/api/event';
-import { useEffect, useRef } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import { buildFollowSteps, nextSpeakerLabel } from '../ipc/autoFollow';
+import { resolveActiveScene } from '../ipc/companionSides';
 import { isTauriRuntime } from '../ipc/daemonClient';
 import type { SidesSceneItem } from '../ipc/intelligenceTypes';
 import { WINDOW_ORIGIN } from '../ipc/sidesSession';
@@ -11,11 +12,11 @@ import { useTracksStore } from '../stores/tracksStore';
 import { useTransportStore } from '../stores/transportStore';
 
 function spokenLines(scene: SidesSceneItem) {
-  const out: { elementId: string; character: string; text: string }[] = [];
+  const out: { scene: string; elementId: string; character: string; text: string }[] = [];
   for (const el of scene.elements) {
     const blocks = el.kind === 'action' ? [] : [el.block, el.left, el.right];
     for (const b of blocks) {
-      if (b && b.lines.length > 0) out.push({ elementId: el.id, character: b.character, text: b.lines.join(' ') });
+      if (b && b.lines.length > 0) out.push({ scene: scene.sceneNumber, elementId: el.id, character: b.character, text: b.lines.join(' ') });
     }
   }
   return out;
@@ -23,12 +24,13 @@ function spokenLines(scene: SidesSceneItem) {
 
 /**
  * Word-based live follow: while AUTO-FOLLOW is on and the recogniser pack is installed,
- * the backend listens to the program mix and reports which line is being spoken. The
- * listener restarts on scene change; at the start of a take it only forgets the position,
+ * the backend listens to the program mix and reports which line is being spoken. It knows
+ * the whole script and starts from the scene on screen, so a slate that names another
+ * scene does not leave it in the dark. The listener restarts on scene change; at the start of a take it only forgets the position,
  * so it keeps every word spoken around the REC press.
  */
 export function useLiveScriptFollow(): void {
-  const enabled = useIntelligenceStore((s) => s.autoFollowEnabled && !s.autoFollowManualPaused);
+  const enabled = useIntelligenceStore((s) => s.autoFollowEnabled);
   const sidesDoc = useIntelligenceStore((s) => s.sidesDoc);
   const slateScene = useSlateStore((s) => s.scene);
   const manualScene = useIntelligenceStore((s) => s.sidesManualScene);
@@ -37,6 +39,7 @@ export function useLiveScriptFollow(): void {
   const installed = useLiveFollowStore((s) => Boolean(s.pack?.installed));
 
   const wasRecording = useRef(recording);
+  const spoken = useMemo(() => JSON.stringify(sidesDoc.scenes.flatMap(spokenLines)), [sidesDoc]);
 
   useEffect(() => {
     if (isTauriRuntime()) void useLiveFollowStore.getState().refreshPack();
@@ -49,10 +52,10 @@ export function useLiveScriptFollow(): void {
 
   useEffect(() => {
     if (!isTauriRuntime() || !enabled || !installed || WINDOW_ORIGIN !== 'main') return undefined;
-    const active =
-      sidesDoc.scenes.find((sc) => sc.sceneNumber.toUpperCase() === scene.toUpperCase()) ?? sidesDoc.scenes[0] ?? null;
+    const script = useIntelligenceStore.getState().sidesDoc;
+    const active = resolveActiveScene(script, null, scene);
     if (!active) return undefined;
-    const lines = spokenLines(active);
+    const lines = script.scenes.flatMap(spokenLines);
     let cancelled = false;
     let unlisten: (() => void) | null = null;
     void listen<ScriptFollowEvent>('script-follow', (ev) => {
@@ -60,7 +63,10 @@ export function useLiveScriptFollow(): void {
       useLiveFollowStore.getState().applyEvent(p);
       if (p.state !== 'following' || !p.elementId) return;
       const tracks = useTracksStore.getState().tracks;
-      const steps = buildFollowSteps(active, tracks);
+      const heard = script.scenes.find((sc) => sc.elements.some((e) => e.id === p.elementId)) ?? active;
+      const sidesHeardScene = heard === active ? null : heard.sceneNumber;
+      if (useIntelligenceStore.getState().sidesHeardScene !== sidesHeardScene) useIntelligenceStore.setState({ sidesHeardScene });
+      const steps = buildFollowSteps(heard, tracks);
       const idx = steps.findIndex((s) => s.elementId === p.elementId);
       const next = nextSpeakerLabel(steps, idx, tracks);
       useIntelligenceStore.getState().setActiveElement(p.elementId, steps[idx]?.trackIndices ?? [], next.tracks, next.label);
@@ -77,5 +83,5 @@ export function useLiveScriptFollow(): void {
       void cmdStopLiveFollow();
       useLiveFollowStore.getState().setOff();
     };
-  }, [enabled, installed, sidesDoc, scene]);
+  }, [enabled, installed, spoken, scene]);
 }

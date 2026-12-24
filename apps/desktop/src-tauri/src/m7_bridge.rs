@@ -39,7 +39,7 @@ pub struct ExportTranscriptResult {
 }
 
 /// Import Production Sides text or Final Draft `.fdx` XML into a structured `SidesDocument`.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn import_sides_document(
     title: String,
     content: String,
@@ -63,7 +63,7 @@ pub fn import_sides_document(
 }
 
 /// Import raw Production Sides PDF (or plain screenplay) bytes into a structured `SidesDocument`.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn import_sides_pdf_bytes(title: String, pdf_bytes: Vec<u8>) -> Result<SidesDocument, String> {
     parse_sides_bytes(title, &pdf_bytes).map_err(|e| e.to_string())
 }

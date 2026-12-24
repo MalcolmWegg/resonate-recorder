@@ -4,8 +4,8 @@ use std::sync::mpsc;
 use std::thread;
 
 use rr_diagnostics::{
-    check_for_update, parse_release_json, parse_semver, spawn_silent_update_check,
-    UpdateCheckResult, UpdateConfig,
+    check_for_update, compare_with_newest, parse_release_json, parse_release_list, parse_semver,
+    spawn_silent_update_check, UpdateCheckResult, UpdateConfig,
 };
 
 #[test]
@@ -86,6 +86,7 @@ fn silent_update_check_detects_update_with_zero_telemetry_and_offline_grace() {
     let cfg = UpdateConfig {
         enabled: true,
         current_version: "0.1.0".to_owned(),
+        build: None,
         endpoint_url: format!("http://{addr}/releases/latest"),
         timeout_ms: 2000,
     };
@@ -102,7 +103,7 @@ fn silent_update_check_detects_update_with_zero_telemetry_and_offline_grace() {
             current_version,
             release,
         } => {
-            assert_eq!(current_version, "0.1.0");
+            assert_eq!(current_version, "v0.1.0");
             assert_eq!(release.version, "0.2.0");
         }
         other => panic!("expected UpdateAvailable, got {other:?}"),
@@ -118,8 +119,50 @@ fn silent_update_check_detects_update_with_zero_telemetry_and_offline_grace() {
     let offline = check_for_update(&UpdateConfig {
         enabled: true,
         current_version: "0.1.0".to_owned(),
+        build: None,
         endpoint_url: "http://127.0.0.1:1/releases/latest".to_owned(),
         timeout_ms: 500,
     });
     assert!(matches!(offline, UpdateCheckResult::OfflineSkipped { .. }));
+}
+
+/// The answer GitHub really gives: only pre-releases, not in the order they were published.
+const PUBLISHED: &str = r#"[
+  {"tag_name":"v0.1.4-dev.14","html_url":"https://x/14","published_at":"2026-12-23T18:08:04Z","prerelease":true,"draft":false},
+  {"tag_name":"v0.1.4-dev.9","html_url":"https://x/9","published_at":"2026-12-22T18:56:50Z","prerelease":true,"draft":false},
+  {"tag_name":"v0.1.4-dev.11","html_url":"https://x/11","published_at":"2026-12-22T23:41:05Z","prerelease":true,"draft":false},
+  {"tag_name":"v0.1.9","html_url":"https://x/draft","published_at":"2026-12-24T00:00:00Z","prerelease":true,"draft":true},
+  {"tag_name":"v0.1.4","html_url":"https://x/v","published_at":"2026-12-21T16:38:07Z","prerelease":true,"draft":false}
+]"#;
+
+fn newer_than(version: &str, build: Option<&str>) -> Option<String> {
+    let list = parse_release_list(PUBLISHED).expect("list");
+    match compare_with_newest(version, build, list).expect("compared") {
+        UpdateCheckResult::UpdateAvailable { release, .. } => Some(release.tag_name),
+        UpdateCheckResult::UpToDate { .. } => None,
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn a_test_build_finds_the_next_test_build() {
+    let newest = Some("v0.1.4-dev.14".to_owned());
+    assert_eq!(newer_than("0.1.4", Some("v0.1.4-dev.9")), newest);
+    assert_eq!(
+        newer_than("0.1.4", Some("v0.1.4")),
+        newest,
+        "tests of the same version come after it"
+    );
+    assert_eq!(
+        newer_than("0.1.4", None),
+        newest,
+        "a copy that does not know its build"
+    );
+    assert_eq!(newer_than("0.1.2", None), newest);
+    assert_eq!(newer_than("0.1.4", Some("v0.1.4-dev.14")), None);
+    assert_eq!(
+        newer_than("0.1.5", None),
+        None,
+        "built here, ahead of what is published"
+    );
 }

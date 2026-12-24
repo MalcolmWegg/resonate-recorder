@@ -14,6 +14,7 @@ import { useLayoutStore } from '../stores/layoutStore';
 import { useMonitorStore } from '../stores/monitorStore';
 import { useOutputMatrixStore } from '../stores/outputMatrixStore';
 import { useTakesStore } from '../stores/takesStore';
+import { useTakeReviewStore, type TranscriptStatus } from '../stores/takeReviewStore';
 import { useTracksStore } from '../stores/tracksStore';
 import { useTransportStore } from '../stores/transportStore';
 
@@ -24,6 +25,7 @@ export function useMeterLoop(): void {
     let unlisten: (() => void) | null = null;
 
     let unlistenTranscript: (() => void) | null = null;
+    let unlistenStatus: (() => void) | null = null;
     let unlistenSync: (() => void) | null = null;
     if (isTauriRuntime()) {
       void initBackendSync();
@@ -35,12 +37,19 @@ export function useMeterLoop(): void {
       void listen<WorkerTranscriptEvent>(
         'transcript-ready',
         (ev) => {
+          useTakeReviewStore.getState().clearStatus(ev.payload.takeId);
           if (WINDOW_ORIGIN === 'main') useIntelligenceStore.getState().upsertWorkerTranscript(ev.payload);
-          useLayoutStore.getState().setStatusMessage(`Whisper transcript ready: ${ev.payload.scene}_T${String(ev.payload.take).padStart(2, '0')}`);
+          useLayoutStore.getState().setStatusMessage(`Transcript ready: ${ev.payload.scene}_T${String(ev.payload.take).padStart(2, '0')}`);
         },
       ).then((fn) => {
         if (cancelled) fn();
         else unlistenTranscript = fn;
+      });
+      void listen<TranscriptStatus>('transcript-status', (ev) =>
+        useTakeReviewStore.getState().applyStatus(ev.payload),
+      ).then((fn) => {
+        if (cancelled) fn();
+        else unlistenStatus = fn;
       });
     } else if (isDemo()) {
       const interval = window.setInterval(() => {
@@ -58,12 +67,17 @@ export function useMeterLoop(): void {
       unlisten = () => window.clearInterval(interval);
     }
 
+    // By the clock: a timer that comes late must not leave the playhead behind the sound.
+    let lastTick = performance.now();
     const playbackTimer = window.setInterval(() => {
+      const tick = performance.now();
+      const passed = (tick - lastTick) / 1000;
+      lastTick = tick;
       const takes = useTakesStore.getState();
       if (takes.playingTakeId) {
         const current = takes.takes.find((t) => t.id === takes.playingTakeId);
         if (current) {
-          const next = takes.playheadSec + 0.1;
+          const next = takes.playheadSec + passed;
           if (next >= current.durationSecs) takes.stopTakePlayback();
           else takes.setPlayheadSec(next);
         }
@@ -81,6 +95,7 @@ export function useMeterLoop(): void {
       cancelled = true;
       unlisten?.();
       unlistenTranscript?.();
+      unlistenStatus?.();
       unlistenSync?.();
       window.clearInterval(playbackTimer);
     };

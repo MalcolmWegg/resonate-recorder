@@ -23,10 +23,11 @@ use worker::LiveFollowWorker;
 #[derive(Default)]
 pub struct LiveFollowState(pub Mutex<Option<LiveFollowWorker>>);
 
-/// A spoken line of the active scene, as the sides panel has it.
+/// A spoken line of the script, as the sides panel has it.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ScriptLineDto {
+    pub scene: String,
     pub element_id: String,
     pub character: String,
     pub text: String,
@@ -74,6 +75,7 @@ pub fn start_live_follow(
     let lines: Vec<ScriptLine> = lines
         .into_iter()
         .map(|l| ScriptLine {
+            scene: l.scene,
             element_id: l.element_id,
             character: l.character,
             text: l.text,

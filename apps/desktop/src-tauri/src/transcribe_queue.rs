@@ -9,8 +9,10 @@ use std::process::{Command, Stdio};
 use std::sync::{Arc, Condvar, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
-use rr_intelligence::parse_whisper_full_json;
-use rr_storage::{list_whisper_models, resolve_current_exe_paths};
+use rr_intelligence::{parse_whisper_full_json, TranscriptSegment};
+use rr_storage::{
+    list_whisper_models, live_follow_pack_status, resolve_current_exe_paths, WhisperModelStatus,
+};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, State};
 
@@ -41,6 +43,27 @@ pub struct WorkerSegment {
     pub timecode: String,
     pub text: String,
     pub confidence: f32,
+    /// Absent in transcripts made before words had their own times.
+    #[serde(default)]
+    pub words: Vec<WorkerWord>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkerWord {
+    pub start_sec: f64,
+    pub end_sec: f64,
+    pub text: String,
+}
+
+/// `transcript-status`: what became of a take that has no transcript (yet).
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TranscriptStatusEvent {
+    pub take_id: String,
+    /// working | none | failed
+    pub state: String,
+    pub message: String,
 }
 
 /// A recorded take waiting for its transcript.
@@ -58,7 +81,12 @@ pub struct TranscribeJob {
 impl TranscribeJob {
     /// For the newest take, whoever stopped it. `None` when it has its transcript already.
     pub fn for_newest(state: &FullStateDto) -> Option<Self> {
-        let t = state.takes.first()?;
+        Self::for_take(state, &state.takes.first()?.id, None)
+    }
+
+    /// `fps` = the frame rate of the take, when it is not the one in use now.
+    pub fn for_take(state: &FullStateDto, id: &str, fps: Option<String>) -> Option<Self> {
+        let t = state.takes.iter().find(|t| t.id == id)?;
         let wav = PathBuf::from(t.file_path.as_deref()?);
         (!sidecar_path(&wav).exists()).then(|| Self {
             wav,
@@ -67,7 +95,7 @@ impl TranscribeJob {
             scene: t.scene.clone(),
             take: t.take,
             tc_start: t.tc_start.clone(),
-            fps: state.fps.clone(),
+            fps: fps.unwrap_or_else(|| state.fps.clone()),
         })
     }
 
@@ -137,6 +165,76 @@ pub async fn load_take_transcripts(
         .map_err(|e| format!("load transcripts: {e}"))
 }
 
+/// Is there anything on this computer that can write down what was said?
+#[tauri::command]
+pub async fn speech_engine_ready() -> bool {
+    tauri::async_runtime::spawn_blocking(|| {
+        let dir = resolve_current_exe_paths(None, false).models_dir;
+        whisper(&dir).is_some() || live_follow_pack_status(&dir).installed
+    })
+    .await
+    .unwrap_or(false)
+}
+
+/// Write down a take that has no transcript yet.
+#[tauri::command]
+pub async fn transcribe_take(
+    app: AppHandle,
+    engine: State<'_, SharedEngine>,
+    take_id: String,
+) -> Result<(), String> {
+    let shared = Arc::clone(&engine.0);
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = shared
+            .lock()
+            .map_err(|_| "the recorder does not answer".to_owned())?
+            .state
+            .clone();
+        let fps = state
+            .takes
+            .iter()
+            .find(|t| t.id == take_id)
+            .and_then(|t| fps_of(Path::new(t.file_path.as_deref()?)));
+        let job = TranscribeJob::for_take(&state, &take_id, fps)
+            .ok_or("this take has its transcript already, or no file")?;
+        if !job.wav.is_file() {
+            return Err(format!("{} cannot be found", job.wav.display()));
+        }
+        enqueue(job, shared, app);
+        Ok(())
+    })
+    .await
+    .map_err(|e| format!("transcribe: {e}"))?
+}
+
+/// The frame rate a file was recorded at.
+fn fps_of(wav: &Path) -> Option<String> {
+    let speed = rr_bwf::read_metadata(wav).ok()?.ixml?.speed;
+    let drop = speed.timecode_flag.as_deref() == Some("DF");
+    let name = match speed.timecode_rate.as_str() {
+        "24000/1001" => "23.976",
+        "24/1" => "24",
+        "25/1" => "25",
+        "30000/1001" if drop => "29.97 DF",
+        "30000/1001" => "29.97 NDF",
+        "30/1" => "30",
+        _ => return None,
+    };
+    Some(name.to_owned())
+}
+
+/// The `whisper-cli` program and an installed model. The app brings neither, so both must be there.
+fn whisper(models_dir: &Path) -> Option<(PathBuf, WhisperModelStatus)> {
+    let model = list_whisper_models(models_dir)
+        .into_iter()
+        .find(|m| m.installed)?;
+    let name = format!("whisper-cli{}", std::env::consts::EXE_SUFFIX);
+    let program = std::env::split_paths(&std::env::var_os("PATH")?)
+        .map(|d| d.join(&name))
+        .find(|p| p.is_file())?;
+    Some((program, model))
+}
+
 fn rolling(engine: &Mutex<DesktopEngine>) -> bool {
     engine
         .lock()
@@ -161,6 +259,17 @@ fn worker(q: &Queue, engine: &Mutex<DesktopEngine>, app: &AppHandle) {
         if sidecar_path(&job.wav).exists() {
             continue; // queued twice
         }
+        let tell = |state: &str, message: String| {
+            let _ = app.emit(
+                "transcript-status",
+                TranscriptStatusEvent {
+                    take_id: job.take_id.clone(),
+                    state: state.into(),
+                    message,
+                },
+            );
+        };
+        tell("working", String::new());
         match transcribe(&job, engine) {
             Outcome::Interrupted => {
                 q.jobs
@@ -174,24 +283,84 @@ fn worker(q: &Queue, engine: &Mutex<DesktopEngine>, app: &AppHandle) {
                 }
                 let _ = app.emit("transcript-ready", ev);
             }
-            Outcome::Done(None) => {}
+            Outcome::Done(None) => tell("none", String::new()),
+            Outcome::Failed(e) => tell("failed", e),
         }
     }
 }
 
 enum Outcome {
+    /// `None` = nothing was said.
     Done(Option<TranscriptReadyEvent>),
+    Failed(String),
     Interrupted,
 }
 
 fn transcribe(job: &TranscribeJob, engine: &Mutex<DesktopEngine>) -> Outcome {
-    let paths = resolve_current_exe_paths(None, false);
-    let Some(model) = list_whisper_models(&paths.models_dir)
+    let dir = resolve_current_exe_paths(None, false).models_dir;
+    if let Some((program, model)) = whisper(&dir) {
+        return with_whisper(job, engine, &program, &dir, &model);
+    }
+    let pack = live_follow_pack_status(&dir);
+    if !pack.installed {
+        return Outcome::Failed("no speech recognition is installed".into());
+    }
+    // This thread does nothing but transcripts.
+    crate::live_follow::worker::lower_thread_priority();
+    match crate::take_speech::listen(&job.wav, &pack, || rolling(engine)) {
+        Ok(None) => Outcome::Interrupted,
+        Ok(Some(said)) => ready(job, "live-follow", said),
+        Err(e) => Outcome::Failed(e),
+    }
+}
+
+/// The finished transcript, with the timecode of the take on every phrase.
+fn ready(job: &TranscribeJob, model_id: &str, said: Vec<TranscriptSegment>) -> Outcome {
+    let segments: Vec<WorkerSegment> = said
         .into_iter()
-        .find(|m| m.installed)
-    else {
+        .map(|s| WorkerSegment {
+            start_sec: s.start_sec,
+            end_sec: s.end_sec,
+            timecode: job.timecode_at(s.start_sec).unwrap_or(s.timecode),
+            text: s.text,
+            confidence: s.confidence,
+            words: s
+                .words
+                .into_iter()
+                .map(|w| WorkerWord {
+                    start_sec: w.start_sec,
+                    end_sec: w.end_sec,
+                    text: w.text,
+                })
+                .collect(),
+        })
+        .collect();
+    let text = segments
+        .iter()
+        .map(|s| s.text.as_str())
+        .collect::<Vec<_>>()
+        .join(" ");
+    if text.is_empty() {
         return Outcome::Done(None);
-    };
+    }
+    Outcome::Done(Some(TranscriptReadyEvent {
+        take_id: job.take_id.clone(),
+        roll: job.roll.clone(),
+        scene: job.scene.clone(),
+        take: job.take,
+        text,
+        model_id: model_id.to_owned(),
+        segments,
+    }))
+}
+
+fn with_whisper(
+    job: &TranscribeJob,
+    engine: &Mutex<DesktopEngine>,
+    program: &Path,
+    models_dir: &Path,
+    model: &WhisperModelStatus,
+) -> Outcome {
     let safe_id: String = job
         .take_id
         .chars()
@@ -199,9 +368,9 @@ fn transcribe(job: &TranscribeJob, engine: &Mutex<DesktopEngine>) -> Outcome {
         .collect();
     let json_base = std::env::temp_dir().join(format!("rr-whisper-{safe_id}"));
     let json_path = json_base.with_extension("json");
-    let mut cmd = Command::new("whisper-cli");
+    let mut cmd = Command::new(program);
     cmd.arg("-m")
-        .arg(paths.models_dir.join(&model.filename))
+        .arg(models_dir.join(&model.filename))
         .arg("-f")
         .arg(&job.wav)
         .args(["-t", "2", "-np", "-ojf", "-of"])
@@ -215,8 +384,9 @@ fn transcribe(job: &TranscribeJob, engine: &Mutex<DesktopEngine>) -> Outcome {
         // CREATE_NO_WINDOW | IDLE_PRIORITY_CLASS: no console flash, lowest CPU class.
         cmd.creation_flags(0x0800_0000 | 0x0000_0040);
     }
-    let Ok(mut child) = cmd.spawn() else {
-        return Outcome::Done(None);
+    let mut child = match cmd.spawn() {
+        Ok(c) => c,
+        Err(e) => return Outcome::Failed(format!("whisper-cli did not start: {e}")),
     };
     lower_priority(child.id());
     let ok = loop {
@@ -238,35 +408,13 @@ fn transcribe(job: &TranscribeJob, engine: &Mutex<DesktopEngine>) -> Outcome {
     let json = std::fs::read_to_string(&json_path).unwrap_or_default();
     let _ = std::fs::remove_file(&json_path);
     if !ok {
-        return Outcome::Done(None);
+        return Outcome::Failed("whisper-cli stopped with an error".into());
     }
-    let segments: Vec<WorkerSegment> = parse_whisper_full_json(&json, &job.tc_start)
-        .into_iter()
-        .map(|s| WorkerSegment {
-            start_sec: s.start_sec,
-            end_sec: s.end_sec,
-            timecode: job.timecode_at(s.start_sec).unwrap_or(s.timecode),
-            text: s.text,
-            confidence: s.confidence,
-        })
-        .collect();
-    let text = segments
-        .iter()
-        .map(|s| s.text.as_str())
-        .collect::<Vec<_>>()
-        .join(" ");
-    if text.is_empty() {
-        return Outcome::Done(None);
-    }
-    Outcome::Done(Some(TranscriptReadyEvent {
-        take_id: job.take_id.clone(),
-        roll: job.roll.clone(),
-        scene: job.scene.clone(),
-        take: job.take,
-        text,
-        model_id: model.id.to_owned(),
-        segments,
-    }))
+    ready(
+        job,
+        &model.id,
+        parse_whisper_full_json(&json, &job.tc_start),
+    )
 }
 
 #[cfg(unix)]

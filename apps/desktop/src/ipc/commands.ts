@@ -47,6 +47,7 @@ export const cmdGetRuntimeEnv = (projectDir?: string, strictNda?: boolean) =>
   invokeBridge<RuntimeEnvInfo>('get_runtime_env', { projectDir, strictNda });
 export const cmdCheckForUpdates = (enabled: boolean, endpointUrl?: string) =>
   invokeBridge<UpdateStatusInfo>('check_for_updates', { enabled, endpointUrl });
+export const cmdOpenReleasePage = (url: string) => invokeBridge<void>('open_release_page', { url });
 export const cmdGetWhisperModels = (projectDir?: string, strictNda?: boolean) =>
   invokeBridge<WhisperModelItem[]>('get_whisper_models', { projectDir, strictNda });
 export const cmdInstallWhisperModel = (payload: {

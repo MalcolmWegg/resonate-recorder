@@ -24,30 +24,31 @@ export function saveSidesPdf(bytes: Uint8Array | null): void {
   void invoke('save_sides_pdf', { bytes: Array.from(bytes ?? []) }).catch(notSaved('SCRIPT PDF'));
 }
 
-async function pdfUrl(): Promise<string | null> {
+async function savedPdf(): Promise<Uint8Array | null> {
   const buf = await invoke<ArrayBuffer>('load_sides_pdf').catch(() => null);
   if (!buf || buf.byteLength === 0) return null;
-  return URL.createObjectURL(new Blob([buf], { type: 'application/pdf' }));
+  return new Uint8Array(buf);
 }
 
 /** Load the saved script, cues, original PDF and take transcripts (main window, at start). */
 export async function restoreSidesSession(): Promise<void> {
   if (!isTauriRuntime()) return;
-  const [saved, transcripts, url] = await Promise.all([
+  const [saved, transcripts, pdf] = await Promise.all([
     invoke<SavedSession | null>('load_sides_session').catch(() => null),
     invoke<TakeTranscriptItem[]>('load_take_transcripts').catch(() => []),
-    pdfUrl(),
+    savedPdf(),
   ]);
   const st = useIntelligenceStore.getState();
   const trs = transcripts.map((t) => ({ ...t, language: 'en' }));
   const known = new Set(trs.map((t) => t.takeId));
   const merged = [...st.transcripts.filter((t) => !known.has(t.takeId)), ...trs];
-  const doc = saved?.doc?.scenes?.length ? saved.doc : st.sidesDoc;
+  const doc = saved?.doc?.scenes?.length || (pdf && saved?.doc) ? saved.doc : st.sidesDoc;
   useIntelligenceStore.setState({
     transcripts: merged,
     sidesDoc: linkAll(doc, merged),
     pinnedCues: saved?.cues ?? st.pinnedCues,
-    rawPdfUrl: url ?? st.rawPdfUrl,
+    sidesPdf: pdf ?? st.sidesPdf,
+    showPdf: pdf ? true : st.showPdf,
   });
 }
 
@@ -57,7 +58,7 @@ export function startSidesPersistence(): () => void {
   let timer: ReturnType<typeof setTimeout> | null = null;
   return useIntelligenceStore.subscribe((s, prev) => {
     if (s.sidesDoc === prev.sidesDoc && s.pinnedCues === prev.pinnedCues) return;
-    if (!s.sidesDoc.scenes.length) return;
+    if (!s.sidesDoc.scenes.length && !s.sidesPdf) return;
     if (timer) clearTimeout(timer);
     timer = setTimeout(() => {
       const session: SavedSession = { doc: s.sidesDoc, cues: s.pinnedCues };
@@ -66,8 +67,8 @@ export function startSidesPersistence(): () => void {
   });
 }
 
-/** Pop-out: fetch the saved PDF so RAW PDF works there too. */
+/** Pop-out: fetch the saved PDF so the original pages are there too. */
 export async function loadPdfIntoStore(): Promise<void> {
-  const url = await pdfUrl();
-  if (url) useIntelligenceStore.setState({ rawPdfUrl: url });
+  const sidesPdf = await savedPdf();
+  useIntelligenceStore.setState(sidesPdf ? { sidesPdf, showPdf: true } : { sidesPdf, showPdf: false });
 }

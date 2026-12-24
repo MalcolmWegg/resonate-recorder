@@ -262,19 +262,25 @@ impl Recognizer {
 
     /// Current text of the ongoing utterance.
     pub fn text(&self) -> String {
+        self.result()
+            .get("text")
+            .and_then(|t| t.as_str())
+            .map(str::to_owned)
+            .unwrap_or_default()
+    }
+
+    /// Text, tokens and the time of every token of the ongoing utterance.
+    pub fn result(&self) -> serde_json::Value {
         // SAFETY: recogniser and stream are live; the returned string is freed below.
         let p = unsafe { (self.api.result_json)(self.rec, self.stream) };
         if p.is_null() {
-            return String::new();
+            return serde_json::Value::Null;
         }
         // SAFETY: `p` is a NUL-terminated JSON string owned by the library.
         let json = unsafe { CStr::from_ptr(p) }.to_string_lossy().into_owned();
         // SAFETY: `p` came from GetOnlineStreamResultAsJson and is freed exactly once.
         unsafe { (self.api.free_json)(p) };
-        serde_json::from_str::<serde_json::Value>(&json)
-            .ok()
-            .and_then(|v| v.get("text").and_then(|t| t.as_str()).map(str::to_owned))
-            .unwrap_or_default()
+        serde_json::from_str(&json).unwrap_or_default()
     }
 
     /// True after a pause ends the current utterance; call `reset` to start the next one.

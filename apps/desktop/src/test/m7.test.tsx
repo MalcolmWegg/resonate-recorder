@@ -34,7 +34,8 @@ describe('Milestone 7 Signature Differentiators UI', () => {
     useIntelligenceStore.setState({
       sidesDrawerOpen: false,
       sidesPopOut: false,
-      rawPdfFallback: false,
+      showPdf: false,
+      sidesPdf: null,
       sidesImportOpen: false,
       sidesDoc: SEED_SIDES_DOC,
       callSheet: null,
@@ -110,10 +111,8 @@ describe('Milestone 7 Signature Differentiators UI', () => {
     fireEvent.click(screen.getByLabelText('Remove cue Boom 2 watch ceiling fan'));
     expect(screen.queryByText(/CUE: Boom 2 watch ceiling fan/i)).not.toBeInTheDocument();
 
-    // Raw PDF Fallback toggle + Pop-Out toggle
-    fireEvent.click(screen.getByRole('button', { name: 'RAW PDF' }));
-    expect(screen.getByText(/RAW PDF FALLBACK VIEW/i)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'SCRIPT PAGE' }));
+    // No key for original pages that are not there; Pop-Out toggle
+    expect(screen.queryByRole('button', { name: 'ORIGINAL PDF' })).not.toBeInTheDocument();
     expect(screen.getByLabelText('Dual Dialogue')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'POP-OUT' }));

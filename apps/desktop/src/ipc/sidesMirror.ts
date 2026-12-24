@@ -7,7 +7,7 @@ import { loadPdfIntoStore, WINDOW_ORIGIN } from './sidesSession';
 /** Sides state both windows share, so the pop-out shows and controls the same script. */
 const INTEL_KEYS = [
   'sidesDoc', 'pinnedCues', 'activeElementId', 'activeSpeakerTracks', 'nextSpeakerTracks', 'nextSpeakerLabel',
-  'autoFollowEnabled', 'autoFollowManualPaused', 'sidesManualScene', 'transcripts',
+  'autoFollowEnabled', 'autoFollowManualPaused', 'sidesManualScene', 'sidesHeardScene', 'transcripts',
 ] as const;
 const LIVE_KEYS = ['pack', 'state', 'heard', 'message', 'installing'] as const;
 
@@ -41,12 +41,15 @@ export function startSidesMirror(): () => void {
     } finally {
       applying = false;
     }
-    if (WINDOW_ORIGIN === 'popout' && ev.payload.intel?.sidesDoc) void loadPdfIntoStore();
   }).then((fn) => unlisten.push(fn));
   void listen<string>('sides-mirror-request', (ev) => {
     if (ev.payload !== WINDOW_ORIGIN) full();
   }).then((fn) => unlisten.push(fn));
-  if (WINDOW_ORIGIN === 'popout') void emit('sides-mirror-request', WINDOW_ORIGIN).catch(() => null);
+  if (WINDOW_ORIGIN === 'popout') {
+    void listen('sides-pdf-changed', () => void loadPdfIntoStore()).then((fn) => unlisten.push(fn));
+    void loadPdfIntoStore();
+    void emit('sides-mirror-request', WINDOW_ORIGIN).catch(() => null);
+  }
   return () => {
     offIntel();
     offLive();

@@ -8,7 +8,7 @@ import { TrackTable } from './components/meters/TrackTable';
 import { MixerView } from './components/mixer/MixerView';
 import { HeadphoneMonitorPanel } from './components/monitor/HeadphoneMonitorPanel';
 import { CrosspointMatrix } from './components/patchbay/CrosspointMatrix';
-import { ShowPlaybackPanel } from './components/playback/ShowPlaybackPanel';
+import { PlaybackView } from './components/playback/PlaybackView';
 import { ReportsDiagnosticsView } from './components/reports/ReportsDiagnosticsView';
 import { SoundReportModal } from './components/reports/SoundReportModal';
 import { SettingsView } from './components/settings/SettingsView';
@@ -80,7 +80,7 @@ export function App() {
           {activeView === 'mixer' && <MixerView />}
           {activeView === 'sides' && <SidesDrawer mode="full" />}
           {activeView === 'patchbay' && <CrosspointMatrix />}
-          {activeView === 'playback' && <ShowPlaybackPanel />}
+          {activeView === 'playback' && <PlaybackView />}
           {activeView === 'reports' && <ReportsDiagnosticsView />}
           {activeView === 'settings' && <SettingsView />}
         </main>

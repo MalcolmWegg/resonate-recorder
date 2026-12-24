@@ -1,12 +1,14 @@
 import { cmdOpenPopoutWindow } from '../../ipc/commands';
 import { loadSidesMarkup, saveSidesMarkup } from '../../stores/sidesPrefs';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { resolveActiveScene } from '../../ipc/companionSides';
 import { useIntelligenceStore } from '../../stores/intelligenceStore';
 import { useLiveFollowStore } from '../../stores/liveFollowStore';
 import { useSlateStore } from '../../stores/slateStore';
 import { useTakesStore } from '../../stores/takesStore';
 import { useTracksStore } from '../../stores/tracksStore';
 import { useTransportStore } from '../../stores/transportStore';
+import { PdfSidesView } from './pdf/PdfSidesView';
 import { SidesElementView } from './SidesElementView';
 import { SidesMarkupCanvas, type MarkupStroke, type MarkupTool } from './SidesMarkupCanvas';
 import { SidesToolbar } from './SidesToolbar';
@@ -26,15 +28,16 @@ export function SidesDrawer({ mode = 'drawer' }: { mode?: 'drawer' | 'full' }) {
   const tracks = useTracksStore((s) => s.tracks);
   const { takes, startTakePlayback, jumpToTakeAtOffset, playingTakeId, stopTakePlayback } = useTakesStore();
   const {
-    sidesDrawerOpen, sidesZoomPct, sidesPopOut, rawPdfFallback, rawPdfUrl, sidesDoc,
+    sidesDrawerOpen, sidesZoomPct, sidesPopOut, showPdf, sidesPdf, sidesDoc,
     pinnedCues, autoFollowEnabled, autoFollowManualPaused, autoFollowDpcPaused,
     activeElementId, nextSpeakerLabel, toggleSidesDrawer, zoomSidesIn, zoomSidesOut,
-    toggleSidesPopOut, toggleRawPdfFallback, setSidesImportOpen, toggleAutoFollow,
+    toggleSidesPopOut, toggleShowPdf, setSidesImportOpen, toggleAutoFollow,
     pauseAutoFollowFromScroll, resumeAutoFollow, pinScriptCue, removeScriptCue,
   } = useIntelligenceStore();
 
   const liveFollow = useLiveFollowStore();
   const manualScene = useIntelligenceStore((s) => s.sidesManualScene);
+  const heardScene = useIntelligenceStore((s) => s.sidesHeardScene);
   const setManualScene = useIntelligenceStore((s) => s.setSidesManualScene);
   // A new slate scene takes the drawer back to following the slate.
   useEffect(() => setManualScene(null), [slateScene, setManualScene]);
@@ -42,17 +45,13 @@ export function SidesDrawer({ mode = 'drawer' }: { mode?: 'drawer' | 'full' }) {
   const [strokesByScene, setStrokesByScene] = useState<Record<string, MarkupStroke[]>>(() => loadSidesMarkup<MarkupStroke>());
   const elementRefs = useRef<Record<string, HTMLDivElement | null>>({});
 
-  const autoMatched = sidesDoc.scenes.find(
-    (sc) => sc.sceneNumber.toUpperCase() === slateScene.toUpperCase(),
-  );
-  const activeScene =
-    (manualScene ? sidesDoc.scenes.find((sc) => sc.sceneNumber === manualScene) : undefined) ??
-    autoMatched ??
-    sidesDoc.scenes[0] ??
-    null;
+  const pdfView = showPdf && sidesPdf !== null;
+  const [pdfInk, setPdfInk] = useState('');
+  const addStroke = useCallback((key: string, s: MarkupStroke) => setStrokesByScene((prev) => ({ ...prev, [key]: [...(prev[key] ?? []), s] })), []);
+  const activeScene = resolveActiveScene(sidesDoc, manualScene, slateScene, heardScene);
 
   useEffect(() => { saveSidesMarkup(strokesByScene); }, [strokesByScene]);
-  const sceneKey = `${sidesDoc.title}::${activeScene?.sceneNumber ?? 'default'}`;
+  const sceneKey = pdfView ? pdfInk : `${sidesDoc.title}::${activeScene?.sceneNumber ?? 'default'}`;
   const sceneStrokes = strokesByScene[sceneKey] ?? [];
 
   const latestSceneTake = useMemo(() => {
@@ -63,19 +62,18 @@ export function SidesDrawer({ mode = 'drawer' }: { mode?: 'drawer' | 'full' }) {
     return matching ?? takes.find((t) => !t.falseTake) ?? takes[0] ?? null;
   }, [activeScene, takes]);
 
+  const following = (mode === 'full' || sidesDrawerOpen) && autoFollowEnabled && !autoFollowManualPaused && !autoFollowDpcPaused;
   const latestTakeLabel = latestSceneTake
     ? `${latestSceneTake.scene}_T${String(latestSceneTake.take).padStart(2, '0')}`
     : null;
 
   useEffect(() => {
-    const active =
-      sidesDrawerOpen && !rawPdfFallback && autoFollowEnabled && !autoFollowManualPaused && !autoFollowDpcPaused;
-    if (!active || !activeElementId) return;
+    if (pdfView || !following || !activeElementId) return;
     const target = elementRefs.current[activeElementId];
     if (target && typeof target.scrollIntoView === 'function') {
       target.scrollIntoView({ behavior: 'smooth', block: 'center' });
     }
-  }, [sidesDrawerOpen, rawPdfFallback, autoFollowEnabled, autoFollowManualPaused, autoFollowDpcPaused, activeElementId]);
+  }, [following, pdfView, activeElementId]);
 
   if (mode === 'drawer' && !sidesDrawerOpen) return null;
 
@@ -158,14 +156,15 @@ export function SidesDrawer({ mode = 'drawer' }: { mode?: 'drawer' | 'full' }) {
       <SidesToolbar
         scenes={sidesDoc.scenes}
         activeSceneNumber={activeScene?.sceneNumber ?? ''}
-        rawPdfFallback={rawPdfFallback}
+        hasPdf={sidesPdf !== null}
+        showPdf={pdfView}
         sidesZoomPct={sidesZoomPct}
         autoFollowEnabled={autoFollowEnabled}
         autoFollowManualPaused={autoFollowManualPaused}
         markupTool={markupTool}
         strokeCount={sceneStrokes.length}
         onSelectScene={setManualScene}
-        onToggleRawPdf={toggleRawPdfFallback}
+        onToggleShowPdf={toggleShowPdf}
         onZoomIn={zoomSidesIn}
         onZoomOut={zoomSidesOut}
         onToggleAutoFollow={autoFollowManualPaused ? resumeAutoFollow : toggleAutoFollow}
@@ -187,20 +186,26 @@ export function SidesDrawer({ mode = 'drawer' }: { mode?: 'drawer' | 'full' }) {
         </div>
       )}
 
-      {rawPdfFallback ? (
-        rawPdfUrl ? (
-          <div className="flex-1 flex flex-col min-h-0 bg-bg-inset">
-            <div className="px-2 py-1 bg-bg-panel border-b border-border-soft font-mono text-[10px] text-status-warn font-bold">
-              RAW PDF VIEW — original pages
-            </div>
-            <iframe src={rawPdfUrl} title={`Raw PDF Sides - ${sidesDoc.title}`} className="flex-1 w-full border-0 bg-white" />
-          </div>
-        ) : (
-          <div className="flex-1 overflow-y-auto p-3 font-mono text-xs text-text-secondary bg-bg-inset whitespace-pre-wrap">
-            <div className="text-status-warn font-bold mb-2">RAW PDF FALLBACK VIEW — {sidesDoc.title}</div>
-            {sidesDoc.scenes.map((sc) => `SCENE ${sc.sceneNumber} — ${sc.heading}`).join('\n')}
-          </div>
-        )
+      {pdfView && sidesPdf ? (
+        <PdfSidesView
+          bytes={sidesPdf}
+          doc={sidesDoc}
+          sceneNumber={activeScene?.sceneNumber ?? null}
+          activeElementId={activeElementId}
+          following={following}
+          zoomPct={sidesZoomPct}
+          tracks={tracks}
+          cues={pinnedCues}
+          tool={markupTool}
+          strokes={strokesByScene}
+          onAddStroke={addStroke}
+          onPage={setPdfInk}
+          onUserScroll={handleUserScroll}
+          isRecording={isRecording}
+          onJumpToTake={(takeId, offsetSec) => jumpToTakeAtOffset(takeId, offsetSec, isRecording)}
+          onPinCue={pinScriptCue}
+          onRemoveCue={removeScriptCue}
+        />
       ) : (
         <div
           onWheel={handleUserScroll}
@@ -218,9 +223,7 @@ export function SidesDrawer({ mode = 'drawer' }: { mode?: 'drawer' | 'full' }) {
                 tool={markupTool}
                 penColor="#D32F2F"
                 strokes={sceneStrokes}
-                onAddStroke={(s) =>
-                  setStrokesByScene((prev) => ({ ...prev, [sceneKey]: [...(prev[sceneKey] ?? []), s] }))
-                }
+                onAddStroke={(s) => addStroke(sceneKey, s)}
               />
               <div className="border-b-2 border-[#222222] pb-1 mb-1 font-mono text-[0.95em] font-bold uppercase tracking-wide text-[#111111]">
                 SCENE {activeScene.sceneNumber} — {activeScene.heading}

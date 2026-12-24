@@ -1,4 +1,5 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
+import { cmdOpenReleasePage } from '../../ipc/commands';
 import { useRuntimeStore } from '../../stores/runtimeStore';
 
 const MODE_LABELS: Record<string, string> = {
@@ -19,6 +20,12 @@ export function UpdateRuntimeCard() {
     runUpdateCheck,
   } = useRuntimeStore();
 
+  const [pageError, setPageError] = useState<string | null>(null);
+  const openPage = (url: string) => {
+    setPageError(null);
+    void cmdOpenReleasePage(url).catch((err) => setPageError(`${String(err)} The page is ${url}`));
+  };
+
   useEffect(() => {
     void refreshRuntime();
   }, [refreshRuntime]);
@@ -33,7 +40,7 @@ export function UpdateRuntimeCard() {
           RUNTIME MODE, PRIVACY (Q28/Q54) &amp; UPDATES (Q27)
         </span>
         <span className="px-2 py-0.5 border border-border-soft bg-bg-inset text-[10px]">
-          v{runtimeEnv.version} • ZERO TELEMETRY
+          {runtimeEnv.build ?? `v${runtimeEnv.version}`} • ZERO TELEMETRY
         </span>
       </div>
 
@@ -69,17 +76,26 @@ export function UpdateRuntimeCard() {
       <div className="flex flex-wrap items-center justify-between gap-2 bg-bg-inset border border-border-soft p-2.5">
         <div className="flex flex-col gap-0.5">
           <div className="flex items-center gap-2">
-            <span className="font-bold">SILENT UPDATE CHECK (Q27)</span>
+            <span className="font-bold">UPDATE CHECK (Q27)</span>
             {hasUpdate && (
               <span className="px-2 py-0.5 bg-status-amber text-black font-bold text-[10px]">
                 UPDATE AVAILABLE: v{updateStatus.latestVersion}
               </span>
             )}
           </div>
-          <div className="text-[11px] text-text-secondary">{updateStatus.message}</div>
+          <div role="status" className="text-[11px] text-text-secondary">{pageError ?? updateStatus.message}</div>
         </div>
 
         <div className="flex items-center gap-2">
+          {hasUpdate && updateStatus.releaseUrl && (
+            <button
+              type="button"
+              onClick={() => openPage(updateStatus.releaseUrl ?? '')}
+              className="hw-key px-3 min-h-[38px] text-[11px] border-status-amber text-status-amber"
+            >
+              OPEN DOWNLOAD PAGE
+            </button>
+          )}
           <button
             type="button"
             onClick={toggleUpdateCheck}

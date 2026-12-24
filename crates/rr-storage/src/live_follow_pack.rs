@@ -12,12 +12,13 @@
 use std::fs::{self, File};
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::error::{Result, StorageError};
+use crate::whisper_models::curl;
 
 /// sherpa-onnx release the bindings in the desktop app were checked against.
 pub const SHERPA_ONNX_VERSION: &str = "2.0.4";
@@ -102,6 +103,8 @@ pub struct LiveFollowPackStatus {
     pub model_dir: PathBuf,
     /// Libraries to load, C API first (empty when unsupported).
     pub libs: Vec<PathBuf>,
+    /// What is on the drive so far, a download that is under way included.
+    pub bytes_on_disk: u64,
 }
 
 impl LiveFollowPackStatus {
@@ -112,6 +115,20 @@ impl LiveFollowPackStatus {
 
 pub fn live_follow_dir(models_dir: &Path) -> PathBuf {
     models_dir.join("live-follow")
+}
+
+fn folder_size(dir: &Path) -> u64 {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return 0;
+    };
+    entries
+        .flatten()
+        .map(|e| match e.metadata() {
+            Ok(m) if m.is_dir() => folder_size(&e.path()),
+            Ok(m) => m.len(),
+            Err(_) => 0,
+        })
+        .sum()
 }
 
 pub fn live_follow_pack_status(models_dir: &Path) -> LiveFollowPackStatus {
@@ -136,6 +153,7 @@ pub fn live_follow_pack_status(models_dir: &Path) -> LiveFollowPackStatus {
         lib_dir,
         model_dir,
         libs,
+        bytes_on_disk: folder_size(&root),
     }
 }
 
@@ -160,8 +178,17 @@ fn sha256_file(path: &Path) -> Result<String> {
 /// Download `url` to `dest` through a `.part` file, accepting it only on an exact SHA-256.
 fn download_verified(url: &str, dest: &Path, sha256: &str) -> Result<()> {
     let part = dest.with_extension("part");
-    let out = Command::new("curl")
+    let out = curl()
         .args(["--fail", "--location", "--silent", "--show-error"])
+        // Give up when nothing has come for half a minute, but not on the first hiccup.
+        .args([
+            "--retry",
+            "3",
+            "--speed-limit",
+            "1000",
+            "--speed-time",
+            "30",
+        ])
         .args(["--connect-timeout", "15", "--max-filesize"])
         .arg(MAX_DOWNLOAD_BYTES.to_string())
         .arg("--output")
@@ -188,6 +215,38 @@ fn download_verified(url: &str, dest: &Path, sha256: &str) -> Result<()> {
     }
     fs::rename(&part, dest)?;
     Ok(())
+}
+
+/// Take the libraries out of the `.tar.bz2`. Done here and not by the computer's `tar`: the
+/// one that comes with older Windows versions cannot read bzip2.
+fn unpack_libs(tarball: impl Read, libs: &[&str], to: &Path) -> std::io::Result<()> {
+    let mut missing: Vec<&str> = libs.to_vec();
+    let mut tar = tar::Archive::new(bzip2::read::BzDecoder::new(tarball));
+    for entry in tar.entries()? {
+        let mut entry = entry?;
+        let path = entry.path()?.into_owned();
+        let Some(i) = missing
+            .iter()
+            .position(|l| path.file_name().is_some_and(|n| n == *l))
+        else {
+            continue;
+        };
+        if !entry.header().entry_type().is_file() {
+            continue;
+        }
+        let part = to.join(format!("{}.part", missing[i]));
+        std::io::copy(&mut entry, &mut File::create(&part)?)?;
+        fs::rename(&part, to.join(missing[i]))?;
+        missing.remove(i);
+    }
+    if missing.is_empty() {
+        Ok(())
+    } else {
+        Err(std::io::Error::other(format!(
+            "{} is not in it",
+            missing.join(", ")
+        )))
+    }
 }
 
 /// Download, verify and install the pack. Already-installed files are re-verified, not
@@ -220,27 +279,11 @@ pub fn install_live_follow_pack(models_dir: &Path) -> Result<LiveFollowPackStatu
             &tarball,
             archive.sha256,
         )?;
-        let untar = Command::new("tar")
-            .arg("-xjf")
-            .arg(&tarball)
-            .arg("-C")
-            .arg(&tmp)
-            .output()?;
-        if !untar.status.success() {
-            let _ = fs::remove_dir_all(&tmp);
-            return Err(StorageError::InvalidConfig(format!(
-                "could not unpack {}: {}",
-                archive.name,
-                String::from_utf8_lossy(&untar.stderr).trim()
-            )));
-        }
-        for lib in archive.libs {
-            fs::copy(
-                tmp.join(archive.name).join("lib").join(lib),
-                status.lib_dir.join(lib),
-            )?;
-        }
+        let unpacked = unpack_libs(File::open(&tarball)?, archive.libs, &status.lib_dir);
         let _ = fs::remove_dir_all(&tmp);
+        unpacked.map_err(|e| {
+            StorageError::InvalidConfig(format!("could not unpack {}: {e}", archive.name))
+        })?;
     }
 
     fs::write(
@@ -295,6 +338,39 @@ mod tests {
             "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824",
         );
         assert!(ok.is_ok(), "{ok:?}");
+        let _ = fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod unpack_tests {
+    use super::*;
+
+    #[test]
+    fn libraries_come_out_of_the_archive_without_the_computers_tar() {
+        let dir = std::env::temp_dir().join(format!("rr-unpack-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let mut b = tar::Builder::new(bzip2::write::BzEncoder::new(
+            Vec::new(),
+            bzip2::Compression::fast(),
+        ));
+        for (name, data) in [
+            ("x/lib/a.dll", "AAA"),
+            ("x/lib/other.lib", "no"),
+            ("x/lib/b.dll", "BB"),
+        ] {
+            let mut h = tar::Header::new_gnu();
+            h.set_size(data.len() as u64);
+            h.set_mode(0o644);
+            b.append_data(&mut h, name, data.as_bytes()).unwrap();
+        }
+        let packed = b.into_inner().unwrap().finish().unwrap();
+        unpack_libs(&packed[..], &["a.dll", "b.dll"], &dir).unwrap();
+        assert_eq!(fs::read(dir.join("a.dll")).unwrap(), b"AAA");
+        assert_eq!(fs::read(dir.join("b.dll")).unwrap(), b"BB");
+        assert!(!dir.join("other.lib").exists());
+        assert!(unpack_libs(&packed[..], &["c.dll"], &dir).is_err());
+        assert!(unpack_libs(&packed[..packed.len() / 2], &["a.dll"], &dir).is_err());
         let _ = fs::remove_dir_all(&dir);
     }
 }

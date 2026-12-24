@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 /// One spoken element of the scene, in script order.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ScriptLine {
+    pub scene: String,
     pub element_id: String,
     pub character: String,
     pub text: String,
@@ -36,6 +37,8 @@ const FRESH_UTTERANCE_WORDS: usize = 4;
 const MIN_SCORE: i32 = 5;
 /// Extra score a backwards jump must beat the forward-preferring score by.
 const BACKWARD_PENALTY: i32 = 3;
+/// Another scene than the one expected needs two more matched words.
+const OTHER_SCENE_PENALTY: i32 = 4;
 
 #[derive(Debug, Clone)]
 pub struct ScriptFollower {
@@ -46,6 +49,9 @@ pub struct ScriptFollower {
     committed: Vec<String>,
     current: Vec<String>,
     pos: Option<usize>,
+    /// The scene on screen, and the one the actors are in now.
+    start_scene: String,
+    scene: String,
 }
 
 /// Lower-case words with stage directions in parentheses removed.
@@ -96,11 +102,17 @@ fn similar(a: &str, b: &str) -> bool {
         return false;
     }
     let total = x.len() + y.len();
+    // Too different in length to pass, whatever the letters are.
+    if 8 * x.len().min(y.len()) < 3 * total {
+        return false;
+    }
     4 * 2 * lcs_len(x, y) >= 3 * total
 }
 
 impl ScriptFollower {
-    pub fn new(lines: Vec<ScriptLine>) -> Self {
+    /// `scene`: where the actors are expected. The other scenes are known too, so a slate
+    /// that names the wrong scene does not leave the follower in the dark.
+    pub fn new(scene: &str, lines: Vec<ScriptLine>) -> Self {
         let mut words = Vec::new();
         let mut owner = Vec::new();
         let mut word_in_line = Vec::new();
@@ -119,6 +131,8 @@ impl ScriptFollower {
             committed: Vec::new(),
             current: Vec::new(),
             pos: None,
+            start_scene: scene.to_owned(),
+            scene: scene.to_owned(),
         }
     }
 
@@ -127,6 +141,7 @@ impl ScriptFollower {
         self.committed.clear();
         self.current.clear();
         self.pos = None;
+        self.scene.clone_from(&self.start_scene);
     }
 
     pub fn position(&self) -> Option<FollowPosition> {
@@ -180,6 +195,7 @@ impl ScriptFollower {
             return None;
         }
         self.pos = Some(end);
+        self.scene.clone_from(&self.lines[self.owner[end]].scene);
         let confidence = (score as f32 / (2.0 * heard.len() as f32)).clamp(0.0, 1.0);
         Some(self.position_at(end, confidence))
     }
@@ -203,7 +219,15 @@ impl ScriptFollower {
             if i + 1 == heard.len() {
                 for (j, &raw) in cur.iter().enumerate().skip(1) {
                     let backwards = self.pos.is_some_and(|p| j - 1 + 3 < p);
-                    let score = raw - if backwards { BACKWARD_PENALTY } else { 0 };
+                    let elsewhere = self.lines[self.owner[j - 1]].scene != self.scene;
+                    let score = raw
+                        - if elsewhere {
+                            OTHER_SCENE_PENALTY
+                        } else if backwards {
+                            BACKWARD_PENALTY
+                        } else {
+                            0
+                        };
                     if best.is_none_or(|(s, _)| score > s) {
                         best = Some((score, j - 1));
                     }
@@ -221,18 +245,22 @@ mod tests {
 
     fn scene() -> ScriptFollower {
         let l = |id: &str, ch: &str, t: &str| ScriptLine {
+            scene: "14".into(),
             element_id: id.into(),
             character: ch.into(),
             text: t.into(),
         };
-        ScriptFollower::new(vec![
+        ScriptFollower::new(
+            "14",
+            vec![
             l("d1", "MARA", "You're going to say it."),
             l("d2", "JUNE", "I'm not going to say anything."),
             l("d3", "MARA", "You're saying it with your face."),
             l("d4", "JUNE", "(beat) Somebody cut the buoy. Out there. In this."),
             l("d5", "MARA", "That's what I said."),
             l("d6", "JUNE", "Then somebody wanted a boat on those rocks tonight. And it wasn't supposed to be yours."),
-        ])
+        ],
+        )
     }
 
     fn at(f: &mut ScriptFollower, text: &str) -> Option<String> {
@@ -305,5 +333,43 @@ mod tests {
         f2.reset();
         assert_eq!(at(&mut f2, "you're going to say it").as_deref(), Some("d1"));
         assert_eq!(at(&mut f, "you're going to say it").as_deref(), Some("d1"));
+    }
+
+    /// The slate says 12, the actors play 14: the lines of 14 light up all the same, but a
+    /// few words that happen to be in another scene do not pull the page away.
+    #[test]
+    fn a_wrong_slate_does_not_leave_it_in_the_dark() {
+        let l = |scene: &str, id: &str, t: &str| ScriptLine {
+            scene: scene.into(),
+            element_id: id.into(),
+            character: "X".into(),
+            text: t.into(),
+        };
+        let mut f = ScriptFollower::new(
+            "12",
+            vec![
+                l("12", "a1", "Tell me the Marigold came back."),
+                l("12", "a2", "I rang the coast guard. They outrank you."),
+                l("14", "b1", "I'm not going to say anything."),
+                l("14", "b2", "Somebody cut the buoy. Out there. In this."),
+                l("14", "b3", "That's what I said."),
+            ],
+        );
+        assert_eq!(at(&mut f, "what i said"), None);
+        f.end_utterance();
+        assert_eq!(at(&mut f, "i rang the coast guard").as_deref(), Some("a2"));
+        f.end_utterance();
+        assert_eq!(
+            at(&mut f, "i'm not going to say anything").as_deref(),
+            Some("b1")
+        );
+        f.end_utterance();
+        assert_eq!(at(&mut f, "that's what i said").as_deref(), Some("b3"));
+        f.reset();
+        assert_eq!(
+            at(&mut f, "what i said"),
+            None,
+            "a new take starts at the slate's scene"
+        );
     }
 }

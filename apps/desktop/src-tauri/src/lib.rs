@@ -39,7 +39,8 @@ pub mod sides_session;
 pub mod single_instance;
 pub mod take_journal;
 pub mod take_ops_bridge;
-pub mod take_verify;
+pub mod take_speech;
+mod take_verify;
 pub mod talk_commands;
 pub mod talkback;
 pub mod tc_clock;
@@ -247,6 +248,7 @@ pub fn run() {
             commands::stop_playback,
             runtime_bridge::get_runtime_env,
             runtime_bridge::check_for_updates,
+            runtime_bridge::open_release_page,
             runtime_bridge::get_whisper_models,
             runtime_bridge::install_whisper_model,
             runtime_bridge::delete_whisper_model,
@@ -255,6 +257,8 @@ pub fn run() {
             m7_bridge::import_callsheet_csv,
             m7_bridge::export_take_transcript_srt,
             transcribe_queue::load_take_transcripts,
+            transcribe_queue::transcribe_take,
+            transcribe_queue::speech_engine_ready,
             sides_session::save_sides_session,
             sides_session::load_sides_session,
             sides_session::save_sides_pdf,

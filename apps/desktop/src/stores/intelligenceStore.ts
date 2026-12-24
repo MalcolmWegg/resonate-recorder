@@ -26,11 +26,14 @@ export interface IntelligenceStoreState {
   sidesDrawerOpen: boolean;
   sidesZoomPct: number;
   sidesPopOut: boolean;
-  rawPdfFallback: boolean;
-  rawPdfUrl: string | null;
+  /** The original PDF pages are shown instead of the extracted text. */
+  showPdf: boolean;
+  sidesPdf: Uint8Array | null;
   sidesImportOpen: boolean;
   /** Scene picked by hand in the drawer (cleared when the slate scene changes). */
   sidesManualScene: string | null;
+  /** Scene the actors were heard in, when it is not the slate's (cleared like the one above). */
+  sidesHeardScene: string | null;
   sidesDoc: SidesDocumentItem;
   callSheet: ParsedCallSheet | null;
   pinnedCues: PinnedCueItem[];
@@ -51,7 +54,7 @@ export interface IntelligenceStoreState {
   zoomSidesOut: () => void;
   resetSidesZoom: () => void;
   toggleSidesPopOut: () => void;
-  toggleRawPdfFallback: () => void;
+  toggleShowPdf: () => void;
   setSidesImportOpen: (open: boolean) => void;
   setSidesManualScene: (scene: string | null) => void;
   toggleAutoFollow: () => void;
@@ -81,10 +84,11 @@ export const useIntelligenceStore = create<IntelligenceStoreState>((set, get) =>
   sidesDrawerOpen: initialSidesPrefs.sidesDrawerOpen ?? false,
   sidesZoomPct: initialSidesPrefs.sidesZoomPct ?? 100,
   sidesPopOut: false,
-  rawPdfFallback: false,
-  rawPdfUrl: null,
+  showPdf: false,
+  sidesPdf: null,
   sidesImportOpen: false,
   sidesManualScene: null,
+  sidesHeardScene: null,
   sidesDoc: !isDemo() ? { title: 'No Script Loaded', revisionColor: 'White', twoUpDetected: false, watermarksStripped: 0, rawPdfAvailable: false, scenes: [] } : SEED_SIDES_DOC,
   callSheet: null,
   pinnedCues: !isDemo() ? [] : SEED_PINNED_CUES,
@@ -111,7 +115,7 @@ export const useIntelligenceStore = create<IntelligenceStoreState>((set, get) =>
   zoomSidesOut: () => set((s) => { const next = Math.max(80, s.sidesZoomPct - 10); saveSidesPrefs(s.sidesDrawerOpen, next); return { sidesZoomPct: next }; }),
   resetSidesZoom: () => set((s) => { saveSidesPrefs(s.sidesDrawerOpen, 100); return { sidesZoomPct: 100 }; }),
   toggleSidesPopOut: () => set((s) => ({ sidesPopOut: !s.sidesPopOut })),
-  toggleRawPdfFallback: () => set((s) => ({ rawPdfFallback: !s.rawPdfFallback })),
+  toggleShowPdf: () => set((s) => ({ showPdf: !s.showPdf })),
   setSidesImportOpen: (sidesImportOpen) => set({ sidesImportOpen }),
   toggleAutoFollow: () =>
     set((s) => ({

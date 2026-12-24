@@ -142,6 +142,7 @@ describe('Locked UI/UX Decisions (Q64-Q112 Phase 1)', () => {
 
     // Q99-Q103: Show Playback controls
     fireEvent.click(screen.getByRole('button', { name: 'PLAYBACK' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'SHOW CUES' }));
     expect(screen.getByTestId('beat-pulse-led')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /PANIC CUT/i })).not.toBeInTheDocument();
     expect(screen.getByLabelText('Direct BPM Input')).toBeDisabled();

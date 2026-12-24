@@ -5,14 +5,15 @@ import type { MarkupTool } from './SidesMarkupCanvas';
 interface SidesToolbarProps {
   scenes: SidesSceneItem[];
   activeSceneNumber: string;
-  rawPdfFallback: boolean;
+  hasPdf: boolean;
+  showPdf: boolean;
   sidesZoomPct: number;
   autoFollowEnabled: boolean;
   autoFollowManualPaused: boolean;
   markupTool: MarkupTool;
   strokeCount: number;
   onSelectScene: (sceneNumber: string) => void;
-  onToggleRawPdf: () => void;
+  onToggleShowPdf: () => void;
   onZoomIn: () => void;
   onZoomOut: () => void;
   onToggleAutoFollow: () => void;
@@ -24,14 +25,15 @@ interface SidesToolbarProps {
 export function SidesToolbar({
   scenes,
   activeSceneNumber,
-  rawPdfFallback,
+  hasPdf,
+  showPdf,
   sidesZoomPct,
   autoFollowEnabled,
   autoFollowManualPaused,
   markupTool,
   strokeCount,
   onSelectScene,
-  onToggleRawPdf,
+  onToggleShowPdf,
   onZoomIn,
   onZoomOut,
   onToggleAutoFollow,
@@ -56,21 +58,22 @@ export function SidesToolbar({
               </option>
             ))}
           </select>
-          <button
-            type="button"
-            onClick={onToggleRawPdf}
-            className={`hw-key px-1.5 py-0.5 text-[9px] ${
-              rawPdfFallback ? 'border-status-warn text-status-warn' : 'text-text-secondary'
-            }`}
-          >
-            {rawPdfFallback ? 'SCRIPT PAGE' : 'RAW PDF'}
-          </button>
+          {hasPdf && (
+            <button
+              type="button"
+              onClick={onToggleShowPdf}
+              className="hw-key px-1.5 py-0.5 text-[9px] text-text-secondary"
+              title={showPdf ? 'Show the text that was read from the PDF' : 'Show the original pages, call sheet included'}
+            >
+              {showPdf ? 'TEXT PAGE' : 'ORIGINAL PDF'}
+            </button>
+          )}
           <button
             type="button"
             onClick={onZoomOut}
             aria-label="Zoom Sides Out"
             className="hw-key px-1.5 py-0.5 text-[9px] text-text-secondary"
-            title="Q93: Decrease Sides font size"
+            title="Smaller"
           >
             A-
           </button>
@@ -82,7 +85,7 @@ export function SidesToolbar({
             onClick={onZoomIn}
             aria-label="Zoom Sides In"
             className="hw-key px-1.5 py-0.5 text-[9px] text-text-secondary"
-            title="Q93: Increase Sides font size"
+            title="Larger"
           >
             A+
           </button>
@@ -94,7 +97,7 @@ export function SidesToolbar({
           title={
             live.pack?.installed
               ? 'Follows the script by listening to the mix.'
-              : 'Follows the speaker from the lav meters. Install LIVE FOLLOW to follow by the words.'
+              : 'Follows the speaker from the lav meters: the tracks must carry the characters\' names. Install speech recognition to follow by the words.'
           }
           className={`hw-key px-2 py-0.5 text-[10px] font-bold ${
             live.state === 'paused' || live.state === 'error'
@@ -124,15 +127,14 @@ export function SidesToolbar({
             disabled={live.installing}
             onClick={() => void live.install()}
             className="hw-key px-1.5 py-0.5 text-[10px] font-mono text-text-secondary disabled:opacity-40"
-            title="Download the live follow recogniser (about 60 MB, checksum-verified)"
+            title="Download speech recognition once (about 60 MB) to follow by the words"
           >
-            {live.installing ? 'INSTALLING...' : 'INSTALL LIVE FOLLOW'}
+            {live.installing ? 'DOWNLOADING...' : 'INSTALL SPEECH RECOGNITION'}
           </button>
         )}
       </div>
 
-      {!rawPdfFallback && (
-        <div className="flex items-center justify-between gap-1 px-2 py-1 bg-bg-panel border-b border-border-soft font-mono text-[9px]">
+      <div className="flex items-center justify-between gap-1 px-2 py-1 bg-bg-panel border-b border-border-soft font-mono text-[9px]">
           <div className="flex items-center gap-1" role="group" aria-label="Sides Markup Tools">
             {(['read', 'pen', 'highlighter'] as MarkupTool[]).map((t) => (
               <button
@@ -166,7 +168,6 @@ export function SidesToolbar({
             </button>
           </div>
         </div>
-      )}
     </>
   );
 }

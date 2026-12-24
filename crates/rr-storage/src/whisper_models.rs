@@ -102,7 +102,7 @@ pub fn download_whisper_model(
         )));
     }
 
-    let child = Command::new("curl")
+    let child = curl()
         .args([
             "--fail",
             "--location",
@@ -128,6 +128,18 @@ pub fn download_whisper_model(
         expected_sha256,
         MAX_WHISPER_MODEL_BYTES,
     )
+}
+
+/// The computer's own download program, without a black window flashing up on Windows.
+pub(crate) fn curl() -> Command {
+    #[allow(unused_mut)]
+    let mut cmd = Command::new("curl");
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+    cmd
 }
 
 /// What curl fetches. A download that breaks off ends in an error and not like a complete

@@ -51,19 +51,26 @@ pub fn load_sides_session(engine: State<'_, SharedEngine>) -> Option<Value> {
     serde_json::from_slice(&std::fs::read(path).ok()?).ok()
 }
 
-/// Keep the original PDF for RAW PDF after a restart; an empty body removes it.
-#[tauri::command]
-pub fn save_sides_pdf(engine: State<'_, SharedEngine>, bytes: Vec<u8>) -> Result<(), String> {
+/// Keep the original PDF for after a restart; an empty body removes it. Other windows are
+/// told once it is on the drive.
+#[tauri::command(async)]
+pub fn save_sides_pdf(
+    app: AppHandle,
+    engine: State<'_, SharedEngine>,
+    bytes: Vec<u8>,
+) -> Result<(), String> {
     let path = session_dir(&engine)?.join("sides.pdf");
     if bytes.is_empty() {
         let _ = std::fs::remove_file(path);
-        return Ok(());
+    } else {
+        write_atomic(&path, &bytes)?;
     }
-    write_atomic(&path, &bytes)
+    let _ = app.emit("sides-pdf-changed", ());
+    Ok(())
 }
 
 /// The saved PDF as raw bytes (empty when there is none).
-#[tauri::command]
+#[tauri::command(async)]
 pub fn load_sides_pdf(engine: State<'_, SharedEngine>) -> Response {
     let bytes = session_dir(&engine)
         .ok()

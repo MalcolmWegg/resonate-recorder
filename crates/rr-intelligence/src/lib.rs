@@ -51,7 +51,7 @@ pub use time_machine::{
 pub use transcript::{
     export_transcript_files, format_srt_timestamp, load_project_transcripts,
     resolve_intelligence_dir, save_transcript_nda, TakeTranscript, TranscriptSearchHit,
-    TranscriptSearchIndex, TranscriptSegment,
+    TranscriptSearchIndex, TranscriptSegment, TranscriptWord,
 };
 pub use whisper::{
     offset_timecode_approx, parse_whisper_timestamped_lines, DeterministicTranscriptBackend,

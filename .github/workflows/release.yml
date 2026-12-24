@@ -98,6 +98,8 @@ jobs:
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # The build has to know its own name to tell whether a newer one is out.
+          RR_BUILD_TAG: ${{ needs.plan.outputs.tag }}
         with:
           projectPath: apps/desktop
           args: --target ${{ matrix.target }}

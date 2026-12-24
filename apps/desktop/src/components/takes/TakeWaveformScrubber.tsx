@@ -9,9 +9,12 @@ interface TakeWaveformScrubberProps {
   playheadSec: number;
   disabled: boolean;
   onSeek: (sec: number) => void;
+  /** Fills the width of the PLAYBACK screen. */
+  large?: boolean;
 }
 
 const BAR_COUNT = 48;
+const LARGE_BAR_COUNT = 256;
 const NOT_READ: WaveformBinDto[] = [];
 
 function buildFallbackEnvelope(seedStr: string): WaveformBinDto[] {
@@ -38,6 +41,7 @@ export function TakeWaveformScrubber({
   playheadSec,
   disabled,
   onSeek,
+  large = false,
 }: TakeWaveformScrubberProps) {
   const fallback = useMemo(() => buildFallbackEnvelope(takeId), [takeId]);
   const [realBins, setRealBins] = useState<WaveformBinDto[] | null>(null);
@@ -46,7 +50,7 @@ export function TakeWaveformScrubber({
     let cancelled = false;
     setRealBins(null);
     if (!filePath) return undefined;
-    void cmdReadTakeWaveform(filePath, BAR_COUNT)
+    void cmdReadTakeWaveform(filePath, large ? LARGE_BAR_COUNT : BAR_COUNT)
       .then((bins) => {
         if (!cancelled && Array.isArray(bins) && bins.length > 0) {
           setRealBins(bins);
@@ -56,7 +60,7 @@ export function TakeWaveformScrubber({
     return () => {
       cancelled = true;
     };
-  }, [filePath]);
+  }, [filePath, large]);
 
   // Never draw peaks or clips that were not read from the file.
   const bars = realBins ?? (isDemo() ? fallback : NOT_READ);
@@ -79,7 +83,9 @@ export function TakeWaveformScrubber({
       aria-valuemax={Math.round(safeDur)}
       aria-valuenow={Number(playheadSec.toFixed(1))}
       onClick={handleClick}
-      className={`relative flex items-center gap-[1px] h-[24px] flex-1 max-w-[260px] min-w-[140px] px-1 bg-bg-base border border-border-soft select-none ${
+      className={`relative flex items-center gap-[1px] ${
+        large ? 'h-[120px] w-full shrink-0' : 'h-[24px] flex-1 max-w-[260px] min-w-[140px] px-1'
+      } bg-bg-base border border-border-soft select-none ${
         disabled ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer hover:border-border-active'
       }`}
       title={
@@ -100,7 +106,7 @@ export function TakeWaveformScrubber({
           <span
             key={i}
             className={`flex-1 ${color}`}
-            style={{ height: `${Math.max(8, Math.round(b.amp * 100))}%` }}
+            style={{ height: `${Math.max(large ? 1 : 8, Math.round(b.amp * 100))}%` }}
           />
         );
       })}

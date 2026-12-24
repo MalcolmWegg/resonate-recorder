@@ -129,6 +129,7 @@ fn two_up_pdf_watermark_stripping_revisions_and_auto_follow() {
                 timecode: "01:24:11:00".into(),
                 text: "Keep the generator quiet until we clear the dock.".into(),
                 confidence: 0.95,
+                words: vec![],
             },
             TranscriptSegment {
                 start_sec: 6.0,
@@ -136,6 +137,7 @@ fn two_up_pdf_watermark_stripping_revisions_and_auto_follow() {
                 timecode: "01:24:14:12".into(),
                 text: "Copy that moving to the north catwalk now.".into(),
                 confidence: 0.94,
+                words: vec![],
             },
         ],
     );

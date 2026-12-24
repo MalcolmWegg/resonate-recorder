@@ -45,11 +45,12 @@ export interface CompanionSidesSync {
   cues: CompanionPinnedCue[];
 }
 
-/** Same scene choice as the drawer: manual pick, then the slate's scene, then the first. */
-export function resolveActiveScene(doc: SidesDocumentItem, manualScene: string | null, slateScene: string): SidesSceneItem | null {
+/** The scene on screen: the one the actors are heard in, then the one picked by hand, then the slate's, then the first. */
+export function resolveActiveScene(doc: SidesDocumentItem, manualScene: string | null, slateScene: string, heardScene: string | null = null): SidesSceneItem | null {
   const manual = manualScene ? doc.scenes.find((sc) => sc.sceneNumber === manualScene) : undefined;
   const slate = doc.scenes.find((sc) => sc.sceneNumber.toUpperCase() === slateScene.toUpperCase());
-  return manual ?? slate ?? doc.scenes[0] ?? null;
+  const heard = heardScene ? doc.scenes.find((sc) => sc.sceneNumber === heardScene) : undefined;
+  return heard ?? manual ?? slate ?? doc.scenes[0] ?? null;
 }
 
 function side(block: SidesDialogueBlock | undefined, tracks: TrackInfo[]) {
@@ -67,13 +68,14 @@ function side(block: SidesDialogueBlock | undefined, tracks: TrackInfo[]) {
 export interface CompanionInputs {
   sidesDoc: SidesDocumentItem;
   sidesManualScene: string | null;
+  sidesHeardScene?: string | null;
   activeElementId: string | null;
   nextSpeakerLabel: string | null;
   pinnedCues: PinnedCueItem[];
 }
 
 export function buildCompanionSides(intel: CompanionInputs, slateScene: string, tracks: TrackInfo[]): CompanionSidesSync {
-  const scene = resolveActiveScene(intel.sidesDoc, intel.sidesManualScene, slateScene);
+  const scene = resolveActiveScene(intel.sidesDoc, intel.sidesManualScene, slateScene, intel.sidesHeardScene);
   if (!scene) {
     return { scene_number: '', heading: '', revision_color: '', active_element_id: null, next_speaker_label: null, lines: [], cues: [] };
   }

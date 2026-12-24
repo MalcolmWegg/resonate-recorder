@@ -101,6 +101,7 @@ describe('Resonate Recorder Precision Cart UI', () => {
 
     // Screen 3: Show Playback + Sample Pads
     fireEvent.click(screen.getByRole('button', { name: 'PLAYBACK' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'SHOW CUES' }));
     expect(screen.getByLabelText('Show Playback Engine')).toBeInTheDocument();
     // No demo cue: nothing can play until a real file is loaded.
     expect(screen.getByText(/NO CUES LOADED/i)).toBeInTheDocument();

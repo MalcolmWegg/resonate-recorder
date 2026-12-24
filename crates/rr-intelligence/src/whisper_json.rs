@@ -6,7 +6,7 @@
 
 use serde::Deserialize;
 
-use crate::transcript::TranscriptSegment;
+use crate::transcript::{TranscriptSegment, TranscriptWord};
 use crate::whisper::offset_timecode_approx;
 
 #[derive(Deserialize)]
@@ -45,6 +45,7 @@ struct Building {
     end_ms: i64,
     p_sum: f32,
     p_n: u32,
+    words: Vec<TranscriptWord>,
 }
 
 impl Building {
@@ -55,6 +56,25 @@ impl Building {
             end_ms: 0,
             p_sum: 0.0,
             p_n: 0,
+            words: Vec::new(),
+        }
+    }
+
+    /// A part that starts with a space begins a new word, any other belongs to the last one.
+    fn add_part(&mut self, tok: &JsonToken) {
+        let end_sec = tok.offsets.to as f64 / 1000.0;
+        let part = tok.text.trim();
+        match self.words.last_mut() {
+            Some(w) if !tok.text.starts_with(' ') => {
+                w.text.push_str(part);
+                w.end_sec = end_sec;
+            }
+            _ if part.is_empty() => {}
+            _ => self.words.push(TranscriptWord {
+                start_sec: tok.offsets.from as f64 / 1000.0,
+                end_sec,
+                text: part.to_owned(),
+            }),
         }
     }
 
@@ -72,6 +92,7 @@ impl Building {
                 } else {
                     self.p_sum / self.p_n as f32
                 },
+                words: std::mem::take(&mut self.words),
             });
         }
         *self = Self::new();
@@ -111,6 +132,7 @@ pub fn parse_whisper_full_json(json: &str, base_timecode: &str) -> Vec<Transcrip
                 cur.start_ms = tok.offsets.from;
             }
             cur.text.push_str(&tok.text);
+            cur.add_part(tok);
             cur.end_ms = tok.offsets.to;
             cur.p_sum += tok.p;
             cur.p_n += 1;
@@ -133,7 +155,8 @@ mod tests {
           "tokens":[
             {"text":"[_BEG_]","offsets":{"from":0,"to":0},"p":0.7},
             {"text":" Hi","offsets":{"from":120,"to":400},"p":0.8},
-            {"text":" there.","offsets":{"from":400,"to":900},"p":0.6},
+            {"text":" the","offsets":{"from":400,"to":700},"p":0.6},
+            {"text":"re.","offsets":{"from":700,"to":900},"p":0.6},
             {"text":" Go.","offsets":{"from":2000,"to":2300},"p":0.9},
             {"text":"[_TT_425]","offsets":{"from":8500,"to":8500},"p":0.1}]}]}"#;
         let segs = parse_whisper_full_json(json, "01:00:00:00");
@@ -141,7 +164,13 @@ mod tests {
         assert_eq!(segs[0].text, "Hi there.");
         assert!((segs[0].start_sec - 0.12).abs() < 1e-9);
         assert!((segs[0].end_sec - 0.9).abs() < 1e-9);
-        assert!((segs[0].confidence - 0.7).abs() < 1e-6);
+        assert!((segs[0].confidence - 2.0 / 3.0).abs() < 1e-6);
+        let words: Vec<_> = segs[0]
+            .words
+            .iter()
+            .map(|w| (w.text.as_str(), w.start_sec, w.end_sec))
+            .collect();
+        assert_eq!(words, [("Hi", 0.12, 0.4), ("there.", 0.4, 0.9)]);
         assert_eq!(segs[1].text, "Go.");
         assert!((segs[1].start_sec - 2.0).abs() < 1e-9);
         assert!(segs[1].timecode.starts_with("01:00:02"));

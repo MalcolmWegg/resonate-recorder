@@ -9,6 +9,19 @@ import { linkAll, linkTranscript } from '../ipc/takeLinks';
 import type { IntelligenceStoreState } from './intelligenceStore';
 import { useTracksStore } from './tracksStore';
 
+/** Whether the pages of a PDF can be shown. */
+async function opensAsPdf(bytes: Uint8Array): Promise<boolean> {
+  try {
+    const { openPdf } = await import('../ipc/pdfDocument');
+    const pdf = await openPdf(bytes);
+    const ok = pdf.numPages > 0;
+    void pdf.loadingTask.destroy();
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
 type Set = StoreApi<IntelligenceStoreState>['setState'];
 type Get = StoreApi<IntelligenceStoreState>['getState'];
 export type SidesFormat = 'text' | 'fdx' | 'fountain';
@@ -23,11 +36,12 @@ export function createSidesActions(set: Set, get: Get) {
       activeElementId: parsed.scenes[0]?.elements[0]?.id ?? null,
       sidesImportOpen: false,
       sidesManualScene: null,
+      sidesHeardScene: null,
       ...extra,
     });
   };
   return {
-    setSidesManualScene: (sidesManualScene: string | null) => set({ sidesManualScene }),
+    setSidesManualScene: (sidesManualScene: string | null) => set({ sidesManualScene, sidesHeardScene: null }),
     pinScriptCue: (sceneNumber: string, elementId: string, text: string, author = 'Mixer') => {
       const clean = text.trim();
       if (!clean) return;
@@ -55,13 +69,10 @@ export function createSidesActions(set: Set, get: Get) {
       });
       const parsed = ipcDoc ? adaptRustSidesDoc(ipcDoc) : parseSidesFallback(title, content);
       if (!parsed.scenes.length) throw new Error(`Could not read ${title}: no scenes found`);
-      loadDoc(parsed, { rawPdfFallback: false });
+      loadDoc(parsed, { showPdf: false, sidesPdf: null });
       saveSidesPdf(null);
     },
     importSidesPdfFile: async (file: File) => {
-      const prevUrl = get().rawPdfUrl;
-      if (prevUrl && typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') URL.revokeObjectURL(prevUrl);
-      const nextUrl = typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function' ? URL.createObjectURL(file) : null;
       const raw = new Uint8Array(await file.arrayBuffer());
       let ipcDoc: Awaited<ReturnType<typeof cmdImportSidesPdfBytes>> | null = null;
       let reason = 'no scenes found';
@@ -72,13 +83,15 @@ export function createSidesActions(set: Set, get: Get) {
       }
       if (ipcDoc && ipcDoc.scenes.length > 0) {
         const parsed = adaptRustSidesDoc(ipcDoc);
-        loadDoc(parsed, { rawPdfUrl: nextUrl, rawPdfFallback: false });
+        loadDoc(parsed, { sidesPdf: raw, showPdf: true });
         saveSidesPdf(raw);
         return { ok: true, message: `Extracted ${parsed.scenes.length} scene(s) from ${file.name}.` };
       }
-      // Keep the current script; the original pages stay available behind RAW PDF.
-      set({ rawPdfUrl: nextUrl });
-      return { ok: false, message: `Could not read ${file.name}: ${reason}.` };
+      if (!(await opensAsPdf(raw))) return { ok: false, message: `Could not read ${file.name}: ${reason}.` };
+      // A scan or a call sheet on its own: no lines to follow, but the pages are there to read.
+      loadDoc({ title: file.name, revisionColor: 'White', twoUpDetected: false, watermarksStripped: 0, rawPdfAvailable: true, scenes: [] }, { sidesPdf: raw, showPdf: true, sidesImportOpen: true });
+      saveSidesPdf(raw);
+      return { ok: true, message: `${file.name} is shown as it is, without auto-follow: ${reason}.` };
     },
     importCallSheet: async (csvText: string, applyToTracks = true) => {
       const ipcRes = await cmdImportCallSheetCsv(csvText, 5).catch(() => null);

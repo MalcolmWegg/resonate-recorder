@@ -9,6 +9,7 @@ pub mod host_probe;
 pub mod jitter;
 pub mod power_ups;
 pub mod preflight;
+pub mod releases;
 pub mod semver;
 pub mod set_mode;
 pub mod updater;
@@ -30,12 +31,12 @@ pub use preflight::{
     benchmark_sequential_write_mb_s, required_bitrate_mb_s, run_preflight, CheckStatus,
     HostAuditInputs, PreflightItem, PreflightReport,
 };
+pub use releases::{compare_with_newest, parse_release_list};
 pub use semver::{parse_semver, SemVer};
 pub use set_mode::{select_non_core_zero, SetModeConfig, SetModeGuard, SetModeStatus};
 pub use updater::{
-    check_for_update, evaluate_release, parse_release_json, spawn_silent_update_check,
-    ReleaseAsset, ReleaseInfo, UpdateCheckResult, UpdateConfig, DEFAULT_UPDATE_ENDPOINT,
-    DEFAULT_UPDATE_TIMEOUT_MS,
+    check_for_update, parse_release_json, spawn_silent_update_check, ReleaseAsset, ReleaseInfo,
+    UpdateCheckResult, UpdateConfig, DEFAULT_UPDATE_ENDPOINT, DEFAULT_UPDATE_TIMEOUT_MS,
 };
 pub use wedge_reset::{
     WedgeAction, WedgeDetector, WedgeTrigger, CIRCUIT_BREAKER_MAX_RESETS,

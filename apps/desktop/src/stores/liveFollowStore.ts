@@ -6,6 +6,7 @@ export interface LiveFollowPack {
   supported: boolean;
   installed: boolean;
   version: string;
+  bytesOnDisk?: number;
 }
 
 /** Payload of the backend `script-follow` event. */
@@ -30,6 +31,7 @@ interface LiveFollowStore {
   installing: boolean;
   refreshPack: () => Promise<void>;
   install: () => Promise<void>;
+  remove: () => Promise<void>;
   applyEvent: (ev: ScriptFollowEvent) => void;
   setOff: () => void;
 }
@@ -45,13 +47,27 @@ export const useLiveFollowStore = create<LiveFollowStore>((set) => ({
     set({ pack });
   },
   install: async () => {
-    set({ installing: true, message: 'Downloading live follow pack (about 60 MB)...' });
+    const got = (n = 0) => set({ message: `Downloading speech recognition: ${Math.round(n / 1e6)} of about 60 MB` });
+    set({ installing: true });
+    got();
+    const tick = setInterval(() => void invokeBridge<LiveFollowPack>('live_follow_status').then((p) => { if (p && useLiveFollowStore.getState().installing) got(p.bytesOnDisk); }).catch(() => null), 1000);
     try {
       const pack = await invokeBridge<LiveFollowPack>('install_live_follow');
-      set({ pack, installing: false, message: pack?.installed ? 'Live follow installed.' : 'Install incomplete.' });
+      set({ pack, installing: false, message: pack?.installed ? 'Speech recognition is installed.' : 'The download is not complete. Try again: it goes on where it stopped.' });
     } catch (err) {
-      set({ installing: false, message: `Live follow install failed: ${String(err)}` });
+      set({ installing: false, message: `Speech recognition was NOT installed: ${String(err)}` });
+    } finally {
+      clearInterval(tick);
     }
+  },
+  remove: async () => {
+    try {
+      await invokeBridge('remove_live_follow');
+      set({ message: 'Speech recognition was removed.', state: 'off' });
+    } catch (err) {
+      set({ message: `Speech recognition was NOT removed: ${String(err)}` });
+    }
+    await useLiveFollowStore.getState().refreshPack();
   },
   applyEvent: (ev) =>
     set((s) => ({
@@ -62,7 +78,7 @@ export const useLiveFollowStore = create<LiveFollowStore>((set) => ({
   setOff: () => set({ state: 'off', heard: '', message: null }),
 }));
 
-export const cmdStartLiveFollow = (scene: string, lines: { elementId: string; character: string; text: string }[]) =>
+export const cmdStartLiveFollow = (scene: string, lines: { scene: string; elementId: string; character: string; text: string }[]) =>
   invokeBridge<boolean>('start_live_follow', { scene, lines });
 export const cmdStopLiveFollow = () => invokeBridge<void>('stop_live_follow');
 export const cmdLiveFollowNewTake = () => invokeBridge<void>('live_follow_new_take');

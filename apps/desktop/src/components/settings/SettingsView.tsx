@@ -9,6 +9,7 @@ import { AlwaysRecordCard } from './AlwaysRecordCard';
 import { StorageTab } from './StorageTab';
 import { ProfileTransferCard } from './ProfileTransferCard';
 import { UpdateRuntimeCard } from './UpdateRuntimeCard';
+import { SpeechPackCard } from './SpeechPackCard';
 import { WhisperModelsCard } from './WhisperModelsCard';
 
 type SettingsTab = 'audio' | 'drives' | 'templates' | 'control' | 'appearance' | 'system';
@@ -155,6 +156,7 @@ export function SettingsView() {
         {tab === 'system' && (
           <>
             <UpdateRuntimeCard />
+            <SpeechPackCard />
             <WhisperModelsCard />
           </>
         )}

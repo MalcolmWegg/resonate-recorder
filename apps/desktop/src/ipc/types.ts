@@ -192,6 +192,7 @@ export type RuntimeMode = 'portable' | 'installed' | 'strict_nda';
 
 export interface RuntimeEnvInfo {
   version: string;
+  build?: string | null;
   mode: RuntimeMode;
   usesAppdata: boolean;
   dataDir: string;

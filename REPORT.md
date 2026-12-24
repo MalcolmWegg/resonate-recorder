@@ -288,9 +288,25 @@ Five separate reviews of the desktop app (recording, timecode, outputs, screens,
 15. The writer waited while a drive secured the file, once a second. Sound stayed in the app's memory for that long, and was lost if the app died just then (0.6 s in 1 of 13 forced crashes). It now goes on writing while a second thread secures the file, for 2 s at most.
 16. After a crash one copy could look whole by chance and only the other one was repaired, so two good copies were no longer the same file. Both now get the same repair.
 
+*Playback, sides, downloads*
+17. A take could not be found or played on the PLAYBACK page, and no transcript was ever made without `whisper-cli`, a program the app neither brings nor names. Takes are now listed there with waveform and transcript, and the speech recognition of auto-follow writes the transcripts.
+18. The update check has never worked: it asked GitHub for the last full release, but every build is a pre-release (answer 404, shown as "Offline"). It also could not tell two builds of one version apart. It now reads the list, knows its own build and opens the download page.
+19. Auto-follow heard nothing with timecode on an input that is also patched to a normal track (0 of 6 lines on Windows, 6 of 6 without it). The timecode input is now left out, and it says when no sound arrives.
+20. Auto-follow knew the lines of one scene only and stayed dark when the slate named another. It now knows the whole script and starts from the slate's scene.
+21. Scrolling by hand stopped the listener; RESUME had to load everything again (3 s). It now goes on listening.
+22. The speech download used the computer's `tar`, which cannot read this format on older Windows versions. The app now unpacks it itself, shows how far the download is, and gives up on a dead line.
+23. The original PDF was a bare viewer without the script's marks, and pages without script (call sheet, cover, scans) were dropped or refused.
+
 **Asked for by Malcolm**
+- The original PDF pages are now the normal view, call sheet and cover included. The spoken line, take links, cues, track colours and ink lie on the page itself; the extracted text is one key away.
+- PLAYBACK shows the recorded takes with the transcript above the waveform; a click on a word jumps to it.
 - REPORTS & DPC: the pre-flight check is a bar at the bottom, FFT and waterfall fill the rest. The waterfall shows 5 s to 10 min, can be changed at any time, and never hides a short sound at a slow setting.
 
 **Not explained**
 - `chaos_ct111_a_stress` (rr-daemon, not part of the desktop app) drops samples in about 1 of 10 runs, on the previous commit too, from disk and from memory.
 - One LTC OUT frame was skipped once at 25 fps on Linux; 16 repeats, old and new build, were clean.
+
+**Verified**
+- Items 1-16: full quality gate, and 206 checks in the real app on Linux without a failure; separate tracks 10/10.
+- Items 17-23: full quality gate and screen tests only. NOT yet tried in the real app on Windows, Linux or Mac.
+- No valid number yet for lost samples in a 30-minute take on Windows: the test player itself froze for up to 3.9 s. Whether the high priority of the app has a part in that is open.

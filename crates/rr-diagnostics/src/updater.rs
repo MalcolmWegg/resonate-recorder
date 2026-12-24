@@ -11,13 +11,15 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 
 use crate::error::{DiagnosticsError, Result};
+use crate::releases::{compare_with_newest, parse_release_list};
 use crate::semver::parse_semver;
 
-/// Default public GitHub releases API endpoint (read-only, zero telemetry).
+/// Default public GitHub releases API endpoint (read-only, zero telemetry). Not
+/// `releases/latest`: GitHub leaves pre-releases out there and answers 404.
 pub const DEFAULT_UPDATE_ENDPOINT: &str =
-    "https://api.github.com/repos/MalcolmWegg/resonate-recorder/releases/latest";
-/// Default short network timeout so startup checks never stall.
-pub const DEFAULT_UPDATE_TIMEOUT_MS: u64 = 3000;
+    "https://api.github.com/repos/MalcolmWegg/resonate-recorder/releases?per_page=10";
+/// The check runs when it is asked for, away from the window.
+pub const DEFAULT_UPDATE_TIMEOUT_MS: u64 = 10_000;
 
 /// Downloadable release asset descriptor (`.msi`, `.exe`, `-portable.zip`, `SHA256SUMS.txt`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -44,6 +46,8 @@ pub struct ReleaseInfo {
 pub struct UpdateConfig {
     pub enabled: bool,
     pub current_version: String,
+    /// Name this build was published under (`v0.1.5`, `v0.1.5-dev.16`), when it knows it.
+    pub build: Option<String>,
     pub endpoint_url: String,
     pub timeout_ms: u64,
 }
@@ -53,6 +57,7 @@ impl Default for UpdateConfig {
         Self {
             enabled: true,
             current_version: env!("CARGO_PKG_VERSION").to_owned(),
+            build: None,
             endpoint_url: DEFAULT_UPDATE_ENDPOINT.to_owned(),
             timeout_ms: DEFAULT_UPDATE_TIMEOUT_MS,
         }
@@ -81,7 +86,10 @@ pub enum UpdateCheckResult {
 pub fn parse_release_json(raw: &str) -> Result<ReleaseInfo> {
     let v: serde_json::Value = serde_json::from_str(raw)
         .map_err(|e| DiagnosticsError::InvalidConfig(format!("invalid release json: {e}")))?;
+    parse_release_value(&v)
+}
 
+pub(crate) fn parse_release_value(v: &serde_json::Value) -> Result<ReleaseInfo> {
     let tag_name = v
         .get("tag_name")
         .or_else(|| v.get("version"))
@@ -99,9 +107,9 @@ pub fn parse_release_json(raw: &str) -> Result<ReleaseInfo> {
         None => format!("{}.{}.{}", parsed.major, parsed.minor, parsed.patch),
     };
 
-    let release_url = str_field(&v, &["html_url", "release_url"]);
-    let published_at = str_field(&v, &["published_at"]);
-    let notes_summary = str_field(&v, &["body", "notes"])
+    let release_url = str_field(v, &["html_url", "release_url"]);
+    let published_at = str_field(v, &["published_at"]);
+    let notes_summary = str_field(v, &["body", "notes"])
         .lines()
         .take(4)
         .collect::<Vec<_>>()
@@ -138,23 +146,6 @@ pub fn parse_release_json(raw: &str) -> Result<ReleaseInfo> {
     })
 }
 
-/// Compare `current_version` against a fetched `ReleaseInfo`.
-pub fn evaluate_release(current_version: &str, release: ReleaseInfo) -> Result<UpdateCheckResult> {
-    let cur = parse_semver(current_version)?;
-    let latest = parse_semver(&release.version)?;
-    if latest > cur {
-        Ok(UpdateCheckResult::UpdateAvailable {
-            current_version: current_version.to_owned(),
-            release,
-        })
-    } else {
-        Ok(UpdateCheckResult::UpToDate {
-            current_version: current_version.to_owned(),
-            latest_version: release.version,
-        })
-    }
-}
-
 /// Execute a silent, zero-telemetry update check. Network failures degrade to `OfflineSkipped`.
 pub fn check_for_update(config: &UpdateConfig) -> UpdateCheckResult {
     if !config.enabled {
@@ -165,20 +156,13 @@ pub fn check_for_update(config: &UpdateConfig) -> UpdateCheckResult {
         Ok(b) => b,
         Err(reason) => return UpdateCheckResult::OfflineSkipped { reason },
     };
-    let release = match parse_release_json(&body) {
-        Ok(r) => r,
-        Err(err) => {
-            return UpdateCheckResult::OfflineSkipped {
-                reason: err.to_string(),
-            }
-        }
-    };
-    match evaluate_release(&config.current_version, release) {
-        Ok(res) => res,
-        Err(err) => UpdateCheckResult::OfflineSkipped {
+    parse_release_list(&body)
+        .and_then(|list| {
+            compare_with_newest(&config.current_version, config.build.as_deref(), list)
+        })
+        .unwrap_or_else(|err| UpdateCheckResult::OfflineSkipped {
             reason: err.to_string(),
-        },
-    }
+        })
 }
 
 /// Run `check_for_update` on a detached background thread so startup never blocks.
@@ -209,7 +193,14 @@ fn fetch_release_json(url: &str, timeout: Duration) -> std::result::Result<Strin
         return Err(format!("unsupported update endpoint scheme: {url}"));
     }
     let secs = timeout.as_secs().max(1).to_string();
-    let output = Command::new("curl")
+    let mut curl = Command::new("curl");
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // CREATE_NO_WINDOW: no black window flashing up.
+        curl.creation_flags(0x0800_0000);
+    }
+    let output = curl
         .args([
             "--fail",
             "--silent",
@@ -223,10 +214,14 @@ fn fetch_release_json(url: &str, timeout: Duration) -> std::result::Result<Strin
             url,
         ])
         .output()
-        .map_err(|e| format!("offline or curl unavailable: {e}"))?;
+        .map_err(|e| format!("the download program curl did not start: {e}"))?;
 
     if !output.status.success() {
-        return Err("offline or release endpoint unreachable".to_owned());
+        return Err(match output.status.code() {
+            Some(22) => "the release page answered with an error, try again later".to_owned(),
+            Some(28) => "the release page did not answer in time".to_owned(),
+            _ => "no connection to the release page".to_owned(),
+        });
     }
     String::from_utf8(output.stdout).map_err(|e| format!("invalid UTF-8 response: {e}"))
 }

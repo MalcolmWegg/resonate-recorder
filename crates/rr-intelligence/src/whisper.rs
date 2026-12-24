@@ -146,6 +146,7 @@ pub fn parse_whisper_timestamped_lines(
             timecode: offset_timecode_approx(base_timecode, start_sec),
             text: text.to_owned(),
             confidence: 0.92,
+            words: Vec::new(),
         });
     }
     segments
@@ -213,6 +214,7 @@ impl TranscriptionBackend for DeterministicTranscriptBackend {
                 timecode: offset_timecode_approx(&job.start_timecode, *start),
                 text: text.clone(),
                 confidence: 0.96,
+                words: Vec::new(),
             })
             .collect())
     }

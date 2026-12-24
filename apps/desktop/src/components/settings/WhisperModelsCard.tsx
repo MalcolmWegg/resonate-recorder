@@ -20,7 +20,7 @@ export function WhisperModelsCard() {
     <div className="bg-bg-panel border border-border-hard p-3 flex flex-col gap-2.5 font-mono text-xs">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="font-bold text-border-active uppercase">
-          OFFLINE WHISPER MODELS (Q53 — 1-CLICK DOWNLOAD)
+          WHISPER MODELS (ONLY WITH THE PROGRAM WHISPER-CLI)
         </span>
         <span className="text-[10px] text-text-secondary truncate" title={runtimeEnv.modelsDir}>
           Dir: {runtimeEnv.modelsDir}
@@ -28,8 +28,8 @@ export function WhisperModelsCard() {
       </div>
 
       <div className="text-[11px] text-text-secondary">
-        Base installer stays lightweight (~20 MB). Download offline GGML models once for air-gapped
-        on-set Take Intelligence &amp; Sides Auto-Follow (a broken-off download never replaces an installed one).
+        You do not need these. They make take transcripts more exact, but only when the separate program whisper-cli
+        is on this computer. Without it, SPEECH RECOGNITION above writes the transcripts and follows the sides.
       </div>
 
       {statusMessage && (

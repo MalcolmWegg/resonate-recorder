@@ -15,6 +15,8 @@ use serde::{Deserialize, Serialize};
 #[serde(rename_all = "camelCase")]
 pub struct RuntimeEnvDto {
     pub version: String,
+    /// Name this build was published under, when it was.
+    pub build: Option<String>,
     pub mode: String,
     pub uses_appdata: bool,
     pub data_dir: String,
@@ -72,9 +74,17 @@ impl From<WhisperModelStatus> for WhisperModelDto {
     }
 }
 
+/// The release this build was made for (set by the release workflow).
+fn build_name() -> Option<String> {
+    option_env!("RR_BUILD_TAG")
+        .filter(|t| !t.is_empty())
+        .map(|t| t.replace("__VERSION__", env!("CARGO_PKG_VERSION")))
+}
+
 pub fn build_runtime_env_dto(paths: &AppDataPaths) -> RuntimeEnvDto {
     RuntimeEnvDto {
         version: env!("CARGO_PKG_VERSION").to_owned(),
+        build: build_name(),
         mode: paths.mode.as_str().to_owned(),
         uses_appdata: paths.uses_appdata,
         data_dir: paths.root_dir.display().to_string(),
@@ -95,20 +105,21 @@ pub fn map_update_result(res: UpdateCheckResult) -> UpdateStatusDto {
             latest_version: Some(latest_version.clone()),
             release_url: None,
             notes_summary: None,
-            message: format!("Up to date (v{latest_version})."),
+            message: "This is the newest build.".to_owned(),
         },
         UpdateCheckResult::UpdateAvailable {
-            current_version,
+            current_version: current,
             release,
         } => UpdateStatusDto {
             status: "update_available".to_owned(),
-            current_version,
+            current_version: current.clone(),
             latest_version: Some(release.version.clone()),
             release_url: Some(release.release_url),
             notes_summary: Some(release.notes_summary),
             message: format!(
-                "Update v{} available (manual download only; never auto-installs).",
-                release.version
+                "Newer build: {} ({}). This is {current}. Nothing is installed by itself.",
+                release.tag_name,
+                release.published_at.get(..10).unwrap_or_default(),
             ),
         },
         UpdateCheckResult::OfflineSkipped { reason } => UpdateStatusDto {
@@ -117,7 +128,7 @@ pub fn map_update_result(res: UpdateCheckResult) -> UpdateStatusDto {
             latest_version: None,
             release_url: None,
             notes_summary: None,
-            message: format!("Offline / skipped: {reason}"),
+            message: format!("Could not check: {reason}."),
         },
         UpdateCheckResult::Disabled => UpdateStatusDto {
             status: "disabled".to_owned(),
@@ -154,6 +165,7 @@ pub async fn check_for_updates(
     let mut cfg = UpdateConfig {
         enabled: enabled.unwrap_or(true),
         current_version: env!("CARGO_PKG_VERSION").to_owned(),
+        build: build_name(),
         ..UpdateConfig::default()
     };
     if let Some(url) = endpoint_url.filter(|u| !u.trim().is_empty()) {
@@ -163,6 +175,30 @@ pub async fn check_for_updates(
     tauri::async_runtime::spawn_blocking(move || map_update_result(check_for_update(&cfg)))
         .await
         .map_err(|e| format!("update check join error: {e}"))
+}
+
+/// Open the page a newer build was found on in the computer's browser. Only this app's own
+/// release pages: the address comes from the network.
+#[tauri::command(async)]
+pub fn open_release_page(url: String) -> Result<(), String> {
+    const PAGES: &str = "https://github.com/MalcolmWegg/resonate-recorder/releases";
+    let plain = |c: char| c.is_ascii_alphanumeric() || "/.-_:".contains(c);
+    if !url.starts_with(PAGES) || !url.chars().all(plain) {
+        return Err("that is not a release page of Resonate Recorder".to_owned());
+    }
+    let (program, first): (&str, &[&str]) = if cfg!(target_os = "windows") {
+        ("rundll32", &["url.dll,FileProtocolHandler"])
+    } else if cfg!(target_os = "macos") {
+        ("open", &[])
+    } else {
+        ("xdg-open", &[])
+    };
+    std::process::Command::new(program)
+        .args(first)
+        .arg(&url)
+        .spawn()
+        .map(drop)
+        .map_err(|e| format!("the browser did not open: {e}"))
 }
 
 #[tauri::command]

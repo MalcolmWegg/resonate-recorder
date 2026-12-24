@@ -9,6 +9,14 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::{IntelligenceError, Result};
 
+/// One spoken word and when it was said, in seconds from the start of the take.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TranscriptWord {
+    pub start_sec: f64,
+    pub end_sec: f64,
+    pub text: String,
+}
+
 /// Single timestamped spoken phrase returned by offline `whisper.cpp` transcription.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TranscriptSegment {
@@ -18,6 +26,9 @@ pub struct TranscriptSegment {
     pub timecode: String,
     pub text: String,
     pub confidence: f32,
+    /// Empty when only the time of the whole phrase is known.
+    #[serde(default)]
+    pub words: Vec<TranscriptWord>,
 }
 
 /// Complete offline transcript associated with one recorded take.

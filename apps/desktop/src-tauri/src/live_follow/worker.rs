@@ -22,13 +22,16 @@ use tauri::{AppHandle, Emitter};
 use crate::bus_matrix_types::OutputMatrixStateDto;
 use crate::engine_bridge::DesktopEngine;
 use crate::live_follow::ffi::{ModelFiles, Recognizer};
-use crate::types::FullStateDto;
+use crate::types::{FullStateDto, TrackDto};
 
 /// Words in an unmatched utterance before the listener says the scene looks wrong.
 const MISMATCH_WORDS: usize = 6;
 const TICK: Duration = Duration::from_millis(100);
 const SPEC_REFRESH: Duration = Duration::from_secs(1);
 const DROPOUT_BACKOFF: Duration = Duration::from_secs(30);
+/// Below this (-66 dBFS) for `SILENT_FOR` nobody is talking into the mix.
+const SILENT_PEAK: f32 = 0.0005;
+const SILENT_FOR: Duration = Duration::from_secs(8);
 
 /// Payload of the `script-follow` event.
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -57,13 +60,20 @@ fn db_to_lin(db: f32) -> f32 {
 }
 
 /// Inputs that reach MIX L/R: patched, unmuted tracks with their MIX send on, at fader gain.
-/// Falls back to every patched armed track when nothing is sent to the mix.
+/// Falls back to every patched armed track when nothing is sent to the mix. The input the
+/// timecode comes in on is left out on every track: next to it no word can be understood.
 pub fn mix_taps(state: &FullStateDto, out: &OutputMatrixStateDto) -> Vec<MixTap> {
     let master = db_to_lin(out.master_mix_db);
+    let timecode = state
+        .tracks
+        .iter()
+        .find(|t| t.ltc_channel)
+        .and_then(|t| t.input_source);
+    let speech = |t: &TrackDto| !t.ltc_channel && t.input_source != timecode;
     let mut taps: Vec<MixTap> = state
         .tracks
         .iter()
-        .filter(|t| !t.mute)
+        .filter(|t| !t.mute && speech(t))
         .filter_map(|t| {
             let src = t.input_source?;
             let send = out.track_sends.iter().find(|s| s.index == t.index);
@@ -84,7 +94,7 @@ pub fn mix_taps(state: &FullStateDto, out: &OutputMatrixStateDto) -> Vec<MixTap>
         taps = state
             .tracks
             .iter()
-            .filter(|t| t.armed)
+            .filter(|t| t.armed && speech(t))
             .filter_map(|t| t.input_source.map(|source| MixTap { source, gain: 1.0 }))
             .collect();
     }
@@ -105,7 +115,7 @@ pub fn mixdown(interleaved: &[f32], channels: usize, taps: &[MixTap], out: &mut 
 }
 
 /// Run the calling thread below normal priority so audio and UI always win.
-fn lower_thread_priority() {
+pub(crate) fn lower_thread_priority() {
     #[cfg(target_os = "linux")]
     {
         // SAFETY: plain syscalls on the calling thread; a failure leaves the priority as is.
@@ -232,7 +242,7 @@ fn run(ctx: Ctx, lines: Vec<ScriptLine>, pack: LiveFollowPackStatus, flags: Flag
             return;
         }
     };
-    let mut follower = ScriptFollower::new(lines);
+    let mut follower = ScriptFollower::new(&ctx.scene, lines);
     ctx.emit("listening", None, "", None);
 
     let mut taps: Vec<MixTap> = Vec::new();
@@ -246,6 +256,8 @@ fn run(ctx: Ctx, lines: Vec<ScriptLine>, pack: LiveFollowPackStatus, flags: Flag
     let mut last_emitted: Option<(String, usize)> = None;
     let mut mono = Vec::new();
     let mut utterance_matched = false;
+    let mut last_sound = Instant::now();
+    let mut told_silent = false;
 
     while !flags.stop.load(Ordering::Relaxed) {
         std::thread::sleep(TICK);
@@ -293,10 +305,25 @@ fn run(ctx: Ctx, lines: Vec<ScriptLine>, pack: LiveFollowPackStatus, flags: Flag
             rec.reset();
             ctx.emit("listening", follower.position().as_ref(), "", None);
         }
+        mixdown(&data, ch, &taps, &mut mono);
+        if mono.iter().any(|s| s.abs() > SILENT_PEAK) {
+            last_sound = Instant::now();
+            if std::mem::take(&mut told_silent) {
+                ctx.emit("listening", follower.position().as_ref(), "", None);
+            }
+        } else if !told_silent && last_sound.elapsed() >= SILENT_FOR {
+            told_silent = true;
+            let msg = "No sound in the mix: check the inputs and the MIX sends";
+            ctx.emit(
+                "listening",
+                follower.position().as_ref(),
+                "",
+                Some(msg.into()),
+            );
+        }
         if data.is_empty() {
             continue;
         }
-        mixdown(&data, ch, &taps, &mut mono);
         rec.accept(sr, &mono);
 
         let text = rec.text();
@@ -316,7 +343,7 @@ fn run(ctx: Ctx, lines: Vec<ScriptLine>, pack: LiveFollowPackStatus, flags: Flag
                 && rr_intelligence::spoken_words(&last_text).len() >= MISMATCH_WORDS
             {
                 let msg = format!(
-                    "Hearing lines that aren't in scene {} - check the scene",
+                    "Hearing lines that are not in this script (scene {} is up)",
                     ctx.scene
                 );
                 ctx.emit(
@@ -356,5 +383,21 @@ mod tests {
         assert_eq!(out.len(), 2);
         assert!((out[0] - 0.5).abs() < 1e-6);
         assert!((out[1] - 1.0).abs() < 1e-6, "clamped");
+    }
+
+    /// Every input goes to the track of the same number unless somebody changes it, so a
+    /// timecode box on input 2 is on track 2 as well as on the timecode track.
+    #[test]
+    fn the_timecode_input_is_never_listened_to() {
+        let mut state = DesktopEngine::new().state;
+        let out = crate::audio_output::LiveAudioOutput::new(state.tracks.len()).snapshot();
+        for t in &mut state.tracks {
+            t.mute = false;
+            t.input_source = (t.index < 2).then_some(t.index);
+        }
+        let ltc = state.tracks.iter().position(|t| t.ltc_channel).unwrap();
+        state.tracks[ltc].input_source = Some(1);
+        let heard: Vec<usize> = mix_taps(&state, &out).iter().map(|t| t.source).collect();
+        assert_eq!(heard, [0]);
     }
 }
