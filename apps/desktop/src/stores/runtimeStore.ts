@@ -35,7 +35,7 @@ export const useRuntimeStore = create<RuntimeStoreState>((set, get) => ({
     latestVersion: null,
     releaseUrl: null,
     notesSummary: null,
-    message: 'Silent check runs only when online; never auto-downloads or auto-installs.',
+    message: 'Looks for a newer build and opens its download page. Nothing is installed by itself.',
   },
   whisperModels: DEFAULT_WHISPER_CATALOG,
   busyModelId: null,
@@ -79,11 +79,11 @@ export const useRuntimeStore = create<RuntimeStoreState>((set, get) => ({
       return {
         updateCheckEnabled: enabled,
         updateStatus: enabled
-          ? s.updateStatus
+          ? { ...s.updateStatus, status: 'idle', message: 'Allowed. Press CHECK FOR UPDATE.' }
           : {
               ...s.updateStatus,
               status: 'disabled',
-              message: 'Update check disabled (air-gapped cart mode).',
+              message: 'Off. This app does not ask the release page.',
             },
       };
     }),
@@ -98,7 +98,7 @@ export const useRuntimeStore = create<RuntimeStoreState>((set, get) => ({
           latestVersion: null,
           releaseUrl: null,
           notesSummary: null,
-          message: 'Update check disabled (air-gapped cart mode).',
+          message: 'Off. This app does not ask the release page.',
         },
       });
       return;

@@ -33,10 +33,15 @@ describe('Milestone 6 System, Portable Runtime, Updates & Whisper Models UI', ()
     expect(await screen.findByText(/STRICT STUDIO NDA \(PROJECT ONLY\)/i)).toBeInTheDocument();
 
     // Q27 Silent update check + Air-gapped disable
-    fireEvent.click(screen.getByRole('button', { name: 'CHECK NOW' }));
+    fireEvent.click(screen.getByRole('button', { name: 'CHECK FOR UPDATE' }));
     expect(await screen.findByText(/Up to date \(v0\.1\.0\)/i)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: /CHECK ON REQUEST/i }));
-    expect(screen.getByText(/Update check disabled/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'INTERNET CHECK: ALLOWED' }));
+    expect(screen.getByText(/does not ask the release page/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'CHECK FOR UPDATE' })).toBeDisabled();
+    // Switched on again: the key works and nothing says that it is off.
+    fireEvent.click(screen.getByRole('button', { name: 'INTERNET CHECK: OFF' }));
+    expect(screen.queryByText(/does not ask the release page/i)).toBeNull();
+    expect(screen.getByRole('button', { name: 'CHECK FOR UPDATE' })).toBeEnabled();
 
     // Q53 1-click Whisper model download & remove
     fireEvent.click(screen.getByRole('button', { name: 'Download base.en' }));

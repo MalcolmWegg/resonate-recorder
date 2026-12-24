@@ -326,6 +326,7 @@ Found with real clicks in the app (Linux and Windows):
 46. Settings and the quick start named ASIO, but the published Windows build has none.
 47. ASIO with an output on the same driver: blocks that came 4 to 8 ms late were taken for lost sound, and silence was put into a take that was complete (about 20 times a minute). ASIO now waits 2 s and counts whole blocks only.
 48. On a 1366 x 768 screen at 125 % the headphone level and DIM in the mixer were below the edge, out of reach.
+49. Next to CHECK NOW was a key CHECK ON REQUEST that looked like the update key and switched the check off. It is now INTERNET CHECK: ALLOWED / OFF, and CHECK FOR UPDATE is locked while it is off. (Builds up to v0.1.4-dev.14 ask GitHub for a page that does not exist; they can only be updated by hand.)
 
 **Asked for by Malcolm**
 - Space stops a take only with a double tap; one tap still records. F9 and Ctrl + Space stop with one press.

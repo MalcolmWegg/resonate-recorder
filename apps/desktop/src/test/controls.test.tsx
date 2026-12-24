@@ -190,7 +190,7 @@ describe('settings', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Remove base.en' }));
     expect(await screen.findByText(/the file is in use/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Remove base.en' })).toBeEnabled();
-    fireEvent.click(screen.getByRole('button', { name: 'CHECK NOW' }));
+    fireEvent.click(screen.getByRole('button', { name: 'CHECK FOR UPDATE' }));
     expect(await screen.findByText(/Update check failed/)).toBeInTheDocument();
   });
 

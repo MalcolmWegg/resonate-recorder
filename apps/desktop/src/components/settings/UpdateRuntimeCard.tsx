@@ -99,19 +99,21 @@ export function UpdateRuntimeCard() {
           <button
             type="button"
             onClick={toggleUpdateCheck}
+            aria-pressed={updateCheckEnabled}
+            title="Off: this app never asks the release page, and CHECK FOR UPDATE is locked"
             className={`hw-key px-2.5 min-h-[38px] text-[11px] ${
               updateCheckEnabled ? 'border-status-ok text-status-ok' : 'text-text-secondary'
             }`}
           >
-            {updateCheckEnabled ? 'CHECK ON REQUEST' : 'AIR-GAPPED: OFF'}
+            {updateCheckEnabled ? 'INTERNET CHECK: ALLOWED' : 'INTERNET CHECK: OFF'}
           </button>
           <button
             type="button"
             onClick={() => void runUpdateCheck()}
-            disabled={updateStatus.status === 'checking'}
+            disabled={!updateCheckEnabled || updateStatus.status === 'checking'}
             className="hw-key px-3 min-h-[38px] text-[11px]"
           >
-            {updateStatus.status === 'checking' ? 'CHECKING...' : 'CHECK NOW'}
+            {updateStatus.status === 'checking' ? 'CHECKING...' : 'CHECK FOR UPDATE'}
           </button>
         </div>
       </div>
