@@ -29,6 +29,7 @@ export const BACKEND_BANNER_CODES = [
   'CATCH_UP',
   'ROLL_LISTS',
   'AUTO_ROLL',
+  'WINDOW_BACK',
   'LTC_OUT',
   'HW_OUT',
   'TONE',

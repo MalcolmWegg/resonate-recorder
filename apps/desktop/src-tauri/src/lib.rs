@@ -56,6 +56,7 @@ pub mod transcribe_queue;
 pub mod types;
 pub mod update_install;
 pub mod waveform_popout_bridge;
+mod web_guard;
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -136,7 +137,7 @@ pub fn run() {
         }
     }
 
-    let builder = tauri::Builder::default()
+    let builder = web_guard::guard(tauri::Builder::default())
         .manage(SharedEngine(shared))
         .manage(live_follow::LiveFollowState::default())
         .manage(companion_bridge::SharedCompanionInfo(companion))
@@ -312,6 +313,11 @@ pub fn run() {
 
     match builder.build(tauri::generate_context!()) {
         Ok(app) => app.run(move |app, event| {
+            if let tauri::RunEvent::ExitRequested { api, .. } = &event {
+                if web_guard::is_building() {
+                    api.prevent_exit();
+                }
+            }
             if let tauri::RunEvent::Exit = event {
                 let engine = Arc::clone(&app.state::<SharedEngine>().0);
                 persistence_bridge::save_later(move || cart_setup::save_now(&engine));

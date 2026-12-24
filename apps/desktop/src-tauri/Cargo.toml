@@ -31,11 +31,17 @@ rtrb = "0.3"
 libloading = "0.8"
 time = { version = "0.3", features = ["local-offset", "macros"] }
 
+# The one Tauri uses: brings a window back whose own process has died.
+[target.'cfg(target_os = "linux")'.dependencies]
+webkit2gtk = { version = "3.1", features = ["v2_20"] }
+
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.59", features = ["Win32_Devices_DeviceAndDriverInstallation", "Win32_Devices_Properties", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_System_Diagnostics_Debug", "Win32_System_Diagnostics_Etw", "Win32_System_IO", "Win32_System_Ioctl", "Win32_System_Performance", "Win32_System_Power", "Win32_System_ProcessStatus", "Win32_System_Registry", "Win32_System_Threading", "Win32_System_Time", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+# The one Tauri uses, as above.
+webview2-com = "0.39"
 # The one cpal uses; also tries the drivers out.
 asio-sys = { version = "0.2", optional = true }
 

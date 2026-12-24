@@ -2912,6 +2912,8 @@ dependencies = [
  "tauri",
  "tauri-build",
  "time",
+ "webkit2gtk",
+ "webview2-com",
  "windows-sys 0.59.0",
 ]
 
