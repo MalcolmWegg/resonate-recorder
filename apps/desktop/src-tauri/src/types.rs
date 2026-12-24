@@ -89,6 +89,15 @@ pub struct DriveDto {
     pub verified_count: usize,
 }
 
+/// How the computer is powered, on one that has a battery (or a UPS it can read).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PowerDto {
+    pub on_battery: bool,
+    pub percent: Option<u8>,
+    pub minutes_left: Option<u32>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MonitorDto {
@@ -173,6 +182,9 @@ pub struct FullStateDto {
     pub wild_armed: bool,
     pub prep_mode: bool,
     pub drives: Vec<DriveDto>,
+    /// `None` = no battery.
+    #[serde(default)]
+    pub power: Option<PowerDto>,
     pub tracks: Vec<TrackDto>,
     pub takes: Vec<TakeDto>,
     pub monitor: MonitorDto,

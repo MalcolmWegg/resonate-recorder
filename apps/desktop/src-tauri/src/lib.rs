@@ -30,6 +30,7 @@ pub mod monitor_commands;
 pub mod output_resume;
 pub mod persistence_bridge;
 pub mod playback_bridge;
+mod power_watch;
 pub mod recorder_bridge;
 pub mod recorder_meta;
 pub mod report_bridge;
@@ -157,6 +158,7 @@ pub fn run() {
             );
             cart_setup::keep_saved(Arc::clone(&restore_engine), settings.cart.clone());
             drive_space::watch(Arc::clone(&restore_engine));
+            power_watch::watch(Arc::clone(&restore_engine));
             let front = app.handle().clone();
             let sound = Arc::clone(&emitter_engine);
             std::thread::spawn(move || loop {

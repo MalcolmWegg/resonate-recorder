@@ -53,7 +53,7 @@ pub fn build_bwf_metadata(
         time::OffsetDateTime::now_utc() - time::Duration::seconds(i64::from(params.pre_roll_secs));
     let (date_str, time_str) = date_time_strings_at(began, params.utc_offset_secs);
     // TimeReference is set once the exact first-sample position is known
-    // (`DiskRecorder::set_time_reference`), see `DesktopEngine::start_record`.
+    // (`DiskRecorder::set_start`), see `DesktopEngine::start_record`.
     let mut bext = BextChunk {
         origination_date: date_str,
         origination_time: time_str,

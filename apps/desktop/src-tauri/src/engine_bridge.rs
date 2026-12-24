@@ -67,6 +67,8 @@ pub struct DesktopEngine {
     pub(crate) allow_offline_record: bool,
     /// The installer of a newer build is taking over: no take may start any more.
     pub(crate) installing_update: bool,
+    /// The power supply was connected at some time since the start.
+    pub(crate) had_mains: bool,
     rec_sample_rate: u32,
     rec_drop_base: u64,
     pub(crate) last_take_seq: u64,
@@ -120,6 +122,7 @@ impl DesktopEngine {
                 wild_armed: false,
                 prep_mode: false,
                 drives: Vec::new(),
+                power: None,
                 tracks: build_default_tracks(DEFAULT_TRACK_COUNT),
                 takes: Vec::new(),
                 monitor: build_default_monitor(),
@@ -152,6 +155,7 @@ impl DesktopEngine {
             rec_live: false,
             allow_offline_record: false,
             installing_update: false,
+            had_mains: false,
             rec_sample_rate: 48_000,
             rec_drop_base: 0,
             last_take_seq: 0,
@@ -498,7 +502,7 @@ impl DesktopEngine {
         let feed = self.recorder.start(params)?;
         let rate = parse_frame_rate(&self.state.fps);
 
-        let time_reference = if live.is_some() {
+        let (time_reference, pre_roll) = if live.is_some() {
             let pre = u32::from(self.state.pre_roll_secs);
             self.audio.live_dsp.set_frame_rate(rate);
             let Some(info) = self.audio.attach_record(feed, pre) else {
@@ -517,13 +521,14 @@ impl DesktopEngine {
                 self.clear_banner(BANNER_PREROLL_SHORT);
             }
             self.update_tc();
-            self.tc.take_started(info.start_abs_frame)
+            let time = self.tc.take_started(info.start_abs_frame);
+            (time, info.preroll_frames)
         } else {
             self.recorder.keep_feed(feed);
             let now_abs = self.audio.live_dsp.abs_frames();
-            self.tc.take_started(now_abs)
+            (self.tc.take_started(now_abs), 0)
         };
-        self.recorder.set_time_reference(time_reference);
+        self.recorder.set_start(time_reference, pre_roll);
 
         self.rec_live = live.is_some();
         self.rec_sample_rate = sample_rate;
@@ -535,6 +540,7 @@ impl DesktopEngine {
         self.rec_start_tc = samples_to_tc_str(time_reference, rate, sample_rate);
         self.clear_banner(BANNER_TAKE_RECOVERED);
         self.clear_banner("SETTINGS");
+        self.clear_banner(crate::power_watch::BANNER_POWER_CLOSED);
         self.open_journal();
         self.state.transport = UiTransportState::Recording;
         self.clear_banner("CLOSE_GUARD");

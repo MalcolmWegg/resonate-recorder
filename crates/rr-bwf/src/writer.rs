@@ -174,6 +174,19 @@ impl BwfWriter {
         self.flush_header()
     }
 
+    /// The exact position of the first sample, and where in the file REC was pressed. The marker
+    /// needs its place in the header from the start ([`WriterConfig::cues`]); a file without one
+    /// gets none.
+    pub fn set_start(&mut self, samples_since_midnight: u64, rec_pressed_at: u32) -> Result<()> {
+        if let Some(point) = self.cues.as_mut().and_then(|c| c.points.first_mut()) {
+            point.sample_offset = rec_pressed_at;
+        }
+        if let Some(cues) = &self.cues {
+            self.meta_encoded.cue_body = Some(cues.to_cue_bytes()?);
+        }
+        self.set_time_reference(samples_since_midnight)
+    }
+
     /// Current BEXT `TimeReference`.
     pub fn time_reference(&self) -> u64 {
         self.bext.time_reference

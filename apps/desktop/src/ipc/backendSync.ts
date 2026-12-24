@@ -113,6 +113,7 @@ export function applySnapshot(snap: FullStateSnapshot): void {
     applyMonitorSnapshot(snap.monitor);
     useTakesStore.getState().setTakes(snap.takes);
     useDiagnosticsStore.getState().setDrives(snap.drives);
+    useDiagnosticsStore.getState().setPower(snap.power ?? null);
     applyBackendBanners(snap.banners);
     // Recording may have been stopped elsewhere (hotkey, companion, pedal): drop the close guard.
     if (snap.transport !== 'recording') useTransportStore.getState().dismissBanner('CLOSE_GUARD');

@@ -42,7 +42,7 @@ fn broken(dir: &Path) {
 
 fn roll(rec: &mut DiskRecorder, blocks: usize) {
     let feed = rec.start(params()).expect("rolls");
-    rec.set_time_reference(4_800_000);
+    rec.set_start(4_800_000, 0);
     rec.keep_feed(feed);
     for _ in 0..blocks {
         rec.try_push_frames(vec![0.1; 2 * 4_800]);
@@ -259,5 +259,39 @@ fn the_backup_cannot_be_the_recording_folder() {
     assert_eq!(rec.storage_paths().primary_dir, before.primary_dir);
     let inside = rec.set_storage_paths(name(&one), Some(name(&one.join("backup"))));
     assert!(inside.is_ok(), "a folder inside it is another folder");
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// Where the marker of a file is, and what it says.
+fn marker(path: &str) -> Option<(u32, Option<String>)> {
+    let cues = rr_bwf::read_metadata(path).expect("meta").cues?;
+    let point = cues.points.first()?;
+    Some((point.sample_offset, point.label.clone()))
+}
+
+#[test]
+fn a_marker_shows_where_rec_was_pressed() {
+    let (mut rec, base) = recorder("marker");
+    let mut with_pre_roll = params();
+    with_pre_roll.pre_roll_secs = 5;
+    let feed = rec.start(with_pre_roll).expect("rolls");
+    // Only 1.5 s were there, and a bit: the marker follows the sound, not the setting.
+    rec.set_start(4_800_000, 72_013);
+    rec.keep_feed(feed);
+    for _ in 0..20 {
+        rec.try_push_frames(vec![0.1; 2 * 4_800]);
+    }
+    let s = stop(&mut rec);
+    let there = Some((72_013, Some("REC START".to_owned())));
+    assert_eq!(marker(&s.file_path), there);
+    assert_eq!(marker(&s.backup_path.expect("backup")), there);
+    let meta = rr_bwf::read_metadata(&s.file_path).expect("meta");
+    assert_eq!(meta.bext.map(|b| b.time_reference), Some(4_800_000));
+    assert_eq!(s.frames_written, 20 * 4_800);
+
+    // Without a pre-roll REC is where the file begins: no marker.
+    roll(&mut rec, 1);
+    let s = stop(&mut rec);
+    assert_eq!(marker(&s.file_path), None);
     let _ = std::fs::remove_dir_all(&base);
 }

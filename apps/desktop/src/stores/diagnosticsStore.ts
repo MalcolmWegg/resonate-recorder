@@ -4,10 +4,11 @@ import { createInitialSnapshot, generateLocalPreflight } from '../ipc/virtualSim
 import { stopAllSamplePads } from '../ipc/playbackAudioEngine';
 import { cueHasAudio, playCue, stopCue } from '../ipc/showPlayer';
 import type { DpcSeverity } from '../ipc/meterTypes';
-import type { DriveInfo, PreflightReport, SamplePadItem, ShowCueItem } from '../ipc/types';
+import type { DriveInfo, PowerInfo, PreflightReport, SamplePadItem, ShowCueItem } from '../ipc/types';
 
 interface DiagnosticsStoreState {
   drives: DriveInfo[];
+  power: PowerInfo | null;
   dpcPeakUs: number;
   dpcP99Us: number;
   dpcSeverity: DpcSeverity;
@@ -31,6 +32,7 @@ interface DiagnosticsStoreState {
   tapTimestamps: number[];
   samplePads: SamplePadItem[];
   setDrives: (drives: DriveInfo[]) => void;
+  setPower: (power: PowerInfo | null) => void;
   safeEjectDrive: (driveId: string) => void;
   runCatchUpSync: () => void;
   setPreflight: (report: PreflightReport) => void;
@@ -91,6 +93,7 @@ function restartPlayer(get: Get, posSec: number): boolean {
 export const useDiagnosticsStore = create<DiagnosticsStoreState>((set, get) => ({
   // Desktop app: drives & DPC come from the backend only (no demo values).
   drives: !isDemo() ? [] : initial.drives,
+  power: null,
   dpcPeakUs: !isDemo() ? 0 : initial.dpcPeakUs,
   dpcP99Us: !isDemo() ? 0 : initial.dpcP99Us,
   dpcSeverity: !isDemo() ? 'NONE' : initial.dpcSeverity,
@@ -113,6 +116,7 @@ export const useDiagnosticsStore = create<DiagnosticsStoreState>((set, get) => (
   tapTimestamps: [],
   samplePads: EMPTY_PADS,
   setDrives: (drives) => set({ drives }),
+  setPower: (power) => set({ power }),
   safeEjectDrive: (driveId) =>
     set((s) => ({
       drives: s.drives.map((d) =>

@@ -23,7 +23,8 @@ enum Msg {
     Audio(Arc<Vec<f32>>),
     /// Frames nobody had room for.
     Silence(u64),
-    TimeReference(u64),
+    /// Time of the first sample, and the frames that come before REC.
+    Start(u64, u32),
     End,
 }
 
@@ -142,8 +143,9 @@ pub struct DriveWriter {
 }
 
 impl DriveWriter {
-    pub fn set_time_reference(&self, samples: u64) {
-        let _ = self.tx.send(Msg::TimeReference(samples));
+    /// The time of the first sample, and how many frames of pre-roll come before REC.
+    pub fn set_start(&self, time_reference: u64, pre_roll: u32) {
+        let _ = self.tx.send(Msg::Start(time_reference, pre_roll));
     }
     /// Close the file once everything handed over so far is in it.
     pub fn end(&self) {
@@ -263,7 +265,7 @@ fn write_until_end(
                 }
                 r.map(|()| frames)
             }
-            Ok(Msg::TimeReference(t)) => file.set_time_reference(t).map(|()| 0),
+            Ok(Msg::Start(time, pre_roll)) => file.set_start(time, pre_roll).map(|()| 0),
             Ok(Msg::End) | Err(_) => break Ok(()),
         };
         match wrote {

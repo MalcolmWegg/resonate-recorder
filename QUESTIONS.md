@@ -41,13 +41,13 @@ When Malcolm answers a question, change `[OPEN]` to `[ANSWERED]`, record the dec
   2. Move it on every drive, as the spec says.
 - **Temporary Action Taken:** Option 1; the documents say so.
 
-### [OPEN] Q-20261223-04 — WAV `cue ` marker where REC was pressed
+### [ANSWERED] Q-20261223-04 — WAV `cue ` marker where REC was pressed
 - **Milestone / Crate:** Hardening (`rr-bwf`, recorder)
 - **Context:** Q9 asks for a marker at the end of the pre-roll. `rr-bwf` can write it, the recorder never did. It changes the header of every file, so it wants one check in the editors you deliver to.
 - **Options:**
   1. **(Recommended)** Write it, after one test file has been opened in Resolve, Avid, Premiere and REAPER.
   2. Leave it out; the pre-roll length is known from the settings.
-- **Temporary Action Taken:** None; not written, and the quick start says so.
+- **Decision (Malcolm, 2026-12-24):** Write it, checked with `mediainfo` and `ffprobe`. Done. Still worth one look in Resolve, Avid, Premiere and REAPER before a job.
 
 ### [OPEN] Q-20261223-05 — Is the voice slate recorded?
 - **Milestone / Crate:** Hardening (`apps/desktop`, SLATE)
@@ -136,6 +136,14 @@ When Malcolm answers a question, change `[OPEN]` to `[ANSWERED]`, record the dec
   1. **(Recommended)** Use the GPLv3 SDK for the public build, and switch it on in the release workflow after a test with a real ASIO interface.
   2. Leave it out.
 - **Decision (Malcolm, 2026-12-24):** ASIO is part of the app: option 1, without waiting for the test with a real interface. Still open: Steinberg's own agreement before a commercial licence is sold.
+
+### [OPEN] Q-20261224-04 — A take when the battery is empty
+- **Milestone / Crate:** Hardening (`apps/desktop`, power)
+- **Context:** Windows puts the computer to sleep by itself when the battery is almost empty (5 % as a rule). A take that is still open then may never be closed properly.
+- **Options:**
+  1. **(Recommended)** Roll until the very moment Windows goes to sleep, then close the take. Nothing is lost before that. Closing the lid or pressing Sleep with more than 15 % left keeps the take rolling, as before.
+  2. Close the take earlier, at a fixed level such as 7 %.
+- **Temporary Action Taken:** Option 1. On Linux nothing tells the app in time; there the file is secured every second and repaired at the next start.
 
 ### [ANSWERED] Q-20261224-03 — More against stutter and bad ASIO drivers
 - **Milestone / Crate:** Hardening (`rr-diagnostics`, `apps/desktop`)

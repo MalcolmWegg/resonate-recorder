@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { getLatestMeterFrame } from '../../ipc/meterBus';
 
-export function DpcTelemetryPill() {
+export function DpcTelemetryPill({ compact = false }: { compact?: boolean }) {
   const [snap, setSnap] = useState(() => {
     const f = getLatestMeterFrame();
     return { peak: f.dpcPeakUs, p99: f.dpcP99Us, sev: f.dpcSeverity };
@@ -27,10 +27,10 @@ export function DpcTelemetryPill() {
   return (
     <div
       className={`flex items-center gap-1.5 border px-2 py-1 bg-bg-inset font-mono text-[11px] tabular-nums ${color}`}
-      title="Real-time audio callback DPC/ISR jitter (P99 / Peak)"
+      title={`Real-time audio callback DPC/ISR jitter (P99 / Peak): ${snap.p99} / ${snap.peak} µs`}
     >
       <span className="inline-block w-2 h-2 bg-current" />
-      <span>DPC {snap.sev === 'NONE' ? '--' : `${snap.p99}µs`}</span>
+      <span>{compact ? 'DPC' : `DPC ${snap.sev === 'NONE' ? '--' : `${snap.p99}µs`}`}</span>
     </div>
   );
 }

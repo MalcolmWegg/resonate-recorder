@@ -17,7 +17,7 @@ function formatEstimatedHours(freeGb: number, armedTracks: number, sampleRate: n
 }
 
 /** Q106: Top-Bar Drive Pills with real free GB, estimated recording hours at current rate/tracks, and green/amber/red fill bar. */
-export function DriveStatusPills() {
+export function DriveStatusPills({ compact = false }: { compact?: boolean }) {
   const drives = useDiagnosticsStore((s) => s.drives);
   const armedCount = useTracksStore((s) => s.tracks.filter((t) => t.armed && !t.ltcChannel).length);
   const sampleRate = useTransportStore((s) => s.sampleRate);
@@ -54,8 +54,8 @@ export function DriveStatusPills() {
             title={`${d.role}: ${d.label} (${d.path}) • ${d.freeGb.toFixed(0)} GB free • ~${est.label} @ ${armedCount}ch ${sampleRate / 1000}kHz/${bitDepth}b`}
           >
             <div className="flex items-center gap-1.5">
-              <span className="font-semibold">{d.role === 'PRIMARY' ? 'DRV A' : 'DRV B'}</span>
-              <span className="text-text-primary">{Math.round(d.freeGb)}GB</span>
+              <span className="font-semibold">{`${compact ? '' : 'DRV '}${d.role === 'PRIMARY' ? 'A' : 'B'}`}</span>
+              {!compact && <span className="text-text-primary">{Math.round(d.freeGb)}GB</span>}
               <span className="text-text-secondary">{d.status === 'EJECTED' ? 'EJECTED' : est.label}</span>
             </div>
             <div className="w-full h-[3px] bg-bg-base mt-0.5 overflow-hidden">

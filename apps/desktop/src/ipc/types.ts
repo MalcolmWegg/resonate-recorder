@@ -82,6 +82,13 @@ export interface DriveInfo {
   verifiedCount: number;
 }
 
+/** null = a computer without a battery. */
+export interface PowerInfo {
+  onBattery: boolean;
+  percent: number | null;
+  minutesLeft: number | null;
+}
+
 export interface MonitorState {
   outputMode: 'DEDICATED_OUT' | 'DVS_MONITOR' | 'HEADPHONE_MIX';
   source: 'MIX_LR' | 'SOLO' | 'PFL' | 'PLAYBACK';
@@ -121,6 +128,7 @@ export interface FullStateSnapshot extends TcReadout, TcSettingsFields {
   wildArmed: boolean;
   prepMode: boolean;
   drives: DriveInfo[];
+  power?: PowerInfo | null;
   tracks: TrackInfo[];
   takes: TakeEntry[];
   monitor: MonitorState;

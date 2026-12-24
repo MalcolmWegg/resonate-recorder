@@ -348,9 +348,12 @@ Found by a search through the code (after 0.1.5, never released unless it says s
 64. SRT could be pressed for a take without a transcript.
 65. The faders scrolled the page on a touch screen.
 66. The pre-flight check named a problem without saying what to do about it.
+67. The title bar ran over itself on a small screen (1366 x 768 at 125 %, with two drives already at 100 %). The names give way now; drives, battery and alarms stay.
 
 **Asked for by Malcolm**
 - After 0.1.5: **FIND WHAT STUTTERS** in REPORTS & DPC (Windows). It asks for administrator rights, measures for a moment, and names the driver that holds the computer up longest, with advice. Not possible while recording. Only a helper runs as administrator, never the recorder.
+- After 0.1.5: **a marker `REC START`** in the file where REC was pressed, when there is a pre-roll. On the exact sample, on every drive, kept when notes are changed.
+- After 0.1.5: **battery in the title bar**, only on a computer that has one (a UPS that Windows can read counts too). Red alarm when the supply goes, at 25 % and at 10 %. When Windows goes to sleep because the battery is empty, the take is closed first.
 - After 0.1.5: **INSTALL UPDATE** in Settings. After a second press the app fetches the installer from the release page, checks size and SHA-256, starts it, closes, and is opened again by it. Refused while recording, and no take can start once the installer is about to run. Copies that were not installed (portable, Linux, macOS) still get the download page.
 - After 0.1.5: **ASIO in the Windows installers** (SDK 2.3.5 under the GPLv3).
 - After 0.1.5: **1-9 in SHOW CUES are nine places in the chosen song**, as in RECORDED TAKES. They belong to the file, not to its number in the list.
@@ -380,6 +383,9 @@ Found by a search through the code (after 0.1.5, never released unless it says s
 - Two made-up ASIO drivers, one that crashes and one that never answers: the build before ended (exit code 0xC0000005) when it listed the devices; the new one goes on, names both, and records with FlexASIO and through Windows. If the bad one comes first in Windows' list, the good one behind it cannot be used until the bad one is gone, and the app says so.
 - The build with ASIO on a computer without any ASIO driver, and with one whose file is missing: starts, lists the Windows devices, records.
 - Items 52-66 and FIND WHAT STUTTERS, on Windows (virtual machine, build with ASIO): stutter finder 18/18, places in a song and keys 35/35, ASIO 5/5, playback and pre-flight 20/20. Not tried: an ASIO driver that really is slow, and a real touch screen.
+- Marker: on Linux with real keys, 5 and 10 s pre-roll, and none; `mediainfo` and `ffprobe` read it. Not looked at in Resolve, Avid, Premiere or REAPER.
+- Battery, with a made-up battery in the Windows machine and one in the Linux machine: supply gone, 20 %, supply back, on the screen and as an alarm. Windows went to sleep by itself with the battery empty in the middle of a take: the take had been closed first and read back whole, and REC worked after waking up. Windows 10/10, Linux 14/14 with the marker. The only miss was in the test itself: Windows looks at its battery only every one to two minutes there. Not tried on a real laptop.
+- Title bar with two drives and a battery at 1024, 1093, 1280, 1366 and 1600 px: 5/5.
 - The ASIO build of the release workflow (Microsoft's compiler) has not run yet; the tests above are with the cross-compiled one.
 - Known limit: an ASIO driver that crashes in the middle of a take still ends the app. The take is repaired at the next start. Only recording in a process of its own would prevent that.
 - Not tested: a real interface, a real timecode box, Dante Virtual Soundcard, a real ASIO driver, macOS.

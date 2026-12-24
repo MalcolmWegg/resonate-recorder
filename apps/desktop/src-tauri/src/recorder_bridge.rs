@@ -5,7 +5,7 @@
 //! Every failure is surfaced through [`RecorderStatus`] so the UI can raise banners while the
 //! take is still rolling.
 
-use rr_bwf::{sanitize_component, SampleFormat, WavFormat, WriterConfig};
+use rr_bwf::{sanitize_component, CueChunk, SampleFormat, WavFormat, WriterConfig};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -289,12 +289,14 @@ impl DiskRecorder {
         self.active.as_ref().map(|a| Arc::clone(&a.status))
     }
 
-    /// Set the BEXT `TimeReference` of the active take (applied by the drives' own threads).
-    pub fn set_time_reference(&mut self, samples_since_midnight: u64) {
+    /// Set the BEXT `TimeReference` of the active take and the marker at the end of its pre-roll
+    /// (applied by the drives' own threads).
+    pub fn set_start(&mut self, samples_since_midnight: u64, pre_roll_frames: u64) {
+        let pre_roll = u32::try_from(pre_roll_frames).unwrap_or(0);
         if let Some(ref mut a) = self.active {
             a.time_reference = samples_since_midnight;
             for d in [&a.main, &a.backup].into_iter().flatten() {
-                d.set_time_reference(samples_since_midnight);
+                d.set_start(samples_since_midnight, pre_roll);
             }
         }
     }
@@ -322,6 +324,9 @@ impl DiskRecorder {
         // Forced onto the drive every second, so a power cut costs no more than that. Slow drives
         // only hold up their own thread.
         config.flush_interval_secs = 1;
+        // "REC START" where REC was pressed. `set_start` puts it on the exact frame.
+        config.cues = (params.pre_roll_secs > 0)
+            .then(|| CueChunk::pre_roll_marker(u32::from(params.pre_roll_secs) * sample_rate));
         let sources: Vec<usize> = params.armed_tracks.iter().map(|t| t.3).collect();
         let map = ChannelMap::new(
             params.input_channels,

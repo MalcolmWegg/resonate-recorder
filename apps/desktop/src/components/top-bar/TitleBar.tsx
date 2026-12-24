@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useMinWidth } from '../../hooks/useMinWidth';
 import type { ActiveView, UiScale } from '../../ipc/types';
 import { useIntelligenceStore } from '../../stores/intelligenceStore';
 import { useLayoutStore } from '../../stores/layoutStore';
@@ -6,14 +7,15 @@ import { useSlateStore } from '../../stores/slateStore';
 import { useTransportStore } from '../../stores/transportStore';
 import { DpcTelemetryPill } from './DpcTelemetryPill';
 import { DriveStatusPills } from './DriveStatusPills';
+import { PowerPill } from './PowerPill';
 
-const VIEWS: Array<{ id: ActiveView; label: string }> = [
+const VIEWS: Array<{ id: ActiveView; label: string; short?: string }> = [
   { id: 'cart', label: 'CART' },
   { id: 'mixer', label: 'MIXER' },
   { id: 'sides', label: 'SCRIPT' },
-  { id: 'patchbay', label: 'I/O MATRIX' },
+  { id: 'patchbay', label: 'I/O MATRIX', short: 'I/O' },
   { id: 'playback', label: 'PLAYBACK' },
-  { id: 'reports', label: 'REPORTS & DPC' },
+  { id: 'reports', label: 'REPORTS & DPC', short: 'REPORTS' },
   { id: 'settings', label: 'SETTINGS' },
 ];
 
@@ -21,6 +23,9 @@ const SCALES: UiScale[] = [85, 100, 115, 130];
 
 export function TitleBar() {
   const [menuOpen, setMenuOpen] = useState(false);
+  // On a small screen the names give way, so that the drives, the battery and the alarms stay.
+  const roomy = useMinWidth(1536);
+  const compact = !useMinWidth(1280);
   const project = useSlateStore((s) => s.project);
   const { sampleRate, bitDepth } = useTransportStore();
   const {
@@ -36,6 +41,8 @@ export function TitleBar() {
   } = useLayoutStore();
   const { sidesDrawerOpen, toggleSidesDrawer } = useIntelligenceStore();
 
+  const keyPad = compact ? 'px-1.5' : 'px-2';
+
   const cycleScale = () => {
     const next = SCALES[(SCALES.indexOf(uiScale) + 1) % SCALES.length];
     setUiScale(next);
@@ -46,12 +53,16 @@ export function TitleBar() {
       <div className="flex items-center gap-2 min-w-0">
         <div className="flex items-center gap-1.5 pr-2 border-r border-border-hard">
           <span className="inline-block w-2.5 h-2.5 bg-status-rec" />
-          <span className="font-mono text-xs font-bold tracking-wider uppercase text-text-primary">
-            RESONATE
-          </span>
-          <span className="font-mono text-[11px] text-text-secondary truncate max-w-[110px]">
-            {project}
-          </span>
+          {!compact && (
+            <span className="font-mono text-xs font-bold tracking-wider uppercase text-text-primary">
+              RESONATE
+            </span>
+          )}
+          {roomy && (
+            <span className="font-mono text-[11px] text-text-secondary truncate max-w-[110px]">
+              {project}
+            </span>
+          )}
         </div>
 
         <nav className="flex items-center gap-1" aria-label="Primary Views">
@@ -62,18 +73,20 @@ export function TitleBar() {
                 key={v.id}
                 type="button"
                 onClick={() => setActiveView(v.id)}
-                className={`hw-key px-2.5 min-h-[32px] text-[11px] ${
+                title={v.label}
+                aria-label={v.label}
+                className={`hw-key ${keyPad} min-h-[32px] text-[11px] ${
                   active ? 'border-border-active text-border-active bg-bg-inset' : 'text-text-secondary'
                 }`}
               >
-                {v.label}
+                {compact ? (v.short ?? v.label) : v.label}
               </button>
             );
           })}
           <button
             type="button"
             onClick={toggleSidesDrawer}
-            className={`hw-key px-2.5 min-h-[32px] text-[11px] ${
+            className={`hw-key ${keyPad} min-h-[32px] text-[11px] ${
               sidesDrawerOpen
                 ? 'border-status-accent text-status-accent bg-bg-inset'
                 : 'text-text-secondary'
@@ -86,11 +99,14 @@ export function TitleBar() {
       </div>
 
       <div className="flex items-center gap-1.5 flex-shrink-0 relative">
-        <span className="hidden xl:inline font-mono text-[11px] text-text-secondary tabular-nums px-1">
-          {sampleRate / 1000}kHz/{bitDepth}b
-        </span>
-        <DpcTelemetryPill />
-        <DriveStatusPills />
+        {roomy && (
+          <span className="font-mono text-[11px] text-text-secondary tabular-nums px-1">
+            {sampleRate / 1000}kHz/{bitDepth}b
+          </span>
+        )}
+        <DpcTelemetryPill compact={compact} />
+        <DriveStatusPills compact={compact} />
+        <PowerPill />
         <button
           type="button"
           onClick={toggleTheme}

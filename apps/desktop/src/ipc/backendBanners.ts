@@ -23,6 +23,8 @@ export const BACKEND_BANNER_CODES = [
   'DRIVE_GONE',
   'DRIVE_SPACE',
   'DRIVE_SLOW',
+  'POWER',
+  'POWER_CLOSED',
   'TAKE_LOG',
   'LTC_OUT',
   'HW_OUT',

@@ -12,3 +12,6 @@ if (typeof HTMLCanvasElement !== 'undefined') {
 if (typeof window !== 'undefined' && !window.PointerEvent) {
   window.PointerEvent = class extends MouseEvent {} as unknown as typeof PointerEvent;
 }
+
+// A cart screen; jsdom would be 1024 wide.
+if (typeof window !== 'undefined') window.innerWidth = 1600;
