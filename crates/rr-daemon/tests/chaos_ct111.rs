@@ -42,7 +42,7 @@ fn ct111_b_backup_disconnect_enospc_and_catchup() {
             ..VirtualBackendConfig::default()
         });
         let mut cfg = EngineConfig::default_64ch(primary.clone(), Some(backup.clone()));
-        cfg.pre_roll_secs = 0;
+        cfg.pre_roll_secs = 1; // what came before REC counts too, however late REC is
         cfg.queue_capacity_bytes = 32 * 1024 * 1024;
         cfg.backup_fault = DriveFaultInjection::DisconnectAtFrame(4_096);
 
@@ -50,9 +50,11 @@ fn ct111_b_backup_disconnect_enospc_and_catchup() {
         engine
             .start_recording(Timecode::validated(2, 0, 0, 0, FrameRate::Fps23_976).unwrap())
             .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(60);
         while engine.stream_is_running()
             || engine.state_snapshot().frames_recorded < expected_frames
         {
+            assert!(Instant::now() < deadline, "CT-111-B timed out");
             engine.tick().unwrap();
             std::thread::sleep(Duration::from_millis(1));
         }
@@ -88,7 +90,7 @@ fn ct111_b_backup_disconnect_enospc_and_catchup() {
             ..VirtualBackendConfig::default()
         });
         let mut cfg = EngineConfig::default_64ch(primary.clone(), Some(backup.clone()));
-        cfg.pre_roll_secs = 0;
+        cfg.pre_roll_secs = 1; // what came before REC counts too, however late REC is
         cfg.queue_capacity_bytes = 32 * 1024 * 1024;
         cfg.backup_fault = DriveFaultInjection::EnospcAtBytes(200 * 1024);
 
@@ -96,9 +98,11 @@ fn ct111_b_backup_disconnect_enospc_and_catchup() {
         engine
             .start_recording(Timecode::validated(3, 0, 0, 0, FrameRate::Fps23_976).unwrap())
             .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(60);
         while engine.stream_is_running()
             || engine.state_snapshot().frames_recorded < expected_frames
         {
+            assert!(Instant::now() < deadline, "CT-111-B timed out");
             engine.tick().unwrap();
             std::thread::sleep(Duration::from_millis(1));
         }
@@ -237,7 +241,7 @@ fn ct111_d_rt_callback_jitter_dpc_spike_injection() {
     });
 
     let mut cfg = EngineConfig::default_64ch(primary.clone(), None);
-    cfg.pre_roll_secs = 0;
+    cfg.pre_roll_secs = 1; // as above
     cfg.queue_capacity_bytes = 32 * 1024 * 1024;
 
     let mut engine = DaemonEngine::open(cfg, &backend, None, true).unwrap();

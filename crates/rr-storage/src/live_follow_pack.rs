@@ -175,32 +175,47 @@ fn sha256_file(path: &Path) -> Result<String> {
         .collect())
 }
 
+/// Is it worth trying again after `curl` ended like this? Not when the file is not there.
+fn may_pass(code: Option<i32>, said: &str) -> bool {
+    match code {
+        // No name, no connection, cut off, too slow, no secure connection, nothing came.
+        Some(5 | 6 | 7 | 18 | 28 | 35 | 52 | 55 | 56 | 92) => true,
+        // The server answered with an error: busy or broken for the moment.
+        Some(22) => ["error: 5", "error: 408", "error: 429"]
+            .iter()
+            .any(|e| said.contains(e)),
+        _ => false,
+    }
+}
+
 /// Download `url` to `dest` through a `.part` file, accepting it only on an exact SHA-256.
 fn download_verified(url: &str, dest: &Path, sha256: &str) -> Result<()> {
     let part = dest.with_extension("part");
-    let out = curl()
-        .args(["--fail", "--location", "--silent", "--show-error"])
-        // Give up when nothing has come for half a minute, but not on the first hiccup.
-        .args([
-            "--retry",
-            "3",
-            "--speed-limit",
-            "1000",
-            "--speed-time",
-            "30",
-        ])
-        .args(["--connect-timeout", "15", "--max-filesize"])
-        .arg(MAX_DOWNLOAD_BYTES.to_string())
-        .arg("--output")
-        .arg(&part)
-        .arg(url)
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .output()?;
-    if !out.status.success() {
+    // Not with curl's own `--retry`: the curl of Windows 11 (8.14.1) then reports success after
+    // a failed download.
+    let mut waits = [1, 2, 4].into_iter();
+    loop {
+        let out = curl()
+            .args(["--fail", "--location", "--silent", "--show-error"])
+            // Give up when nothing has come for half a minute.
+            .args(["--speed-limit", "1000", "--speed-time", "30"])
+            .args(["--connect-timeout", "15", "--max-filesize"])
+            .arg(MAX_DOWNLOAD_BYTES.to_string())
+            .arg("--output")
+            .arg(&part)
+            .arg(url)
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .output()?;
+        if out.status.success() {
+            break;
+        }
         let _ = fs::remove_file(&part);
         let why = why_curl_stopped(&out.stderr, out.status);
-        return Err(StorageError::Download(format!("{why} ({url})")));
+        match waits.next().filter(|_| may_pass(out.status.code(), &why)) {
+            Some(secs) => std::thread::sleep(std::time::Duration::from_secs(secs)),
+            None => return Err(StorageError::Download(format!("{why} ({url})"))),
+        }
     }
     let actual = sha256_file(&part)?;
     if actual != sha256 {
@@ -313,6 +328,21 @@ mod tests {
         assert_eq!(st.supported, lib_archive().is_some());
         assert!(
             st.lib_dir.ends_with("live-follow/lib") || st.lib_dir.ends_with("live-follow\\lib")
+        );
+    }
+
+    #[test]
+    fn only_what_may_pass_is_tried_again() {
+        let code = |c, said| may_pass(Some(c), said);
+        assert!(code(6, "") && code(28, "") && code(56, ""));
+        assert!(code(22, "curl: (22) The requested URL returned error: 503"));
+        assert!(!code(
+            22,
+            "curl: (22) The requested URL returned error: 404"
+        ));
+        assert!(
+            !code(37, "") && !may_pass(None, ""),
+            "not there, or stopped"
         );
     }
 
