@@ -30,7 +30,7 @@ pub struct Moving {
 impl Moving {
     /// Where the copy in this recording folder is now.
     pub fn find(&self, root: &Path) -> Option<PathBuf> {
-        let both = [root.join(&self.to), root.join(&self.from)];
+        let both = [under(root, &self.to), under(root, &self.from)];
         both.into_iter().find(|p| p.is_file())
     }
 }
@@ -40,6 +40,14 @@ struct Plan {
     moving: Moving,
     main: (PathBuf, PathBuf),
     backup: Option<(PathBuf, PathBuf)>,
+}
+
+/// Part by part: on Windows `join("D002/14.WAV")` keeps the slash, and the path is then another
+/// text than the one the drive gives for the same file.
+fn under(root: &Path, relative: &str) -> PathBuf {
+    relative
+        .split('/')
+        .fold(root.to_path_buf(), |at, part| at.join(part))
 }
 
 /// The recording folder a file lies in. `None` = in none of them, and none of our business.
@@ -70,7 +78,7 @@ fn plan(take: &TakeDto, roots: &[PathBuf]) -> Result<Option<Plan>, String> {
     let Some(root) = root_of(main, roots).filter(|_| main.is_file()) else {
         return Ok(None);
     };
-    let begun = take.moving.as_ref().filter(|m| root.join(&m.to) == main);
+    let begun = take.moving.as_ref().filter(|m| under(root, &m.to) == main);
     let folder = sanitize_component(&take.roll);
     if begun.is_none() && main.parent() == Some(root.join(&folder).as_path()) {
         return Ok(None);
@@ -99,8 +107,8 @@ fn plan(take: &TakeDto, roots: &[PathBuf]) -> Result<Option<Plan>, String> {
             }
         }
     };
-    let main = (main.to_path_buf(), root.join(&moving.to));
-    let backup = other.map(|(b, r)| (b.to_path_buf(), r.join(&moving.to)));
+    let main = (main.to_path_buf(), under(root, &moving.to));
+    let backup = other.map(|(b, r)| (b.to_path_buf(), under(r, &moving.to)));
     let there = |(from, to): &(PathBuf, PathBuf)| from == to;
     if there(&main) && backup.as_ref().is_none_or(there) {
         return match main.0.parent() == Some(root.join(&folder).as_path()) {
