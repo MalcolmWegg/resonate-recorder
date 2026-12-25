@@ -37,7 +37,7 @@ export function UpdateRuntimeCard() {
     <div className="bg-bg-panel border border-border-hard p-3 flex flex-col gap-2.5 font-mono text-xs">
       <div className="flex items-center justify-between gap-2">
         <span className="font-bold text-border-active uppercase">
-          RUNTIME MODE, PRIVACY (Q28/Q54) &amp; UPDATES (Q27)
+          RUNTIME MODE, PRIVACY &amp; UPDATES
         </span>
         <span className="px-2 py-0.5 border border-border-soft bg-bg-inset text-[10px]">
           {runtimeEnv.build ?? `v${runtimeEnv.version}`} • ZERO TELEMETRY
@@ -62,7 +62,7 @@ export function UpdateRuntimeCard() {
       <div className="flex flex-wrap items-center justify-between gap-2 bg-bg-inset border border-border-soft p-2.5">
         <div className="flex flex-col gap-0.5">
           <div className="flex items-center gap-2">
-            <span className="font-bold">UPDATE CHECK (Q27)</span>
+            <span className="font-bold">UPDATE CHECK</span>
             {hasUpdate && (
               <span className="px-2 py-0.5 bg-status-warn text-black font-bold text-[10px]">
                 UPDATE AVAILABLE: v{updateStatus.latestVersion}

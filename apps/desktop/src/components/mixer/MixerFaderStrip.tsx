@@ -210,7 +210,7 @@ export function MixerFaderStrip({ track }: MixerFaderStripProps) {
           type="button"
           onClick={() => toggleMute(track.index)}
           className={`hw-key min-h-[26px] text-[10px] font-bold ${
-            track.mute ? 'bg-status-rec text-white border-status-rec' : 'text-text-secondary'
+            track.mute ? 'bg-status-accent text-text-inverse border-status-accent' : 'text-text-secondary'
           }`}
         >
           M
@@ -228,7 +228,7 @@ export function MixerFaderStrip({ track }: MixerFaderStripProps) {
           type="button"
           onClick={(e) => togglePfl(track.index, soloMode, e.shiftKey)}
           className={`hw-key min-h-[26px] text-[10px] font-bold ${
-            track.pfl ? 'bg-status-accent text-bg-base border-status-accent' : 'text-text-secondary'
+            track.pfl ? 'bg-status-info text-text-inverse border-status-info' : 'text-text-secondary'
           }`}
         >
           PFL

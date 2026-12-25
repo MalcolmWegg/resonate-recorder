@@ -1,9 +1,9 @@
 import {
-  markFalseTakeAction,
   startRecordingAction,
   stopRecordingAction,
   toggleToneAction,
 } from '../../stores/actions';
+import { pressFalseTake, useFalseHint } from '../../stores/falsePress';
 import { useSlateStore } from '../../stores/slateStore';
 import { useTransportStore } from '../../stores/transportStore';
 
@@ -16,6 +16,7 @@ export function TransportActions() {
     useTransportStore();
   const { wildArmed, toggleWildArmed } = useSlateStore();
   const isRec = transport === 'recording';
+  const falseAgain = useFalseHint((s) => s.asking);
 
   return (
     <div className="flex flex-nowrap items-center gap-1.5" aria-label="Transport Keys">
@@ -58,17 +59,21 @@ export function TransportActions() {
 
       <button
         type="button"
-        onClick={() => void markFalseTakeAction()}
-        className="hw-key min-h-[44px] px-3 text-xs font-mono whitespace-nowrap border-status-falseTake text-status-falseTake"
-        title="Mark the take as FALSE in the list and in its file, and use its number again (Ctrl+F)"
+        onClick={pressFalseTake}
+        className={`hw-key min-h-[44px] px-3 text-xs font-mono whitespace-nowrap border-status-falseTake ${
+          falseAgain ? 'bg-status-falseTake text-text-inverse' : 'text-status-falseTake'
+        }`}
+        title="Mark the last take as FALSE in the list and in its file, and use its number again (Ctrl+F). While recording: press twice, it also stops the take."
+
       >
-        FALSE TAKE
+        {falseAgain ? 'AGAIN: STOP + FALSE' : 'FALSE TAKE'}
       </button>
 
       <button
         type="button"
         onClick={toggleWildArmed}
-        className={`hw-key min-w-[60px] min-h-[44px] px-3 text-xs font-mono whitespace-nowrap ${
+        disabled={isRec}
+        className={`hw-key min-w-[60px] min-h-[44px] px-3 text-xs font-mono whitespace-nowrap disabled:opacity-60 ${
           wildArmed
             ? 'bg-status-wild text-white border-status-wild'
             : 'border-status-wild text-status-wild'
@@ -86,7 +91,7 @@ export function TransportActions() {
             ? 'bg-status-tone text-white border-status-tone'
             : 'text-text-secondary'
         }`}
-        title="1 kHz Reference Tone (-20 dBFS, Q49)"
+        title="1 kHz Reference Tone (-20 dBFS)"
       >
         1kHz TONE
       </button>

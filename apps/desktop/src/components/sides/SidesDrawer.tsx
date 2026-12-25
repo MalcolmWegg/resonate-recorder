@@ -1,5 +1,5 @@
 import { cmdOpenPopoutWindow } from '../../ipc/commands';
-import { loadSidesMarkup, saveSidesMarkup } from '../../stores/sidesPrefs';
+import { loadSidesMarkup, onSidesMarkup, saveSidesMarkup } from '../../stores/sidesPrefs';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { resolveActiveScene } from '../../ipc/companionSides';
 import { useIntelligenceStore } from '../../stores/intelligenceStore';
@@ -60,6 +60,8 @@ export function SidesDrawer({ mode = 'drawer' }: { mode?: 'drawer' | 'full' }) {
   const activeScene = resolveActiveScene(sidesDoc, manualScene, slateScene, heardScene);
 
   useEffect(() => { saveSidesMarkup(strokesByScene); }, [strokesByScene]);
+  // The other window (SIDES pop-out, main window) draws on the same pages.
+  useEffect(() => onSidesMarkup(() => setStrokesByScene(loadSidesMarkup<MarkupStroke>())), []);
   const sceneKey = sheetShown ? sheetInk : pdfView ? pdfInk : `${sidesDoc.title}::${activeScene?.sceneNumber ?? 'default'}`;
   const sceneStrokes = strokesByScene[sceneKey] ?? [];
 
@@ -151,14 +153,16 @@ export function SidesDrawer({ mode = 'drawer' }: { mode?: 'drawer' | 'full' }) {
           >
             {sidesPopOut ? 'DOCK' : 'POP-OUT'}
           </button>
-          <button
-            type="button"
-            onClick={toggleSidesDrawer}
-            aria-label="Close Sides Drawer"
-            className="hw-key px-1.5 py-0.5 text-[10px] font-mono text-text-muted"
-          >
-            ×
-          </button>
+          {mode === 'drawer' && (
+            <button
+              type="button"
+              onClick={toggleSidesDrawer}
+              aria-label="Close Sides Drawer"
+              className="hw-key px-1.5 py-0.5 text-[10px] font-mono text-text-muted"
+            >
+              ×
+            </button>
+          )}
         </div>
       </div>
 

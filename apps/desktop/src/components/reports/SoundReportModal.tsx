@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { cmdExportReport } from '../../ipc/commands';
 import type { ReportExportResult, ReportFormat } from '../../ipc/types';
 import { generateLocalReportPreview } from '../../ipc/virtualSim';
+import { useEscape } from '../../hooks/useEscape';
 import { useLayoutStore } from '../../stores/layoutStore';
 import { useSlateStore } from '../../stores/slateStore';
 import { useTakesStore } from '../../stores/takesStore';
@@ -18,8 +19,6 @@ export function SoundReportModal() {
   const [result, setResult] = useState<ReportExportResult | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  if (!reportModalOpen) return null;
-
   const rollTakes = takes.filter((t) => t.roll === roll);
   const rolls = [...new Set([currentRoll, ...takes.map((t) => t.roll)])];
 
@@ -33,6 +32,9 @@ export function SoundReportModal() {
     setPickedRoll(null);
     setReportModalOpen(false);
   };
+  useEscape(reportModalOpen, close);
+
+  if (!reportModalOpen) return null;
 
   const handleGenerate = async () => {
     setError(null);

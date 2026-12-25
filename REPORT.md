@@ -367,6 +367,25 @@ Found by a search through the code (after 0.1.5, never released unless it says s
 83. Remote control (none of this could be switched on before): a footswitch line that rests closed would have started a take when plugged in; letting go of an OSC key counted as a second press, so CIRCLE was undone at once; OSC state could not leave the computer; a MIDI knob fired again and again; SLATE stayed open when the controller was pulled out.
 84. Mackie Control: timecode was one digit off, lit ARM, SOLO and MUTE keys could not be switched off, and the faders had the wrong scale.
 85. Commands for a track's level and mute from outside were taken and did nothing.
+86. A folder or drive that did not answer could hold up the window and STOP: switching ALWAYS-RECORD on, asking for its state, and starting or ending live follow waited for it. The work is done beside now.
+87. REC and STOP from a phone waited up to 200 ms for their turn. They act at once.
+88. After one short error of the interface the next REC was refused although sound was coming in again.
+89. A damaged take list was not told, and new takes could have got the numbers of old ones. It is put aside under another name, told, and nothing is written over.
+90. A take repaired into another folder than its show's did not stay with its show in the list.
+91. FALSE TAKE ended a take in progress with one press. While recording it takes two now, on the screen and with Ctrl+F.
+92. Scene, take and WILD keys looked usable while recording; the recorder refused them with a red alert. They are locked.
+93. Scene "-" went from 12B to 11. It goes back one letter first: 12B, 12A, 12, 11.
+94. Space typed a blank into the notes instead of recording, as long as the notes field had the cursor. Enter or Esc leaves it, and track names too.
+95. UI SCALE did nothing. It zooms the window now.
+96. Pen marks made in the SIDES pop-out and in the main window wrote over each other.
+97. A click on one meter put out the clip lights of all tracks.
+98. NEW ROLL, LOAD template, CLR INK and a smaller SPACE CAP (it deletes tape at once) did it without a question.
+99. INTERNET CHECK off was on again after a restart.
+100. SAVE LAST offered 2 and 5 minutes also without ALWAYS-RECORD, when only the last minute is in memory. One minute is the default now, and a shorter piece says how long it is.
+101. A profile did not bring the meter direction along, and any other JSON was "applied".
+102. LAVS left out a lav that carries the name of its character.
+103. Trim could only go up on a touch screen. A tap opens keys for up, down and 0 dB.
+104. Small: PLAYBACK was missing in the headphone bar of the patchbay; F1-F8 on the sample pads never worked and are gone; × in the SIDES screen closed something out of sight; Esc closes questions, reports and import; MUTE has the same colour everywhere; grey text is easier to read; ★ / WILD / FALSE are larger and FALSE stands apart; internal numbers (Q..) are gone from the screen.
 
 **Asked for by Malcolm**
 - After 0.1.5: **REMOTE CONTROL** in Settings: OSC, MIDI keys with LEARN, MMC, Mackie Control, footswitches on a serial port, and radio mics (Shure, Sennheiser EW-DX) at the meters with alarms. All off as delivered (`docs/CART_QUICK_START.md` 5).

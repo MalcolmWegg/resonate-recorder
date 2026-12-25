@@ -495,7 +495,7 @@ impl DesktopEngine {
             self.auto_roll.begun_by_hand();
         }
         self.playback.stop_playback();
-        self.meters.clear_clips();
+        self.meters.clear_clips(None);
         if self.state.tone_active && !self.state.hold_tone_on_rec {
             self.state.tone_active = false;
             self.tone.set_active(false);
@@ -886,8 +886,9 @@ impl DesktopEngine {
         }
     }
 
-    pub fn clear_all_clips(&mut self) {
-        self.meters.clear_clips();
+    /// Of one track, or of all.
+    pub fn clear_clips(&mut self, channel: Option<usize>) {
+        self.meters.clear_clips(channel);
     }
 
     pub fn set_meter_ballistics(&mut self, decay_db_per_sec: f32, peak_hold_secs: f32) {

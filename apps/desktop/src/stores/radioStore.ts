@@ -16,8 +16,12 @@ export function showRadio(all: TrackRadio[]): void {
 /** From the start of the window on. */
 export async function followRadio(): Promise<void> {
   if (!isTauriRuntime()) return;
-  const { listen } = await import('@tauri-apps/api/event');
-  await listen<TrackRadio[]>('radio', (e) => showRadio(e.payload));
-  const now = await cmdGetRadio();
-  if (now) showRadio(now);
+  try {
+    const { listen } = await import('@tauri-apps/api/event');
+    await listen<TrackRadio[]>('radio', (e) => showRadio(e.payload));
+    const now = await cmdGetRadio();
+    if (now) showRadio(now);
+  } catch (err) {
+    console.warn('No news from the radio mics:', err);
+  }
 }

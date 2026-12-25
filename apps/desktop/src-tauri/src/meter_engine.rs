@@ -149,8 +149,16 @@ impl MeterProcessor {
         }
     }
 
-    pub fn clear_clips(&mut self) {
-        self.clips.fill(false);
+    /// Of one track, or of all.
+    pub fn clear_clips(&mut self, channel: Option<usize>) {
+        match channel {
+            Some(one) => {
+                if let Some(clip) = self.clips.get_mut(one) {
+                    *clip = false;
+                }
+            }
+            None => self.clips.fill(false),
+        }
     }
 
     pub fn set_ballistics(&mut self, decay_db_per_sec: f32, peak_hold_secs: f32) {
@@ -407,5 +415,16 @@ mod rta_tests {
             0b1001,
             "unpatched PFL falls back to mix"
         );
+    }
+
+    #[test]
+    fn one_clip_light_goes_out_alone() {
+        let mut meters = MeterProcessor::new(4);
+        meters.clips.fill(true);
+        meters.clear_clips(Some(2));
+        meters.clear_clips(Some(99));
+        assert_eq!(meters.clips, [true, true, false, true]);
+        meters.clear_clips(None);
+        assert_eq!(meters.clips, [false; 4]);
     }
 }

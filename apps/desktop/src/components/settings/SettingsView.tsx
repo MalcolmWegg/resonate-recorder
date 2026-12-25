@@ -2,7 +2,6 @@ import { useState } from 'react';
 import type { UiScale } from '../../ipc/types';
 import { useLayoutStore } from '../../stores/layoutStore';
 import { useRuntimeStore } from '../../stores/runtimeStore';
-import { useTracksStore } from '../../stores/tracksStore';
 import { AudioEngineTab } from './AudioEngineTab';
 import { BridgesCard } from './BridgesCard';
 import { CompanionControlCard } from './CompanionControlCard';
@@ -12,14 +11,13 @@ import { ProfileTransferCard } from './ProfileTransferCard';
 import { TwoProgramsCard } from './TwoProgramsCard';
 import { UpdateRuntimeCard } from './UpdateRuntimeCard';
 import { SpeechPackCard } from './SpeechPackCard';
+import { TemplatesCard } from './TemplatesCard';
 import { WhisperModelsCard } from './WhisperModelsCard';
 
 type SettingsTab = 'audio' | 'drives' | 'templates' | 'control' | 'appearance' | 'system';
 
 export function SettingsView() {
   const [tab, setTab] = useState<SettingsTab>('audio');
-  const [tplName, setTplName] = useState('');
-  const { templates, applyTemplate, saveCurrentAsTemplate } = useTracksStore();
   const { theme, setTheme, uiScale, setUiScale, tcFontSize, setTcFontSize } = useLayoutStore();
   const updateAvailable = useRuntimeStore((s) => s.updateStatus.status === 'update_available');
 
@@ -63,49 +61,14 @@ export function SettingsView() {
 
         {tab === 'drives' && (<div className="flex flex-col gap-3"><StorageTab /><AlwaysRecordCard /></div>)}
 
-        {tab === 'templates' && (
-          <div className="bg-bg-panel border border-border-hard p-3 flex flex-col gap-2.5 font-mono text-xs">
-            <div className="font-bold text-border-active uppercase">TRACK NAME TEMPLATES</div>
-            <div className="flex gap-2">
-              <input
-                type="text"
-                value={tplName}
-                onChange={(e) => setTplName(e.target.value)}
-                placeholder="New template name..."
-                className="flex-1 px-2 py-1.5 bg-bg-inset border border-border-soft"
-              />
-              <button
-                type="button"
-                onClick={() => {
-                  saveCurrentAsTemplate(tplName);
-                  setTplName('');
-                }}
-                className="hw-key px-3 min-h-[36px] text-[11px]"
-              >
-                SAVE CURRENT
-              </button>
-            </div>
-            <div className="flex flex-wrap gap-1.5">
-              {templates.map((t) => (
-                <button
-                  key={t.name}
-                  type="button"
-                  onClick={() => applyTemplate(t.name)}
-                  className="hw-key px-3 py-2 text-[11px]"
-                >
-                  LOAD: {t.name}
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
+        {tab === 'templates' && <TemplatesCard />}
 
         {tab === 'control' && (<><CompanionControlCard /><BridgesCard /></>)}
 
         {tab === 'appearance' && (
           <div className="bg-bg-panel border border-border-hard p-3 flex flex-col gap-3 font-mono text-xs">
             <div className="font-bold text-border-active uppercase">
-              APPEARANCE, SUN MODE (Q30) &amp; UI SCALE (Q57)
+              APPEARANCE, SUN MODE &amp; UI SCALE
             </div>
             <div className="flex flex-wrap gap-3">
               <button

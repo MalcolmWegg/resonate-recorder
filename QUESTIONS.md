@@ -218,3 +218,19 @@ When Malcolm answers a question, change `[OPEN]` to `[ANSWERED]`, record the dec
   1. **(Recommended)** You name the console and save that list once from your cart (it is shown at `http://localhost:<port>` in a browser). Track names then fill empty tracks only.
   2. Leave it out of v1.0.0.
 - **Temporary Action Taken:** Not offered in Settings.
+
+### [OPEN] Q-20261225-06 — FALSE TAKE while recording: one press or two?
+- **Milestone / Crate:** Slate deck (`apps/desktop`)
+- **Context:** FALSE TAKE also ends a take in progress. Space was made a double tap so that nobody ends a take by accident.
+- **Options:**
+  1. **(Recommended)** Two presses within 3 s while recording, one when stopped.
+  2. One press, as before.
+- **Temporary Action Taken:** Option 1.
+
+### [OPEN] Q-20261225-07 — Songs and sample pads are gone after a restart
+- **Milestone / Crate:** Playback (`apps/desktop`)
+- **Context:** The app gets a dropped song without the place it came from, so after a restart the cue list and the pads are empty.
+- **Options:**
+  1. **(Recommended)** Keep a copy of each song with the show (in STRICT NDA mode on the recording drive) and bring the list back at the start.
+  2. Leave it: load the songs again.
+- **Temporary Action Taken:** Option 2, nothing changed.

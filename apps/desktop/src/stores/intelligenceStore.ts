@@ -11,6 +11,7 @@ import type {
   SidesDocumentItem,
   TakeTranscriptItem,
   TimeMachineState,
+  TimeMachineWindow,
   TranscriptHitItem,
   WorkerTranscriptEvent,
 } from '../ipc/intelligenceTypes';
@@ -80,7 +81,7 @@ export interface IntelligenceStoreState {
   setCallSheetOpen: (open: boolean) => void;
   importCallSheet: (csvText: string, applyToTracks?: boolean) => Promise<ParsedCallSheet>;
   dismissQcMarker: (id: string) => void;
-  setTimeMachineWindow: (secs: 30 | 120 | 300) => void;
+  setTimeMachineWindow: (secs: TimeMachineWindow) => void;
   saveTimeMachineRehearsal: (isRecording: boolean) => boolean;
   searchTranscripts: (query: string, activeRoll: string, allRolls: boolean) => TranscriptHitItem[];
   exportTakeSrtLocal: (takeId: string) => string | null;
@@ -114,7 +115,7 @@ export const useIntelligenceStore = create<IntelligenceStoreState>((set, get) =>
     armed: true,
     capacityMins: 10,
     bufferedSecs: 412,
-    captureWindowSecs: 120,
+    captureWindowSecs: 60,
     lastSavedMessage: null,
   },
   lastSrtExportMessage: null,
@@ -148,8 +149,11 @@ export const useIntelligenceStore = create<IntelligenceStoreState>((set, get) =>
       const say = (lastSavedMessage: string) =>
         set((s) => ({ timeMachine: { ...s.timeMachine, lastSavedMessage } }));
       say('SAVING…');
-      void cmdRescueMissedTake(get().timeMachine.captureWindowSecs)
-        .then((t) => say(t ? `SAVED ${t.filename} (${Math.round(t.durationSecs)}s)` : 'NOT SAVED'))
+      const wanted = get().timeMachine.captureWindowSecs;
+      const long = (secs: number) =>
+        secs < wanted - 2 ? `ONLY ${Math.round(secs)}s WERE THERE` : `${Math.round(secs)}s`;
+      void cmdRescueMissedTake(wanted)
+        .then((t) => say(t ? `SAVED ${t.filename} (${long(t.durationSecs)})` : 'NOT SAVED'))
         .catch((err) => {
           say('NOT SAVED');
           reportBackendError(`TIME-MACHINE NOT SAVED: ${String(err)}`, 'TIME_MACHINE');

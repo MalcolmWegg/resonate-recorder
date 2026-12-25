@@ -30,7 +30,7 @@ export function MeterScaleHeader() {
           disabled={isRecording}
           onClick={() => setAllArmed(!allArmed, isRecording)}
           className="hw-key px-2 py-1 text-[10px] font-mono text-text-secondary"
-          title="Q80: Arm or Disarm all non-LTC tracks (or Shift+Click / drag-swipe ARM column)"
+          title="Arm or Disarm all non-LTC tracks (or Shift+Click / drag-swipe ARM column)"
         >
           {allArmed ? 'DISARM ALL' : 'ARM ALL'}
         </button>
@@ -40,7 +40,7 @@ export function MeterScaleHeader() {
           className={`hw-key px-2 py-1 text-[10px] font-mono ${
             armedOnly ? 'border-border-active text-border-active bg-bg-inset' : 'text-text-secondary'
           }`}
-          title="Q82: Toggle ALL CH vs ARMED ONLY roll focus"
+          title="Toggle ALL CH vs ARMED ONLY roll focus"
         >
           {armedOnly ? 'ARMED ONLY' : 'ALL CH'}
         </button>
@@ -48,7 +48,7 @@ export function MeterScaleHeader() {
           type="button"
           onClick={cycleRowDensity}
           className="hw-key px-2 py-1 text-[10px] font-mono text-text-secondary"
-          title="Q75: Cycle track row density (COMPACT / NORMAL / LARGE)"
+          title="Cycle track row density (COMPACT / NORMAL / LARGE)"
         >
           {rowDensity.toUpperCase()}
         </button>
@@ -56,7 +56,7 @@ export function MeterScaleHeader() {
           type="button"
           onClick={toggleMeterOrientation}
           className="hw-key px-2 py-1 text-[10px] font-mono text-text-secondary"
-          title="Q74: Toggle Horizontal / Vertical meters (Ctrl+M)"
+          title="Toggle Horizontal / Vertical meters (Ctrl+M)"
         >
           {meterOrientation === 'horizontal' ? 'H / V: H' : 'H / V: V'}
         </button>
@@ -67,7 +67,7 @@ export function MeterScaleHeader() {
           className={`hw-key min-w-[44px] px-2 py-1 text-[10px] font-mono ${
             meterTap === 'POST_FADER' ? 'border-status-warn text-status-warn' : 'text-text-secondary'
           }`}
-          title="Q50: PRE = the level that is recorded. POST = what the faders leave of it for the mix"
+          title="PRE = the level that is recorded. POST = what the faders leave of it for the mix"
         >
           {meterTap === 'PRE_FADER' ? 'PRE' : 'POST'}
         </button>

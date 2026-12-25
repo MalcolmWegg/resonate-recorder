@@ -1,5 +1,5 @@
 import { AlwaysRecordRescueBar } from "./AlwaysRecordRescueBar";
-import { NumberField } from "../common/NumberField";
+import { SpaceCapRow } from "./SpaceCapRow";
 import { useRescueHandlers } from "./useRescueHandlers";
 import { useEffect, useState } from "react";
 import {
@@ -14,8 +14,6 @@ import {
 import { useDiagnosticsStore } from "../../stores/diagnosticsStore";
 import { useLayoutStore } from "../../stores/layoutStore";
 import { useTracksStore } from "../../stores/tracksStore";
-
-const GB_PRESETS = [10, 25, 50, 100];
 
 /** Per-drive Always-Record ("Black-Box") continuous safety capture & missed-take rescue. */
 export function AlwaysRecordCard() {
@@ -95,13 +93,6 @@ export function AlwaysRecordCard() {
     setFeedback,
   );
 
-  const usedPct = status
-    ? Math.min(
-        100,
-        Math.round((status.usedGb / Math.max(1, status.maxGb)) * 100),
-      )
-    : 0;
-
   return (
     <section
       aria-label="Always-Record Safety Tape"
@@ -178,40 +169,11 @@ export function AlwaysRecordCard() {
       </div>
 
       {/* 2. Rolling Disk Space Cap (GB) */}
-      <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-border-soft">
-        <div className="flex flex-wrap items-center gap-1.5">
-          <span className="text-text-muted">SPACE CAP (GB):</span>
-          {GB_PRESETS.map((gb) => (
-            <button
-              key={gb}
-              type="button"
-              onClick={() => void applyConfig({ ...cfg, maxGb: gb })}
-              className={`hw-key px-2 py-1 text-[10px] ${
-                cfg.maxGb === gb
-                  ? "border-border-active text-border-active"
-                  : "text-text-secondary"
-              }`}
-            >
-              {gb} GB
-            </button>
-          ))}
-          {/* A smaller cap deletes tape at once. */}
-          <NumberField
-            value={cfg.maxGb}
-            min={1}
-            max={2000}
-            onApply={(maxGb) => void applyConfig({ ...cfg, maxGb })}
-            ariaLabel="Always-Record Space Cap GB"
-            className="w-20 bg-bg-inset border border-border-hard px-2 py-1 text-center text-text-primary tabular-nums"
-          />
-        </div>
-        {status && (
-          <div className="text-[10px] text-text-secondary tabular-nums">
-            USED: {status.usedGb.toFixed(2)} / {status.maxGb.toFixed(0)} GB (
-            {usedPct}% • {status.segmentCount} segs)
-          </div>
-        )}
-      </div>
+      <SpaceCapRow
+        maxGb={cfg.maxGb}
+        status={status}
+        onChange={(maxGb) => void applyConfig({ ...cfg, maxGb })}
+      />
 
       {/* 3. Track Selection (Mix Only / All Armed / Custom Tracks) */}
       <div className="flex flex-col gap-1.5 pt-1 border-t border-border-soft">

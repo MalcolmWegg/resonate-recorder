@@ -5,10 +5,11 @@ export function PatchbayHeadphoneBar() {
   const { source, dim, levelPct, setSource, toggleDim, setLevelPct } =
     useMonitorStore();
 
-  const sources: Array<{ id: 'MIX_LR' | 'SOLO' | 'PFL'; label: string }> = [
+  const sources: Array<{ id: 'MIX_LR' | 'SOLO' | 'PFL' | 'PLAYBACK'; label: string }> = [
     { id: 'MIX_LR', label: 'L-R MIX' },
     { id: 'SOLO', label: 'SOLO' },
     { id: 'PFL', label: 'PFL' },
+    { id: 'PLAYBACK', label: 'PLAYBACK' },
   ];
 
   return (
@@ -25,6 +26,7 @@ export function PatchbayHeadphoneBar() {
           <button
             key={s.id}
             type="button"
+            aria-label={`Headphones ${s.label}`}
             onClick={() => setSource(s.id)}
             className={`hw-key px-2 py-1 text-[10px] ${
               source === s.id ? 'border-border-active text-border-active bg-bg-inset' : 'text-text-secondary'

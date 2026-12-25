@@ -112,7 +112,7 @@ export function CompanionControlCard() {
       )}
 
       <div className="text-text-secondary">
-        • Privacy (Q28): 100% Zero Telemetry — strictly offline-first
+        • Privacy: 100% Zero Telemetry — strictly offline-first
       </div>
     </div>
   );

@@ -1,7 +1,6 @@
 import { useEffect } from 'react';
 import {
   clearClipsAction,
-  markFalseTakeAction,
   requestSafeCloseAction,
   startRecordingAction,
   stopRecordingAction,
@@ -13,6 +12,7 @@ import { useIntelligenceStore } from '../stores/intelligenceStore';
 import { useLayoutStore } from '../stores/layoutStore';
 import type { TalkKeyId } from '../stores/outputMatrixStore';
 import { useSlateStore } from '../stores/slateStore';
+import { pressFalseTake } from '../stores/falsePress';
 import { dropHeldTalk, pressTalk, releaseTalk } from '../stores/talkPress';
 import { useTakesStore } from '../stores/takesStore';
 import { spaceTap } from '../stores/spaceStop';
@@ -36,6 +36,9 @@ const TALK_KEYS: Record<string, TalkKeyId | undefined> = { F7: 'private_line', F
 
 /** Sliders, checkboxes and lists are not typed into: Space must still roll after using one. */
 const NOT_TYPED = ['range', 'checkbox', 'radio', 'button', 'file', 'color'];
+
+/** The slate of a take in progress is fixed. */
+const rolling = () => useTransportStore.getState().transport === 'recording';
 
 export function isTypingElement(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
@@ -115,25 +118,25 @@ export function useHotkeys(): void {
 
       if (ctrl && !e.shiftKey && e.key.toLowerCase() === 'f') {
         e.preventDefault();
-        markFalseTakeAction();
+        if (!e.repeat) pressFalseTake();
         return;
       }
 
       if (ctrl && !e.shiftKey && e.key.toLowerCase() === 'w') {
         e.preventDefault();
-        if (!e.repeat) useSlateStore.getState().toggleWildArmed();
+        if (!e.repeat && !rolling()) useSlateStore.getState().toggleWildArmed();
         return;
       }
 
       if (ctrl && !e.shiftKey && e.key.toLowerCase() === 'n') {
         e.preventDefault();
-        useSlateStore.getState().incTake();
+        if (!rolling()) useSlateStore.getState().incTake();
         return;
       }
 
       if (ctrl && e.shiftKey && e.key.toLowerCase() === 'n') {
         e.preventDefault();
-        useSlateStore.getState().decTake();
+        if (!rolling()) useSlateStore.getState().decTake();
         return;
       }
 

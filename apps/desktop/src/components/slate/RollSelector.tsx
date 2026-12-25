@@ -1,10 +1,13 @@
+import { useState } from 'react';
+import { useRolling } from '../../hooks/useRolling';
 import { triggerNewRollAction } from '../../stores/actions';
-import { useSlateStore } from '../../stores/slateStore';
-import { useTransportStore } from '../../stores/transportStore';
+import { nextRollCode, useSlateStore } from '../../stores/slateStore';
+import { ConfirmDialog } from '../common/ConfirmDialog';
 
 export function RollSelector() {
   const roll = useSlateStore((s) => s.roll);
-  const isRecording = useTransportStore((s) => s.transport === 'recording');
+  const isRecording = useRolling();
+  const [asking, setAsking] = useState(false);
 
   return (
     <div className="flex items-center gap-1.5 bg-bg-inset border border-border-hard p-1">
@@ -15,12 +18,24 @@ export function RollSelector() {
       <button
         type="button"
         disabled={isRecording}
-        onClick={triggerNewRollAction}
+        onClick={() => setAsking(true)}
         className="hw-key min-h-[44px] px-2.5 text-[11px]"
-        title="Advance to the next roll (export the closed roll's reports from Reports)"
+        title="Close this roll and go on with the next (its reports and checksums are written)"
       >
         NEW ROLL
       </button>
+      {asking && !isRecording && (
+        <ConfirmDialog
+          title={`Close roll ${roll}?`}
+          message={`The next takes go to roll ${nextRollCode(roll)}. The reports and checksums of roll ${roll} are written now.`}
+          confirmLabel={`START ${nextRollCode(roll)}`}
+          onConfirm={() => {
+            setAsking(false);
+            triggerNewRollAction();
+          }}
+          onCancel={() => setAsking(false)}
+        />
+      )}
     </div>
   );
 }

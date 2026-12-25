@@ -13,7 +13,7 @@ export function ProfileTransferCard() {
 
   const handleImport = () => {
     const ok = importResonateProfileJson(jsonText);
-    setStatus(ok ? 'Profile applied cleanly' : 'Invalid resonate-profile.json');
+    setStatus(ok ? 'Profile applied cleanly' : 'NOT APPLIED: this text is no resonate-profile.json');
   };
 
   return (

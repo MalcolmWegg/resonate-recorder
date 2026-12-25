@@ -202,7 +202,7 @@ export function requestSafeCloseAction(): boolean {
       id: 'b-close',
       severity: 'CRITICAL',
       code: 'CLOSE_GUARD',
-      message: 'RECORDING ACTIVE — STOP BEFORE CLOSING (daemon keeps rolling)',
+      message: 'RECORDING ACTIVE — STOP BEFORE CLOSING',
     });
     return false;
   }
@@ -223,7 +223,7 @@ export function toggleToneAction(): void {
 
 export function clearClipsAction(channel?: number): void {
   clearSimClips(channel);
-  void cmdClearAllClips();
+  void cmdClearAllClips(channel);
 }
 
 export function exportResonateProfileJson(): string {
@@ -245,10 +245,16 @@ export function exportResonateProfileJson(): string {
   return JSON.stringify(profile, null, 2);
 }
 
+const PROFILE_FIELDS: Array<keyof ResonateProfile> = [
+  'theme', 'uiScale', 'tcFontSize', 'meterOrientation', 'noteBank', 'trackTemplates', 'soloMode', 'meterTap',
+];
+
 export function importResonateProfileJson(json: string): boolean {
   try {
     const parsed = JSON.parse(json) as Partial<ResonateProfile>;
     if (!parsed || typeof parsed !== 'object') return false;
+    // Some other JSON, or a profile that was cut short: say so, instead of "applied".
+    if (!PROFILE_FIELDS.some((field) => field in parsed)) return false;
     const layout = useLayoutStore.getState();
     if (parsed.theme === 'dark' || parsed.theme === 'sun') layout.setTheme(parsed.theme);
     if (
@@ -261,6 +267,12 @@ export function importResonateProfileJson(json: string): boolean {
     }
     if (parsed.tcFontSize === 48 || parsed.tcFontSize === 64) {
       layout.setTcFontSize(parsed.tcFontSize);
+    }
+    if (
+      (parsed.meterOrientation === 'horizontal' || parsed.meterOrientation === 'vertical') &&
+      parsed.meterOrientation !== layout.meterOrientation
+    ) {
+      layout.toggleMeterOrientation();
     }
     if (Array.isArray(parsed.noteBank)) {
       useSlateStore.getState().setNoteBank(parsed.noteBank.map(String));

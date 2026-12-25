@@ -53,7 +53,7 @@ it('SAVE LAST names the real file and its real length', async () => {
   useIntelligenceStore.setState((s) => ({ timeMachine: { ...s.timeMachine, captureWindowSecs: 300 } }));
   useIntelligenceStore.getState().saveTimeMachineRehearsal(false);
   await settled();
-  expect(useIntelligenceStore.getState().timeMachine.lastSavedMessage).toBe('SAVED 12A_T04_RESCUE.WAV (60s)');
+  expect(useIntelligenceStore.getState().timeMachine.lastSavedMessage).toBe('SAVED 12A_T04_RESCUE.WAV (ONLY 60s WERE THERE)');
 });
 
 it('after a rescue the slate shows the number the next take will get', async () => {

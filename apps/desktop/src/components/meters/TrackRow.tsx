@@ -7,8 +7,10 @@ import { useMonitorStore } from '../../stores/monitorStore';
 import { useTracksStore } from '../../stores/tracksStore';
 import { useTransportStore } from '../../stores/transportStore';
 import { ContextMenu } from '../common/ContextMenu';
+import { leaveOnEnter } from '../common/leaveField';
 import { CanvasMeter } from './CanvasMeter';
 import { RfOverlayBadge } from './RfOverlayBadge';
+import { TrimKey } from './TrimKey';
 
 const GROUP_COLORS: Record<string, string> = {
   mix: '#FFB000',
@@ -26,7 +28,7 @@ const SWATCH_CYCLE = ['#FFB000', '#00C853', '#00E5FF', '#AA00FF', '#FF6D00', '#7
 const DENSITY_CLASSES: Record<RowDensity, { row: string; btn: string; input: string }> = {
   compact: { row: 'py-0', btn: 'min-h-[22px] text-[9px]', input: 'min-h-[22px] text-xs' },
   normal: { row: 'py-0.5', btn: 'min-h-[28px] text-[10px]', input: 'min-h-[28px] text-[13px]' },
-  large: { row: 'py-1.5', btn: 'min-h-[36px] text-[11px]', input: 'min-h-[36px] text-sm' },
+  large: { row: 'py-1', btn: 'min-h-[44px] text-[11px]', input: 'min-h-[44px] text-sm' },
 };
 
 interface TrackRowProps {
@@ -41,7 +43,7 @@ export function TrackRow({ track, onArmSwipeStart, onArmSwipeEnter }: TrackRowPr
   const rowDensity = useLayoutStore((s) => s.rowDensity);
   const {
     toggleArm, toggleSolo, toggleMute, toggleStereoLink, setTrackName,
-    setTrackColor, toggleHideTrack, setTrackGain, cycleTrackHpf, toggleTrackPhase, cycleDuganMode,
+    setTrackColor, toggleHideTrack, cycleTrackHpf, toggleTrackPhase, cycleDuganMode,
   } = useTracksStore();
 
   const isNextSpeaker = useIntelligenceStore((s) => s.nextSpeakerTracks.includes(track.index));
@@ -95,8 +97,10 @@ export function TrackRow({ track, onArmSwipeStart, onArmSwipeEnter }: TrackRowPr
         e.preventDefault();
         next.focus();
         next.select();
+        return;
       }
     }
+    leaveOnEnter(e);
   };
 
   const hpf = track.hpfHz ?? 0;
@@ -113,13 +117,13 @@ export function TrackRow({ track, onArmSwipeStart, onArmSwipeEnter }: TrackRowPr
           : isNextSpeaker
             ? 'border-border-soft bg-status-accent/5'
             : 'border-border-soft'
-      } ${track.armed ? 'bg-bg-panel' : 'bg-bg-base opacity-50'}`}
+      } ${track.armed ? 'bg-bg-panel' : 'bg-bg-base opacity-70'}`}
     >
       <button
         type="button"
         onClick={cycleSwatch}
         aria-label={`Track ${track.number} Color`}
-        title="Q81: Click to cycle track color swatch"
+        title="Click to cycle track color swatch"
         className="h-full min-h-[20px] w-full border-0 p-0 cursor-pointer"
         style={{ backgroundColor: accent }}
       />
@@ -151,7 +155,7 @@ export function TrackRow({ track, onArmSwipeStart, onArmSwipeEnter }: TrackRowPr
               ? 'bg-status-rec text-white border-status-rec'
               : 'text-text-muted'
         }`}
-        title="Q80: Click, Shift+Click range, or drag-swipe down ARM column"
+        title="Click, Shift+Click range, or drag-swipe down ARM column"
       >
         {track.ltcChannel ? 'LTC' : 'ARM'}
       </button>
@@ -187,7 +191,7 @@ export function TrackRow({ track, onArmSwipeStart, onArmSwipeEnter }: TrackRowPr
         className={`hw-key ${dc.btn} font-mono ${
           track.stereoLinkedNext ? 'border-border-active text-border-active' : 'text-text-muted'
         }`}
-        title="Q83: Stereo Link odd/even pair"
+        title="Stereo Link odd/even pair"
       >
         {track.number % 2 === 1 ? 'LNK' : '·'}
       </button>
@@ -209,7 +213,7 @@ export function TrackRow({ track, onArmSwipeStart, onArmSwipeEnter }: TrackRowPr
         ref={peakReadoutRef}
         data-testid={`track-peak-${track.number}`}
         className="font-mono text-[11px] font-semibold text-text-secondary tabular-nums text-right pr-0.5"
-        title="Q77: Live peak dBFS (4 Hz)"
+        title="Live peak dBFS (4 Hz)"
       >
         -∞
       </span>
@@ -261,18 +265,7 @@ export function TrackRow({ track, onArmSwipeStart, onArmSwipeEnter }: TrackRowPr
         </span>
       </button>
 
-      <button
-        type="button"
-        disabled={track.ltcChannel}
-        onClick={(e) => setTrackGain(track.index, e.shiftKey ? 0 : track.gainDb + (e.altKey ? -1 : 1))}
-        aria-label={`Trim Gain Track ${track.number}`}
-        className={`hw-key ${dc.btn} font-mono tabular-nums px-1 ${
-          track.gainDb !== 0 ? 'border-border-active text-text-primary' : 'text-text-secondary'
-        }`}
-        title="Interactive Trim Gain (-24..+24 dB): Click +1dB, Alt+Click -1dB, Shift+Click reset 0dB"
-      >
-        {track.gainDb >= 0 ? `+${track.gainDb}` : track.gainDb}dB
-      </button>
+      <TrimKey track={track} size={dc.btn} />
 
       {menuPos && (
         <ContextMenu

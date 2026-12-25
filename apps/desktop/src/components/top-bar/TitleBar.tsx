@@ -91,7 +91,7 @@ export function TitleBar() {
                 ? 'border-status-accent text-status-accent bg-bg-inset'
                 : 'text-text-secondary'
             }`}
-            title="Q65: Toggle Production Sides Drawer"
+            title="Toggle Production Sides Drawer"
           >
             SIDES
           </button>
@@ -111,7 +111,7 @@ export function TitleBar() {
           type="button"
           onClick={toggleTheme}
           className="hw-key px-2 min-h-[30px] text-[10px]"
-          title="Q107: Toggle Sun / Exterior Daylight Mode"
+          title="Toggle Sun / Exterior Daylight Mode"
         >
           {theme === 'dark' ? 'SUN' : 'DARK'}
         </button>

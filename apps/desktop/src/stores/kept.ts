@@ -3,6 +3,7 @@
  * it, on this computer or, in STRICT NDA mode, on the recording drive (`show_settings.rs`).
  * Without the recorder (browser demo) the browser does.
  */
+import { listen } from '@tauri-apps/api/event';
 import { invokeBridge, isTauriRuntime } from '../ipc/daemonClient';
 
 interface WindowItems {
@@ -12,6 +13,14 @@ interface WindowItems {
   firstTime: boolean;
 }
 
+/** What another window has kept. */
+interface NewsOfItems {
+  from: string;
+  rev: number;
+  items: Record<string, string>;
+}
+
+const ME = Math.random().toString(36).slice(2);
 const OURS = /^(resonate|rr)\./;
 const SAVE_AFTER_MS = 300;
 const RETRY_MS = 500;
@@ -22,6 +31,7 @@ const PATIENCE_MS = 10_000;
 let kept: { rev: number; items: Record<string, string> } | null = null;
 let changed: Record<string, string> = {};
 let timer: ReturnType<typeof setTimeout> | undefined;
+const readers = new Map<string, Set<() => void>>();
 
 const again = (): void => window.location.reload();
 
@@ -32,7 +42,25 @@ export function flushKept(): void {
   const items = changed;
   changed = {};
   // If it cannot be saved, the recorder says so itself.
-  void invokeBridge('keep_window_items', { rev: kept.rev, items }).catch(() => undefined);
+  void invokeBridge('keep_window_items', { rev: kept.rev, items, from: ME }).catch(() => undefined);
+}
+
+/** Tells when another window has changed `key`. */
+export function onKept(key: string, tell: () => void): () => void {
+  const all = readers.get(key) ?? new Set();
+  readers.set(key, all.add(tell));
+  return () => void all.delete(tell);
+}
+
+/** Without this each window would save its own old copy over what the other one has done. */
+function takeNews(news: NewsOfItems): void {
+  if (!kept || news.from === ME || news.rev !== kept.rev) return;
+  for (const [key, value] of Object.entries(news.items)) {
+    // What was changed here meanwhile is newer.
+    if (key in changed || kept.items[key] === value) continue;
+    kept.items[key] = value;
+    readers.get(key)?.forEach((tell) => tell());
+  }
 }
 
 function leftByOlderVersion(): Record<string, string> {
@@ -45,6 +73,7 @@ function leftByOlderVersion(): Record<string, string> {
 export async function loadKept(): Promise<void> {
   if (!isTauriRuntime()) return;
   const end = Date.now() + PATIENCE_MS;
+  void listen<NewsOfItems>('window-items', (e) => takeNews(e.payload)).catch(() => undefined);
   for (;;) {
     try {
       const got = await invokeBridge<WindowItems>('get_window_items');

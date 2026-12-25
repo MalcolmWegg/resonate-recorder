@@ -1,5 +1,7 @@
+import { useState } from 'react';
 import type { SidesSceneItem } from '../../ipc/intelligenceTypes';
 import { useLiveFollowStore } from '../../stores/liveFollowStore';
+import { ConfirmDialog } from '../common/ConfirmDialog';
 import type { MarkupTool } from './SidesMarkupCanvas';
 
 interface SidesToolbarProps {
@@ -48,6 +50,7 @@ export function SidesToolbar({
   onClearStrokes,
 }: SidesToolbarProps) {
   const live = useLiveFollowStore();
+  const [asking, setAsking] = useState(false);
   return (
     <>
       <div className="flex flex-wrap items-center justify-between gap-1 px-2 py-1 bg-bg-inset border-b border-border-hard font-mono text-[10px]">
@@ -178,13 +181,25 @@ export function SidesToolbar({
             <button
               type="button"
               disabled={strokeCount === 0}
-              onClick={onClearStrokes}
+              onClick={() => setAsking(true)}
               className="hw-key px-1.5 py-0.5 text-text-secondary"
             >
               CLR INK
             </button>
           </div>
         </div>
+      {asking && (
+        <ConfirmDialog
+          title="Clear the pen marks?"
+          message={`All ${strokeCount} pen marks on this page are erased. They cannot be brought back.`}
+          confirmLabel="CLEAR INK"
+          onConfirm={() => {
+            setAsking(false);
+            onClearStrokes();
+          }}
+          onCancel={() => setAsking(false)}
+        />
+      )}
     </>
   );
 }

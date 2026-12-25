@@ -156,8 +156,6 @@ describe('Locked UI/UX Decisions (Q64-Q112 Phase 1)', () => {
     expect((bpmInput as HTMLInputElement).value).toBe('');
     fireEvent.change(bpmInput, { target: { value: '128' } });
     expect((bpmInput as HTMLInputElement).value).toBe('128');
-    fireEvent.click(screen.getByRole('button', { name: 'PAD OPTIONS' }));
-    expect(screen.getByRole('button', { name: 'HIDE BADGES' })).toBeInTheDocument();
 
     // Q104-Q105: Settings Audio Test + Storage Browse Folder
     fireEvent.click(screen.getByRole('button', { name: 'SETTINGS' }));

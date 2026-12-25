@@ -5,6 +5,7 @@ import { HwOutKeys } from '../common/HwOutKeys';
 import { TalkKey } from '../common/TalkKey';
 import { MasterBusSection } from './MasterBusSection';
 import { MixerFaderStrip } from './MixerFaderStrip';
+import { stripKind } from './stripKind';
 
 type StripFilter = 'all' | 'armed' | 'mix_boom' | 'lavs';
 
@@ -29,9 +30,7 @@ export function MixerView() {
 
   const visibleTracks = activeTracks.filter((t) => {
     if (filter === 'armed') return t.armed;
-    if (filter === 'mix_boom') return /mix|boom/i.test(t.name);
-    if (filter === 'lavs') return /lav|wire|plant/i.test(t.name);
-    return true;
+    return filter === 'all' || stripKind(t) === filter;
   });
 
   return (

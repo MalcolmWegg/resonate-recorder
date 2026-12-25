@@ -70,7 +70,6 @@ export const EMPTY_PAD_LABEL = 'EMPTY — DROP FILE';
 const EMPTY_PADS: SamplePadItem[] = PAD_COLORS.map((color, i) => ({
   id: i + 1,
   label: EMPTY_PAD_LABEL,
-  hotkey: `F${i + 1}`,
   color,
   loop: false,
   active: false,

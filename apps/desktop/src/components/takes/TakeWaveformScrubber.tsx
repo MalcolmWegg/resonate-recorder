@@ -93,8 +93,8 @@ export function TakeWaveformScrubber({
       }`}
       title={
         realBins
-          ? 'Q87: Real BWF WAV peak waveform (click anywhere to seek; red = clip)'
-          : 'Q87: Waveform not read yet, or the file cannot be read (click anywhere to seek)'
+          ? 'Real BWF WAV peak waveform (click anywhere to seek; red = clip)'
+          : 'Waveform not read yet, or the file cannot be read (click anywhere to seek)'
       }
     >
       {bars.map((b, i) => {

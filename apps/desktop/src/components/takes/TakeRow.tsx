@@ -9,6 +9,7 @@ import { useTakesStore } from '../../stores/takesStore';
 import { useTransportStore } from '../../stores/transportStore';
 import { InlineEditableCell } from './InlineEditableCell';
 import { TakeCopies } from './TakeCopies';
+import { TakeFlags } from './TakeFlags';
 
 interface TakeRowProps {
   take: TakeEntry;
@@ -106,56 +107,7 @@ export function TakeRow({ take, showRoll, shown }: TakeRowProps) {
       </td>
 
       <td className="px-1.5 py-1">
-        <div className="flex items-center gap-1">
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              toggleCircle(take.id);
-            }}
-            aria-label={`Circle Take ${take.scene}-${take.take}`}
-            className={`px-1.5 py-0.5 border text-[10px] font-bold ${
-              take.circled
-                ? 'border-status-circle bg-status-circle text-text-inverse'
-                : 'border-border-soft text-text-muted hover:border-status-circle'
-            }`}
-            title="Q86: Toggle Circle Take (re-tags BWF iXML)"
-          >
-            ★
-          </button>
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              updateTakeField(take.id, { wildTrack: !take.wildTrack });
-            }}
-            aria-label={`Wild Take ${take.scene}-${take.take}`}
-            className={`px-1 py-0.5 border text-[10px] ${
-              take.wildTrack
-                ? 'border-status-wild bg-status-wild/20 text-status-wild font-bold'
-                : 'border-border-soft text-text-muted hover:border-status-wild'
-            }`}
-            title="Q86: Toggle Wild Track flag (re-tags BWF iXML)"
-          >
-            WILD
-          </button>
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              updateTakeField(take.id, { falseTake: !take.falseTake });
-            }}
-            aria-label={`False Take ${take.scene}-${take.take}`}
-            className={`px-1 py-0.5 border text-[10px] ${
-              take.falseTake
-                ? 'border-status-falseTake bg-status-falseTake/20 text-status-falseTake font-bold'
-                : 'border-border-soft text-text-muted hover:border-status-falseTake'
-            }`}
-            title="Q86: Toggle False Take flag (re-tags BWF iXML)"
-          >
-            FALSE
-          </button>
-        </div>
+        <TakeFlags take={take} />
       </td>
 
       <td className="px-1.5 py-1 max-w-[260px]" onClick={(e) => e.stopPropagation()}>

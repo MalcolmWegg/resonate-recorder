@@ -80,7 +80,7 @@ export function TakeBrowserTable() {
             className={`hw-key px-2 py-0.5 text-[10px] font-mono ${
               allRollsScope ? 'border-border-active text-border-active' : 'text-text-secondary'
             }`}
-            title="Q55: Toggle Active Roll vs All Rolls (reveals ROLL column)"
+            title="Toggle Active Roll vs All Rolls (reveals ROLL column)"
           >
             {allRollsScope ? 'ALL ROLLS ON' : 'ALL ROLLS'}
           </button>

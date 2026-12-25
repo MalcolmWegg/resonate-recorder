@@ -25,7 +25,7 @@ export function StatusFooterBar() {
                 ? 'border-border-active text-border-active bg-bg-inset'
                 : 'text-text-secondary'
             }`}
-            title="Q84: Toggle collapsible Take Browser & Headphone Monitor drawer"
+            title="Toggle collapsible Take Browser & Headphone Monitor drawer"
           >
             {takeBrowserOpen ? `▼ TAKES (${takeCount})` : `▲ TAKES (${takeCount})`}
           </button>
@@ -42,7 +42,7 @@ export function StatusFooterBar() {
         type="button"
         onClick={toggleShortcutsOpen}
         className="hw-key px-2 py-0.5 text-[10px] font-mono text-text-secondary flex-shrink-0"
-        title="Q112: Keyboard Shortcut Cheat-Sheet (? or F1)"
+        title="Keyboard Shortcut Cheat-Sheet (? or F1)"
       >
         ? SHORTCUTS
       </button>

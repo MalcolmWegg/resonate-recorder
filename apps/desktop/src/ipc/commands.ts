@@ -36,7 +36,9 @@ export const cmdSyncTracks = (armed: boolean[], solo: boolean[], pfl: boolean[])
   invokeBridge<FullStateSnapshot>('sync_tracks', { armed, solo, pfl });
 export const cmdSetTrackSolo = (index: number, additive: boolean) =>
   invokeBridge<FullStateSnapshot>('set_track_solo', { index, additive });
-export const cmdClearAllClips = () => invokeBridge<void>('clear_all_clips');
+/** One track's clip latch, or all of them. */
+export const cmdClearAllClips = (channel?: number) =>
+  invokeBridge<void>('clear_all_clips', { channel: channel ?? null });
 export const cmdToggleTone = () => invokeBridge<FullStateSnapshot>('toggle_tone');
 export const cmdRequestUiClose = () => invokeBridge<boolean>('request_ui_close');
 export const cmdExportReport = (format: ReportFormat, roll: string) =>
@@ -132,6 +134,8 @@ export const cmdReadTakeWaveform = (filePath: string, bins = 48) =>
   invokeBridge<WaveformBinDto[]>('read_take_waveform', { filePath, bins });
 export const cmdOpenPopoutWindow = (label: string, title: string, view: string) =>
   invokeBridge<boolean>('open_popout_window', { label, title, view });
+export const cmdSetWindowZoom = (percent: number) => invokeBridge<void>('set_window_zoom', { percent });
+
 export interface CompanionServerInfo {
   url: string;
   pin: string;

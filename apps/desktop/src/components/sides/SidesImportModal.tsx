@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { useEscape } from '../../hooks/useEscape';
 import { useIntelligenceStore } from '../../stores/intelligenceStore';
 import { useTransportStore } from '../../stores/transportStore';
 
@@ -54,7 +55,10 @@ export function SidesImportModal() {
     }
   }, [sidesImportOpen]);
 
-  if (!sidesImportOpen || isRecording) return null;
+  const shown = sidesImportOpen && !isRecording;
+  useEscape(shown, () => setSidesImportOpen(false));
+
+  if (!shown) return null;
 
   const handleSelectedFile = async (file: File | undefined) => {
     if (!file) return;
@@ -101,7 +105,7 @@ export function SidesImportModal() {
   const handleImportCallSheet = async () => {
     const res = await importCallSheet(csvText, true);
     setStatus(
-      `Imported ${res.shootOrder.length} scenes & ${res.cast.length} cast suggestions (Q42 safe fill).`,
+      `Imported ${res.shootOrder.length} scenes & ${res.cast.length} cast suggestions (empty fields only).`,
     );
   };
 
@@ -114,7 +118,7 @@ export function SidesImportModal() {
       <div className="bg-bg-panel border border-border-active max-w-lg w-full p-3 flex flex-col gap-2.5 font-mono text-xs">
         <div className="flex items-center justify-between border-b border-border-hard pb-1.5">
           <span className="font-bold uppercase text-text-primary">
-            IMPORT SIDES / CALL SHEET (Q54 NDA PROJECT-ONLY)
+            IMPORT SIDES / CALL SHEET
           </span>
           <button
             type="button"

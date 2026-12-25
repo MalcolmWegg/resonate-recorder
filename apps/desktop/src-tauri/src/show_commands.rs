@@ -48,8 +48,20 @@ pub fn get_window_items() -> WindowItems {
 
 /// `false`: the screen still shows another show's and has to load itself again.
 #[tauri::command(async)]
-pub fn keep_window_items(rev: u32, items: Items) -> bool {
-    show_settings::keep_items(rev, items)
+pub fn keep_window_items(rev: u32, items: Items, from: String) -> bool {
+    let taken = show_settings::keep_items(rev, items.clone());
+    if taken {
+        // The other windows have their own copy.
+        crate::screen::tell("window-items", &ItemsNews { from, rev, items });
+    }
+    taken
+}
+
+#[derive(Serialize)]
+struct ItemsNews {
+    from: String,
+    rev: u32,
+    items: Items,
 }
 
 #[derive(Debug, Clone, Serialize)]

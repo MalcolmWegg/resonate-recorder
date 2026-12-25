@@ -32,7 +32,7 @@ export function HeadphoneMonitorPanel() {
           type="button"
           onClick={() => setSoloMode(soloMode === 'EXCLUSIVE' ? 'ADDITIVE' : 'EXCLUSIVE')}
           className="hw-key px-1.5 py-0.5 text-[9px] font-mono text-text-secondary"
-          title="Q11: Exclusive vs Additive Solo"
+          title="Exclusive vs Additive Solo"
         >
           {soloMode === 'EXCLUSIVE' ? 'EXCL' : 'ADD'}
         </button>
@@ -83,7 +83,7 @@ export function HeadphoneMonitorPanel() {
           className={`hw-key min-h-[30px] text-[10px] font-mono ${
             mixLimiterEnabled ? 'border-status-ok text-status-ok' : 'text-text-muted'
           }`}
-          title="Q47: -1.0 dBFS true-peak safety limiter on Mix/HP (ISOs raw)"
+          title="-1.0 dBFS true-peak safety limiter on Mix/HP (ISOs raw)"
         >
           LIM -1dB
         </button>

@@ -1,5 +1,4 @@
 import { padHasAudio, registerSamplePadFile, triggerSamplePadAudio } from '../../ipc/playbackAudioEngine';
-import { useState } from 'react';
 import { useDiagnosticsStore } from '../../stores/diagnosticsStore';
 
 export function SamplePadGrid() {
@@ -10,7 +9,6 @@ export function SamplePadGrid() {
     const playing = triggerSamplePadAudio(padId, loop, () => setSamplePadActive(padId, false));
     setSamplePadActive(padId, playing);
   };
-  const [showMeta, setShowMeta] = useState(false);
 
   const handleDrop = (padId: number, e: React.DragEvent<HTMLButtonElement>) => {
     e.preventDefault();
@@ -27,17 +25,6 @@ export function SamplePadGrid() {
         <span className="font-mono text-[11px] font-bold uppercase text-text-secondary">
           SAMPLE PADS (DROP .WAV / .MP3 / .FLAC)
         </span>
-        <button
-          type="button"
-          onClick={() => setShowMeta((v) => !v)}
-          aria-expanded={showMeta}
-          className={`hw-key px-2 py-0.5 text-[10px] font-mono ${
-            showMeta ? 'border-border-active text-border-active' : 'text-text-muted'
-          }`}
-          title="Q100: Toggle hotkey & 1-shot/loop mode badges"
-        >
-          {showMeta ? 'HIDE BADGES' : 'PAD OPTIONS'}
-        </button>
       </div>
 
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
@@ -53,12 +40,6 @@ export function SamplePadGrid() {
               pad.active ? 'bg-bg-inset' : ''
             }`}
           >
-            {showMeta && (
-              <div className="flex items-center justify-between w-full font-mono text-[10px]">
-                <span style={{ color: pad.color }}>{pad.hotkey}</span>
-                <span className="text-text-muted">{pad.loop ? 'LOOP' : '1-SHOT'}</span>
-              </div>
-            )}
             <span className="font-mono text-xs font-bold text-text-primary my-auto">
               {pad.label}
             </span>

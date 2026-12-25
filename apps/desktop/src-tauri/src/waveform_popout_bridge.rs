@@ -73,6 +73,14 @@ pub async fn read_take_waveform(
     .map_err(|e| format!("waveform join error: {e}"))?
 }
 
+/// UI SCALE of the window that asks.
+#[tauri::command]
+pub fn set_window_zoom(window: tauri::WebviewWindow, percent: u32) -> Result<(), String> {
+    window
+        .set_zoom(f64::from(percent.clamp(50, 200)) / 100.0)
+        .map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 pub async fn open_popout_window(
     app: AppHandle,

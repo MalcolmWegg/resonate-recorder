@@ -1,4 +1,6 @@
 import { createPortal } from 'react-dom';
+import { useEscape } from '../../hooks/useEscape';
+
 interface ConfirmDialogProps {
   title: string;
   message: string;
@@ -15,6 +17,7 @@ export function ConfirmDialog({
   onConfirm,
   onCancel,
 }: ConfirmDialogProps) {
+  useEscape(true, onCancel);
   const content = (
     <div
       role="dialog"

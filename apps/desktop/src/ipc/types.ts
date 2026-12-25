@@ -182,7 +182,6 @@ export interface ShowCueItem {
 export interface SamplePadItem {
   id: number;
   label: string;
-  hotkey: string;
   color: string;
   loop: boolean;
   active: boolean;

@@ -99,7 +99,7 @@ export function ShowPlaybackPanel() {
             className={`inline-block w-3 h-3 rounded-full border border-border-hard ${
               beatLamp ? 'bg-status-ok shadow-[0_0_8px_#00C853]' : 'bg-bg-inset'
             }`}
-            title="Q101: Visual pulsing beat LED"
+            title="Visual pulsing beat LED"
           />
           <button
             type="button"
@@ -124,7 +124,7 @@ export function ShowPlaybackPanel() {
             type="button"
             onClick={handleAutoBpm}
             className="hw-key min-h-[42px] px-2.5 text-[11px] font-mono text-text-secondary"
-            title="Q101: Auto-detect cue BPM"
+            title="Auto-detect cue BPM"
           >
             AUTO-BPM
           </button>
@@ -134,7 +134,7 @@ export function ShowPlaybackPanel() {
             className={`hw-key min-h-[42px] px-3 text-xs font-mono ${
               thumperEnabled ? 'border-border-active text-border-active' : 'text-text-muted'
             }`}
-            title="Q16/Q101: 50 Hz sine burst Thumper"
+            title="50 Hz sine burst Thumper"
           >
             THUMPER {thumperEnabled ? `${thumperHz}Hz` : 'OFF'}
           </button>

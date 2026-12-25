@@ -111,10 +111,13 @@ export interface PinnedCueItem {
   anchorText?: string;
 }
 
+/** Longer than a minute only comes from the ALWAYS-RECORD tape. */
+export type TimeMachineWindow = 30 | 60 | 120 | 300;
+
 export interface TimeMachineState {
   armed: boolean;
   capacityMins: 5 | 10 | 15;
   bufferedSecs: number;
-  captureWindowSecs: 30 | 120 | 300;
+  captureWindowSecs: TimeMachineWindow;
   lastSavedMessage: string | null;
 }

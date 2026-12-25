@@ -6,13 +6,13 @@ const KEYS = {
   slate: {
     label: 'SLATE',
     title:
-      'Q62: your mic to Mix L/R, both IFBs and the dimmed headphones (a tone while no talkback mic is chosen). Tap = stays on, hold = talk while held. F8',
+      'your mic to Mix L/R, both IFBs and the dimmed headphones (a tone while no talkback mic is chosen). Tap = stays on, hold = talk while held. F8',
     on: 'bg-status-accent text-text-inverse border-status-accent',
   },
   private_line: {
     label: 'PL IFB',
     title:
-      'Q62: your mic to IFB 2 (Boom Op) alone. Never recorded, never in the mix. Tap = stays on, hold = talk while held. F7',
+      'your mic to IFB 2 (Boom Op) alone. Never recorded, never in the mix. Tap = stays on, hold = talk while held. F7',
     on: 'bg-status-info text-text-inverse border-status-info',
   },
 } as const;

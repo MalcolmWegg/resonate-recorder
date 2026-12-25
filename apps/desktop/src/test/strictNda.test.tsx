@@ -40,7 +40,7 @@ it('what an older version left in the window is taken over once', async () => {
   answer({ rev: 0, items: {}, firstTime: true });
   await (await import('../stores/kept')).loadKept();
   expect((await import('../stores/trackTemplates')).loadTemplates([]).map((t) => t.name)).toContain('Old');
-  expect(sent()).toEqual([{ rev: 0, items: { [TEMPLATES]: expect.stringContaining('Old') } }]);
+  expect(sent()).toMatchObject([{ rev: 0, items: { [TEMPLATES]: expect.stringContaining('Old') } }]);
 });
 
 it('a screen that never got its settings does not write its defaults over them', async () => {

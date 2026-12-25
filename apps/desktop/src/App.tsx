@@ -1,4 +1,3 @@
-import { FirstRunSetupCard } from './components/common/FirstRunSetupCard';
 import { StartupScreen } from './components/common/StartupScreen';
 import { ShortcutsOverlayModal } from './components/common/ShortcutsOverlayModal';
 import { StatusFooterBar } from './components/common/StatusFooterBar';
@@ -19,6 +18,7 @@ import { SlateKeypadModal } from './components/slate/SlateKeypadModal';
 import { TakeBrowserTable } from './components/takes/TakeBrowserTable';
 import { TimecodePanel } from './components/timecode/TimecodePanel';
 import { TitleBar } from './components/top-bar/TitleBar';
+import { useUiScale } from './hooks/useUiScale';
 import { useHotkeys } from './hooks/useHotkeys';
 import { useMeterLoop } from './hooks/useMeterLoop';
 import { useShowBeat } from './hooks/useShowBeat';
@@ -29,6 +29,7 @@ import { useLayoutStore } from './stores/layoutStore';
 import { useStartupStore } from './stores/startupStore';
 
 export function App() {
+  useUiScale();
   useHotkeys();
   useMeterLoop();
   useShowBeat();
@@ -36,8 +37,7 @@ export function App() {
   useSidesAutoFollow();
   useLiveScriptFollow();
 
-  const { activeView, uiScale, takeBrowserOpen, guestLocked, toggleGuestLock } =
-    useLayoutStore();
+  const { activeView, takeBrowserOpen, guestLocked, toggleGuestLock } = useLayoutStore();
   const ready = useStartupStore((s) => s.ready);
   const isPopoutSides =
     typeof window !== 'undefined' && window.location.search.includes('popout=sides');
@@ -46,7 +46,7 @@ export function App() {
 
   if (isPopoutSides) {
     return (
-      <div style={{ fontSize: `${uiScale}%` }} className="h-screen w-screen flex flex-col bg-bg-base text-text-primary overflow-hidden">
+      <div className="h-screen w-screen flex flex-col bg-bg-base text-text-primary overflow-hidden">
         <SidesDrawer mode="full" />
         <SidesImportModal />
       </div>
@@ -54,10 +54,7 @@ export function App() {
   }
 
   return (
-    <div
-      style={{ fontSize: `${uiScale}%` }}
-      className="h-screen w-screen flex flex-col bg-bg-base text-text-primary overflow-hidden"
-    >
+    <div className="h-screen w-screen flex flex-col bg-bg-base text-text-primary overflow-hidden">
       <TitleBar />
       <RecStatusBanner />
 
@@ -65,7 +62,6 @@ export function App() {
         <main className="flex flex-col flex-1 min-w-0 min-h-0 overflow-hidden">
           {activeView === 'cart' && (
             <>
-              <FirstRunSetupCard />
               <QcRadarBar />
               <TrackTable />
               {takeBrowserOpen && (

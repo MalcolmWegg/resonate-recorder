@@ -278,7 +278,7 @@ export function AudioEngineTab() {
 
       <label className="flex items-center gap-2">
         <input type="checkbox" checked={holdToneOnRec} onChange={toggleHoldToneOnRec} />
-        <span>Q49: Hold 1 kHz Tone on REC Start (Head-of-Roll override)</span>
+        <span>Hold 1 kHz Tone on REC Start (Head-of-Roll override)</span>
       </label>
     </div>
   );

@@ -146,8 +146,11 @@ pub fn set_track_solo(
 }
 
 #[tauri::command]
-pub fn clear_all_clips(engine: State<'_, SharedEngine>) -> Result<(), String> {
-    lock_engine(&engine)?.clear_all_clips();
+pub fn clear_all_clips(
+    channel: Option<usize>,
+    engine: State<'_, SharedEngine>,
+) -> Result<(), String> {
+    lock_engine(&engine)?.clear_clips(channel);
     Ok(())
 }
 

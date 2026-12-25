@@ -8,7 +8,12 @@ import {
   cmdInstallWhisperModel,
 } from '../ipc/commands';
 import { DEFAULT_RUNTIME_ENV, DEFAULT_WHISPER_CATALOG } from '../ipc/runtimeDefaults';
+import { remember, remembered } from './remember';
 import type { RuntimeEnvInfo, UpdateStatusInfo, WhisperModelItem } from '../ipc/types';
+
+const UPDATE_CHECK_KEY = 'resonate.updateCheck.v1';
+const mayAsk = remembered<boolean>(UPDATE_CHECK_KEY, true);
+const OFF = 'Off. This app does not ask the release page.';
 
 interface RuntimeStoreState {
   runtimeEnv: RuntimeEnvInfo;
@@ -29,14 +34,14 @@ interface RuntimeStoreState {
 
 export const useRuntimeStore = create<RuntimeStoreState>((set, get) => ({
   runtimeEnv: DEFAULT_RUNTIME_ENV,
-  updateCheckEnabled: true,
+  updateCheckEnabled: mayAsk,
   updateStatus: {
-    status: 'idle',
+    status: mayAsk ? 'idle' : 'disabled',
     currentVersion: '0.1.0',
     latestVersion: null,
     releaseUrl: null,
     notesSummary: null,
-    message: 'Looks for a newer build. Nothing is installed until you confirm it.',
+    message: mayAsk ? 'Looks for a newer build. Nothing is installed until you confirm it.' : OFF,
   },
   installingUpdate: false,
   whisperModels: DEFAULT_WHISPER_CATALOG,
@@ -57,6 +62,7 @@ export const useRuntimeStore = create<RuntimeStoreState>((set, get) => ({
   toggleUpdateCheck: () =>
     set((s) => {
       const enabled = !s.updateCheckEnabled;
+      remember(UPDATE_CHECK_KEY, enabled);
       return {
         updateCheckEnabled: enabled,
         updateStatus: enabled
@@ -64,7 +70,7 @@ export const useRuntimeStore = create<RuntimeStoreState>((set, get) => ({
           : {
               ...s.updateStatus,
               status: 'disabled',
-              message: 'Off. This app does not ask the release page.',
+              message: OFF,
             },
       };
     }),
@@ -79,7 +85,7 @@ export const useRuntimeStore = create<RuntimeStoreState>((set, get) => ({
           latestVersion: null,
           releaseUrl: null,
           notesSummary: null,
-          message: 'Off. This app does not ask the release page.',
+          message: OFF,
         },
       });
       return;

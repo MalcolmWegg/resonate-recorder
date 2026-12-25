@@ -33,9 +33,17 @@ export function stepSceneNumber(scene: string): string {
 }
 
 export function stepScenePrev(scene: string): string {
-  const m = scene.trim().match(/^(\d+)/);
+  const m = scene.trim().match(/^(\d+)([A-Z]*)$/i);
   if (!m) return '1';
-  return String(Math.max(1, Number(m[1]) - 1));
+  const letters = m[2].toUpperCase();
+  if (!letters) return String(Math.max(1, Number(m[1]) - 1));
+  // The letter goes back first: a wrong +A can be taken back. AB -> AA, AA -> Z, A -> none.
+  let n = [...letters].reduce((sum, c) => sum * 26 + c.charCodeAt(0) - 64, 0) - 1;
+  let back = '';
+  for (; n > 0; n = Math.floor((n - 1) / 26)) {
+    back = String.fromCharCode(65 + ((n - 1) % 26)) + back;
+  }
+  return `${m[1]}${back}`;
 }
 
 export function nextRollCode(roll: string): string {

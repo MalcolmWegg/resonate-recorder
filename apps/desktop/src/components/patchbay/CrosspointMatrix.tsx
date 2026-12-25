@@ -176,7 +176,7 @@ export function CrosspointMatrix() {
                       data-testid={`hw-input-led-${inIdx + 1}`}
                       className="inline-block w-2 h-2 rounded-full"
                       style={{ backgroundColor: '#2A2F38' }}
-                      title={`Q94: Live signal activity LED for HW Input ${inIdx + 1}`}
+                      title={`Live signal activity LED for HW Input ${inIdx + 1}`}
                     />
                     <span>{String(inIdx + 1).padStart(2, '0')}</span>
                     {inIdx === talkbackInput && (

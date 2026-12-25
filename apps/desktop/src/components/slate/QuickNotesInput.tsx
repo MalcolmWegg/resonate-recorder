@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { useSlateStore } from '../../stores/slateStore';
+import { leaveOnEnter } from '../common/leaveField';
 
 const QUICK_CHIPS = ['Plane', 'Genny', 'Rustle', 'Overlap', 'Great Alt'];
 
@@ -15,7 +16,8 @@ export function QuickNotesInput() {
           type="text"
           value={notes}
           onChange={(e) => setNotes(e.target.value)}
-          placeholder="Take notes (Space safe while typing)..."
+          onKeyDown={leaveOnEnter}
+          placeholder="Take notes (Enter when done)..."
           aria-label="Take Notes"
           className="flex-1 min-w-0 min-h-[44px] px-2.5 bg-bg-inset border border-border-soft focus:border-border-active focus:outline-none text-xs text-text-primary placeholder:text-text-muted"
         />

@@ -93,11 +93,12 @@ fn served_a_driver() -> bool {
 }
 
 /// The commands that belong to the windows.
-const WINDOW_COMMANDS: [&str; 2] = ["open_popout_window", "pick_folder"];
+const WINDOW_COMMANDS: [&str; 3] = ["open_popout_window", "pick_folder", "set_window_zoom"];
 
 fn window_commands(invoke: tauri::ipc::Invoke) -> bool {
     let handler: fn(tauri::ipc::Invoke) -> bool = tauri::generate_handler![
         waveform_popout_bridge::open_popout_window,
+        waveform_popout_bridge::set_window_zoom,
         commands::pick_folder,
     ];
     handler(invoke)
