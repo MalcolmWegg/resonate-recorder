@@ -264,7 +264,6 @@ pub fn commands<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send +
         crate::sides_session::load_sides_session,
         crate::sides_session::save_sides_pdf,
         crate::sides_session::load_sides_pdf,
-        crate::m7_bridge::save_time_machine_rehearsal,
     ]
 }
 

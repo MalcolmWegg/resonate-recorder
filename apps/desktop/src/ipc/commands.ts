@@ -69,13 +69,6 @@ export interface ExportTranscriptResultDto {
   txtPath: string;
 }
 
-export interface SavedRehearsalDto {
-  wavPath: string;
-  framesWritten: number;
-  durationMs: number;
-  startTimeReference: number;
-}
-
 export const cmdImportSidesDocument = (
   title: string,
   content: string,
@@ -100,14 +93,6 @@ export const cmdExportTakeTranscriptSrt = (req: {
   }>;
 }) => invokeBridge<ExportTranscriptResultDto>('export_take_transcript_srt', { req });
 
-export const cmdSaveTimeMachineRehearsal = (payload: {
-  projectName: string;
-  roll: string;
-  scene: string;
-  take: number;
-  durationSecs: number;
-  trackNames: string[];
-}) => invokeBridge<SavedRehearsalDto>('save_time_machine_rehearsal', payload);
 
 export const cmdGetStoragePaths = () => invokeBridge<StoragePaths>('get_storage_paths');
 export const cmdSetStoragePaths = (primaryDir: string, backupDir: string | null) =>

@@ -1,12 +1,12 @@
 //! Milestone 7 Tauri IPC bridge exposing `rr-intelligence` (Sides PDF/FDX, Call Sheet,
-//! Offline Whisper `.srt` export, and Time-Machine rehearsal BWF capture).
+//! Offline Whisper `.srt` export).
 
 use std::path::PathBuf;
 
 use rr_intelligence::{
     export_transcript_files, parse_callsheet_csv, parse_fdx, parse_sides_bytes, parse_sides_text,
-    suggest_lav_tracks, CallSheetData, RehearsalSaveRequest, SavedRehearsalTake, SidesDocument,
-    TakeTranscript, TimeMachineBuffer, TimeMachineConfig, TrackNameSuggestion, TranscriptSegment,
+    suggest_lav_tracks, CallSheetData, SidesDocument, TakeTranscript, TrackNameSuggestion,
+    TranscriptSegment,
 };
 use serde::{Deserialize, Serialize};
 
@@ -119,52 +119,6 @@ pub fn export_take_transcript_srt(
         srt_path: srt.display().to_string(),
         txt_path: txt.display().to_string(),
     })
-}
-
-/// Save the trailing rehearsal seconds from the circular SSD Time-Machine buffer to Poly BWF/iXML.
-#[tauri::command]
-pub fn save_time_machine_rehearsal(
-    project_name: String,
-    roll: String,
-    scene: String,
-    take: u32,
-    duration_secs: u32,
-    track_names: Vec<String>,
-) -> Result<SavedRehearsalTake, String> {
-    let proj_dir = std::env::temp_dir().join("resonate-recorder-timemachine");
-    let out_dir = proj_dir.join(&roll);
-    let ch = track_names.len().clamp(2, 8) as u16;
-    let mut cfg = TimeMachineConfig::new(proj_dir, 48_000, ch);
-    cfg.capacity_secs = duration_secs.max(5);
-    cfg.segment_secs = 2;
-    let mut tm = TimeMachineBuffer::open(cfg).map_err(|e| e.to_string())?;
-
-    // Seed silent/ambient rehearsal frame block when invoked from headless/virtual cart mode.
-    let seed_secs = duration_secs.clamp(1, 5);
-    let block = vec![0.0f32; 48_000 * usize::from(ch)];
-    let base_tr = 48_000u64 * 3600;
-    for s in 0..u64::from(seed_secs) {
-        tm.push_frames(&block, base_tr + s * 48_000)
-            .map_err(|e| e.to_string())?;
-    }
-
-    let saved = tm
-        .save_last(
-            &out_dir,
-            &RehearsalSaveRequest {
-                project_name,
-                roll,
-                scene,
-                take,
-                duration_secs: seed_secs,
-                frame_rate_label: "24000/1001".to_owned(),
-                track_names,
-                notes: format!("Time-Machine capture ({duration_secs}s window)"),
-            },
-        )
-        .map_err(|e| e.to_string())?;
-    let _ = tm.purge();
-    Ok(saved)
 }
 
 #[cfg(test)]
