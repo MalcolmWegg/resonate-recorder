@@ -40,6 +40,9 @@ fn portable_project_db_wal_search_q55_and_mirror_swap() {
         sha256_hex: "abc".into(),
         verified_mirror: true,
         mirror_failed: false,
+        track_names: vec!["BOOM".into()],
+        edit_owed: true,
+        moving: String::new(),
     })
     .unwrap();
     db.upsert_take(&TakeRecord {
@@ -60,6 +63,9 @@ fn portable_project_db_wal_search_q55_and_mirror_swap() {
         sha256_hex: "def".into(),
         verified_mirror: true,
         mirror_failed: false,
+        track_names: vec!["BOOM".into()],
+        edit_owed: true,
+        moving: String::new(),
     })
     .unwrap();
 

@@ -266,9 +266,21 @@ fn rolling(engine: &Mutex<DesktopEngine>) -> bool {
         .unwrap_or(false)
 }
 
+/// Where the take is now. Its files move when it is given another roll.
+fn find_again(job: &mut TranscribeJob, engine: &Mutex<DesktopEngine>) {
+    if job.wav.is_file() {
+        return;
+    }
+    let Ok(g) = engine.lock() else { return };
+    let take = g.state.takes.iter().find(|t| t.id == job.take_id);
+    if let Some(file) = take.and_then(|t| t.file_path.as_deref()) {
+        job.wav = PathBuf::from(file);
+    }
+}
+
 fn worker(q: &Queue, engine: &Mutex<DesktopEngine>) {
     loop {
-        let job = {
+        let mut job = {
             let mut jobs = q.jobs.lock().unwrap_or_else(PoisonError::into_inner);
             loop {
                 if let Some(j) = jobs.pop_front() {
@@ -280,6 +292,7 @@ fn worker(q: &Queue, engine: &Mutex<DesktopEngine>) {
         while rolling(engine) {
             std::thread::sleep(POLL);
         }
+        find_again(&mut job, engine);
         if sidecar_path(&job.wav).exists() {
             continue; // queued twice
         }
@@ -303,6 +316,7 @@ fn worker(q: &Queue, engine: &Mutex<DesktopEngine>) {
             }
             Outcome::Done(Some(ev)) => {
                 if let Ok(json) = serde_json::to_string(&ev) {
+                    find_again(&mut job, engine);
                     let _ = std::fs::write(sidecar_path(&job.wav), json);
                 }
                 crate::screen::tell("transcript-ready", &ev);
@@ -499,6 +513,23 @@ mod tests {
     }
 
     #[test]
+    fn a_take_that_went_to_another_roll_is_found_again() {
+        let dir = std::env::temp_dir().join(format!("rr-tq-moved-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let mut e = DesktopEngine::new();
+        let mut take = crate::seed::test_take();
+        take.file_path = Some(dir.join("old.WAV").display().to_string());
+        e.state.takes.insert(0, take);
+        let mut job = TranscribeJob::for_newest(&e.state).expect("queued");
+        let new = dir.join("new.WAV");
+        std::fs::write(&new, "").expect("file");
+        e.state.takes[0].file_path = Some(new.display().to_string());
+        find_again(&mut job, &Mutex::new(e));
+        assert_eq!(job.wav, new);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn sidecar_sits_next_to_the_take() {
         let p = sidecar_path(Path::new("/rolls/S001/14_T03.WAV"));
         assert_eq!(p, PathBuf::from("/rolls/S001/14_T03.transcript.json"));
@@ -543,6 +574,8 @@ mod tests {
             sha256: None,
             mirror_verified: None,
             backup_path: None,
+            edit_owed: false,
+            moving: None,
         };
         let got = load_saved(&[take]);
         let _ = std::fs::remove_dir_all(&dir);

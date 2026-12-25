@@ -150,9 +150,24 @@ pub fn forget_take(take_id: &str, primary_dir: &Path) -> Result<(), String> {
 
 /// Upsert one recorded or updated take into `take_log.sqlite` + refresh `project.json`.
 pub fn persist_take_and_manifest(take: &TakeDto, state: &FullStateDto, primary_dir: &Path) {
+    persist_takes(std::slice::from_ref(take), state, primary_dir);
+}
+
+pub fn persist_takes(takes: &[TakeDto], state: &FullStateDto, primary_dir: &Path) {
+    let rows: Vec<TakeRecord> = takes.iter().map(|t| row(t, state, primary_dir)).collect();
+    let manifest = manifest_of(state);
+    let dir = primary_dir.to_path_buf();
+    save_later(move || {
+        let logged = ProjectTakeDb::open(&dir).and_then(|db| db.upsert_takes(&rows));
+        let project = manifest.save_atomic(&dir);
+        saved(&dir, logged.and(project.map(|_| ())));
+    });
+}
+
+fn row(take: &TakeDto, state: &FullStateDto, primary_dir: &Path) -> TakeRecord {
     let sr = take.sample_rate.unwrap_or(state.sample_rate).max(1);
     let duration_frames = (take.duration_secs.max(0.0) * f64::from(sr)).round() as u64;
-    let rec = TakeRecord {
+    TakeRecord {
         file_uid: take.id.clone(),
         roll: take.roll.clone(),
         scene: take.scene.clone(),
@@ -173,14 +188,12 @@ pub fn persist_take_and_manifest(take: &TakeDto, state: &FullStateDto, primary_d
         sha256_hex: take.sha256.clone().unwrap_or_default(),
         verified_mirror: take.mirror_verified == Some(true),
         mirror_failed: take.mirror_verified == Some(false),
-    };
-    let manifest = manifest_of(state);
-    let dir = primary_dir.to_path_buf();
-    save_later(move || {
-        let logged = ProjectTakeDb::open(&dir).and_then(|db| db.upsert_take(&rec));
-        let project = manifest.save_atomic(&dir);
-        saved(&dir, logged.map(|_| ()).and(project.map(|_| ())));
-    });
+        track_names: take.track_names.clone(),
+        edit_owed: take.edit_owed,
+        moving: (take.moving.as_ref())
+            .and_then(|m| serde_json::to_string(m).ok())
+            .unwrap_or_default(),
+    }
 }
 
 /// The file as seen from the recording folder, so that the log stays right when the drive gets
@@ -196,7 +209,8 @@ fn inside(dir: &Path, file: &str) -> String {
 /// Where a logged file is now. Older logs hold the full path of the day it was recorded.
 fn find_file(r: &TakeRecord, dir: &Path) -> PathBuf {
     let stored: PathBuf = dir.join(&r.relative_path).components().collect();
-    if stored.is_file() {
+    // Another take may have its name in the folder of the new roll.
+    if stored.is_file() || r.edit_owed {
         return stored;
     }
     let name = r.relative_path.rsplit(['/', '\\']).next();
@@ -217,7 +231,9 @@ fn take_record_to_dto(r: TakeRecord, primary_dir: &Path) -> TakeDto {
     } else {
         0.0
     };
-    let resolved = find_file(&r, primary_dir);
+    let moving: Option<crate::take_move::Moving> = serde_json::from_str(&r.moving).ok();
+    let begun = moving.as_ref().and_then(|m| m.find(primary_dir));
+    let resolved = begun.unwrap_or_else(|| find_file(&r, primary_dir));
     let filename = resolved
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
@@ -238,7 +254,7 @@ fn take_record_to_dto(r: TakeRecord, primary_dir: &Path) -> TakeDto {
         filename,
         file_path: Some(resolved.to_string_lossy().into_owned()),
         verified: resolved.is_file(),
-        track_names: Vec::new(),
+        track_names: r.track_names,
         sample_rate: (r.sample_rate > 0).then_some(r.sample_rate),
         sha256: (!r.sha256_hex.is_empty()).then_some(r.sha256_hex),
         mirror_verified: match (r.verified_mirror, r.mirror_failed) {
@@ -247,6 +263,8 @@ fn take_record_to_dto(r: TakeRecord, primary_dir: &Path) -> TakeDto {
             _ => None,
         },
         backup_path: None,
+        edit_owed: r.edit_owed,
+        moving,
     }
 }
 

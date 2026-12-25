@@ -243,6 +243,8 @@ impl RescueFile {
             sha256: None,
             mirror_verified: None,
             backup_path: None,
+            edit_owed: false,
+            moving: None,
         })
     }
 }

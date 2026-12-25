@@ -187,6 +187,8 @@ pub fn commands<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send +
         crate::commands::set_track_name,
         crate::commands::set_track_input_source,
         crate::commands::retag_take_metadata,
+        crate::take_batch::get_track_names_of,
+        crate::take_batch::edit_takes,
         crate::commands::trash_take,
         crate::commands::set_pre_roll_secs,
         crate::commands::get_always_record_config,

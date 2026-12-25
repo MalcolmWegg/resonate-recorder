@@ -17,6 +17,11 @@ pub struct RetagTakeReq {
     pub take_id: String,
     pub scene: Option<String>,
     pub take: Option<u32>,
+    #[serde(default)]
+    pub roll: Option<String>,
+    /// One for each track, in their order.
+    #[serde(default)]
+    pub track_names: Option<Vec<String>>,
     pub circled: Option<bool>,
     pub wild_track: Option<bool>,
     pub false_take: Option<bool>,
@@ -85,8 +90,24 @@ pub fn edit_take(state: &mut FullStateDto, req: RetagTakeReq) -> Result<TakeDto,
     if let Some(notes) = req.notes {
         take.notes = notes;
     }
-
+    if let Some(roll) = req.roll {
+        take.roll = roll;
+    }
+    if let Some(names) = req.track_names {
+        take.track_names = names;
+    }
+    take.edit_owed = true;
     Ok(take.clone())
+}
+
+/// True if nothing was edited between the two.
+pub fn same_words(a: &TakeDto, b: &TakeDto) -> bool {
+    let words = |t: &TakeDto| {
+        let flags = (t.circled, t.wild_track, t.false_take);
+        let (scene, roll, notes) = (t.scene.clone(), t.roll.clone(), t.notes.clone());
+        (scene, t.take, roll, flags, notes, t.track_names.clone())
+    };
+    words(a) == words(b)
 }
 
 /// Bring the tags inside a take's files (main and backup copy) in line with the take list.
@@ -120,6 +141,7 @@ fn wanted_tags(old: &IxmlMetadata, take: &TakeDto) -> Option<IxmlMetadata> {
     let mut ixml = old.clone();
     ixml.scene = take.scene.clone();
     ixml.take = format!("{:02}", take.take);
+    ixml.tape = take.roll.clone();
     ixml.circled = take.circled;
     ixml.wild_track = take.wild_track;
     ixml.false_take = take.false_take;
@@ -329,6 +351,7 @@ mod tests {
                 wild_track: Some(false),
                 false_take: Some(false),
                 notes: Some("Clean alt".into()),
+                ..RetagTakeReq::default()
             },
         )
         .expect("edit");

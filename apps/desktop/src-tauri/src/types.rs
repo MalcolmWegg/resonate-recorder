@@ -40,7 +40,7 @@ pub struct TrackDto {
     pub ltc_channel: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TakeDto {
     pub id: String,
@@ -72,6 +72,12 @@ pub struct TakeDto {
     pub mirror_verified: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub backup_path: Option<String>,
+    /// Edited in the take list, and a file does not say so yet (or lies in the old roll).
+    #[serde(default)]
+    pub edit_owed: bool,
+    /// Its files are on their way to the folder of another roll.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub moving: Option<crate::take_move::Moving>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

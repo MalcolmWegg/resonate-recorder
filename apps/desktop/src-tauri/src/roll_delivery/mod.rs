@@ -151,8 +151,18 @@ fn copy_what_was_missed(shared: &Arc<Mutex<DesktopEngine>>, known: &mut Known) {
     }
     let there = g.folders_there();
     if there != g.owed.there {
+        let more = there.len() >= g.owed.there.len();
         g.owed.there.clone_from(&there);
         g.owed.gave_up.clear();
+        g.find_backup_copies();
+        // Edits from while a drive was away or from before the start come first, or the copies
+        // would differ.
+        let owed = g.state.takes.iter().any(|t| t.edit_owed);
+        if owed && more {
+            drop(g);
+            crate::take_verify::finish_edits(Arc::clone(shared));
+            return;
+        }
     }
     let missed: Vec<TakeDto> = (g.state.takes.iter().rev())
         .filter(|t| t.mirror_verified == Some(false) && !g.owed.gave_up.contains(&t.id))

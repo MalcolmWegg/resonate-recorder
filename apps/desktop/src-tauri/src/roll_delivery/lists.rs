@@ -91,7 +91,11 @@ pub fn write(
         out.problems.push("no recording drive answers".into());
         return Some(out);
     }
-    if !state.takes.iter().any(|t| t.roll == roll) {
+    let name = sanitize_component(roll);
+    if !(state.takes.iter()).any(|t| sanitize_component(&t.roll) == name) {
+        for folder in folders {
+            set_aside(folder, &name);
+        }
         return Some(out);
     }
     tell(format!("Roll {roll}: writing the reports"));
@@ -130,6 +134,28 @@ pub fn write(
         }
     }
     Some(out)
+}
+
+/// The roll has no takes any more (deleted, or given to another roll). Its lists and reports
+/// would tell of files that are not there.
+fn set_aside(folder: &Path, name: &str) {
+    let dir = folder.join(name);
+    if !dir.join(format!("{name}.mhl")).is_file() {
+        return;
+    }
+    let ours = |p: &PathBuf| {
+        let ext = p.extension().unwrap_or_default().to_string_lossy();
+        let ext = ext.to_ascii_lowercase();
+        let file = p.file_name().unwrap_or_default().to_string_lossy();
+        ["mhl", "sha256"].contains(&&*ext) || REPORTS.contains(&&*ext) && file.contains(name)
+    };
+    let old = folder.join(rr_storage::REPLACED);
+    let all = fs::read_dir(&dir).into_iter().flatten().flatten();
+    for path in all.map(|e| e.path()).filter(ours) {
+        if let (Some(file), Ok(())) = (path.file_name(), fs::create_dir_all(&old)) {
+            let _ = fs::rename(&path, rr_bwf::resolve_collision(&old.join(file)));
+        }
+    }
 }
 
 /// What is handed over of a roll's folder.

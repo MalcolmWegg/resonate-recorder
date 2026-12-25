@@ -9,7 +9,9 @@ use std::time::Duration;
 use rr_storage::hash_file_readback;
 
 use crate::engine_bridge::DesktopEngine;
-use crate::take_ops_bridge::{tags_are_behind, write_take_files};
+use crate::take_move::to_its_roll;
+use crate::take_ops_bridge::{same_words, tags_are_behind, write_take_files};
+use crate::types::TakeDto;
 
 pub const BANNER_MIRROR: &str = "MIRROR_VERIFY";
 /// How long to wait for a drive that had not finished when the take was stopped.
@@ -76,97 +78,163 @@ pub fn verify_take_files(primary: &Path, backup: Option<&Path>) -> TakeVerificat
 /// Never touches the engine lock on the calling thread, so it is safe to call while the
 /// caller still holds that lock (e.g. from inside `stop_record`).
 pub fn spawn_take_verification(shared: Arc<Mutex<DesktopEngine>>, take_id: String) {
-    spawn_file_work(shared, take_id, false);
+    std::thread::spawn(move || {
+        file_work(&shared, &take_id, false);
+    });
 }
 
 /// After an edit in the take list: the same, but not while a take is rolling. The drives have
 /// only the recording to do then, and the edit is already safe in the take log.
 pub fn spawn_retag(shared: Arc<Mutex<DesktopEngine>>, take_id: String) {
-    spawn_file_work(shared, take_id, true);
+    spawn_retags(shared, vec![take_id]);
 }
 
-fn spawn_file_work(shared: Arc<Mutex<DesktopEngine>>, take_id: String, edited: bool) {
+/// One after the other. What went wrong with one of them still shows after the others.
+pub fn spawn_retags(shared: Arc<Mutex<DesktopEngine>>, take_ids: Vec<String>) {
     std::thread::spawn(move || {
-        while edited && shared.lock().is_ok_and(|g| g.is_recording()) {
-            std::thread::sleep(Duration::from_millis(250));
-        }
-        let paths = shared.lock().ok().and_then(|g| {
-            let t = g.state.takes.iter().find(|t| t.id == take_id)?;
-            let (p, b) = (t.file_path.clone()?, t.backup_path.clone());
-            let main = g.recorder.still_writing(&[&p]).pop();
-            let copy = b
-                .as_ref()
-                .and_then(|b| g.recorder.still_writing(&[b]).pop());
-            Some((p, b, main, copy))
-        });
-        let Some((primary, backup, main, copy)) = paths else {
-            return;
-        };
-        // A slow drive may still be busy with the end of the take.
-        let late: Vec<_> = main.iter().chain(&copy).collect();
-        for drive in &late {
-            drive.wait_closed(LATE_PATIENCE);
-        }
-        let failed = late.iter().find_map(|d| match d.error() {
-            None if !d.is_closed() => Some("the drive never answered".to_owned()),
-            e => e,
-        });
-        let _turn = file_turn();
-        let Some(take) = shared
-            .lock()
-            .ok()
-            .and_then(|g| g.state.takes.iter().find(|t| t.id == take_id).cloned())
-        else {
-            return;
-        };
-        // Never into a file whose drive has not let go of it, and never while the next take
-        // rolls: a note that needs more room than the header has means copying the whole file.
-        let rolling = shared.lock().is_ok_and(|g| g.is_recording());
-        let tagged = if !rolling && late.iter().all(|d| d.is_closed()) {
-            write_take_files(&take)
-        } else {
-            Ok(false)
-        };
-        let owed = rolling && tags_are_behind(&take);
-        if edited && tagged == Ok(false) && take.sha256.is_some() {
-            return; // An earlier job has done it.
-        }
-        let mut res = verify_take_files(Path::new(&primary), backup.as_deref().map(Path::new));
-        if let Some(e) = failed {
-            res.error = Some(format!("the end of the take is missing on one drive ({e})"));
-        } else if let Err(e) = tagged {
-            res.error = Some(format!("notes and flags are not in the file ({e})"));
-        }
-        let main_done = main.is_some_and(|d| d.is_closed() && d.error().is_none());
-        let Ok(mut g) = shared.lock() else {
-            return;
-        };
-        let pdir = PathBuf::from(g.recorder_primary_dir());
-        // After a change of folder another take may have this ID.
-        let same = |t: &&mut crate::types::TakeDto| {
-            t.id == take_id && t.file_path.as_deref() == Some(primary.as_str())
-        };
-        if let Some(t) = g.state.takes.iter_mut().find(same) {
-            t.sha256 = res.sha256.clone();
-            t.verified |= main_done;
-            if res.mirror_ok.is_some() {
-                t.mirror_verified = res.mirror_ok;
-            }
-            let snapshot = t.clone();
-            let state = g.state.clone();
-            crate::persistence_bridge::persist_take_and_manifest(&snapshot, &state, &pdir);
-            g.roll_changed(&snapshot.roll);
-        }
-        match res.error {
-            Some(e) => g.push_banner("CRITICAL", BANNER_MIRROR, &format!("VERIFY FAILED: {e}")),
-            None => g.clear_banner(BANNER_MIRROR),
-        }
-        g.bump_state_rev();
-        drop(g);
-        if owed {
-            spawn_retag(Arc::clone(&shared), take_id);
+        // First the take log, then the files: after a power cut the log knows what is owed.
+        crate::persistence_bridge::finish_saving(LATE_PATIENCE);
+        let work = |id: &String| file_work(&shared, id, true);
+        let failed: Vec<String> = take_ids.iter().filter_map(work).collect();
+        if let (Some(why), Ok(mut g)) = (failed.first(), shared.lock()) {
+            let text = match failed.len() {
+                1 => format!("VERIFY FAILED: {why}"),
+                n => format!("VERIFY FAILED for {n} takes. The first: {why}"),
+            };
+            g.push_banner("CRITICAL", BANNER_MIRROR, &text);
+            g.bump_state_rev();
         }
     });
+}
+
+/// Edits whose files were not written yet: the app was closed, or a drive was away.
+pub fn finish_edits(shared: Arc<Mutex<DesktopEngine>>) {
+    let owed: Vec<String> = shared.lock().map_or(Vec::new(), |g| {
+        let owed = g.state.takes.iter().filter(|t| t.edit_owed);
+        owed.map(|t| t.id.clone()).collect()
+    });
+    if !owed.is_empty() {
+        spawn_retags(shared, owed);
+    }
+}
+
+/// The recording folders, as they lie on the drives.
+fn roots(g: &DesktopEngine) -> Vec<PathBuf> {
+    let folders = g.recorder.storage_paths();
+    let all = [Some(folders.primary_dir), folders.backup_dir];
+    all.into_iter().flatten().map(PathBuf::from).collect()
+}
+
+/// Returns what went wrong.
+fn file_work(shared: &Arc<Mutex<DesktopEngine>>, take_id: &str, edited: bool) -> Option<String> {
+    while edited && shared.lock().is_ok_and(|g| g.is_recording()) {
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    let paths = shared.lock().ok().and_then(|g| {
+        let t = g.state.takes.iter().find(|t| t.id == take_id)?;
+        let (p, b) = (t.file_path.clone()?, t.backup_path.clone());
+        let main = g.recorder.still_writing(&[&p]).pop();
+        let copy = b
+            .as_ref()
+            .and_then(|b| g.recorder.still_writing(&[b]).pop());
+        Some((p, b, main, copy))
+    });
+    let (mut primary, mut backup, main, copy) = paths?;
+    // A slow drive may still be busy with the end of the take.
+    let late: Vec<_> = main.iter().chain(&copy).collect();
+    for drive in &late {
+        drive.wait_closed(LATE_PATIENCE);
+    }
+    let failed = late.iter().find_map(|d| match d.error() {
+        None if !d.is_closed() => Some("the drive never answered".to_owned()),
+        e => e,
+    });
+    let turn = file_turn();
+    let (mut take, folders) = shared.lock().ok().and_then(|g| {
+        let t = g.state.takes.iter().find(|t| t.id == take_id)?;
+        Some((t.clone(), roots(&g)))
+    })?;
+    // Never into a file whose drive has not let go of it, and never while the next take
+    // rolls: a note that needs more room than the header has means copying the whole file.
+    let rolling = shared.lock().is_ok_and(|g| g.is_recording());
+    if rolling && edited {
+        // It began while this waited for its turn.
+        drop(turn);
+        return file_work(shared, take_id, edited);
+    }
+    let quiet = !rolling && late.iter().all(|d| d.is_closed());
+    let tagged = match quiet {
+        true => write_take_files(&take),
+        false => Ok(false),
+    };
+    let moved = match quiet && tagged.is_ok() {
+        true => to_its_roll(shared, &mut take, &folders),
+        false => Ok(false),
+    };
+    if moved == Ok(true) {
+        primary = take.file_path.clone()?;
+        backup.clone_from(&take.backup_path);
+    }
+    let copy_there = backup.as_deref().is_none_or(|b| Path::new(b).is_file());
+    let all_written = quiet && copy_there && tagged.is_ok() && moved.is_ok();
+    let owed = rolling && (take.edit_owed || tags_are_behind(&take));
+    if edited && tagged == Ok(false) && moved == Ok(false) && take.sha256.is_some() {
+        // An earlier job has done it.
+        if all_written && take.edit_owed {
+            edit_is_written(shared, &take);
+        }
+        return None;
+    }
+    let mut res = verify_take_files(Path::new(&primary), backup.as_deref().map(Path::new));
+    if let Some(e) = failed {
+        res.error = Some(format!("the end of the take is missing on one drive ({e})"));
+    } else if let Err(e) = tagged {
+        res.error = Some(format!("notes and flags are not in the file ({e})"));
+    } else if let Err(e) = moved {
+        let why = format!(
+            "the files are not in the folder of roll {} ({e})",
+            take.roll
+        );
+        res.error = Some(why);
+    }
+    let main_done = main.is_some_and(|d| d.is_closed() && d.error().is_none());
+    let mut g = shared.lock().ok()?;
+    let pdir = PathBuf::from(g.recorder_primary_dir());
+    // After a change of folder another take may have this ID.
+    let same =
+        |t: &&mut TakeDto| t.id == take_id && t.file_path.as_deref() == Some(primary.as_str());
+    if let Some(t) = g.state.takes.iter_mut().find(same) {
+        t.sha256 = res.sha256.clone();
+        t.verified |= main_done;
+        t.edit_owed &= !(all_written && same_words(t, &take));
+        if res.mirror_ok.is_some() {
+            t.mirror_verified = res.mirror_ok;
+        }
+        let snapshot = t.clone();
+        let state = g.state.clone();
+        crate::persistence_bridge::persist_take_and_manifest(&snapshot, &state, &pdir);
+        g.roll_changed(&snapshot.roll);
+    }
+    match &res.error {
+        Some(e) => g.push_banner("CRITICAL", BANNER_MIRROR, &format!("VERIFY FAILED: {e}")),
+        None => g.clear_banner(BANNER_MIRROR),
+    }
+    g.bump_state_rev();
+    drop(g);
+    if owed {
+        spawn_retag(Arc::clone(shared), take_id.to_owned());
+    }
+    res.error
+}
+
+fn edit_is_written(shared: &Arc<Mutex<DesktopEngine>>, take: &TakeDto) {
+    let Ok(mut g) = shared.lock() else { return };
+    let same = |t: &&mut TakeDto| t.id == take.id && same_words(t, take);
+    if let Some(t) = g.state.takes.iter_mut().find(same) {
+        t.edit_owed = false;
+        let (snapshot, dir) = (t.clone(), PathBuf::from(g.recorder_primary_dir()));
+        crate::persistence_bridge::persist_take_and_manifest(&snapshot, &g.state, &dir);
+    }
 }
 
 #[cfg(test)]

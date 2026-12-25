@@ -277,23 +277,21 @@ impl DesktopEngine {
 
     /// The take log knows only the main file. Without the other one an edit after a restart
     /// would leave the backup copy with the old tags.
-    fn find_backup_copies(&mut self) {
+    pub(crate) fn find_backup_copies(&mut self) {
         let folders = self.recorder.storage_paths();
         let Some(backup) = folders.backup_dir else {
             return;
         };
         for t in &mut self.state.takes {
             if t.backup_path.is_none() {
-                t.backup_path = t
-                    .file_path
-                    .as_deref()
-                    .and_then(|f| {
-                        std::path::Path::new(f)
-                            .strip_prefix(&folders.primary_dir)
-                            .ok()
-                    })
-                    .map(|rel| std::path::Path::new(&backup).join(rel))
+                let backup = std::path::Path::new(&backup);
+                let main = t.file_path.as_deref().map(std::path::Path::new);
+                let same = main.and_then(|f| f.strip_prefix(&folders.primary_dir).ok());
+                let begun = || t.moving.as_ref().and_then(|m| m.find(backup));
+                t.backup_path = same
+                    .map(|rel| backup.join(rel))
                     .filter(|p| p.is_file())
+                    .or_else(begun)
                     .map(|p| p.to_string_lossy().into_owned());
             }
         }
@@ -568,6 +566,7 @@ impl DesktopEngine {
         self.forget_roll_news();
         self.open_journal();
         self.state.transport = UiTransportState::Recording;
+        self.bump_state_rev();
         self.clear_banner("CLOSE_GUARD");
         self.clear_banner(BANNER_DROPOUT);
         self.clear_banner(BANNER_REC_FAIL);
@@ -624,6 +623,8 @@ impl DesktopEngine {
             // Decided by the read-back SHA-256 comparison in `take_verify` (never assumed).
             mirror_verified: None,
             backup_path,
+            edit_owed: false,
+            moving: None,
         }
     }
 
@@ -665,6 +666,7 @@ impl DesktopEngine {
         self.clear_banner(BANNER_LTC_LOST);
         self.clear_banner(BANNER_UNPATCHED);
         self.state.transport = UiTransportState::Idle;
+        self.bump_state_rev();
         self.clear_banner("CLOSE_GUARD");
         let summary = match summary {
             Ok(Some(s)) => s,
@@ -1028,6 +1030,19 @@ mod tests {
             .is_ok());
         eng.allow_offline_record = true;
         (eng, tmp)
+    }
+
+    /// The keys of one window start and stop the take, and every other window has to show it.
+    #[test]
+    fn every_window_hears_of_rec_and_stop() {
+        let mut eng = DesktopEngine::new();
+        eng.allow_offline_record = true;
+        let mut before = eng.state_rev;
+        eng.start_record().expect("roll");
+        assert_ne!(eng.state_rev, before, "REC");
+        before = eng.state_rev;
+        eng.stop_record().expect("stop");
+        assert_ne!(eng.state_rev, before, "STOP");
     }
 
     #[test]

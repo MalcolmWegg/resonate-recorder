@@ -68,7 +68,7 @@ impl ProjectManifest {
 }
 
 /// One recorded take entry persisted in SQLite (`take_log.sqlite`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TakeRecord {
     pub file_uid: String,
     pub roll: String,
@@ -88,6 +88,12 @@ pub struct TakeRecord {
     pub verified_mirror: bool,
     /// The backup copy is missing or differs from the main one.
     pub mirror_failed: bool,
+    /// Names of the recorded tracks, in their order. Empty in logs of older versions.
+    pub track_names: Vec<String>,
+    /// Edited in the take list, and a file does not say so yet.
+    pub edit_owed: bool,
+    /// Where its files are going, in the words of the app. Empty = nowhere.
+    pub moving: String,
 }
 
 /// Append-only audit event written to `audit.jsonl`.
@@ -145,12 +151,17 @@ impl ProjectTakeDb {
             CREATE INDEX IF NOT EXISTS idx_takes_roll ON takes(roll);
             CREATE INDEX IF NOT EXISTS idx_takes_scene ON takes(scene);",
         )?;
-        // Logs from before this column was there.
-        let has = "SELECT COUNT(*) FROM pragma_table_info('takes') WHERE name = 'mirror_failed'";
-        if conn.query_row(has, [], |r| r.get::<_, i64>(0))? == 0 {
-            conn.execute_batch(
-                "ALTER TABLE takes ADD COLUMN mirror_failed INTEGER NOT NULL DEFAULT 0;",
-            )?;
+        // Logs from before these columns were there.
+        for (name, kind) in [
+            ("mirror_failed", "INTEGER NOT NULL DEFAULT 0"),
+            ("track_names", "TEXT NOT NULL DEFAULT ''"),
+            ("edit_owed", "INTEGER NOT NULL DEFAULT 0"),
+            ("moving", "TEXT NOT NULL DEFAULT ''"),
+        ] {
+            let has = "SELECT COUNT(*) FROM pragma_table_info('takes') WHERE name = ?1";
+            if conn.query_row(has, [name], |r| r.get::<_, i64>(0))? == 0 {
+                conn.execute_batch(&format!("ALTER TABLE takes ADD COLUMN {name} {kind};"))?;
+            }
         }
         Ok(Self { conn, db_path })
     }
@@ -159,14 +170,23 @@ impl ProjectTakeDb {
         &self.db_path
     }
 
+    /// All of them or none, also when the power goes in between.
+    pub fn upsert_takes(&self, recs: &[TakeRecord]) -> Result<()> {
+        let all = self.conn.unchecked_transaction()?;
+        recs.iter().try_for_each(|r| self.upsert_take(r))?;
+        all.commit()?;
+        Ok(())
+    }
+
     /// Insert or update a take record by `file_uid`.
     pub fn upsert_take(&self, rec: &TakeRecord) -> Result<()> {
         self.conn.execute(
             "INSERT INTO takes (
                 file_uid, roll, scene, take, tc_start, tc_end, duration_frames,
                 sample_rate, channels, circled, wild_track, false_take, notes,
-                relative_path, sha256_hex, verified_mirror, mirror_failed
-            ) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17)
+                relative_path, sha256_hex, verified_mirror, mirror_failed, track_names, edit_owed,
+                moving
+            ) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20)
             ON CONFLICT(file_uid) DO UPDATE SET
                 roll=excluded.roll, scene=excluded.scene, take=excluded.take,
                 tc_start=excluded.tc_start, tc_end=excluded.tc_end,
@@ -175,7 +195,8 @@ impl ProjectTakeDb {
                 wild_track=excluded.wild_track, false_take=excluded.false_take,
                 notes=excluded.notes, relative_path=excluded.relative_path,
                 sha256_hex=excluded.sha256_hex, verified_mirror=excluded.verified_mirror,
-                mirror_failed=excluded.mirror_failed",
+                mirror_failed=excluded.mirror_failed, track_names=excluded.track_names,
+                edit_owed=excluded.edit_owed, moving=excluded.moving",
             params![
                 rec.file_uid,
                 rec.roll,
@@ -194,6 +215,9 @@ impl ProjectTakeDb {
                 rec.sha256_hex,
                 i32::from(rec.verified_mirror),
                 i32::from(rec.mirror_failed),
+                serde_json::to_string(&rec.track_names)?,
+                i32::from(rec.edit_owed),
+                rec.moving,
             ],
         )?;
         Ok(())
@@ -214,7 +238,8 @@ impl ProjectTakeDb {
             let mut stmt = self.conn.prepare(
                 "SELECT file_uid, roll, scene, take, tc_start, tc_end, duration_frames,
                         sample_rate, channels, circled, wild_track, false_take, notes,
-                        relative_path, sha256_hex, verified_mirror, mirror_failed
+                        relative_path, sha256_hex, verified_mirror, mirror_failed,
+                        track_names, edit_owed, moving
                  FROM takes
                  WHERE roll = ?1 AND (scene LIKE ?2 OR take LIKE ?2 OR notes LIKE ?2 OR relative_path LIKE ?2)
                  ORDER BY rowid ASC",
@@ -227,7 +252,8 @@ impl ProjectTakeDb {
             let mut stmt = self.conn.prepare(
                 "SELECT file_uid, roll, scene, take, tc_start, tc_end, duration_frames,
                         sample_rate, channels, circled, wild_track, false_take, notes,
-                        relative_path, sha256_hex, verified_mirror, mirror_failed
+                        relative_path, sha256_hex, verified_mirror, mirror_failed,
+                        track_names, edit_owed, moving
                  FROM takes
                  WHERE scene LIKE ?1 OR take LIKE ?1 OR notes LIKE ?1 OR roll LIKE ?1 OR relative_path LIKE ?1
                  ORDER BY rowid ASC",
@@ -279,5 +305,40 @@ fn map_take_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<TakeRecord> {
         sha256_hex: row.get(14)?,
         verified_mirror: row.get::<_, i32>(15)? != 0,
         mirror_failed: row.get::<_, i32>(16)? != 0,
+        track_names: serde_json::from_str(&row.get::<_, String>(17)?).unwrap_or_default(),
+        edit_owed: row.get::<_, i32>(18)? != 0,
+        moving: row.get(19)?,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn many_takes_are_written_together_or_not_at_all() {
+        let dir = std::env::temp_dir().join(format!("rr-db-all-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let db = ProjectTakeDb::open(&dir).expect("open");
+        let take = |uid: &str, scene: &str| TakeRecord {
+            file_uid: uid.into(),
+            scene: scene.into(),
+            ..TakeRecord::default()
+        };
+        let both = |scene: &str| [take("a", scene), take("b", scene)];
+        db.upsert_takes(&both("1")).expect("two takes");
+        let stop = "CREATE TRIGGER t BEFORE UPDATE ON takes WHEN new.file_uid = 'b' \
+                    BEGIN SELECT RAISE(ABORT, 'no'); END;";
+        db.conn.execute_batch(stop).expect("trigger");
+        assert!(db.upsert_takes(&both("2")).is_err());
+        let scenes = |db: &ProjectTakeDb| -> Vec<String> {
+            let all = db.search_takes("", None).expect("read");
+            all.into_iter().map(|t| t.scene).collect()
+        };
+        assert_eq!(scenes(&db), ["1", "1"]);
+        db.conn.execute_batch("DROP TRIGGER t").expect("drop");
+        db.upsert_takes(&both("2")).expect("again");
+        assert_eq!(scenes(&db), ["2", "2"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

@@ -190,6 +190,9 @@ fn report_builds_cleanly_from_sqlite_take_records() {
         sha256_hex: "f".repeat(64),
         verified_mirror: true,
         mirror_failed: false,
+        track_names: vec!["BOOM".into()],
+        edit_owed: true,
+        moving: String::new(),
     };
     let prod = ProductionInfo {
         production_name: "SQLite Project".into(),

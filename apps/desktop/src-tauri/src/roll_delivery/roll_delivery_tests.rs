@@ -147,6 +147,43 @@ fn an_edit_or_another_take_brings_the_lists_of_a_closed_roll_up_to_date() {
     let _ = fs::remove_dir_all(&base);
 }
 
+/// The only take of a closed roll is given to another closed roll. No list may tell of a file
+/// that is not there, and the other roll's list has it.
+#[test]
+fn a_take_that_goes_to_another_roll_leaves_no_wrong_list_behind() {
+    let (shared, main, backup, base) = cart("moved");
+    let mut known = Known::default();
+    next_roll_is(&shared, "S002");
+    take(&shared);
+    until(&shared, |e| e.state.takes[0].mirror_verified == Some(true));
+    next_roll_is(&shared, "S003");
+    work(&shared, &mut known);
+    let id = {
+        let mut e = shared.lock().expect("lock");
+        let first = e.state.takes.last_mut().expect("first take");
+        first.roll = "S002".into();
+        first.edit_owed = true;
+        first.id.clone()
+    };
+    crate::take_verify::spawn_retag(Arc::clone(&shared), id);
+    until(&shared, |e| e.state.takes.iter().all(|t| !t.edit_owed));
+    work(&shared, &mut known);
+    let e = shared.lock().expect("lock");
+    for drive in [&main, &backup] {
+        assert_eq!(lists::files_of(&drive.join("S001")).expect("dir").len(), 0);
+        assert!(!drive.join("S001/S001.mhl").exists());
+        let old = drive.join(rr_storage::REPLACED);
+        assert!(old.join("S001.mhl").is_file() && old.join("S001.sha256").is_file());
+        let list = fs::read_to_string(drive.join("S002/S002.sha256")).expect("list");
+        for t in &e.state.takes {
+            assert!(list.contains(&t.filename), "{list}");
+            assert!(list.contains(t.sha256.as_deref().expect("sha")), "{list}");
+        }
+    }
+    drop(e);
+    let _ = fs::remove_dir_all(&base);
+}
+
 #[test]
 fn a_take_that_went_bad_never_gets_a_checksum_that_calls_it_good() {
     let (shared, main, backup, base) = cart("bad");

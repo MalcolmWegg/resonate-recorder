@@ -1,9 +1,11 @@
 import { useState } from 'react';
 import { useIntelligenceStore } from '../../stores/intelligenceStore';
 import { useSlateStore } from '../../stores/slateStore';
+import { useTakeSelection } from '../../stores/takeSelectionStore';
 import { useTakesStore } from '../../stores/takesStore';
 import { TakePlaybackBar } from './TakePlaybackBar';
 import { TakeRow } from './TakeRow';
+import { TakeSelectBar } from './TakeSelectBar';
 import { TranscriptSearchResults } from './TranscriptSearchResults';
 
 type TakeFilterChip = 'all' | 'circled' | 'this_scene' | 'todays_roll';
@@ -25,6 +27,7 @@ export function TakeBrowserTable() {
   const { takes, searchQuery, allRollsScope, setSearchQuery, toggleAllRollsScope } =
     useTakesStore();
 
+  const selecting = useTakeSelection((s) => s.selecting);
   const searchTranscripts = useIntelligenceStore((s) => s.searchTranscripts);
   const transcriptHits = searchTranscripts(searchQuery, activeRoll, allRollsScope);
   const transcriptTakeIds = new Set(transcriptHits.map((h) => h.takeId));
@@ -81,6 +84,7 @@ export function TakeBrowserTable() {
           >
             {allRollsScope ? 'ALL ROLLS ON' : 'ALL ROLLS'}
           </button>
+          <TakeSelectBar shown={filtered} />
         </div>
 
         <input
@@ -99,6 +103,7 @@ export function TakeBrowserTable() {
         <table className="w-full border-collapse text-left">
           <thead className="sticky top-0 bg-bg-inset border-b border-border-hard font-mono text-[10px] uppercase text-text-muted">
             <tr>
+              {selecting && <th className="px-1.5 py-1" aria-label="Chosen" />}
               <th className="px-1.5 py-1">SCENE</th>
               <th className="px-1.5 py-1">TAKE</th>
               {allRollsScope && <th className="px-1.5 py-1">ROLL</th>}
@@ -113,7 +118,7 @@ export function TakeBrowserTable() {
           </thead>
           <tbody>
             {filtered.map((t) => (
-              <TakeRow key={t.id} take={t} showRoll={allRollsScope} />
+              <TakeRow key={t.id} take={t} showRoll={allRollsScope} shown={filtered} />
             ))}
           </tbody>
         </table>

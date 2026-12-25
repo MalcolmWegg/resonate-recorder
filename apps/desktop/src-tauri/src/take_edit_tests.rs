@@ -89,12 +89,8 @@ fn an_earlier_take_can_be_circled_while_the_next_one_rolls() {
     begin(&mut e);
     let req = RetagTakeReq {
         take_id: id.clone(),
-        scene: None,
-        take: None,
         circled: Some(true),
-        wild_track: None,
-        false_take: None,
-        notes: None,
+        ..RetagTakeReq::default()
     };
     edit_take(&mut e.state, req).expect("circle while rolling");
     e.stop_record().expect("stop");

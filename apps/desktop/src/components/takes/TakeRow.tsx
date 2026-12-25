@@ -4,6 +4,7 @@ import { ConfirmDialog } from '../common/ConfirmDialog';
 import { ContextMenu } from '../common/ContextMenu';
 import type { TakeEntry } from '../../ipc/types';
 import { useSlateStore } from '../../stores/slateStore';
+import { useTakeSelection } from '../../stores/takeSelectionStore';
 import { useTakesStore } from '../../stores/takesStore';
 import { useTransportStore } from '../../stores/transportStore';
 import { InlineEditableCell } from './InlineEditableCell';
@@ -12,14 +13,18 @@ import { TakeCopies } from './TakeCopies';
 interface TakeRowProps {
   take: TakeEntry;
   showRoll: boolean;
+  /** The rows of the list, for choosing from one to another. */
+  shown: TakeEntry[];
 }
 
-export function TakeRow({ take, showRoll }: TakeRowProps) {
+export function TakeRow({ take, showRoll, shown }: TakeRowProps) {
   const isRecording = useTransportStore((s) => s.transport === 'recording');
   const openKeypad = useSlateStore((s) => s.openKeypad);
   // Only what this row shows: the store changes ten times a second while a take plays.
   const isSelected = useTakesStore((s) => s.selectedTakeId === take.id);
   const isPlaying = useTakesStore((s) => s.playingTakeId === take.id);
+  const selecting = useTakeSelection((s) => s.selecting);
+  const isChosen = useTakeSelection((s) => s.chosen.has(take.id));
   const { selectTake, toggleCircle, deleteTake, updateTakeField, startTakePlayback, stopTakePlayback } =
     useTakesStore.getState();
 
@@ -32,20 +37,39 @@ export function TakeRow({ take, showRoll }: TakeRowProps) {
   return (
     <>
     <tr
-      onClick={() => selectTake(take.id)}
+      onClick={(e) => {
+        const chosen = useTakeSelection.getState();
+        const add = e.ctrlKey || e.metaKey;
+        if (selecting && e.shiftKey) chosen.extendTo(take.id, shown.map((t) => t.id));
+        else if (selecting) chosen.toggle(take.id);
+        else if (add) chosen.start(take.id);
+        else selectTake(take.id);
+      }}
       onContextMenu={(e) => {
         e.preventDefault();
         selectTake(take.id);
         setMenuPos({ x: e.clientX, y: e.clientY });
       }}
       onDoubleClick={() => {
-        if (!isRecording) startTakePlayback(take.id, isRecording);
+        if (!isRecording && !selecting) startTakePlayback(take.id, isRecording);
       }}
-      title="Q85: Single-click selects take; double-click plays immediately"
+      title={selecting ? 'Click: choose this take. Shift+click: all up to here' : 'Click: select. Double-click: play. Ctrl+click: choose several'}
       className={`border-b border-border-soft font-mono text-xs cursor-pointer ${
-        isSelected ? 'bg-bg-raised' : 'bg-bg-panel hover:bg-bg-inset'
+        (selecting ? isChosen : isSelected) ? 'bg-bg-raised' : 'bg-bg-panel hover:bg-bg-inset'
       }`}
     >
+      {selecting && (
+        <td className="px-1.5 py-1">
+          <input
+            type="checkbox"
+            checked={isChosen}
+            onClick={(e) => e.stopPropagation()}
+            onChange={() => useTakeSelection.getState().toggle(take.id)}
+            aria-label={`Choose ${take.scene}-${take.take}`}
+            className="w-5 h-5 block"
+          />
+        </td>
+      )}
       <td className="px-1.5 py-1">
         <button
           type="button"
