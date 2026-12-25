@@ -390,6 +390,7 @@ Found by a search through the code (after 0.1.5, never released unless it says s
 106. Windows: a take that went to another roll had a path with mixed slashes in the list, so the checksum lists of the new roll did not know it as the same file.
 107. SLATE was refused while the outputs were off, as they are after a start, also with a track set to record it. The track gets it now.
 108. Linux: at a UI SCALE other than 100 % the track list and the bottom deck were laid out for another width than they had.
+109. With auto-follow paused by scrolling, hearing another scene still turned the page away from where the person was reading.
 
 **Asked for by Malcolm**
 - After 0.1.5: **REMOTE CONTROL** in Settings: OSC, MIDI keys with LEARN, MMC, Mackie Control, footswitches on a serial port, and radio mics (Shure, Sennheiser EW-DX) at the meters with alarms. All off as delivered (`docs/CART_QUICK_START.md` 5).

@@ -68,7 +68,9 @@ export function useLiveScriptFollow(): void {
       const tracks = useTracksStore.getState().tracks;
       const heard = script.scenes.find((sc) => sc.elements.some((e) => e.id === p.elementId)) ?? active;
       const sidesHeardScene = heard === active ? null : heard.sceneNumber;
-      if (useIntelligenceStore.getState().sidesHeardScene !== sidesHeardScene) useIntelligenceStore.setState({ sidesHeardScene });
+      const sides = useIntelligenceStore.getState();
+      // Another scene turns the page: not while a person is reading somewhere else.
+      if (!sides.autoFollowManualPaused && sides.sidesHeardScene !== sidesHeardScene) useIntelligenceStore.setState({ sidesHeardScene });
       const steps = buildFollowSteps(heard, tracks);
       const idx = steps.findIndex((s) => s.elementId === p.elementId);
       const next = nextSpeakerLabel(steps, idx, tracks);

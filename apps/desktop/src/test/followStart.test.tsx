@@ -3,7 +3,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const invokeMock = vi.hoisted(() => vi.fn());
 vi.mock('@tauri-apps/api/core', () => ({ invoke: invokeMock }));
-vi.mock('@tauri-apps/api/event', () => ({ listen: async () => () => undefined }));
+const heard = vi.hoisted(() => ({ tell: (_: { payload: unknown }) => undefined as void }));
+vi.mock('@tauri-apps/api/event', () => ({ listen: async (_: string, fn: typeof heard.tell) => { heard.tell = fn; return () => undefined; } }));
 
 import { useLiveScriptFollow } from '../hooks/useLiveScriptFollow';
 import { useSidesAutoFollow } from '../hooks/useSidesAutoFollow';
@@ -39,6 +40,21 @@ describe('auto-follow that has just been turned on', () => {
     renderHook(() => useLiveScriptFollow());
     act(() => now().toggleAutoFollow());
     await waitFor(() => expect([now().sidesHeardScene, now().activeElementId]).toEqual([null, null]));
+  });
+
+  it('leaves the page where a person scrolled to, also when another scene is heard', async () => {
+    invokeMock.mockResolvedValue({ installed: true });
+    useLiveFollowStore.setState({ pack: { installed: true } as LiveFollowPack, state: 'off' });
+    renderHook(() => useLiveScriptFollow());
+    act(() => now().toggleAutoFollow());
+    await waitFor(() => expect(now().sidesHeardScene).toBeNull());
+    const hear = () => act(() => heard.tell({ payload: { state: 'following', elementId: 'line-12' } }));
+    act(() => now().pauseAutoFollowFromScroll());
+    hear();
+    expect([now().sidesHeardScene, now().activeElementId]).toEqual([null, 'line-12']);
+    act(() => now().resumeAutoFollow());
+    hear();
+    expect(now().sidesHeardScene).toBe('12');
   });
 
   it('does not light the first line from the meters before anybody speaks', () => {
