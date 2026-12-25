@@ -359,8 +359,12 @@ Found by a search through the code (after 0.1.5, never released unless it says s
 75. ASIO: a good driver could not be used when one that crashes came before it in Windows' list. Now it can.
 76. After a failure inside the app every key, STOP included, was answered with "engine state lock poisoned" for good, while the take rolled on. The keys work again within a moment, and the operator is told.
 77. A settings file damaged by a power cut was only made whole at the next change, 29 s later in the test. Until then there was one good copy. Now it is repaired at the start.
+78. A take started in one window (or by a command of the screen) left every other window on STOPPED while it rolled, and STOP the other way round. Phone, Stream Deck and AUTO-ROLL were right already.
+79. A roll whose last take was deleted kept its reports and checksum lists, which told of a file that was gone. They go to `_Replaced` now.
+80. An edit made while a take rolled (or right before the app was closed) was in the take list, but never got into the files if the app ended before they were written. The take log now knows that an edit is owed, and the next start writes it.
 
 **Asked for by Malcolm**
+- After 0.1.5: **several takes changed at once** in the take list: SELECT (or Ctrl + click), then EDIT n TAKES for scene, roll, notes, flags and track names. All of them change or none. With a new roll the files go to its folder on both drives.
 - After 0.1.5: **RECORDER AND WINDOW APART** in Settings, off by default: recorder and window run as two programs, and each brings the other back after a crash (`docs/RELIABILITY_AND_DPC.md` 1.1).
 - After 0.1.5: **an ASIO driver that crashes or hangs no longer ends the app or the take.** Each driver runs in a process of its own (`docs/ASIO_BUILD_GUIDE.md` 2a).
 - After 0.1.5: **a closed roll delivers itself.** NEW ROLL writes PDF, CSV, ALE and RPP and the checksum lists `.mhl` and `.sha256` into the roll's folder on every drive, after reading every file back. An edit or another take later brings them up to date.
@@ -412,5 +416,7 @@ Found by a search through the code (after 0.1.5, never released unless it says s
   - All four processors busy, take of 300 s: no break in the sound and none in LTC OUT. LTC OUT for 90 s, twice, on an idle computer: 1 and 0 holes (before: 2 and 1).
   - Tone, playback, output before input, 44.1, 48 and 96 kHz, six changes of the input in a row: 13/14; the miss was a hole in the tone in the first seconds, while the app learns how many blocks the driver takes at once.
   - Not tried: a driver of a real interface.
+- Recorder and window apart, in the real app. Windows (virtual machine) 19/19: window killed three times in a take of 51 s (back in 1.0-2.4 s), a hung window replaced after 21 s, recorder killed (back in about 5 s with the take repaired); no sample lost up to there. Linux 7/7, with LTC OUT going on without a break over all new windows. The same mouse and keyboard tests pass as with one program.
+- Several takes changed at once, in the real app on Linux with real clicks, 36/36: files on both drives, the sound in them the same to the sample, an edit while a take rolls, and the app killed twelve times between 0 and 0.6 s after CHANGE with 13 takes: each time all of them were changed after the next start, or none, and every sample was there. The first tries found that only one of 13 was changed after such a kill. Not tried: a real power cut.
 - Not tested: a real interface, a real timecode box, Dante Virtual Soundcard, a real ASIO driver, macOS.
 - Known, not fixed: auto-follow with the wrong slate often misses the first line; a take cannot be played on Linux while its `hw:` output is in use (the app says so).

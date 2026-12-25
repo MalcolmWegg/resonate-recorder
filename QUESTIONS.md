@@ -194,3 +194,11 @@ When Malcolm answers a question, change `[OPEN]` to `[ANSWERED]`, record the dec
   1. **(Recommended)** Off until it has done a few days on a real cart, then on for everybody in Windows and Linux.
   2. On at once.
 - **Temporary Action Taken:** Option 1.
+
+### [OPEN] Q-20261225-03 — Should the file get a new name when scene or take number is changed later?
+- **Milestone / Crate:** Take list (`apps/desktop`)
+- **Context:** A take `14_T03.WAV` that is changed to scene 15 says scene 15 inside the file, in the list and in the reports, and the file is still called `14_T03.WAV`. That was so before and is the same for several takes at once.
+- **Options:**
+  1. **(Recommended)** The file keeps its name. What was already copied to somebody else can still be matched.
+  2. The file gets the new name on both drives.
+- **Temporary Action Taken:** Option 1.
