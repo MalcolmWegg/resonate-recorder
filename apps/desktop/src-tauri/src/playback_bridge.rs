@@ -7,10 +7,11 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use crate::audio_io::pro_audio::ProAudio;
-use crate::audio_io::{find_device, open_timeout, OpenDevice, NONE_DEVICE_ID};
+use crate::audio_io::{
+    find_device, open_out_stream, open_timeout, Need, OpenDevice, Stream, NONE_DEVICE_ID,
+};
 use crate::engine_bridge::DesktopEngine;
-use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+use cpal::traits::HostTrait;
 use rr_bwf::{BwfReader, TrackFunction};
 use serde::{Deserialize, Serialize};
 
@@ -108,44 +109,18 @@ impl AudioPlaybackEngine {
         let (problem_tx, problem_rx) = mpsc::channel::<String>();
         self.tone_problem = Some(problem_rx);
         std::thread::spawn(move || {
-            let found = resolve_output_device(&target).and_then(|dev| {
-                let cfg = dev
-                    .default_output_config()
-                    .map_err(|e| format!("Default output config error: {e}"))?;
-                Ok((dev, cfg))
-            });
-            let (dev, cfg) = match found {
-                Ok(found) => found,
-                Err(e) => {
-                    let _ = problem_tx.send(e);
+            // A device that failed or was started again gets the tone once more.
+            loop {
+                let lost = Arc::new(AtomicBool::new(false));
+                match open_tone(&target, &lost) {
+                    Ok(_tone) => play_until_stopped(&stop_rx, &lost),
+                    Err(e) => {
+                        let _ = problem_tx.send(e);
+                        return;
+                    }
+                }
+                if !lost.load(Ordering::Relaxed) {
                     return;
-                }
-            };
-            let ch = cfg.channels() as usize;
-            let sr = f64::from(cfg.sample_rate().0.max(8_000));
-            let stream_cfg: cpal::StreamConfig = cfg.clone().into();
-            let mut phase = 0.0_f64;
-            let step = 2.0 * std::f64::consts::PI * TONE_FREQ_HZ / sr;
-            let fill = move |buf: &mut [f32]| {
-                for frame in buf.chunks_mut(ch) {
-                    let s = (phase.sin() as f32) * TONE_AMPLITUDE;
-                    phase = (phase + step) % (2.0 * std::f64::consts::PI);
-                    to_phones(frame, s, s);
-                }
-            };
-            let started = build_f32_adapter_stream(&dev, &stream_cfg, cfg.sample_format(), fill)
-                .and_then(|stream| {
-                    stream
-                        .play()
-                        .map_err(|e| format!("Failed to start output stream: {e}"))?;
-                    Ok(stream)
-                });
-            match started {
-                Ok(_stream) => {
-                    let _ = stop_rx.recv();
-                }
-                Err(e) => {
-                    let _ = problem_tx.send(e);
                 }
             }
         });
@@ -214,74 +189,45 @@ fn start_take(
     }
 }
 
-fn build_f32_adapter_stream<F>(
-    dev: &cpal::Device,
-    stream_cfg: &cpal::StreamConfig,
-    fmt: cpal::SampleFormat,
-    mut fill: F,
-) -> Result<cpal::Stream, String>
-where
-    F: FnMut(&mut [f32]) + Send + 'static,
-{
-    let mut priority = ProAudio::default();
-    let mut fill_f32 = move |out: &mut [f32]| {
-        priority.raise();
-        fill(out);
+/// The device picks its own rate; takes are converted to it. `lost` is set when it fails.
+fn open_player(
+    dev: &OpenDevice,
+    cfg: &cpal::SupportedStreamConfig,
+    lost: &Arc<AtomicBool>,
+    mut fill: impl FnMut(&mut [f32]) + Send + 'static,
+) -> Result<Stream, String> {
+    let lost = Arc::clone(lost);
+    let failed = move |err: &str| {
+        if !lost.swap(true, Ordering::Relaxed) {
+            eprintln!("resonate-desktop audio output error: {err}");
+        }
     };
-    let err_fn = |err| eprintln!("resonate-desktop audio output error: {err}");
-    let res = match fmt {
-        cpal::SampleFormat::F32 => dev.build_output_stream(
-            stream_cfg,
-            move |out: &mut [f32], _| fill_f32(out),
-            err_fn,
-            None,
-        ),
-        cpal::SampleFormat::I16 => dev.build_output_stream(
-            stream_cfg,
-            move |out: &mut [i16], _| {
-                let mut tmp = vec![0.0_f32; out.len()];
-                fill_f32(&mut tmp);
-                for (dst, &s) in out.iter_mut().zip(tmp.iter()) {
-                    *dst = (s.clamp(-1.0, 1.0) * 32767.0) as i16;
-                }
-            },
-            err_fn,
-            None,
-        ),
-        cpal::SampleFormat::I32 => dev.build_output_stream(
-            stream_cfg,
-            move |out: &mut [i32], _| {
-                let mut tmp = vec![0.0_f32; out.len()];
-                fill_f32(&mut tmp);
-                for (dst, &s) in out.iter_mut().zip(tmp.iter()) {
-                    *dst = (f64::from(s.clamp(-1.0, 1.0)) * f64::from(i32::MAX)) as i32;
-                }
-            },
-            err_fn,
-            None,
-        ),
-        cpal::SampleFormat::U16 => dev.build_output_stream(
-            stream_cfg,
-            move |out: &mut [u16], _| {
-                let mut tmp = vec![0.0_f32; out.len()];
-                fill_f32(&mut tmp);
-                for (dst, &s) in out.iter_mut().zip(tmp.iter()) {
-                    *dst = ((s.clamp(-1.0, 1.0) * 0.5 + 0.5) * 65535.0) as u16;
-                }
-            },
-            err_fn,
-            None,
-        ),
-        other => return Err(format!("Unsupported output sample format: {other:?}")),
-    };
-    res.map_err(|e| format!("Failed to build output stream: {e}"))
+    open_out_stream(dev, cfg, move |out, _| fill(out), failed)
+}
+
+/// The stream closes before its device.
+fn open_tone(output_id: &str, lost: &Arc<AtomicBool>) -> Result<(Stream, OpenDevice), String> {
+    let dev = resolve_output_device(output_id)?;
+    let cfg = dev.default_config(false)?;
+    let ch = usize::from(cfg.channels()).max(1);
+    let step =
+        2.0 * std::f64::consts::PI * TONE_FREQ_HZ / f64::from(cfg.sample_rate().0.max(8_000));
+    let mut phase = 0.0_f64;
+    let stream = open_player(&dev, &cfg, lost, move |buf| {
+        for frame in buf.chunks_mut(ch) {
+            let s = (phase.sin() as f32) * TONE_AMPLITUDE;
+            phase = (phase + step) % (2.0 * std::f64::consts::PI);
+            to_phones(frame, s, s);
+        }
+    })?;
+    Ok((stream, dev))
 }
 
 /// The chosen output, or the system default while none is chosen. A chosen one that is missing
 /// is an error: a take must not suddenly play from the laptop's speakers on set.
 fn resolve_output_device(output_id: &str) -> Result<OpenDevice, String> {
     if !output_id.is_empty() && output_id != NONE_DEVICE_ID {
-        return find_device(output_id, false);
+        return find_device(output_id, false, Need::default());
     }
     cpal::default_host()
         .default_output_device()
@@ -289,7 +235,7 @@ fn resolve_output_device(output_id: &str) -> Result<OpenDevice, String> {
         .ok_or_else(|| "No audio output device available".to_owned())
 }
 
-/// Until the sound is stopped, whoever could stop it is gone, or it is over.
+/// Until the sound is stopped, whoever could stop it is gone, or it is over or fails.
 fn play_until_stopped(stop: &Receiver<()>, done: &AtomicBool) {
     while stop.recv_timeout(Duration::from_millis(40)) == Err(RecvTimeoutError::Timeout) {
         if done.load(Ordering::Relaxed) {
@@ -334,16 +280,15 @@ fn run_take_playback_worker(
             return;
         }
     };
-    let device_label = dev.name().unwrap_or_else(|_| "Default Output".into());
-    let cfg = match dev.default_output_config() {
+    let device_label = dev.name().unwrap_or_else(|| "Default Output".into());
+    let cfg = match dev.default_config(false) {
         Ok(c) => c,
         Err(e) => {
-            let _ = ready_tx.send(Err(format!("Default output config error: {e}")));
+            let _ = ready_tx.send(Err(e));
             return;
         }
     };
     let (out_ch, out_sr) = (cfg.channels() as usize, cfg.sample_rate().0.max(8_000));
-    let stream_cfg: cpal::StreamConfig = cfg.clone().into();
 
     let mut reader = match BwfReader::open(file_path) {
         Ok(r) => r,
@@ -390,22 +335,16 @@ fn run_take_playback_worker(
     let done_flag = Arc::new(AtomicBool::new(false));
     let done_cb = Arc::clone(&done_flag);
     let mut queue = VecDeque::<f32>::new();
-    let stream =
-        match build_f32_adapter_stream(&dev, &stream_cfg, cfg.sample_format(), move |out| {
-            fill_output_f32(out, &pcm_rx, &mut queue, &done_cb);
-        }) {
-            Ok(s) => s,
-            Err(e) => {
-                feeder_stop.store(true, Ordering::Relaxed);
-                let _ = ready_tx.send(Err(e));
-                return;
-            }
-        };
-    if let Err(e) = stream.play() {
-        feeder_stop.store(true, Ordering::Relaxed);
-        let _ = ready_tx.send(Err(format!("Failed to start output stream: {e}")));
-        return;
-    }
+    let stream = match open_player(&dev, &cfg, &done_flag, move |out| {
+        fill_output_f32(out, &pcm_rx, &mut queue, &done_cb);
+    }) {
+        Ok(s) => s,
+        Err(e) => {
+            feeder_stop.store(true, Ordering::Relaxed);
+            let _ = ready_tx.send(Err(e));
+            return;
+        }
+    };
     let _ = ready_tx.send(Ok(device_label));
     play_until_stopped(&stop_rx, &done_flag);
 

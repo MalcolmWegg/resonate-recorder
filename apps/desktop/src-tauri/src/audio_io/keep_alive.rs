@@ -4,7 +4,7 @@
 
 use super::capture::*;
 use super::comeback::Comeback;
-use super::devices::OpenDevice;
+use super::devices::{Kind, OpenDevice};
 use super::pro_audio::ProAudio;
 use super::*;
 use std::sync::mpsc::{RecvTimeoutError, TryRecvError};
@@ -129,14 +129,21 @@ pub(super) fn start_stream(
     rt: RtCapture,
     health: &Arc<CaptureHealth>,
     back: &Sender<RtCapture>,
-) -> Result<cpal::Stream, String> {
+) -> Result<Stream, String> {
     let loan = OnLoan {
         rt: Some(rt),
         back: back.clone(),
     };
     let h = Arc::clone(health);
+    // Without ASIO there is only one kind.
+    #[allow(clippy::infallible_destructuring_match)]
+    let dev = match &dev.kind {
+        Kind::System(d) => d,
+        #[cfg(all(windows, feature = "asio"))]
+        Kind::Asio(_, lease) => return Ok(record_asio(lease, loan, h)),
+    };
     let mut sc: cpal::StreamConfig = cfg.clone().into();
-    if cfg!(windows) && !dev.is_asio {
+    if cfg!(windows) {
         let frames = (f64::from(sc.sample_rate.0) * WASAPI_BUFFER_SECS) as u32;
         sc.buffer_size = cpal::BufferSize::Fixed(frames);
     }
@@ -153,7 +160,28 @@ pub(super) fn start_stream(
     stream
         .play()
         .map_err(|e| format!("Failed to start audio stream: {e}"))?;
-    Ok(stream)
+    Ok(Box::new(stream))
+}
+
+#[cfg(all(windows, feature = "asio"))]
+fn record_asio(lease: &super::asio::Lease, mut loan: OnLoan, health: Arc<CaptureHealth>) -> Stream {
+    let in_use = loan
+        .rt
+        .as_ref()
+        .map_or_else(Arc::default, |rt| Arc::clone(&rt.in_use));
+    let theirs = Arc::clone(&in_use);
+    lease.record(
+        Box::new(move |block| {
+            if let Some(rt) = loan.rt.as_mut().filter(|_| theirs.load(Ordering::Acquire)) {
+                rt.driver_block(block);
+            }
+        }),
+        Box::new(move |why| {
+            if in_use.load(Ordering::Acquire) {
+                health.report_stream_error(why.to_owned());
+            }
+        }),
+    )
 }
 
 fn restart(
@@ -161,7 +189,7 @@ fn restart(
     (ch, sr): (usize, u32),
     health: &Arc<CaptureHealth>,
     (back_tx, back_rx): &(Sender<RtCapture>, Receiver<RtCapture>),
-) -> Result<cpal::Stream, String> {
+) -> Result<Stream, String> {
     let (cfg, _) = pick_config(dev, true, sr)?;
     let now = (usize::from(cfg.channels()), cfg.sample_rate().0);
     if now != (ch, sr) {
@@ -170,22 +198,26 @@ fn restart(
             now.0, now.1
         ));
     }
-    let rt = back_rx
+    let mut rt = back_rx
         .recv_timeout(Duration::from_secs(1))
         .map_err(|_| "select it again".to_owned())?;
+    if dev.is_asio() {
+        // Its times are exact. Other systems are measured until it is certain.
+        rt.resumed();
+    }
     start_stream(dev, &cfg, rt, health, back_tx)
 }
 
 /// Runs until `stop` fires. Afterwards the capture state is gone and the worker can finish.
 pub(super) fn keep_alive(
-    (stream, dev): (cpal::Stream, OpenDevice),
-    id: &str,
+    (stream, dev): (Stream, OpenDevice),
+    (id, need): (&str, Need),
     format: (usize, u32),
     health: &Arc<CaptureHealth>,
     loans: (Sender<RtCapture>, Receiver<RtCapture>),
     stop: &Receiver<()>,
 ) {
-    let mut known = Comeback::new(id, true, &dev);
+    let mut known = Comeback::new(id, true, need, &dev);
     let (mut stream, mut dev) = (Some(stream), Some(dev));
     let (mut watch, mut restarted) = (StallWatch::default(), false);
     while stop.recv_timeout(WATCH_EVERY) == Err(RecvTimeoutError::Timeout) {
@@ -204,7 +236,8 @@ pub(super) fn keep_alive(
         // Close the old stream first: most drivers allow only one user.
         drop(stream.take());
         // Restarting the same device is quickest. If that did not help, look for it afresh.
-        let again = dev.take().filter(|_| look == Look::Stopped);
+        // An ASIO driver that has ended has to be started again in any case.
+        let again = dev.take().filter(|d| look == Look::Stopped && !d.is_asio());
         let state = match again.map_or_else(|| known.find(), Ok).and_then(|d| {
             stream = Some(restart(&d, format, health, &loans)?);
             Ok(d)

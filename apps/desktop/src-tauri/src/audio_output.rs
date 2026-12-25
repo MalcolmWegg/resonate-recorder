@@ -12,16 +12,13 @@ use std::sync::mpsc::{self, RecvTimeoutError, Sender, TryRecvError};
 use std::sync::{Arc, Mutex, TryLockError};
 use std::time::{Duration, Instant};
 
-use cpal::traits::{DeviceTrait, StreamTrait};
-use cpal::SampleFormat;
 use tauri::State;
 
 use crate::audio_io::comeback::Comeback;
 use crate::audio_io::keep_alive::{Look, StallWatch, WATCH_EVERY};
-use crate::audio_io::pro_audio::ProAudio;
 use crate::audio_io::{
-    default_output, enumerate_devices, find_device, open_timeout, pick_config, AudioDeviceDto,
-    OpenDevice,
+    default_output, enumerate_devices, find_device, open_out_stream, open_timeout, pick_config,
+    AudioDeviceDto, Need, OpenDevice, Stream,
 };
 use crate::bus_matrix::{
     OutputBusMixer, OutputBusOptionsPatchDto, OutputMatrixStateDto, TrackMixSendPatchDto,
@@ -50,28 +47,12 @@ struct Pulse {
     failed: AtomicBool,
 }
 
-/// Render state owned by the output callback (pre-allocated scratch, no per-callback alloc).
+/// Render state owned by the output callback.
 struct RtRender {
     mixer: Arc<Mutex<OutputBusMixer>>,
     rx: Option<LiveBusRx>,
-    scratch: Vec<f32>,
     channels: usize,
     sample_rate: u32,
-    /// So a stopped output is noticed.
-    pulse: Arc<Pulse>,
-    /// Size of the sound card's buffer: the largest block it ever asked for.
-    buffer_frames: usize,
-}
-
-/// Time until the first sample of a block of `frames` is heard. On Linux the audio library
-/// reports no delay at all, but there every block fills the card's buffer to the top, so
-/// whatever the block leaves over is still waiting to be played before it.
-fn output_latency(reported: Duration, frames: usize, buffer: usize, sample_rate: u32) -> Duration {
-    if !cfg!(target_os = "linux") {
-        return reported;
-    }
-    let waiting = buffer.saturating_sub(frames) as f64 / f64::from(sample_rate.max(1));
-    reported.max(Duration::from_secs_f64(waiting))
 }
 
 /// Meters, settings and the timecode clock each hold the mixer for a few microseconds. Wait
@@ -111,67 +92,6 @@ impl RtRender {
             dst.fill(0.0);
         }
     }
-
-    fn render_into<T: Copy>(&mut self, data: &mut [T], latency: Duration, conv: fn(f32) -> T) {
-        self.pulse.played.fetch_add(1, Ordering::Relaxed);
-        if self.scratch.len() < data.len() {
-            self.scratch.resize(data.len(), 0.0);
-        }
-        let mut tmp = std::mem::take(&mut self.scratch);
-        self.render_f32(&mut tmp[..data.len()], latency);
-        for (d, &s) in data.iter_mut().zip(tmp.iter()) {
-            *d = conv(s);
-        }
-        self.scratch = tmp;
-    }
-}
-
-fn out_i16(s: f32) -> i16 {
-    (s.clamp(-1.0, 1.0) * f32::from(i16::MAX)) as i16
-}
-fn out_u16(s: f32) -> u16 {
-    (((s.clamp(-1.0, 1.0) + 1.0) * 0.5) * f32::from(u16::MAX)) as u16
-}
-fn out_i32(s: f32) -> i32 {
-    (f64::from(s.clamp(-1.0, 1.0)) * f64::from(i32::MAX)) as i32
-}
-fn out_u32(s: f32) -> u32 {
-    (((f64::from(s.clamp(-1.0, 1.0)) + 1.0) * 0.5) * f64::from(u32::MAX)) as u32
-}
-fn out_f64(s: f32) -> f64 {
-    f64::from(s)
-}
-
-fn build_output<T>(
-    dev: &cpal::Device,
-    cfg: &cpal::StreamConfig,
-    mut rt: RtRender,
-    conv: fn(f32) -> T,
-) -> Result<cpal::Stream, cpal::BuildStreamError>
-where
-    T: cpal::SizedSample + Copy + Send + 'static,
-{
-    let pulse = Arc::clone(&rt.pulse);
-    let mut priority = ProAudio::default();
-    dev.build_output_stream(
-        cfg,
-        move |data: &mut [T], info: &cpal::OutputCallbackInfo| {
-            priority.raise();
-            let ts = info.timestamp();
-            let reported = ts.playback.duration_since(&ts.callback).unwrap_or_default();
-            let frames = data.len() / rt.channels.max(1);
-            rt.buffer_frames = rt.buffer_frames.max(frames);
-            let latency = output_latency(reported, frames, rt.buffer_frames, rt.sample_rate);
-            rt.render_into(data, latency, conv);
-        },
-        move |err| {
-            // A broken stream repeats its error thousands of times a second.
-            if !pulse.failed.swap(true, Ordering::Relaxed) {
-                eprintln!("resonate-desktop audio output stream error: {err}");
-            }
-        },
-        None,
-    )
 }
 
 fn live_message(ltc_only: bool, name: &str, channels: usize, sample_rate: u32) -> String {
@@ -184,11 +104,19 @@ fn live_message(ltc_only: bool, name: &str, channels: usize, sample_rate: u32) -
 
 struct Opened {
     /// Declared before `dev`, so the stream closes before its device.
-    _stream: cpal::Stream,
+    _stream: Stream,
     dev: OpenDevice,
     name: String,
     channels: usize,
     sample_rate: u32,
+}
+
+/// An output alone starts an ASIO device at the rate of the session.
+fn at_rate(rate: u32) -> Need {
+    Need {
+        rate: Some(rate),
+        both: false,
+    }
 }
 
 /// Open and start the output `wanted`, or the system default. `known` saves looking for it.
@@ -202,13 +130,13 @@ fn open_output(
 ) -> Result<Opened, String> {
     let dev = match (known, wanted) {
         (Some(d), _) => d,
-        (None, Some(id)) => find_device(id, false)
+        (None, Some(id)) => find_device(id, false, at_rate(session_rate))
             .map_err(|e| format!("{e} — HW OUT left OFF (no fallback to system default)"))?,
         (None, None) => default_output().ok_or("No output device available")?,
     };
     let name = match wanted {
         Some(id) => id.to_owned(),
-        None => dev.name().unwrap_or_else(|_| "Output".into()),
+        None => dev.name().unwrap_or_else(|| "Output".into()),
     };
     // At the rate of the inputs: an interface usually has one clock for both directions.
     let (cfg, _) = pick_config(&dev, false, session_rate)?;
@@ -218,29 +146,27 @@ fn open_output(
     if let Some(rx) = rx {
         while rx.try_recv().is_ok() {}
     }
-    let sc: cpal::StreamConfig = cfg.clone().into();
-    let rt = RtRender {
+    let mut rt = RtRender {
         mixer: Arc::clone(mixer),
         rx: rx.clone(),
-        scratch: vec![0.0; channels.max(1) * 16_384],
         channels,
         sample_rate,
-        pulse: Arc::clone(pulse),
-        buffer_frames: 0,
     };
-    let stream = match cfg.sample_format() {
-        SampleFormat::F32 => build_output(&dev, &sc, rt, |s| s),
-        SampleFormat::I16 => build_output(&dev, &sc, rt, out_i16),
-        SampleFormat::U16 => build_output(&dev, &sc, rt, out_u16),
-        SampleFormat::I32 => build_output(&dev, &sc, rt, out_i32),
-        SampleFormat::U32 => build_output(&dev, &sc, rt, out_u32),
-        SampleFormat::F64 => build_output(&dev, &sc, rt, out_f64),
-        other => return Err(format!("Unsupported output sample format: {other:?}")),
-    }
-    .map_err(|e| format!("Failed to open output stream: {e}"))?;
-    stream
-        .play()
-        .map_err(|e| format!("Failed to start output stream: {e}"))?;
+    let (alive, broken) = (Arc::clone(pulse), Arc::clone(pulse));
+    let stream = open_out_stream(
+        &dev,
+        &cfg,
+        move |block, latency| {
+            alive.played.fetch_add(1, Ordering::Relaxed);
+            rt.render_f32(block, latency);
+        },
+        move |err| {
+            // A broken stream repeats its error thousands of times a second.
+            if !broken.failed.swap(true, Ordering::Relaxed) {
+                eprintln!("resonate-desktop audio output stream error: {err}");
+            }
+        },
+    )?;
     Ok(Opened {
         _stream: stream,
         dev,
@@ -305,7 +231,7 @@ impl OutputJob {
             {
                 return;
             }
-            let mut known = Comeback::new(&name, false, &first.dev);
+            let mut known = Comeback::new(&name, false, at_rate(session_rate), &first.dev);
             // Keep it running: open it again when the sound card stops taking audio.
             let mut open = Some(first);
             let mut watch = StallWatch::default();
@@ -317,11 +243,12 @@ impl OutputJob {
                 if !matches!(look, Look::Stopped | Look::StillStopped) {
                     continue;
                 }
-                // Restarting the same device is quickest. If that did not help, find it afresh.
+                // Restarting the same device is quickest. If that did not help, find it afresh,
+                // and always a driver of ASIO: that has ended.
                 let dev = open.take().map(|o| o.dev);
                 pulse.failed.store(false, Ordering::Relaxed);
                 let again = dev
-                    .filter(|_| look == Look::Stopped)
+                    .filter(|d| look == Look::Stopped && !d.is_asio())
                     .map_or_else(|| known.find(), Ok);
                 let again = again.and_then(|d| {
                     open_output(Some(&known.id), Some(d), session_rate, &mixer, &rx, &pulse)
@@ -672,11 +599,8 @@ mod tests {
         let mut rt = RtRender {
             mixer: Arc::clone(&mixer),
             rx: None,
-            scratch: Vec::new(),
             channels: 8,
             sample_rate: 48_000,
-            pulse: Arc::default(),
-            buffer_frames: 0,
         };
         let mut silent = 0;
         for _ in 0..20 {
@@ -698,26 +622,5 @@ mod tests {
             holder.join().expect("holder");
         }
         assert_eq!(silent, 0, "of 20 blocks");
-    }
-
-    #[test]
-    #[cfg(target_os = "linux")]
-    fn delay_is_worked_out_from_the_buffer_when_the_library_reports_none() {
-        let ms = |reported, frames| {
-            let d = output_latency(Duration::from_millis(reported), frames, 4_800, 48_000);
-            (d.as_secs_f64() * 1000.0).round()
-        };
-        assert_eq!(ms(0, 4_800), 0.0, "the first block starts an empty buffer");
-        assert_eq!(ms(0, 1_200), 75.0);
-        assert_eq!(
-            ms(0, 1_680),
-            65.0,
-            "a late, larger block has less waiting before it"
-        );
-        assert_eq!(
-            ms(80, 1_200),
-            80.0,
-            "a longer reported delay includes the converter"
-        );
     }
 }

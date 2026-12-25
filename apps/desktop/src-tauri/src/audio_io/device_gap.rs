@@ -30,6 +30,8 @@ pub struct DeviceGap {
     pending: u32,
     shift: f64,
     asio: bool,
+    /// The driver was started again: what is missing before its first block is certain.
+    resumed: bool,
 }
 
 impl DeviceGap {
@@ -39,6 +41,18 @@ impl DeviceGap {
             asio: true,
             ..Self::default()
         }
+    }
+
+    /// These frames are known to be lost: they are not to be found a second time.
+    #[cfg(any(test, all(windows, feature = "asio")))]
+    pub fn skipped(&mut self, frames: u64, sample_rate: u32) {
+        self.delivered_secs += frames as f64 / f64::from(sample_rate.max(1));
+    }
+
+    /// The driver has been started again. The hole goes in front of its first block, instead
+    /// of behind the two seconds it takes to be sure of a dropped one.
+    pub fn resumed(&mut self) {
+        self.resumed = true;
     }
 
     /// A packet of `frames` whose first sample was captured at `at` seconds. Returns frames now
@@ -53,6 +67,11 @@ impl DeviceGap {
             return 0;
         };
         let late = offset - base;
+        if std::mem::take(&mut self.resumed) && late > LOST_SECS {
+            self.pending = 0;
+            self.base = Some(offset);
+            return (late * hz).round() as u64;
+        }
         if late <= LOST_SECS {
             self.pending = 0;
             self.base = Some(if late < 0.0 {
@@ -168,6 +187,31 @@ mod tests {
                 .sum::<u64>(),
             0
         );
+    }
+
+    /// A driver that crashed and was started again 1.234 s later: the hole is known with the
+    /// first block, to the sample, and is not found again. Blocks this program had no room for
+    /// are known without looking at the time.
+    #[test]
+    fn after_a_restart_the_hole_is_placed_at_once() {
+        let mut g = DeviceGap::for_asio();
+        let block = |i: u32| f64::from(i) * 0.01;
+        assert_eq!(
+            (0..500).map(|i| g.packet(block(i), 480, SR)).sum::<u64>(),
+            0
+        );
+        g.resumed();
+        let lost: Vec<u64> = (500..1_500)
+            .map(|i| g.packet(block(i) + 1.234, 480, SR))
+            .collect();
+        assert_eq!((lost[0], lost.iter().sum::<u64>()), (59_232, 59_232));
+        g.skipped(5 * 480, SR);
+        let after = (1_505..2_500).map(|i| g.packet(block(i) + 1.234, 480, SR));
+        assert_eq!(after.sum::<u64>(), 0);
+        // Restarted without a loss: nothing is made up.
+        g.resumed();
+        let after = (2_500..3_000).map(|i| g.packet(block(i) + 1.234, 480, SR));
+        assert_eq!(after.sum::<u64>(), 0);
     }
 
     #[test]

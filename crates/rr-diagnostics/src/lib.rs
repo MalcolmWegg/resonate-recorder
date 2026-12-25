@@ -23,7 +23,7 @@ pub use etw_dpc::{
     parse_kernel_event, BlockTally, DriverBlocks, DriverReport, KernelBlock, LoadedDrivers,
     BLOCK_LIMIT_US, PERF_INFO_GUID, UNKNOWN_DRIVER,
 };
-pub use full_speed::{full_speed, normal_speed, FullSpeed};
+pub use full_speed::{full_speed, keep_this_process_fast, normal_speed, FullSpeed};
 pub use host_probe::{probe_host, HostProbe};
 pub use installer::{download_installer, find_installer, InstallerKind};
 pub use jitter::{

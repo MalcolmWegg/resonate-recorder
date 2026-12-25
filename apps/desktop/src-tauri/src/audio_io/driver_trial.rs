@@ -1,6 +1,5 @@
-//! An ASIO driver runs inside the program that uses it: a bad one takes the recorder down with
-//! it, or never comes back. So every driver is tried in a process of its own first (this same
-//! program, started with a flag). Only that process dies.
+//! An ASIO driver may crash or never come back. So every driver is tried in a process of its own
+//! before it is offered (this same program, started with a flag).
 
 use std::io::Read;
 use std::process::{Command, Stdio};
@@ -31,7 +30,7 @@ pub enum Trial {
 }
 
 impl Trial {
-    /// Never load it into the recorder.
+    /// Not to be used.
     pub fn is_dangerous(&self) -> bool {
         matches!(self, Self::Crashes | Self::Hangs)
     }
@@ -100,25 +99,17 @@ pub fn try_driver(mut cmd: Command, limit: Duration) -> Trial {
     }
 }
 
-/// May the driver `wanted` be loaded? `cpal` loads one after the other until it finds it, so
-/// those before it must be harmless too, and one that is gone would make it load them all.
-/// `drivers` in the order Windows gives them.
+/// May the driver `wanted` be started? One that crashed or hung when it was tried would do so
+/// again.
 pub fn may_load(drivers: &[(String, Trial)], wanted: &str) -> Result<(), String> {
-    let at = drivers
+    let (_, trial) = drivers
         .iter()
-        .position(|(n, _)| n == wanted)
+        .find(|(n, _)| n == wanted)
         .ok_or_else(|| format!("ASIO driver {wanted} is not installed"))?;
-    match drivers[..=at].iter().find(|(_, t)| t.is_dangerous()) {
-        None => Ok(()),
-        Some((bad, trial)) => {
-            let problem = trial.problem(bad).unwrap_or_default();
-            Err(if bad == wanted {
-                problem
-            } else {
-                format!("ASIO driver {wanted} cannot be reached. {problem}")
-            })
-        }
+    if trial.is_dangerous() {
+        return Err(trial.problem(wanted).unwrap_or_default());
     }
+    Ok(())
 }
 
 #[cfg(all(test, unix))]
@@ -150,16 +141,16 @@ mod tests {
     }
 
     #[test]
-    fn nothing_is_loaded_that_would_load_a_dangerous_one() {
+    fn a_dangerous_driver_is_never_started_and_keeps_no_other_from_it() {
         let drivers = [
             ("A".to_owned(), Trial::NotThere),
             ("B".to_owned(), Trial::Hangs),
             ("C".to_owned(), Trial::NotThere),
         ];
-        assert_eq!(may_load(&drivers, "A"), Ok(()));
+        assert_eq!(may_load(&drivers, "A"), Ok(()), "it may be there by now");
+        assert_eq!(may_load(&drivers, "C"), Ok(()));
         let refused = |wanted| may_load(&drivers, wanted).expect_err("refused");
         assert!(refused("B").starts_with("ASIO driver B DID NOT ANSWER"));
-        assert!(refused("C").contains("C cannot be reached. ASIO driver B"));
         assert!(refused("Uninstalled").contains("not installed"));
     }
 }

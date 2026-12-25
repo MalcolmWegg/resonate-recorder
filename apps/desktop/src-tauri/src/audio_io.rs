@@ -9,6 +9,22 @@
 
 #[cfg(all(windows, feature = "asio"))]
 pub(crate) mod asio;
+#[cfg(all(windows, feature = "asio"))]
+mod asio_driver;
+#[cfg(all(windows, feature = "asio"))]
+pub(crate) mod asio_host;
+#[cfg(all(windows, feature = "asio"))]
+mod asio_link;
+#[cfg(any(test, all(windows, feature = "asio")))]
+mod asio_plan;
+#[cfg(any(test, all(windows, feature = "asio")))]
+mod asio_pump;
+#[cfg(any(test, all(windows, feature = "asio")))]
+mod asio_ring;
+#[cfg(any(test, all(windows, feature = "asio")))]
+mod asio_samples;
+#[cfg(any(test, all(windows, feature = "asio")))]
+mod asio_watch;
 mod capture;
 pub(crate) mod comeback;
 mod device_gap;
@@ -17,14 +33,16 @@ mod devices;
 pub(crate) mod driver_trial;
 pub(crate) mod keep_alive;
 mod open_gate;
+mod out_stream;
 pub(crate) mod pro_audio;
 
 pub use capture::open_capture;
 pub use devices::{
     default_output, enumerate_cpal_devices, enumerate_devices, find_device, pick_config,
-    unique_device_ids, AudioDeviceDto, AudioDeviceListDto, OpenDevice, NONE_DEVICE_ID,
+    unique_device_ids, AudioDeviceDto, AudioDeviceListDto, Need, OpenDevice, NONE_DEVICE_ID,
 };
 pub use open_gate::open_timeout;
+pub use out_stream::{open_out_stream, Stream};
 
 use crate::drive_writer::TakeFeed;
 use crate::live_dsp_bridge::{LiveDspTap, LiveLtcSnapshot, LtcAnchor};

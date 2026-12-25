@@ -1,62 +1,84 @@
 //! ASIO devices, listed next to the normal Windows ones (Windows builds with `--features asio`).
 //!
-//! ASIO allows one loaded driver at a time, and recording and playback must share one
-//! connection to it: opening the driver a second time tears down the buffers in use. So one
-//! thread loads and unloads drivers, and everyone who opens the device borrows the same one.
-//! That thread never ends, because a driver may stop working when the thread that loaded it does.
-//! No driver is loaded here before it has passed its trial (`driver_trial`).
+//! A driver runs inside the program that loads it. So each runs in a process of its own
+//! (`asio_host`): one that crashes or hangs costs a second of sound, not the recorder. ASIO
+//! gives a device to one user only, so recording, HW OUT and playback share that process
+//! ([`Lease`]); it ends when the last of them lets go. What to start is decided in `asio_plan`.
 
-use super::devices::AudioDeviceDto;
-use super::driver_trial::{self, may_load, Found, Trial};
-use cpal::traits::{DeviceTrait, HostTrait};
+use std::any::Any;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{mpsc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+use super::asio_driver;
+use super::asio_link::{clock, Event, Link, Mapping, NoStart};
+use super::asio_plan::{Lost, Plan, Runs, Wish};
+use super::asio_pump::{Gone, Play, Pump, Record, Users};
+use super::asio_ring::{Format, RecorderEnd};
+use super::asio_watch::{Quiet, Restarts, LOOK};
+use super::devices::{AudioDeviceDto, Need};
+use super::driver_trial::{self, may_load, Trial};
+use super::pro_audio::ProAudio;
+
+pub use super::asio_link::FLAG as HOST_FLAG;
 pub use super::open_gate::ASIO_PREFIX as PREFIX;
 /// Starts this program to try out one driver and nothing else.
 pub const FLAG: &str = "--try-asio-driver";
 /// A sound driver that needs longer to say what it has is not fit for a recording.
 const LIMIT: Duration = Duration::from_secs(8);
-
-type Job = Box<dyn FnOnce(&mut Driver) + Send>;
-
-#[derive(Default)]
-struct Driver {
-    host: Option<cpal::Host>,
-    /// The driver in use and how many borrowed it.
-    open: Option<(String, cpal::Device, usize)>,
-}
-
-/// Every driver as it did in its trial, in the order Windows gives them.
-#[derive(Default)]
-struct Known {
-    drivers: Vec<(String, Trial)>,
-    at: Option<Instant>,
-}
-
 /// Input and output are listed right after each other: one trial does for both.
 const FRESH: Duration = Duration::from_secs(5);
-use super::open_gate::ASIO_PATIENCE as PATIENCE;
+/// How long to wait for someone else to let go of a driver.
+const LET_GO: Duration = Duration::from_secs(2);
 
-/// Also keeps drivers from being tried while one is being opened.
-fn known() -> MutexGuard<'static, Known> {
-    static KNOWN: OnceLock<Mutex<Known>> = OnceLock::new();
-    KNOWN
+/// The driver in use.
+struct Session {
+    id: u64,
+    runs: Runs,
+    fmt: Format,
+    users: Arc<Users>,
+    leases: usize,
+    since: Instant,
+    stop: Arc<AtomicBool>,
+    /// Gives the time at which the driver ended by itself.
+    pump: JoinHandle<Option<Instant>>,
+}
+
+#[derive(Default)]
+struct State {
+    /// Every driver as it did in its trial, in the order Windows gives them.
+    drivers: Vec<(String, Trial)>,
+    tried: Option<Instant>,
+    session: Option<Session>,
+    sessions: u64,
+    lost: Lost,
+    restarts: Restarts,
+}
+
+/// Held while a driver is being tried or started, so that there is only ever one.
+fn state() -> MutexGuard<'static, State> {
+    static STATE: OnceLock<Mutex<State>> = OnceLock::new();
+    STATE
         .get_or_init(Mutex::default)
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
 }
 
-impl Known {
-    /// Try all drivers again, unless one is in use: that would disturb it. One that crashed or
-    /// hung gets no second chance until the app is started again.
+impl State {
+    /// Try all drivers again, unless one is in use or awaited: that would disturb it. One that
+    /// crashed or hung gets no second chance until the app is started again.
     fn refresh(&mut self) {
-        if self.at.is_some_and(|t| t.elapsed() < FRESH) || run(|d| d.open.is_some()) != Some(false)
+        self.tidy();
+        if self.tried.is_some_and(|t| t.elapsed() < FRESH)
+            || self.session.is_some()
+            || self.lost.awaited(Instant::now())
         {
             return;
         }
-        let names = run(|_| asio_sys::Asio::new().driver_names()).unwrap_or_default();
+        // On a thread of its own, because it sets up COM for the thread it runs on.
+        let names = std::thread::spawn(|| asio_sys::Asio::new().driver_names());
+        let names = names.join().unwrap_or_default();
         let before = std::mem::take(&mut self.drivers);
         self.drivers = names
             .into_iter()
@@ -69,8 +91,108 @@ impl Known {
                 (name, trial)
             })
             .collect();
-        self.at = Some(Instant::now());
+        self.tried = Some(Instant::now());
     }
+
+    /// Forget a driver that has ended by itself, but not who used it.
+    fn tidy(&mut self) {
+        let Some(s) = self.session.take_if(|s| s.users.have_ended()) else {
+            return;
+        };
+        let now = Instant::now();
+        let died = s.pump.join().ok().flatten().unwrap_or(now);
+        self.restarts
+            .died(died.saturating_duration_since(s.since), now);
+        self.lost.ended(&s.runs, now);
+    }
+
+    /// End the driver in use. Whoever still uses it hears `why`.
+    fn end(&mut self, why: &str) {
+        if let Some(s) = self.session.take() {
+            s.stop.store(true, Ordering::Release);
+            let _ = s.pump.join();
+            s.users.end(why);
+        }
+    }
+
+    fn start(&mut self, wish: Wish) -> Result<(), String> {
+        if let Some(wait) = self.restarts.wait(Instant::now()) {
+            std::thread::sleep(wait);
+        }
+        let mut wish = self.lost.complete(wish, Instant::now());
+        let mut one_way = false;
+        let started = match Link::start(&wish) {
+            // Better the recording alone than nothing.
+            Err(e) if wish.input && wish.output && !matches!(e, NoStart::TooSlow) => {
+                eprintln!("resonate-desktop: ASIO {wish:?}: {}", e.why());
+                (wish.output, one_way) = (false, true);
+                Link::start(&wish)
+            }
+            other => other,
+        };
+        let (link, fmt, mem) = started.map_err(|e| {
+            if !matches!(e, NoStart::Refused(_)) {
+                self.restarts.died(Duration::ZERO, Instant::now());
+            }
+            format!("ASIO driver {}: {}", wish.name, e.why())
+        })?;
+        eprintln!("resonate-desktop: ASIO driver {} runs: {fmt:?}", wish.name);
+        self.lost.is_back();
+        self.sessions += 1;
+        let (users, stop) = (Arc::<Users>::default(), Arc::<AtomicBool>::default());
+        let (theirs, stopped) = (Arc::clone(&users), Arc::clone(&stop));
+        self.session = Some(Session {
+            id: self.sessions,
+            runs: Runs {
+                wish,
+                rate: fmt.rate,
+                one_way,
+                records: false,
+            },
+            fmt,
+            users,
+            leases: 0,
+            since: Instant::now(),
+            stop,
+            pump: std::thread::spawn(move || serve(link, fmt, mem, theirs, &stopped)),
+        });
+        Ok(())
+    }
+}
+
+/// Carries the sound for as long as the driver's process lives.
+fn serve(
+    mut link: Link,
+    fmt: Format,
+    mem: Mapping,
+    users: Arc<Users>,
+    stop: &AtomicBool,
+) -> Option<Instant> {
+    let mut priority = ProAudio::default();
+    priority.raise();
+    let mut quiet = Quiet::new(fmt.block_time());
+    let mut pump = RecorderEnd::new(mem, fmt).map(|end| Pump::new(end, fmt, Arc::clone(&users)));
+    let why = loop {
+        let ended = link.wait(LOOK) == Event::Ended;
+        if stop.load(Ordering::Acquire) {
+            link.end();
+            return None;
+        }
+        // Also after the end: what the driver has delivered is still there.
+        match pump.as_mut().map(|p| p.turn(clock)) {
+            Some(Ok(_)) if ended => break link.last_words(),
+            Some(Ok(came)) if quiet.hangs(came) => {
+                break "the ASIO driver does not deliver any more".to_owned()
+            }
+            Some(Ok(_)) => {}
+            _ => break "the ASIO driver has damaged its memory".to_owned(),
+        }
+    };
+    let at = Instant::now();
+    eprintln!("resonate-desktop: ASIO driver ended: {why}");
+    link.kill();
+    users.end(&why);
+    Some(at)
 }
 
 fn try_out(name: &str) -> Trial {
@@ -88,86 +210,64 @@ fn try_out(name: &str) -> Trial {
 
 /// The other side of [`try_out`]: what this program does when it is started with the flag.
 pub fn on_trial(name: &str) -> String {
-    use asio_sys::AsioSampleType::{ASIOSTFloat32LSB, ASIOSTInt16LSB, ASIOSTInt32LSB};
-    use windows_sys::Win32::System::Diagnostics::Debug as dbg;
-    // SAFETY: only sets flags of this process: crash quietly, without a window that waits.
-    unsafe { dbg::SetErrorMode(dbg::SEM_FAILCRITICALERRORS | dbg::SEM_NOGPFAULTERRORBOX) };
-    let asio = asio_sys::Asio::new();
-    let found = asio.load_driver(name).ok().and_then(|d| {
-        let ch = d.channels().ok()?;
-        let readable = |t| matches!(t, ASIOSTFloat32LSB | ASIOSTInt16LSB | ASIOSTInt32LSB);
-        let (ins, outs) = (d.input_data_type(), d.output_data_type());
-        Some(Found {
-            inputs: u16::try_from(ch.ins).unwrap_or(0),
-            outputs: u16::try_from(ch.outs).unwrap_or(0),
-            sample_rate: d.sample_rate().ok()? as u32,
-            readable: (ch.ins == 0 || ins.is_ok_and(readable))
-                && (ch.outs == 0 || outs.is_ok_and(readable)),
-        })
-    });
-    driver_trial::answer(found.as_ref())
+    asio_driver::crash_quietly();
+    driver_trial::answer(asio_driver::look_at(name).as_ref())
 }
 
-/// Keeps the driver loaded; the last one dropped unloads it.
-pub struct Lease;
+/// The use of a driver, which keeps running until the last one is dropped.
+pub struct Lease {
+    session: u64,
+    users: Arc<Users>,
+    pub fmt: Format,
+}
+
+impl Lease {
+    /// `work` gets all sound from now on, until what this returns is dropped.
+    pub fn record(&self, work: Record, gone: Gone) -> Box<dyn Any> {
+        self.until_dropped(self.users.record(work, gone))
+    }
+
+    pub fn play(&self, work: Play, gone: Gone) -> Box<dyn Any> {
+        self.until_dropped(self.users.play(work, gone))
+    }
+
+    fn until_dropped(&self, id: u64) -> Box<dyn Any> {
+        Box::new(Joined {
+            users: Arc::clone(&self.users),
+            id,
+        })
+    }
+}
+
+struct Joined {
+    users: Arc<Users>,
+    id: u64,
+}
+
+impl Drop for Joined {
+    fn drop(&mut self) {
+        self.users.leave(self.id);
+    }
+}
 
 impl Drop for Lease {
     fn drop(&mut self) {
-        run(|d| {
-            if let Some((_, _, users)) = d.open.as_mut() {
-                *users -= 1;
-                if *users == 0 {
-                    d.open = None;
-                }
+        let mut state = state();
+        // One that ended by itself has to be remembered before it is forgotten.
+        state.tidy();
+        if let Some(s) = state.session.as_mut().filter(|s| s.id == self.session) {
+            s.leases -= 1;
+            if s.leases == 0 {
+                state.end("it was closed");
             }
-        });
-    }
-}
-
-/// Do `f` on the driver thread. `None`: a driver has not come back, now or earlier.
-fn run<T: Send + 'static>(f: impl FnOnce(&mut Driver) -> T + Send + 'static) -> Option<T> {
-    static STUCK: AtomicBool = AtomicBool::new(false);
-    if STUCK.load(Ordering::Relaxed) {
-        return None;
-    }
-    static JOBS: OnceLock<Mutex<mpsc::Sender<Job>>> = OnceLock::new();
-    let jobs = JOBS.get_or_init(|| {
-        let (tx, rx) = mpsc::channel::<Job>();
-        std::thread::spawn(move || {
-            let mut d = Driver {
-                host: cpal::host_from_id(cpal::HostId::Asio).ok(),
-                ..Driver::default()
-            };
-            for job in rx {
-                job(&mut d);
-            }
-        });
-        Mutex::new(tx)
-    });
-    let (tx, rx) = mpsc::channel();
-    jobs.lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .send(Box::new(move |d| {
-            let _ = tx.send(f(d));
-        }))
-        .ok()?;
-    let got = rx.recv_timeout(PATIENCE);
-    STUCK.fetch_or(got.is_err(), Ordering::Relaxed);
-    got.ok()
-}
-
-fn has_channels(dev: &cpal::Device, input: bool) -> bool {
-    if input {
-        dev.default_input_config().is_ok_and(|c| c.channels() > 0)
-    } else {
-        dev.default_output_config().is_ok_and(|c| c.channels() > 0)
+        }
     }
 }
 
 pub fn list(input: bool) -> Vec<AudioDeviceDto> {
-    let mut known = known();
-    known.refresh();
-    let ready = known.drivers.iter().filter_map(|(name, trial)| {
+    let mut state = state();
+    state.refresh();
+    let ready = state.drivers.iter().filter_map(|(name, trial)| {
         let Trial::Works(f) = trial else { return None };
         let channels = if input { f.inputs } else { f.outputs };
         (f.readable && channels > 0).then(|| AudioDeviceDto {
@@ -184,8 +284,8 @@ pub fn list(input: bool) -> Vec<AudioDeviceDto> {
 
 /// What is wrong with the drivers that are not in the list.
 pub fn problems() -> Vec<String> {
-    let known = known();
-    let all = known.drivers.iter();
+    let state = state();
+    let all = state.drivers.iter();
     all.filter_map(|(name, trial)| trial.problem(name))
         .collect()
 }
@@ -193,51 +293,62 @@ pub fn problems() -> Vec<String> {
 /// Try the driver before it is needed: this may take longer than opening may.
 pub fn prepare(id: &str) {
     if id.starts_with(PREFIX) {
-        known().refresh();
+        state().refresh();
     }
 }
 
-/// Borrow the device `id` (with [`PREFIX`]). `Err` when another ASIO device is in use.
-pub fn open(id: &str, input: bool) -> Result<(cpal::Device, Lease), String> {
-    let mut known = known();
-    if known.drivers.is_empty() {
-        known.refresh();
-    }
-    may_load(&known.drivers, id.strip_prefix(PREFIX).unwrap_or(id))?;
-    // A device that was just closed may need a moment to let go of its driver.
-    for _ in 0..20 {
-        let id = id.to_owned();
-        let got = run(move |d| {
-            if d.open.is_none() {
-                let name = id.strip_prefix(PREFIX).unwrap_or(&id).to_owned();
-                let dev = d
-                    .host
-                    .as_ref()
-                    .and_then(|h| h.devices().ok())
-                    .and_then(|mut l| l.find(|x| x.name().is_ok_and(|n| n == name)))
-                    .ok_or_else(|| format!("{id} not found or already used by another program"))?;
-                d.open = Some((id.clone(), dev, 0));
-            }
-            let Some((_, dev, users)) = d.open.as_mut().filter(|(open, _, _)| *open == id) else {
-                return Ok(None);
-            };
-            *users += 1;
-            Ok(Some(dev.clone()))
-        })
-        .unwrap_or_else(|| {
-            Err("The ASIO driver does not answer any more; restart the app".to_owned())
-        });
-        if let Some(dev) = got? {
-            let lease = Lease;
-            if !has_channels(&dev, input) {
-                return Err("This ASIO device has no channels in that direction".to_owned());
-            }
-            return Ok((dev, lease));
+/// Use the device `id` (with [`PREFIX`]). `Err` when another ASIO device is in use.
+pub fn open(id: &str, input: bool, need: Need) -> Result<Lease, String> {
+    let name = id.strip_prefix(PREFIX).unwrap_or(id);
+    let until = Instant::now() + LET_GO;
+    loop {
+        let mut state = state();
+        state.tidy();
+        if state.drivers.is_empty() {
+            state.refresh();
         }
-        std::thread::sleep(Duration::from_millis(100));
+        may_load(&state.drivers, name)?;
+        let plan = state.session.as_ref().map(|s| {
+            let runs = Runs {
+                records: s.users.records(),
+                ..s.runs.clone()
+            };
+            runs.plan(name, input, need)
+        });
+        match plan {
+            Some(Plan::Join) => {}
+            None => state.start(Wish::new(name, input, need))?,
+            Some(Plan::Again(wish)) => {
+                state.end("it is started again");
+                state.start(wish)?;
+            }
+            Some(Plan::OneWay) => return Err(ONE_WAY.to_owned()),
+            Some(Plan::Wait) if Instant::now() < until => {
+                drop(state);
+                std::thread::sleep(Duration::from_millis(50));
+                continue;
+            }
+            Some(Plan::Wait) => return Err(TAKEN.to_owned()),
+        }
+        let s = state.session.as_mut().ok_or(TAKEN)?;
+        let channels = if input { s.fmt.ins } else { s.fmt.outs };
+        if channels > 0 {
+            s.leases += 1;
+            return Ok(Lease {
+                session: s.id,
+                users: Arc::clone(&s.users),
+                fmt: s.fmt,
+            });
+        }
+        let one_way = s.runs.one_way;
+        if s.leases == 0 {
+            state.end("nobody uses it");
+        }
+        return Err(if one_way { ONE_WAY } else { NO_CHANNELS }.to_owned());
     }
-    Err(
-        "Only one ASIO device can be used at a time: pick the same one for input and output"
-            .to_owned(),
-    )
 }
+
+const TAKEN: &str =
+    "Only one ASIO device can be used at a time: pick the same one for input and output";
+const ONE_WAY: &str = "This ASIO driver does not run its inputs and outputs together";
+const NO_CHANNELS: &str = "This ASIO device has no channels in that direction";

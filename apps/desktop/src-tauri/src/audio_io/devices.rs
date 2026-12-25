@@ -80,45 +80,89 @@ fn one_at_a_time() -> std::sync::MutexGuard<'static, ()> {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-/// A device ready to open. Keep it until its streams are gone: ASIO unloads its driver after.
-pub struct OpenDevice {
-    dev: cpal::Device,
-    pub is_asio: bool,
-    /// No second one of the same model is connected (`comeback`).
-    pub(super) alone: bool,
-    _lease: Option<Box<dyn std::any::Any>>,
+/// What the user of a device needs of it. Only ASIO has to know beforehand.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Need {
+    pub rate: Option<u32>,
+    /// The other direction of the same device will be used as well.
+    pub both: bool,
 }
 
-impl std::ops::Deref for OpenDevice {
-    type Target = cpal::Device;
-    fn deref(&self) -> &cpal::Device {
-        &self.dev
-    }
+pub(super) enum Kind {
+    System(cpal::Device),
+    /// With its name.
+    #[cfg(all(windows, feature = "asio"))]
+    Asio(String, super::asio::Lease),
+}
+
+/// A device ready to open. Keep it until its streams are gone: ASIO ends its driver after.
+pub struct OpenDevice {
+    pub(super) kind: Kind,
+    /// No second one of the same model is connected (`comeback`).
+    pub(super) alone: bool,
 }
 
 impl From<cpal::Device> for OpenDevice {
     fn from(dev: cpal::Device) -> Self {
         Self {
-            dev,
-            is_asio: false,
+            kind: Kind::System(dev),
             alone: false,
-            _lease: None,
         }
     }
 }
 
+impl OpenDevice {
+    pub fn is_asio(&self) -> bool {
+        !matches!(self.kind, Kind::System(_))
+    }
+
+    pub fn name(&self) -> Option<String> {
+        match &self.kind {
+            Kind::System(d) => d.name().ok(),
+            #[cfg(all(windows, feature = "asio"))]
+            Kind::Asio(name, _) => Some(name.clone()),
+        }
+    }
+
+    /// What the device is set to now.
+    pub fn default_config(&self, input: bool) -> Result<cpal::SupportedStreamConfig, String> {
+        let got = match &self.kind {
+            Kind::System(d) if input => d.default_input_config(),
+            Kind::System(d) => d.default_output_config(),
+            #[cfg(all(windows, feature = "asio"))]
+            Kind::Asio(_, lease) => Ok(cpal::SupportedStreamConfig::new(
+                if input { lease.fmt.ins } else { lease.fmt.outs },
+                cpal::SampleRate(lease.fmt.rate),
+                cpal::SupportedBufferSize::Unknown,
+                cpal::SampleFormat::F32,
+            )),
+        };
+        got.map_err(|e| format!("Could not query the device: {e}"))
+    }
+
+    /// Everything else it can do. ASIO runs at one setting, chosen when it starts.
+    fn other_configs(&self, input: bool) -> Vec<cpal::SupportedStreamConfigRange> {
+        match &self.kind {
+            Kind::System(d) if input => d.supported_input_configs().map(Iterator::collect),
+            Kind::System(d) => d.supported_output_configs().map(Iterator::collect),
+            #[cfg(all(windows, feature = "asio"))]
+            Kind::Asio(..) => return Vec::new(),
+        }
+        .unwrap_or_default()
+    }
+}
+
 /// Find an input (or output) device by the unique ID it was listed with.
-pub fn find_device(id: &str, input: bool) -> Result<OpenDevice, String> {
+pub fn find_device(id: &str, input: bool, need: Need) -> Result<OpenDevice, String> {
     #[cfg(all(windows, feature = "asio"))]
     if id.starts_with(super::asio::PREFIX) {
-        let (dev, lease) = super::asio::open(id, input)?;
+        let lease = super::asio::open(id, input, need)?;
         return Ok(OpenDevice {
-            dev,
-            is_asio: true,
+            kind: Kind::Asio(id.to_owned(), lease),
             alone: false,
-            _lease: Some(Box::new(lease)),
         });
     }
+    let _ = need;
     let _turn = one_at_a_time();
     let devs = named_devices(&cpal::default_host(), input);
     let ids: Vec<String> = devs.iter().map(|(i, _, _)| i.clone()).collect();
@@ -155,7 +199,7 @@ pub fn default_output() -> Option<OpenDevice> {
     let dev = cpal::default_host().default_output_device()?;
     // By name, so it is known whether it is the only one of its model.
     let named = dev.name().ok().filter(|_| cfg!(windows));
-    let found = named.and_then(|n| find_device(&n, false).ok());
+    let found = named.and_then(|n| find_device(&n, false, Need::default()).ok());
     Some(found.unwrap_or_else(|| dev.into()))
 }
 
@@ -168,25 +212,15 @@ pub(super) fn device_ids(input: bool) -> Vec<String> {
 
 /// Choose an input (or output) config at `desired_sr` if the device has it, else its default.
 pub fn pick_config(
-    dev: &cpal::Device,
+    dev: &OpenDevice,
     input: bool,
     desired_sr: u32,
 ) -> Result<(cpal::SupportedStreamConfig, Option<String>), String> {
-    let default = if input {
-        dev.default_input_config()
-    } else {
-        dev.default_output_config()
-    }
-    .map_err(|e| format!("Could not query the device: {e}"))?;
+    let default = dev.default_config(input)?;
     if default.sample_rate().0 == desired_sr {
         return Ok((default, None));
     }
-    let ranges: Vec<cpal::SupportedStreamConfigRange> = if input {
-        dev.supported_input_configs().map(Iterator::collect)
-    } else {
-        dev.supported_output_configs().map(Iterator::collect)
-    }
-    .unwrap_or_default();
+    let ranges = dev.other_configs(input);
     let default_fmt = default.sample_format();
     let best = ranges
         .into_iter()

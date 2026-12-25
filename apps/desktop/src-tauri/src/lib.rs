@@ -66,25 +66,24 @@ use tauri::{Emitter, Manager};
 use crate::commands::SharedEngine;
 use crate::engine_bridge::DesktopEngine;
 
-/// Started only for a small job (measure drivers, try out an ASIO driver)? Then this does it.
+/// Started only for a small job (measure drivers, try out or run an ASIO driver)? Then this does it.
 pub fn did_a_side_job() -> bool {
-    driver_watch::was_asked() || tried_a_driver()
+    driver_watch::was_asked() || served_a_driver()
 }
 
 #[cfg(all(windows, feature = "asio"))]
-fn tried_a_driver() -> bool {
+fn served_a_driver() -> bool {
     let mut args = std::env::args().skip(1);
-    let asked = args.next().as_deref() == Some(audio_io::asio::FLAG);
-    if asked {
-        println!(
-            "{}",
-            audio_io::asio::on_trial(&args.next().unwrap_or_default())
-        );
+    let (job, what) = (args.next(), args.next().unwrap_or_default());
+    match job.as_deref() {
+        Some(audio_io::asio::FLAG) => println!("{}", audio_io::asio::on_trial(&what)),
+        Some(audio_io::asio::HOST_FLAG) => audio_io::asio_host::run(&what),
+        _ => return false,
     }
-    asked
+    true
 }
 #[cfg(not(all(windows, feature = "asio")))]
-fn tried_a_driver() -> bool {
+fn served_a_driver() -> bool {
     false
 }
 

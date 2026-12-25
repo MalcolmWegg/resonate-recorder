@@ -49,6 +49,25 @@ impl RtCapture {
         self.missing += samples;
     }
 
+    /// Sound from an ASIO driver's own process.
+    #[cfg(any(test, all(windows, feature = "asio")))]
+    pub(super) fn driver_block(&mut self, b: &super::asio_pump::Block<'_>) {
+        let frames = b.samples.len() / self.channels.max(1);
+        if b.skipped > 0 {
+            self.lose(b.skipped * self.channels.max(1) as u64);
+            self.gap.skipped(b.skipped, self.sample_rate);
+        }
+        let len = frames as f64 / f64::from(self.sample_rate.max(1));
+        let at = self.started.elapsed().as_secs_f64() - b.age.as_secs_f64() - len;
+        self.place(at, frames);
+        self.process(b.samples, conv_f32);
+    }
+
+    /// The same stream goes on after a pause.
+    pub(super) fn resumed(&mut self) {
+        self.gap.resumed();
+    }
+
     /// Notice audio that was lost before it reached us.
     pub(super) fn check_gap(&mut self, samples: usize, ts: cpal::InputStreamTimestamp) {
         let ch = self.channels.max(1);
@@ -63,9 +82,14 @@ impl RtCapture {
             let len = (samples / ch) as f64 / f64::from(self.sample_rate.max(1));
             self.started.elapsed().as_secs_f64() - age.as_secs_f64().max(len)
         };
-        let lost = self.gap.packet(at, samples / ch, self.sample_rate);
+        self.place(at, samples / ch);
+    }
+
+    /// The first of these frames was captured at `at` seconds.
+    fn place(&mut self, at: f64, frames: usize) {
+        let lost = self.gap.packet(at, frames, self.sample_rate);
         if lost > 0 {
-            self.lose(lost * ch as u64);
+            self.lose(lost * self.channels.max(1) as u64);
         }
     }
 
@@ -148,11 +172,16 @@ pub fn open_capture(req: OpenRequest) -> Result<OpenedStream, String> {
         talkback,
     } = req;
     let target_id = input_id.clone();
+    let both_ways = output_id.trim_start_matches("out:") == input_id;
     #[cfg(all(windows, feature = "asio"))]
     super::asio::prepare(&target_id);
 
     std::thread::spawn(move || {
-        let dev = match find_device(&target_id, true) {
+        let need = Need {
+            rate: Some(desired_sample_rate),
+            both: both_ways,
+        };
+        let dev = match find_device(&target_id, true, need) {
             Ok(d) => d,
             Err(e) => {
                 opener.answer(Err(format!("Input: {e}")));
@@ -190,13 +219,13 @@ pub fn open_capture(req: OpenRequest) -> Result<OpenedStream, String> {
             in_use: Arc::clone(&in_use),
             channels: ch,
             sample_rate: sr,
-            gap: if dev.is_asio {
+            gap: if dev.is_asio() {
                 DeviceGap::for_asio()
             } else {
                 DeviceGap::default()
             },
             started: std::time::Instant::now(),
-            wasapi: cfg!(windows) && !dev.is_asio,
+            wasapi: cfg!(windows) && !dev.is_asio(),
             first_packet: None,
         };
         let (back_tx, back_rx) = mpsc::channel();
@@ -235,7 +264,7 @@ pub fn open_capture(req: OpenRequest) -> Result<OpenedStream, String> {
         let Some(worker) = worker else { return };
         keep_alive(
             (stream, dev),
-            &target_id,
+            (&target_id, need),
             (ch, sr),
             &health,
             (back_tx, back_rx),
@@ -522,6 +551,59 @@ mod tests {
             drop(cmd_tx);
             let _ = h.join();
         }
+    }
+
+    /// A driver crashes after a second and is back 0.5 s later. Then this computer is held up
+    /// and three blocks are gone. The holes are known at once and stand in the right place.
+    #[test]
+    fn sound_from_a_driver_that_was_started_again_goes_on_in_the_right_place() {
+        let (producer, mut sound) = rtrb::RingBuffer::<f32>::new(2 * 480_000);
+        let (holes, mut hole_rx) = rtrb::RingBuffer::<Hole>::new(16);
+        let health = Arc::new(CaptureHealth::default());
+        let mut rt = RtCapture {
+            producer,
+            holes,
+            pushed: 0,
+            missing: 0,
+            scratch: Vec::new(),
+            tap: Arc::new(LiveMeterTap::new(2)),
+            health: Arc::clone(&health),
+            in_use: Arc::default(),
+            channels: 2,
+            sample_rate: 48_000,
+            gap: DeviceGap::for_asio(),
+            // All blocks below lie in the past, each at its exact time.
+            started: Instant::now()
+                .checked_sub(Duration::from_secs(60))
+                .expect("on for a minute"),
+            wasapi: false,
+            first_packet: None,
+        };
+        let samples = [0.25_f32; 960];
+        let block = |rt: &mut RtCapture, at_ms: u64, skipped: u64| {
+            let end = Duration::from_millis(at_ms + 10);
+            rt.driver_block(&super::super::asio_pump::Block {
+                samples: &samples,
+                age: rt.started.elapsed() - end,
+                skipped,
+            });
+        };
+        (0..100).for_each(|i| block(&mut rt, i * 10, 0));
+        rt.resumed();
+        (0..100).for_each(|i| block(&mut rt, 1_500 + i * 10, 0));
+        block(&mut rt, 2_530, 3 * 480);
+        (0..300).for_each(|i| block(&mut rt, 2_540 + i * 10, 0));
+        let mut found = Vec::new();
+        while let Ok(h) = hole_rx.pop() {
+            found.push((h.at / 2, h.samples / 2));
+        }
+        assert_eq!(found.len(), 2, "{found:?}");
+        assert_eq!((found[0].0, found[1]), (48_000, (96_000, 1_440)));
+        assert!(found[0].1.abs_diff(24_000) < 48, "{found:?}");
+        assert_eq!(sound.slots(), 501 * 960);
+        assert!(sound.pop().is_ok_and(|s| s == 0.25));
+        let lost = health.dropped_samples.load(Ordering::Relaxed);
+        assert_eq!(lost, 2 * (found[0].1 + 1_440));
     }
 
     /// Q62: whatever the mixer says into the talkback mic reaches the output mixer, and is digital

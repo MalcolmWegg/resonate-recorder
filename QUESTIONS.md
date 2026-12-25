@@ -170,3 +170,11 @@ When Malcolm answers a question, change `[OPEN]` to `[ANSWERED]`, record the dec
   1. **(Recommended)** Only a start of the timecode rolls. If it runs already, the badge says `AUTO-ROLL WAITS`, and REC works by hand.
   2. Roll at once whenever timecode is there.
 - **Temporary Action Taken:** Option 1.
+
+### [OPEN] Q-20261224-07 — A switch back to ASIO inside the app?
+- **Milestone / Crate:** Hardening (`apps/desktop`, ASIO)
+- **Context:** ASIO drivers now run in a process of their own. A switch for the old way was thought of, in case a driver does not work like that. The old way ends the app when a driver crashes, and it would be a second path to keep right.
+- **Options:**
+  1. **(Recommended)** No switch. A driver that does not work this way can still be used through the Windows (WASAPI) line.
+  2. Keep both ways, with a setting.
+- **Temporary Action Taken:** Option 1.

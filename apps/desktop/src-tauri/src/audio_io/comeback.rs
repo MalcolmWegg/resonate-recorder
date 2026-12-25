@@ -4,7 +4,7 @@
 
 use std::sync::{Mutex, PoisonError};
 
-use super::devices::{device_ids, find_device, OpenDevice};
+use super::devices::{device_ids, find_device, Need, OpenDevice};
 use super::LiveAudioSession;
 use crate::engine_bridge::DesktopEngine;
 
@@ -83,13 +83,15 @@ pub(super) fn is_alone(ids: &[String], id: &str) -> bool {
 pub(crate) struct Comeback {
     pub id: String,
     input: bool,
+    need: Need,
     /// Never seen together with another of its model.
     alone: bool,
 }
 
 impl Comeback {
-    pub fn new(id: &str, input: bool, dev: &OpenDevice) -> Self {
+    pub fn new(id: &str, input: bool, need: Need, dev: &OpenDevice) -> Self {
         Self {
+            need,
             id: id.to_owned(),
             input,
             alone: dev.alone,
@@ -119,7 +121,7 @@ impl Comeback {
     pub fn find(&mut self) -> Result<OpenDevice, String> {
         if self.alone {
             if let Some(new) = self.new_name(&device_ids(self.input)) {
-                let dev = find_device(&new, self.input)?;
+                let dev = find_device(&new, self.input, self.need)?;
                 let old = std::mem::replace(&mut self.id, new.clone());
                 RENAMED
                     .lock()
@@ -132,7 +134,7 @@ impl Comeback {
                 return Ok(dev);
             }
         }
-        find_device(&self.id, self.input)
+        find_device(&self.id, self.input, self.need)
     }
 }
 
@@ -148,6 +150,7 @@ mod tests {
         Comeback {
             id: "Line (UR22)".into(),
             input: true,
+            need: Need::default(),
             alone: true,
         }
     }

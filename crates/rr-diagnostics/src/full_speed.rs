@@ -32,6 +32,12 @@ pub fn full_speed(note: &Path) -> FullSpeed {
     }
 }
 
+/// Only the first two, for a process that helps the program: they end with it.
+pub fn keep_this_process_fast() {
+    #[cfg(windows)]
+    windows_speed::raise_process();
+}
+
 /// Call when the program ends.
 pub fn normal_speed(note: &Path) {
     #[cfg(windows)]

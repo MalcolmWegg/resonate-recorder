@@ -33,10 +33,13 @@ npx @tauri-apps/cli@2 build --bundles msi,nsis --features asio
 
 ## 2a. Bad ASIO Drivers, And Which Line To Pick
 
-- An ASIO driver runs inside the program that uses it. So before a driver is loaded, the app tries it in a process of its own (`audio_io/driver_trial.rs`, 8 s at most). One that crashes or does not answer is left out until the app is started again, and `Settings → Audio Engine` says which and why. The other devices work as usual.
-- A driver that stops during a take is opened again within about a second; the hole is filled with silence and reported. A driver that **crashes** during a take still ends the app; the take is repaired up to that moment at the next start.
+- An ASIO driver runs inside the program that loads it. So the recorder never loads one: each driver runs in a process of its own, which is this same program started with `--asio-host` (`audio_io/asio_host.rs`). Sound goes through shared memory without locks (`asio_ring.rs`), and the recorder checks every number it finds there. Windows ends that process together with the recorder, also when that is killed.
+- A driver that crashes, stops delivering for 0.6 s, or asks to be started again with other settings costs a hole in the take: about 0.5 s after a crash and 1 s after a standstill in the test machine, more with an interface that starts slowly. The take goes on, the hole is filled with silence in the right place and reported.
+- Before a driver is offered it is tried in the same way (`driver_trial.rs`, 8 s at most). One that crashes or does not answer is left out until the app is started again, and `Settings → Audio Engine` says which and why. All other devices work as usual.
+- Input, HW OUT, tone and playback on the same device share one driver. Choose the output before you roll: if the same ASIO device is not yet chosen as output, adding it starts the driver again, which costs a hole of about 0.3 s.
+- To test it: with `RR_ASIO_HOST_TEST=crash:25` (or `hang:25`) in the environment, the driver's process crashes or stands still 25 s after each start.
 - The plain Windows (WASAPI) line has half a second of reserve against stutter. ASIO has only the driver's own buffer. For recording, take the Windows line if it has all inputs; with ASIO, set the buffer in the driver's own panel to 512 samples or more.
-- Drivers with packed 24-bit samples are not supported yet (32-bit, which most use, and 16-bit are).
+- Samples of 16, 24 (also packed) and 32 bit and floating point are supported, lowest byte first, as all drivers for PCs have them.
 
 ---
 
