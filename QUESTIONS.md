@@ -202,3 +202,19 @@ When Malcolm answers a question, change `[OPEN]` to `[ANSWERED]`, record the dec
   1. **(Recommended)** The file keeps its name. What was already copied to somebody else can still be matched.
   2. The file gets the new name on both drives.
 - **Temporary Action Taken:** Option 1.
+
+### [OPEN] Q-20261225-04 — Radio mics of Sound Devices A20, Wisycom, Lectrosonics and Spectera
+- **Milestone / Crate:** Remote control (`rr-control`)
+- **Context:** None of these makers publishes how their receivers are read over the network. What was in the code was made up. Sennheiser EW-DX from firmware 4 uses another, encrypted way with a password.
+- **Options:**
+  1. **(Recommended)** Ask the makers for their documents, those first that you use yourself, and build each with a real receiver at hand.
+  2. Watch the traffic between a receiver and the maker's own program. Can break with every firmware.
+- **Temporary Action Taken:** Option 1. They are not offered in Settings.
+
+### [OPEN] Q-20261225-05 — Mixing Station: which console, and is its desktop program on the cart?
+- **Milestone / Crate:** Remote control (`rr-control`)
+- **Context:** Mixing Station can be asked from outside only in its desktop version, with the port switched on there. The names of its values are different for each console, and it shows the list only while a console is connected. The addresses in the code were made up.
+- **Options:**
+  1. **(Recommended)** You name the console and save that list once from your cart (it is shown at `http://localhost:<port>` in a browser). Track names then fill empty tracks only.
+  2. Leave it out of v1.0.0.
+- **Temporary Action Taken:** Not offered in Settings.

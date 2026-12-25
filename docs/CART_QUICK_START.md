@@ -66,8 +66,15 @@ Designed around the **30-Second First Roll** rule: launch on a fresh Windows car
 
 ## 5. External Control Quick Reference
 
-- **Stream Deck / Bitfocus Companion:** Local HTTP REST + WebSocket API on `http://127.0.0.1:48080` (localhost-only by default; opt-in LAN Companion uses 6-digit PIN + QR pairing).
-- **Mixing Station Universal Console Bridge (Q61):** Syncs channel names (fill-empty default) and controls preamp gain / 48V / mute across 30+ consoles (X32/Wing, SQ/Avantis/dLive, Yamaha DM3/QL/CL).
+Everything here is in Settings, `REMOTE CONTROL`, and off as delivered. What is not connected or does not answer never holds up a take.
+
+- **Stream Deck / Bitfocus Companion:** switch on LAN COMPANION. Commands go to `http://<this computer>:8787` with the 6-digit PIN shown there.
+- **OSC (TouchOSC, QLab, Companion):** UDP port 9000, from this computer only until you switch `TAKE MESSAGES FROM THE NETWORK` on. OSC has no password. `/resonate/record`, `/stop`, `/circle`, `/false_take`, `/wild_track`, `/tone`, `/slate` and `/pl` (1 or 0), `/scene`, `/take`, `/roll`, `/notes`, and `/resonate/track/1/arm`, `/solo`, `/mute`, `/gain`, `/name`. Timecode, scene, take and state go to one address you type in.
+- **MIDI keys and pedals:** choose the device, press `LEARN` beside a function, press the key. MMC record and stop work without learning.
+- **Mackie Control:** faders, `REC`, `SOLO` and `MUTE` of eight tracks at a time with `BANK`, the transport keys, names and timecode on the display.
+- **Footswitches on a serial port:** a switch between RTS (pin 7) or DTR (pin 4) and CTS, DSR, DCD or RI. How the pins are when it is switched on counts as "not pressed".
+- **Radio mics:** Shure Axient Digital, ULX-D and SLX-D, and Sennheiser EW-DX up to firmware 3. Type in the receiver's address and choose a track for each channel. Battery, signal and mute are then at the track's meter. A red alarm comes below 15 % (or one bar, or 30 minutes), when a channel has no signal, and when the receiver is gone.
+- **Not there yet:** Sound Devices A20, Wisycom, Lectrosonics, Sennheiser Spectera and EW-DX from firmware 4, and Mixing Station.
 - **Slate vs. Private Line (`PL`, Q62):** `SLATE` routes to Mix L/R + Video Village + HP; `PL` routes strictly to Boom Op IFB and is hard-blocked from ever hitting recorded tracks or Mix L/R. Choose your mic's input once under `I/O Patch → Outputs → TALKBACK MIC`; that input is never recorded. Without a mic, SLATE is a tone and PL is refused.
   - **SLATE in the file:** off as delivered. I/O Patch, `OUTPUTS`, `RECORD SLATE ON` gives your voice a track of its own. The track is named `SLATE`, armed, and loses the input it had. It has sound only while `SLATE` is open and digital silence at all other times, also in the pre-roll and in Always-Record. `PL` never gets onto it. It needs a talkback mic; the tone you get without one is not recorded.
 - **LTC OUT** comes back by itself after a restart. Headphones, mix and IFB wait for `HW OUT`.

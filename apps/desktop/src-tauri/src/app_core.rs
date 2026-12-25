@@ -7,6 +7,7 @@ use std::time::Duration;
 use tauri::{Builder, Runtime};
 
 use crate::app_settings::AppSettings;
+use crate::bridges::{Bridges, SharedBridges};
 use crate::commands::SharedEngine;
 use crate::companion_bridge::{self, CompanionRuntime, SharedCompanionInfo};
 use crate::engine_bridge::DesktopEngine;
@@ -23,6 +24,7 @@ const FRAME: Duration = Duration::from_millis(16);
 pub struct Core {
     pub engine: Arc<Mutex<DesktopEngine>>,
     companion: Arc<Mutex<CompanionRuntime>>,
+    bridges: Bridges,
     settings: AppSettings,
     power_note: PathBuf,
 }
@@ -68,9 +70,11 @@ impl Core {
                 }
             }
         }
+        let bridges = Bridges::start(Arc::clone(&engine), settings.bridges.clone());
         Self {
             engine,
             companion,
+            bridges,
             settings,
             power_note,
         }
@@ -82,6 +86,7 @@ impl Core {
             .manage(SharedEngine(Arc::clone(&self.engine)))
             .manage(live_follow::LiveFollowState::default())
             .manage(SharedCompanionInfo(Arc::clone(&self.companion)))
+            .manage(SharedBridges(self.bridges.clone()))
     }
 
     /// Start the sound and everything that watches, once `screen` is there to be told.
@@ -142,6 +147,7 @@ impl Core {
 
     /// The last thing before the program ends.
     pub fn finish(&self) {
+        self.bridges.end();
         let engine = Arc::clone(&self.engine);
         persistence_bridge::save_later(move || cart_setup::save_now(&engine));
         persistence_bridge::finish_saving(Duration::from_secs(10));
@@ -213,6 +219,11 @@ pub fn commands<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send +
         crate::waveform_popout_bridge::read_take_waveform,
         crate::companion_bridge::get_companion_info,
         crate::companion_bridge::set_companion_enabled,
+        crate::bridges::get_bridges,
+        crate::bridges::get_radio,
+        crate::bridges::set_bridges,
+        crate::bridges::learn_midi_key,
+        crate::bridges::forget_midi_key,
         crate::two_programs::get_two_programs,
         crate::two_programs::set_two_programs,
         crate::companion_bridge::set_companion_view_without_pin,

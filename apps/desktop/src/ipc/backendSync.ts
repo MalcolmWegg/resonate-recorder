@@ -15,6 +15,7 @@ import type { FullStateSnapshot, MeterFrame } from './types';
 import { useDiagnosticsStore } from '../stores/diagnosticsStore';
 import { followShow } from '../stores/kept';
 import { useMonitorStore } from '../stores/monitorStore';
+import { followRadio } from '../stores/radioStore';
 import { useOutputMatrixStore } from '../stores/outputMatrixStore';
 import { useSlateStore } from '../stores/slateStore';
 import { useTakesStore } from '../stores/takesStore';
@@ -235,6 +236,7 @@ export async function initBackendSync(): Promise<void> {
       useTransportStore.getState().dismissBanner(SYNC_ERROR_CODE);
       sendMeterBallistics();
       useStartupStore.setState({ ready: true });
+      void followRadio();
       break;
     } catch (err) {
       reportBackendError(`Could not load recorder state: ${String(err)}`);

@@ -7,11 +7,15 @@ use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use crossbeam_channel::Sender;
+use crossbeam_channel::{SendTimeoutError, Sender};
 
 use crate::auth::{BindMode, DEFAULT_OSC_PORT};
-use crate::command::{ControlAction, ControlEvent, ControlSource, ControlStatus, MetadataPatch};
+use crate::command::{ControlEvent, ControlSource, ControlStatus};
 use crate::error::{ControlError, Result};
+
+mod addresses;
+
+pub use addresses::{build_status_osc_messages, osc_message_to_action};
 
 /// Supported OSC 1.0 argument types.
 #[derive(Debug, Clone, PartialEq)]
@@ -187,123 +191,15 @@ pub fn decode_osc_packet(bytes: &[u8]) -> Result<Vec<OscMessage>> {
     Ok(vec![OscMessage::new(address, args)])
 }
 
-/// Translate a standard `/resonate/*` OSC message into a `ControlAction`.
-pub fn osc_message_to_action(msg: &OscMessage) -> Option<ControlAction> {
-    let arg0 = msg.args.first();
-    match msg.address.as_str() {
-        "/resonate/record" => Some(ControlAction::Record),
-        "/resonate/stop" => Some(ControlAction::Stop),
-        "/resonate/circle" => Some(ControlAction::MarkCircle),
-        "/resonate/false_take" | "/resonate/false-take" => Some(ControlAction::MarkFalseTake),
-        "/resonate/wild_track" | "/resonate/wild-track" => Some(ControlAction::MarkWildTrack),
-        "/resonate/tone" => Some(ControlAction::ToggleTone),
-        "/resonate/slate" => Some(match arg0 {
-            Some(a) => ControlAction::SlatePtt {
-                active: a.as_bool(),
-            },
-            None => ControlAction::SlateLatchToggle,
-        }),
-        "/resonate/pl" | "/resonate/private_line" => Some(match arg0 {
-            Some(a) => ControlAction::PrivateLinePtt {
-                active: a.as_bool(),
-            },
-            None => ControlAction::PrivateLineLatchToggle,
-        }),
-        "/resonate/scene" => arg0?.as_str().map(|s| {
-            ControlAction::UpdateMetadata(MetadataPatch {
-                scene: Some(s.to_owned()),
-                ..MetadataPatch::default()
-            })
-        }),
-        "/resonate/take" => {
-            let take_num = match arg0? {
-                OscArg::Int(v) if *v > 0 => *v as u32,
-                OscArg::Float(f) if *f >= 1.0 => f.round() as u32,
-                OscArg::String(s) => s.trim_start_matches('T').parse::<u32>().ok()?,
-                _ => return None,
-            };
-            Some(ControlAction::UpdateMetadata(MetadataPatch {
-                take: Some(take_num),
-                ..MetadataPatch::default()
-            }))
+/// Wait for room, but not when the server is to stop: the one who stops it may be the one who
+/// makes the room.
+fn hand_over(to: &Sender<ControlEvent>, mut event: ControlEvent, stop: &AtomicBool) {
+    while !stop.load(Ordering::SeqCst) {
+        match to.send_timeout(event, Duration::from_millis(25)) {
+            Err(SendTimeoutError::Timeout(back)) => event = back,
+            _ => return,
         }
-        "/resonate/roll" => arg0?.as_str().map(|s| {
-            ControlAction::UpdateMetadata(MetadataPatch {
-                roll: Some(s.to_owned()),
-                ..MetadataPatch::default()
-            })
-        }),
-        "/resonate/notes" => arg0?.as_str().map(|s| {
-            ControlAction::UpdateMetadata(MetadataPatch {
-                notes: Some(s.to_owned()),
-                ..MetadataPatch::default()
-            })
-        }),
-        other => parse_track_osc(other, arg0),
     }
-}
-
-fn parse_track_osc(address: &str, arg0: Option<&OscArg>) -> Option<ControlAction> {
-    let rest = address.strip_prefix("/resonate/track/")?;
-    let (idx_str, cmd) = rest.split_once('/')?;
-    let track_1based: usize = idx_str.parse().ok()?;
-    let track = track_1based.checked_sub(1)?;
-    match cmd {
-        "arm" => Some(ControlAction::SetTrackArm {
-            track,
-            armed: arg0.is_none_or(OscArg::as_bool),
-        }),
-        "solo" => Some(ControlAction::SetTrackSolo {
-            track,
-            solo: arg0.is_none_or(OscArg::as_bool),
-        }),
-        "mute" => Some(ControlAction::SetTrackMute {
-            track,
-            mute: arg0.is_none_or(OscArg::as_bool),
-        }),
-        "gain" => Some(ControlAction::SetTrackGain {
-            track,
-            gain_db: arg0?.as_f32()?,
-        }),
-        "name" => Some(ControlAction::SetTrackName {
-            track,
-            name: arg0?.as_str()?.to_owned(),
-        }),
-        _ => None,
-    }
-}
-
-/// Build outbound `/resonate/status/*` and `/resonate/meter/*` OSC messages for clients.
-pub fn build_status_osc_messages(status: &ControlStatus) -> Vec<OscMessage> {
-    let mut msgs = vec![
-        OscMessage::new(
-            "/resonate/status/tc",
-            vec![OscArg::String(status.timecode.clone())],
-        ),
-        OscMessage::new(
-            "/resonate/status/state",
-            vec![OscArg::String(status.transport_state.clone())],
-        ),
-        OscMessage::new(
-            "/resonate/status/recording",
-            vec![OscArg::Int(i32::from(status.recording))],
-        ),
-        OscMessage::new(
-            "/resonate/status/scene",
-            vec![OscArg::String(status.scene.clone())],
-        ),
-        OscMessage::new(
-            "/resonate/status/take",
-            vec![OscArg::Int(status.take as i32)],
-        ),
-    ];
-    for (idx, &peak) in status.meter_peaks_dbfs.iter().enumerate() {
-        msgs.push(OscMessage::new(
-            format!("/resonate/meter/{}", idx + 1),
-            vec![OscArg::Float(peak)],
-        ));
-    }
-    msgs
 }
 
 /// Dedicated UDP OSC control server (`127.0.0.1` by default).
@@ -332,8 +228,8 @@ impl OscControlServer {
                             if let Ok(msgs) = decode_osc_packet(&buf[..len]) {
                                 for msg in msgs {
                                     if let Some(action) = osc_message_to_action(&msg) {
-                                        let _ = action_tx
-                                            .send(ControlEvent::now(ControlSource::Osc, action));
+                                        let event = ControlEvent::now(ControlSource::Osc, action);
+                                        hand_over(&action_tx, event, &stop_flag);
                                     }
                                 }
                             }
@@ -387,7 +283,13 @@ pub struct OscClient {
 
 impl OscClient {
     pub fn new(target: SocketAddr) -> Result<Self> {
-        let socket = UdpSocket::bind("127.0.0.1:0")?;
+        // From the loopback address nothing gets out of the computer.
+        let from = if target.ip().is_loopback() {
+            "127.0.0.1:0"
+        } else {
+            "0.0.0.0:0"
+        };
+        let socket = UdpSocket::bind(from)?;
         Ok(Self { socket, target })
     }
 

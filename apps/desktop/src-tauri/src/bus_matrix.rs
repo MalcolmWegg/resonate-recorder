@@ -121,10 +121,10 @@ impl OutputBusMixer {
 
     pub fn apply_track_send(&mut self, patch: &TrackMixSendPatchDto) {
         if let Some(send) = self.state.track_sends.get_mut(patch.index) {
-            if let Some(db) = patch.fader_db {
+            if let Some(db) = patch.fader_db.filter(|v| v.is_finite()) {
                 send.fader_db = db.clamp(-96.0, 12.0);
             }
-            if let Some(pan) = patch.pan {
+            if let Some(pan) = patch.pan.filter(|v| v.is_finite()) {
                 send.pan = pan.clamp(-1.0, 1.0);
             }
             if let Some(v) = patch.ifb_pre {

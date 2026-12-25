@@ -1,73 +1,67 @@
+import type { TrackRadio } from '../../ipc/bridges';
 import { useIntelligenceStore } from '../../stores/intelligenceStore';
+import { useRadioStore } from '../../stores/radioStore';
+import { batteryText, hours, signalBars } from './radioText';
 
-interface RfOverlayBadgeProps {
-  trackIndex: number;
+function details(r: TrackRadio): string {
+  return [
+    r.name,
+    r.frequencyMhz !== null && `${r.frequencyMhz.toFixed(3)} MHz`,
+    r.linked === false ? 'no transmitter is heard' : r.rfDbm !== null && `${r.rfDbm} dBm`,
+    r.antennas && `antenna ${r.antennas}`,
+    batteryText(r) && `battery ${batteryText(r)}`,
+    r.batteryMinutes !== null && `${hours(r.batteryMinutes)} h left`,
+    r.muted && 'muted at the transmitter',
+  ]
+    .filter(Boolean)
+    .join(' · ');
 }
 
-/**
- * Compact Live Wireless RF + TX Battery overlay (`SIGNATURE_FEATURES.md` §5)
- * and Sides Auto-Follow active/next speaker badge (`SIDES_INTEGRATION.md` §4, Q51).
- */
-export function RfOverlayBadge({ trackIndex }: RfOverlayBadgeProps) {
-  const rf = useIntelligenceStore((s) => s.rfByTrack[trackIndex]);
-  const isActiveSpeaker = useIntelligenceStore((s) => s.activeSpeakerTracks.includes(trackIndex));
-  const isNextSpeaker = useIntelligenceStore((s) => s.nextSpeakerTracks.includes(trackIndex));
+function Radio({ r }: { r: TrackRadio }) {
+  const bars = r.linked === false ? 0 : signalBars(r.rfDbm);
+  const lost = r.linked === false;
+  return (
+    <div
+      aria-label={`Radio mic: ${details(r)}`}
+      title={details(r)}
+      className={`flex items-center gap-1 px-1 py-0.5 border bg-bg-inset ${
+        lost || r.batteryLow ? 'border-status-rec text-status-rec' : 'border-border-soft text-text-secondary'
+      }`}
+    >
+      <span className="flex items-end gap-[1px] h-2.5">
+        {[1, 2, 3, 4].map((n) => (
+          <span
+            key={n}
+            style={{ height: `${n * 2 + 2}px` }}
+            className={`w-[2px] ${n <= bars ? 'bg-status-ok' : 'bg-border-hard'}`}
+          />
+        ))}
+      </span>
+      <span className={r.batteryLow ? 'font-bold' : ''}>{lost ? 'OFF' : (batteryText(r) ?? '')}</span>
+      {r.muted && <span className="text-status-warn font-bold">M</span>}
+    </div>
+  );
+}
 
-  if (!rf && !isActiveSpeaker && !isNextSpeaker) {
-    return <div className="w-full" aria-hidden="true" />;
-  }
-
-  const bars = rf ? Math.max(1, Math.min(4, Math.ceil(rf.rfPercent / 25))) : 0;
-  const battAlert = rf?.lowBatteryAlert ?? false;
-  const rfAlert = rf?.rfDropout ?? false;
-
+/** Signal and battery of the track's radio mic, and who speaks now and next in the sides. */
+export function RfOverlayBadge({ trackIndex }: { trackIndex: number }) {
+  const radio = useRadioStore((s) => s.byTrack[trackIndex]);
+  const speaks = useIntelligenceStore((s) => s.activeSpeakerTracks.includes(trackIndex));
+  const next = useIntelligenceStore((s) => s.nextSpeakerTracks.includes(trackIndex));
+  if (!radio && !speaks && !next) return <div className="w-full" aria-hidden="true" />;
   return (
     <div className="flex items-center justify-end gap-1 font-mono text-[9px] tabular-nums">
-      {isActiveSpeaker && (
-        <span
-          className="px-1 py-0.5 border border-status-ok text-status-ok font-bold"
-          title="Sides Auto-Follow: currently speaking"
-        >
+      {speaks && (
+        <span className="px-1 py-0.5 border border-status-ok text-status-ok font-bold" title="Sides Auto-Follow: currently speaking">
           LIVE
         </span>
       )}
-      {!isActiveSpeaker && isNextSpeaker && (
-        <span
-          className="px-1 py-0.5 border border-status-accent text-status-accent font-bold"
-          title="Sides Auto-Follow: next speaker cue"
-        >
+      {!speaks && next && (
+        <span className="px-1 py-0.5 border border-status-accent text-status-accent font-bold" title="Sides Auto-Follow: next speaker cue">
           NEXT
         </span>
       )}
-      {rf && (
-        <div
-          className={`flex items-center gap-1 px-1 py-0.5 border ${
-            rfAlert || battAlert
-              ? 'border-status-rec text-status-rec bg-bg-inset'
-              : 'border-border-soft text-text-secondary bg-bg-inset'
-          }`}
-          title={`${rf.receiverId} CH${rf.rxChannel} ${rf.frequencyMhz.toFixed(3)} MHz | RF ${rf.rfLevelDbm} dBm | TX Batt ${rf.batteryPercent}% (~${rf.batteryMinutesRemaining}m)`}
-        >
-          <span className="flex items-end gap-[1px] h-2.5" aria-label={`RF ${rf.rfPercent}%`}>
-            {[1, 2, 3, 4].map((lvl) => (
-              <span
-                key={lvl}
-                style={{ height: `${lvl * 2 + 2}px` }}
-                className={`w-[2px] ${
-                  lvl <= bars
-                    ? rfAlert
-                      ? 'bg-status-rec'
-                      : 'bg-status-ok'
-                    : 'bg-border-hard'
-                }`}
-              />
-            ))}
-          </span>
-          <span className={battAlert ? 'font-bold text-status-rec' : ''}>
-            {rf.batteryPercent}%
-          </span>
-        </div>
-      )}
+      {radio && <Radio r={radio} />}
     </div>
   );
 }

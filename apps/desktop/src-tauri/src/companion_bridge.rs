@@ -14,9 +14,8 @@ use serde::Serialize;
 use tauri::State;
 
 use crate::commands::SharedEngine;
-use crate::control_playback_bridge::{build_control_status, dispatch_control_action};
+use crate::control_playback_bridge::build_control_status;
 use crate::engine_bridge::DesktopEngine;
-use crate::transcribe_queue::{enqueue, TranscribeJob};
 
 pub const COMPANION_PORT: u16 = 8787;
 
@@ -116,17 +115,7 @@ fn start_with_pin(
         let mut relay = crate::companion_sides::SidesRelay::default();
         while !stop.load(Ordering::SeqCst) {
             while let Ok(ev) = rx.try_recv() {
-                let stopped = engine.lock().ok().and_then(|mut g| {
-                    let id = dispatch_control_action(&mut g, ev.action)?;
-                    Some((id, TranscribeJob::for_newest(&g.state)))
-                });
-                let Some((take_id, job)) = stopped else {
-                    continue;
-                };
-                crate::take_verify::spawn_take_verification(Arc::clone(&engine), take_id);
-                if let Some(job) = job {
-                    enqueue(job, Arc::clone(&engine));
-                }
+                SharedEngine::act(&engine, ev.action);
             }
             send_status(&engine, |status| {
                 let _ = server.update_status(status);

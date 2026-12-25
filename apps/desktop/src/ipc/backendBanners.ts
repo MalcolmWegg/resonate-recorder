@@ -36,6 +36,7 @@ export const BACKEND_BANNER_CODES = [
   'HW_OUT',
   'TONE',
   'SETTINGS',
+  'RADIO',
   'SETTINGS_SAVE',
 ] as const;
 

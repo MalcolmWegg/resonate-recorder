@@ -4,11 +4,10 @@ import { reportBackendError } from '../ipc/backendSync';
 import { cmdRescueMissedTake } from '../ipc/commands';
 import { formatDurationTc, type ParsedCallSheet } from '../ipc/intelligenceParsers';
 import { isDemo } from '../ipc/demoMode';
-import { SEED_PINNED_CUES, SEED_QC_MARKERS, SEED_RF_OVERLAY, SEED_SIDES_DOC, SEED_TRANSCRIPTS } from '../ipc/intelligenceSeed';
+import { SEED_PINNED_CUES, SEED_QC_MARKERS, SEED_SIDES_DOC, SEED_TRANSCRIPTS } from '../ipc/intelligenceSeed';
 import type {
   PinnedCueItem,
   QcMarkerItem,
-  RfOverlayInfo,
   SidesDocumentItem,
   TakeTranscriptItem,
   TimeMachineState,
@@ -49,7 +48,6 @@ export interface IntelligenceStoreState {
   activeSpeakerTracks: number[];
   nextSpeakerTracks: number[];
   nextSpeakerLabel: string | null;
-  rfByTrack: Record<number, RfOverlayInfo>;
   qcMarkers: QcMarkerItem[];
   transcripts: TakeTranscriptItem[];
   timeMachine: TimeMachineState;
@@ -110,7 +108,6 @@ export const useIntelligenceStore = create<IntelligenceStoreState>((set, get) =>
   activeSpeakerTracks: !isDemo() ? [] : [4],
   nextSpeakerTracks: !isDemo() ? [] : [5],
   nextSpeakerLabel: !isDemo() ? null : 'NEXT: CH 06 SARAH',
-  rfByTrack: !isDemo() ? {} : SEED_RF_OVERLAY,
   qcMarkers: !isDemo() ? [] : SEED_QC_MARKERS,
   transcripts: !isDemo() ? [] : SEED_TRANSCRIPTS,
   timeMachine: {

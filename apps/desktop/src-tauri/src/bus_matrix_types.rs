@@ -121,7 +121,7 @@ pub struct OutputBusOptionsPatchDto {
     pub master_mix_db: Option<f32>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TrackMixSendPatchDto {
     pub index: usize,
@@ -132,6 +132,16 @@ pub struct TrackMixSendPatchDto {
     pub send_ifb1: Option<bool>,
     pub send_ifb2: Option<bool>,
     pub mute: Option<bool>,
+}
+
+impl TrackMixSendPatchDto {
+    /// Changes nothing yet.
+    pub fn of(index: usize) -> Self {
+        Self {
+            index,
+            ..Self::default()
+        }
+    }
 }
 
 pub fn default_bus_routes() -> Vec<OutputRouteDto> {

@@ -1,13 +1,12 @@
-//! MIDI 1.0 codec, MIDI Machine Control (MMC), bidirectional Mackie Control Universal (Q45),
-//! MTC passthrough to `rr-timecode::MtcParser`, and serializable MIDI Learn (`SPEC.md` §2.2.6).
+//! MIDI: messages, MIDI Machine Control, and buttons of any controller that the operator taught.
 
 use std::collections::HashMap;
 
-use rr_timecode::{FrameRate, MtcParser, TimecodeFrame};
 use serde::{Deserialize, Serialize};
 
-use crate::command::{ControlAction, ControlEvent, ControlSource};
+use crate::command::ControlAction;
 use crate::error::{ControlError, Result};
+use crate::remote_key::RemoteKey;
 
 /// MIDI Machine Control (MMC) transport commands (`F0 7F <dev> 06 <cmd> F7`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -45,21 +44,11 @@ pub enum MidiMessage {
     SysEx(Vec<u8>),
 }
 
-/// Key used in `MidiLearnMap` to bind arbitrary CC or Note triggers to any `ControlAction`.
+/// Which button of a controller.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum MidiBindingKey {
     Note { channel: u8, note: u8 },
     ControlChange { channel: u8, controller: u8 },
-}
-
-/// Bidirectional Mackie Control Universal (MCU) feedback snapshot (Q45).
-#[derive(Debug, Clone, Default)]
-pub struct MackieSurfaceFeedback {
-    pub recording: bool,
-    pub playing: bool,
-    pub timecode: String,
-    /// Up to 8 visible fader strips: `(name_7chars, gain_db, rec_led, solo_led, mute_led)`.
-    pub strips: Vec<(String, f32, bool, bool, bool)>,
 }
 
 /// Parse raw MIDI 1.0 wire bytes into a `MidiMessage`.
@@ -146,234 +135,122 @@ pub fn decode_mmc_sysex(sysex: &[u8]) -> Option<MmcCommand> {
     None
 }
 
-/// Generate full bidirectional Mackie Control Universal (MCU) feedback packets (Q45):
-/// motorized fader pitch-bend, REC/Solo/Mute LEDs, 7-segment TC display, and LCD scribble strip.
-pub fn encode_mackie_feedback(fb: &MackieSurfaceFeedback) -> Vec<Vec<u8>> {
-    let mut out = Vec::new();
-
-    // Transport LEDs: Stop (0x5D), Play (0x5E), Rec (0x5F)
-    out.push(vec![0x90, 0x5F, if fb.recording { 0x7F } else { 0x00 }]);
-    out.push(vec![0x90, 0x5E, if fb.playing { 0x7F } else { 0x00 }]);
-    out.push(vec![
-        0x90,
-        0x5D,
-        if !fb.recording && !fb.playing {
-            0x7F
-        } else {
-            0x00
-        },
-    ]);
-
-    // Channel strips (0..8): motorized fader + Rec/Solo/Mute LEDs + LCD scribble strip
-    let mut lcd = vec![0xF0, 0x00, 0x00, 0x66, 0x14, 0x12, 0x00];
-    for (idx, (name, gain_db, rec, solo, mute)) in fb.strips.iter().take(8).enumerate() {
-        let ch = idx as u8;
-        let pb = db_to_mcu_fader(*gain_db);
-        out.push(vec![0xE0 | ch, (pb & 0x7F) as u8, ((pb >> 7) & 0x7F) as u8]);
-        out.push(vec![0x90, ch, if *rec { 0x7F } else { 0x00 }]);
-        out.push(vec![0x90, 0x08 + ch, if *solo { 0x7F } else { 0x00 }]);
-        out.push(vec![0x90, 0x10 + ch, if *mute { 0x7F } else { 0x00 }]);
-
-        // 7-char fixed cell per channel on MCU LCD top row
-        let mut cell = [b' '; 7];
-        for (i, b) in name.bytes().take(7).enumerate() {
-            cell[i] = if b.is_ascii_graphic() { b } else { b' ' };
-        }
-        lcd.extend_from_slice(&cell);
-    }
-    lcd.push(0xF7);
-    if !fb.strips.is_empty() {
-        out.push(lcd);
-    }
-
-    // 7-segment Timecode display CCs (`0x40` rightmost digit .. `0x49` leftmost)
-    let digits: Vec<u8> = fb
-        .timecode
-        .bytes()
-        .filter(|b| b.is_ascii_digit())
-        .rev()
-        .take(10)
-        .collect();
-    for (i, &ascii) in digits.iter().enumerate() {
-        let val = ascii - b'0' + 0x30;
-        out.push(vec![0xB0, 0x40 + i as u8, val & 0x7F]);
-    }
-
-    out
-}
-
-/// MIDI router combining MMC, Mackie Control Universal, MTC passthrough, and MIDI Learn.
+/// Turns what a MIDI controller sends into actions: MMC, and the keys the operator taught it.
 #[derive(Debug, Default)]
 pub struct MidiRouter {
-    mtc: MtcParser,
-    learn_target: Option<ControlAction>,
-    learned: HashMap<MidiBindingKey, ControlAction>,
-    pub mackie_enabled: bool,
+    learning: Option<RemoteKey>,
+    keys: Vec<MidiKey>,
+    /// Last value of every taught controller, 0 for a note that was let go.
+    last: HashMap<MidiBindingKey, u8>,
 }
 
-/// Output produced by feeding one raw MIDI packet into `MidiRouter`.
+/// One button of a controller and what it does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MidiKey {
+    pub on: MidiBindingKey,
+    pub key: RemoteKey,
+}
+
 #[derive(Debug, Default)]
 pub struct MidiRoutingResult {
-    pub event: Option<ControlEvent>,
-    pub mtc_frame: Option<TimecodeFrame>,
-    pub learned_binding: Option<MidiBindingKey>,
+    pub action: Option<ControlAction>,
+    /// The button that was just taught.
+    pub learned: Option<MidiKey>,
+    /// Nothing taught and no MMC: for the surface, if there is one.
+    pub unused: Option<MidiMessage>,
 }
 
 impl MidiRouter {
-    pub fn new(mackie_enabled: bool) -> Self {
+    pub fn new(keys: Vec<MidiKey>) -> Self {
         Self {
-            mtc: MtcParser::new(Some(FrameRate::Fps23_976)),
-            learn_target: None,
-            learned: HashMap::new(),
-            mackie_enabled,
+            keys,
+            ..Self::default()
         }
     }
 
-    /// Arm MIDI Learn so the very next Note On or CC binds to `action`.
-    pub fn start_learn(&mut self, action: ControlAction) {
-        self.learn_target = Some(action);
+    /// The next button that is pressed does `key` from then on. `None`: no longer.
+    pub fn learn(&mut self, key: Option<RemoteKey>) {
+        self.learning = key;
     }
 
-    pub fn bind(&mut self, key: MidiBindingKey, action: ControlAction) {
-        self.learned.insert(key, action);
+    pub fn learning(&self) -> Option<RemoteKey> {
+        self.learning
     }
 
-    pub fn bindings(&self) -> &HashMap<MidiBindingKey, ControlAction> {
-        &self.learned
+    pub fn keys(&self) -> &[MidiKey] {
+        &self.keys
     }
 
-    /// Route raw MIDI 1.0 bytes through MTC, MIDI Learn, MMC, and Mackie Control.
     pub fn handle_bytes(&mut self, raw: &[u8]) -> Result<MidiRoutingResult> {
         let msg = parse_midi_bytes(raw)?;
         let mut res = MidiRoutingResult::default();
-
-        // 1. MTC Quarter-Frame or Full-Frame SysEx passthrough -> rr-timecode
-        match &msg {
-            MidiMessage::MtcQuarterFrame(_) => {
-                if let Ok(Some(frame)) = self.mtc.parse_message(raw) {
-                    res.mtc_frame = Some(frame);
-                }
-                return Ok(res);
-            }
+        let (on, value) = match &msg {
             MidiMessage::SysEx(sysex) => {
-                if let Ok(Some(frame)) = self.mtc.parse_message(sysex) {
-                    res.mtc_frame = Some(frame);
-                    return Ok(res);
-                }
-                if let Some(mmc) = decode_mmc_sysex(sysex) {
-                    let action = match mmc {
-                        MmcCommand::RecordStrobe => ControlAction::Record,
-                        MmcCommand::Stop | MmcCommand::RecordExit | MmcCommand::Pause => {
-                            ControlAction::Stop
-                        }
-                        MmcCommand::Play => ControlAction::Play,
-                    };
-                    res.event = Some(ControlEvent::now(ControlSource::Midi, action));
-                    return Ok(res);
-                }
+                res.action = decode_mmc_sysex(sysex).map(mmc_action);
                 return Ok(res);
             }
-            _ => {}
-        }
-
-        // 2. MIDI Learn capture
-        if let Some(target_action) = self.learn_target.take() {
-            let key = match msg {
-                MidiMessage::NoteOn { channel, note, .. } => {
-                    Some(MidiBindingKey::Note { channel, note })
-                }
-                MidiMessage::ControlChange {
-                    channel,
-                    controller,
-                    ..
-                } => Some(MidiBindingKey::ControlChange {
-                    channel,
-                    controller,
-                }),
-                _ => None,
-            };
-            if let Some(k) = key {
-                self.learned.insert(k, target_action);
-                res.learned_binding = Some(k);
-                return Ok(res);
-            }
-            self.learn_target = Some(target_action);
-        }
-
-        // 3. Explicit user MIDI Learn bindings take precedence
-        match msg {
-            MidiMessage::NoteOn { channel, note, .. } => {
-                if let Some(action) = self.learned.get(&MidiBindingKey::Note { channel, note }) {
-                    res.event = Some(ControlEvent::now(ControlSource::Midi, action.clone()));
-                    return Ok(res);
-                }
-            }
+            MidiMessage::NoteOn { channel, note, .. } => (note_key(*channel, *note), 127),
+            MidiMessage::NoteOff { channel, note, .. } => (note_key(*channel, *note), 0),
             MidiMessage::ControlChange {
                 channel,
                 controller,
                 value,
-            } if value > 0 => {
-                if let Some(action) = self.learned.get(&MidiBindingKey::ControlChange {
+            } => {
+                let (channel, controller) = (*channel, *controller);
+                let on = MidiBindingKey::ControlChange {
                     channel,
                     controller,
-                }) {
-                    res.event = Some(ControlEvent::now(ControlSource::Midi, action.clone()));
-                    return Ok(res);
-                }
+                };
+                (on, *value)
             }
-            _ => {}
-        }
-
-        // 4. Mackie Control Universal surface decoding
-        if self.mackie_enabled {
-            if let Some(action) = decode_mackie_message(&msg) {
-                res.event = Some(ControlEvent::now(ControlSource::MackieControl, action));
+            MidiMessage::PitchBend { .. } => {
+                res.unused = Some(msg);
+                return Ok(res);
+            }
+            MidiMessage::MtcQuarterFrame(_) => return Ok(res),
+        };
+        let before = self.last.insert(on, value).unwrap_or(0);
+        if value >= PRESSED {
+            if let Some(key) = self.learning.take() {
+                self.keys.retain(|k| k.on != on && k.key != key);
+                let learned = MidiKey { on, key };
+                self.keys.push(learned);
+                res.learned = Some(learned);
+                return Ok(res);
             }
         }
-
+        match self.keys.iter().find(|k| k.on == on) {
+            // A knob passes the middle once. A pedal that never sends 0 sends 127 every time.
+            Some(k) if value >= PRESSED && (before < PRESSED || value == 127) => {
+                res.action = Some(k.key.press());
+            }
+            Some(k) if value < PRESSED && before >= PRESSED => res.action = k.key.release(),
+            Some(_) => {}
+            None => res.unused = Some(msg),
+        }
         Ok(res)
     }
-}
 
-fn decode_mackie_message(msg: &MidiMessage) -> Option<ControlAction> {
-    match *msg {
-        MidiMessage::NoteOn {
-            channel: 0, note, ..
-        } => match note {
-            0x5F => Some(ControlAction::Record),
-            0x5D => Some(ControlAction::Stop),
-            0x5E => Some(ControlAction::Play),
-            0x00..=0x07 => Some(ControlAction::SetTrackArm {
-                track: usize::from(note),
-                armed: true,
-            }),
-            0x08..=0x0F => Some(ControlAction::SetTrackSolo {
-                track: usize::from(note - 0x08),
-                solo: true,
-            }),
-            0x10..=0x17 => Some(ControlAction::SetTrackMute {
-                track: usize::from(note - 0x10),
-                mute: true,
-            }),
-            _ => None,
-        },
-        MidiMessage::PitchBend { channel, value } if channel < 8 => {
-            Some(ControlAction::SetTrackGain {
-                track: usize::from(channel),
-                gain_db: mcu_fader_to_db(value),
-            })
-        }
-        _ => None,
+    /// The controller is gone: let go of what was held.
+    pub fn let_go(&mut self) -> Vec<ControlAction> {
+        let last = std::mem::take(&mut self.last);
+        let held = |k: &&MidiKey| last.get(&k.on).is_some_and(|v| *v >= PRESSED);
+        let keys = self.keys.iter().filter(held);
+        keys.filter_map(|k| k.key.release()).collect()
     }
 }
 
-fn mcu_fader_to_db(val_14bit: u16) -> f32 {
-    let norm = f32::from(val_14bit.min(16_383)) / 16_383.0;
-    // Map 0..1 linearly across -60 dB .. +10 dB (0 dB around ~0.857)
-    -60.0 + norm * 70.0
+/// From this value on a controller counts as pressed.
+const PRESSED: u8 = 64;
+
+fn note_key(channel: u8, note: u8) -> MidiBindingKey {
+    MidiBindingKey::Note { channel, note }
 }
 
-fn db_to_mcu_fader(gain_db: f32) -> u16 {
-    let norm = ((gain_db.clamp(-60.0, 10.0) + 60.0) / 70.0).clamp(0.0, 1.0);
-    (norm * 16_383.0).round() as u16
+fn mmc_action(command: MmcCommand) -> ControlAction {
+    match command {
+        MmcCommand::RecordStrobe => ControlAction::Record,
+        MmcCommand::Stop | MmcCommand::RecordExit | MmcCommand::Pause => ControlAction::Stop,
+        MmcCommand::Play => ControlAction::Play,
+    }
 }

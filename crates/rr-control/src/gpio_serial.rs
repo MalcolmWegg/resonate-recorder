@@ -1,174 +1,102 @@
-//! GPIO / Serial RS-232 contact closure trigger & tally controller (Q43).
-//!
-//! Supports debounced RS-232 control pins (CTS/DSR/DCD/RI/Aux) for camera tally / external
-//! footswitch / cart GPO contact closures, plus ASCII serial line commands and tally outputs.
+//! Footswitches on the input pins of a serial port (CTS, DSR, DCD, RI), command lines from a
+//! small controller on the same port, and the line that lights its lamps.
 
 use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::command::{ControlAction, ControlEvent, ControlSource};
+use crate::command::ControlAction;
+use crate::remote_key::RemoteKey;
 
-/// Physical RS-232 / GPIO contact-closure input pin.
+/// Contacts bounce for some milliseconds.
+const DEBOUNCE_MS: u64 = 25;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum GpioPin {
     Cts,
     Dsr,
     Dcd,
     Ri,
-    Aux(u8),
 }
 
-/// Electrical polarity of a contact closure pin.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-pub enum PinPolarity {
-    #[default]
-    ActiveHigh,
-    ActiveLow,
-}
-
-/// Edge-triggered action vs momentary Push-to-Talk (`SLATE` / `PL`) pin behavior.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub enum GpioTriggerMode {
-    /// Fire `action` once on logical inactive -> active edge.
-    RisingEdge(ControlAction),
-    /// Fire `on_press` when asserted and `on_release` when released (e.g. PTT Slate/PL).
-    Momentary {
-        on_press: ControlAction,
-        on_release: ControlAction,
-    },
-}
-
-/// Configuration for a single GPIO / RS-232 input line.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct GpioPinBinding {
     pub pin: GpioPin,
-    pub polarity: PinPolarity,
-    pub debounce_ms: u64,
-    pub mode: GpioTriggerMode,
+    pub key: RemoteKey,
+}
+
+/// REC, STOP, SLATE and PRIVATE LINE on the four pins.
+pub fn usual_pins() -> Vec<GpioPinBinding> {
+    [
+        (GpioPin::Cts, RemoteKey::Record),
+        (GpioPin::Dsr, RemoteKey::Stop),
+        (GpioPin::Dcd, RemoteKey::Slate),
+        (GpioPin::Ri, RemoteKey::PrivateLine),
+    ]
+    .map(|(pin, key)| GpioPinBinding { pin, key })
+    .to_vec()
 }
 
 #[derive(Debug, Clone, Copy)]
 struct PinState {
-    logical_active: bool,
-    last_transition_ms: u64,
+    /// How the pin was when the port was opened: a switch that rests closed counts as open.
+    rest: bool,
+    high: bool,
+    since_ms: u64,
 }
 
-/// Debounced GPIO / RS-232 contact-closure state machine.
+/// Turns the pins of one opened port into key presses. Never presses by itself: how the pins
+/// are at the first look is how they rest.
 #[derive(Debug, Default)]
 pub struct GpioController {
-    bindings: HashMap<GpioPin, GpioPinBinding>,
-    states: HashMap<GpioPin, PinState>,
+    bindings: Vec<GpioPinBinding>,
+    pins: HashMap<GpioPin, PinState>,
 }
 
 impl GpioController {
-    /// Create a controller with sensible cart defaults:
-    /// - `CTS` -> `Record`
-    /// - `DSR` -> `Stop`
-    /// - `DCD` -> `SlatePtt` momentary
-    /// - `RI`  -> `PrivateLinePtt` momentary
-    pub fn with_cart_defaults() -> Self {
-        let mut ctrl = Self::default();
-        ctrl.bind(GpioPinBinding {
-            pin: GpioPin::Cts,
-            polarity: PinPolarity::ActiveHigh,
-            debounce_ms: 25,
-            mode: GpioTriggerMode::RisingEdge(ControlAction::Record),
-        });
-        ctrl.bind(GpioPinBinding {
-            pin: GpioPin::Dsr,
-            polarity: PinPolarity::ActiveHigh,
-            debounce_ms: 25,
-            mode: GpioTriggerMode::RisingEdge(ControlAction::Stop),
-        });
-        ctrl.bind(GpioPinBinding {
-            pin: GpioPin::Dcd,
-            polarity: PinPolarity::ActiveHigh,
-            debounce_ms: 20,
-            mode: GpioTriggerMode::Momentary {
-                on_press: ControlAction::SlatePtt { active: true },
-                on_release: ControlAction::SlatePtt { active: false },
-            },
-        });
-        ctrl.bind(GpioPinBinding {
-            pin: GpioPin::Ri,
-            polarity: PinPolarity::ActiveHigh,
-            debounce_ms: 20,
-            mode: GpioTriggerMode::Momentary {
-                on_press: ControlAction::PrivateLinePtt { active: true },
-                on_release: ControlAction::PrivateLinePtt { active: false },
-            },
-        });
-        ctrl
+    pub fn new(bindings: Vec<GpioPinBinding>) -> Self {
+        Self {
+            bindings,
+            pins: HashMap::new(),
+        }
     }
 
-    pub fn bind(&mut self, binding: GpioPinBinding) {
-        self.bindings.insert(binding.pin, binding);
-    }
-
-    /// Feed a raw hardware pin level sample at `now_ms`; emits a `ControlEvent` if a valid
-    /// debounced edge occurred.
-    pub fn update_pin(
-        &mut self,
-        pin: GpioPin,
-        raw_high: bool,
-        now_ms: u64,
-    ) -> Option<ControlEvent> {
-        let binding = self.bindings.get(&pin)?;
-        let logical = match binding.polarity {
-            PinPolarity::ActiveHigh => raw_high,
-            PinPolarity::ActiveLow => !raw_high,
+    pub fn update_pin(&mut self, pin: GpioPin, high: bool, now_ms: u64) -> Option<ControlAction> {
+        let key = self.bindings.iter().find(|b| b.pin == pin)?.key;
+        let Some(state) = self.pins.get_mut(&pin) else {
+            let first = PinState {
+                rest: high,
+                high,
+                since_ms: now_ms,
+            };
+            self.pins.insert(pin, first);
+            return None;
         };
-
-        let prev = self.states.get(&pin).copied();
-        if let Some(st) = prev {
-            if st.logical_active == logical {
-                return None;
-            }
-            if now_ms.saturating_sub(st.last_transition_ms) < binding.debounce_ms {
-                return None;
-            }
-        } else if !logical {
-            // Initialize resting low state without firing a spurious release event
-            self.states.insert(
-                pin,
-                PinState {
-                    logical_active: false,
-                    last_transition_ms: now_ms,
-                },
-            );
+        if state.high == high || now_ms.saturating_sub(state.since_ms) < DEBOUNCE_MS {
             return None;
         }
+        (state.high, state.since_ms) = (high, now_ms);
+        if high == state.rest {
+            key.release()
+        } else {
+            Some(key.press())
+        }
+    }
 
-        self.states.insert(
-            pin,
-            PinState {
-                logical_active: logical,
-                last_transition_ms: now_ms,
-            },
-        );
-
-        let action = match &binding.mode {
-            GpioTriggerMode::RisingEdge(act) if logical => Some(act.clone()),
-            GpioTriggerMode::RisingEdge(_) => None,
-            GpioTriggerMode::Momentary {
-                on_press,
-                on_release,
-            } => Some(if logical {
-                on_press.clone()
-            } else {
-                on_release.clone()
-            }),
-        }?;
-
-        Some(ControlEvent::now(ControlSource::GpioSerial, action))
+    /// The port is gone: let go of what was held.
+    pub fn let_go(&mut self) -> Vec<ControlAction> {
+        let held = |b: &&GpioPinBinding| self.pins.get(&b.pin).is_some_and(|p| p.high != p.rest);
+        let keys: Vec<RemoteKey> = self.bindings.iter().filter(held).map(|b| b.key).collect();
+        self.pins.clear();
+        keys.into_iter().filter_map(RemoteKey::release).collect()
     }
 }
 
-/// Parse an ASCII RS-232 serial command line (`REC`, `STOP`, `FALSE`, `WILD`, `SLATE=1`, `PL=1`).
-pub fn parse_serial_command_line(line: &str) -> Option<ControlEvent> {
-    let cmd = line.trim().to_ascii_uppercase();
-    let action = match cmd.as_str() {
+/// One line such as `REC` or `SLATE=1` from a controller.
+pub fn parse_serial_command_line(line: &str) -> Option<ControlAction> {
+    let action = match line.trim().to_ascii_uppercase().as_str() {
         "REC" | "RECORD" => ControlAction::Record,
         "STOP" => ControlAction::Stop,
         "FALSE" | "FALSE_TAKE" => ControlAction::MarkFalseTake,
@@ -180,10 +108,10 @@ pub fn parse_serial_command_line(line: &str) -> Option<ControlEvent> {
         "PL=0" | "PL OFF" => ControlAction::PrivateLinePtt { active: false },
         _ => return None,
     };
-    Some(ControlEvent::now(ControlSource::GpioSerial, action))
+    Some(action)
 }
 
-/// Encode an outbound RS-232 tally status frame for external RED-LIGHT / cart indicators.
+/// Sent to the controller whenever one of the three changes.
 pub fn encode_tally_frame(recording: bool, slate_active: bool, pl_active: bool) -> String {
     format!(
         "TALLY REC={} SLATE={} PL={}\r\n",

@@ -67,8 +67,8 @@
     - `web_companion` (self-contained matte-obsidian dark-mode HTML5 LAN Web Companion with Read-Only Monitor & PIN-Unlocked Mixer Mode),
     - `http_api` + `http_routes` (multithreaded HTTP/1.1 REST API `/api/status`, `/api/record`, `/api/stop`, `/api/circle`, `/api/false-take`, `/api/wild-track`, `/api/slate`, `/api/private-line`, `/api/metadata`, `/api/auth/login` + `/ws` real-time push & command stream),
     - `osc` (pure-Rust OSC 1.0 codec + `#bundle` support + `127.0.0.1`-default UDP `/resonate/*` server + live status/meter broadcaster),
-    - `mixing_station` (Q61 universal console bridge: Q42/Q61 Fill-Empty-Only default vs OverwriteAll name/color sync, preamp gain/48V/mute & `SLATE`/`PL` mute-group OSC encoders, inbound Console User Button triggers, REST JSON parser),
-    - `rf_telemetry` (Q41 & `SIGNATURE_FEATURES.md` §5: all 5 wireless receiver protocol plugins — Shure Axient Digital/ULX-D, Sound Devices A20-Nexus/Astral, Wisycom, Lectrosonics, Sennheiser EW-DX/Spectera — + `RfTelemetryRegistry` track binding & `< 15%` low-battery / RF dropout alerts),
+    - `mixing_station` (not connected to the app: its addresses were never checked against Mixing Station, see Q-20261225-05),
+    - `radio` (Shure Axient Digital / ULX-D / SLX-D over TCP 2202 and Sennheiser EW-DX over UDP 45, from the makers' own documents; battery below 15 %, lost signal),
     - `midi` (MIDI 1.0 codec, MMC SysEx, Q45 bidirectional Mackie Control Universal motorized faders / REC-Solo-Mute LEDs / 7-seg TC / LCD scribble strip SysEx, live `rr-timecode::MtcParser` passthrough, serializable MIDI Learn),
     - `gpio_serial` (Q43 debounced CTS/DSR/DCD/RI contact closures + momentary PTT + ASCII RS-232 commands & tally output),
     - `hotkeys` (Q26 typing-focus safety suppressing bare `Space` while keeping `Ctrl+R`/`F9`–`F12`/hardware active, Q44 3-pedal USB HID foot switch default, `HotkeyBackend` trait + Windows `VK_*` mapping, Q59 `resonate-profile.json` export/import), `lib`.
@@ -363,8 +363,13 @@ Found by a search through the code (after 0.1.5, never released unless it says s
 79. A roll whose last take was deleted kept its reports and checksum lists, which told of a file that was gone. They go to `_Replaced` now.
 80. An edit made while a take rolled (or right before the app was closed) was in the take list, but never got into the files if the app ended before they were written. The take log now knows that an edit is owed, and the next start writes it.
 81. While a take was turned into text, its words lay in the computer's temp folder, and stayed there if the app ended in the middle. They lie beside the recordings now. (Found by reading the code.)
+82. Radio mics (never usable before): the formats for all five makers were made up, and the meters showed made-up batteries. Shure and Sennheiser EW-DX are now read as their own documents say; the others are gone until there are documents.
+83. Remote control (none of this could be switched on before): a footswitch line that rests closed would have started a take when plugged in; letting go of an OSC key counted as a second press, so CIRCLE was undone at once; OSC state could not leave the computer; a MIDI knob fired again and again; SLATE stayed open when the controller was pulled out.
+84. Mackie Control: timecode was one digit off, lit ARM, SOLO and MUTE keys could not be switched off, and the faders had the wrong scale.
+85. Commands for a track's level and mute from outside were taken and did nothing.
 
 **Asked for by Malcolm**
+- After 0.1.5: **REMOTE CONTROL** in Settings: OSC, MIDI keys with LEARN, MMC, Mackie Control, footswitches on a serial port, and radio mics (Shure, Sennheiser EW-DX) at the meters with alarms. All off as delivered (`docs/CART_QUICK_START.md` 5).
 - After 0.1.5: **STRICT NDA MODE works.** Track names, patch, cue points, pen marks and name templates go to the recording drive, with a copy on the backup, and off this computer; from the next start the windows keep nothing either. Each drive brings its own show. If the drive is away, the app says so and never writes over what is on it. Folder names, interface, timecode mode and speech models stay on the computer (`docs/CART_QUICK_START.md`).
 - After 0.1.5: **SLATE on a track of its own** (I/O Patch, OUTPUTS, `RECORD SLATE ON`; off as delivered). It has the voice while SLATE is open and silence otherwise. PRIVATE LINE cannot get onto it.
 - After 0.1.5: **several takes changed at once** in the take list: SELECT (or Ctrl + click), then EDIT n TAKES for scene, roll, notes, flags and track names. All of them change or none. With a new roll the files go to its folder on both drives.

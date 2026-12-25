@@ -5,8 +5,6 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use rr_daemon::DaemonCommand;
 use serde::{Deserialize, Serialize};
 
-use crate::rf_telemetry::RfChannelTelemetry;
-
 /// Source subsystem that originated a control command.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -168,8 +166,6 @@ pub struct ControlStatus {
     pub dpc_healthy: bool,
     /// Per-channel peak dBFS snapshot for Stream Deck / OSC meter clients.
     pub meter_peaks_dbfs: Vec<f32>,
-    /// Live wireless RF/TX battery overlay (`SIGNATURE_FEATURES.md` §5, Q41).
-    pub rf_channels: Vec<RfChannelTelemetry>,
 }
 
 impl Default for ControlStatus {
@@ -195,7 +191,6 @@ impl Default for ControlStatus {
             tone_active: false,
             dpc_healthy: true,
             meter_peaks_dbfs: Vec::new(),
-            rf_channels: Vec::new(),
         }
     }
 }

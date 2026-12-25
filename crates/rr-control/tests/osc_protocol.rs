@@ -3,8 +3,8 @@ use std::time::Duration;
 
 use crossbeam_channel::unbounded;
 use rr_control::{
-    decode_osc_packet, encode_osc_message, BindMode, ControlAction, ControlStatus, MetadataPatch,
-    OscArg, OscClient, OscControlServer, OscMessage,
+    decode_osc_packet, encode_osc_message, osc_message_to_action, BindMode, ControlAction,
+    ControlStatus, MetadataPatch, OscArg, OscClient, OscControlServer, OscMessage,
 };
 
 #[test]
@@ -99,4 +99,65 @@ fn osc_codec_roundtrip_and_live_udp_server_client() {
     assert_eq!(decoded.len(), 2);
 
     server.shutdown();
+}
+
+#[test]
+fn letting_go_of_a_touch_button_is_not_a_second_press() {
+    let press = |address: &str, value: f32| {
+        osc_message_to_action(&OscMessage::new(address, vec![OscArg::Float(value)]))
+    };
+    for address in ["/resonate/record", "/resonate/circle", "/resonate/stop"] {
+        assert!(press(address, 1.0).is_some(), "{address}");
+        assert!(press(address, 0.0).is_none(), "{address} let go");
+    }
+    assert_eq!(
+        press("/resonate/slate", 0.0),
+        Some(ControlAction::SlatePtt { active: false })
+    );
+}
+
+#[test]
+fn the_state_reaches_another_device() {
+    // Any address of this computer that is not the loopback one.
+    let probe = std::net::UdpSocket::bind("0.0.0.0:0").expect("bind");
+    if probe.connect("192.0.2.1:9").is_err() {
+        return; // no network here
+    }
+    let own = probe.local_addr().expect("address").ip();
+    let sink = std::net::UdpSocket::bind((own, 0)).expect("sink");
+    sink.set_read_timeout(Some(std::time::Duration::from_secs(2)))
+        .expect("timeout");
+    let client = OscClient::new(sink.local_addr().expect("address")).expect("client");
+    client
+        .send_message(&OscMessage::new("/resonate/status/take", vec![]))
+        .expect("sent");
+    assert!(sink.recv(&mut [0; 64]).is_ok());
+}
+
+#[test]
+fn a_server_nobody_reads_from_still_stops() {
+    let (tx, _rx) = crossbeam_channel::bounded(1);
+    let server = OscControlServer::start(BindMode::LocalhostOnly, 0, tx).expect("start");
+    let client = OscClient::new(server.local_addr()).expect("client");
+    for _ in 0..5 {
+        client
+            .send_message(&OscMessage::new("/resonate/stop", vec![]))
+            .expect("sent");
+    }
+    std::thread::sleep(Duration::from_millis(100));
+    let (done, wait) = unbounded();
+    std::thread::spawn(move || {
+        server.shutdown();
+        let _ = done.send(());
+    });
+    assert!(wait.recv_timeout(Duration::from_secs(3)).is_ok(), "hangs");
+}
+
+#[test]
+fn a_level_that_is_no_number_is_not_taken() {
+    let gain = |v| OscMessage::new("/resonate/track/1/gain", vec![OscArg::Float(v)]);
+    assert!(osc_message_to_action(&gain(-3.0)).is_some());
+    for v in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+        assert!(osc_message_to_action(&gain(v)).is_none(), "{v}");
+    }
 }

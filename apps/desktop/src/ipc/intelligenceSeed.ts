@@ -1,7 +1,6 @@
 import type {
   PinnedCueItem,
   QcMarkerItem,
-  RfOverlayInfo,
   SidesDocumentItem,
   TakeTranscriptItem,
 } from './intelligenceTypes';
@@ -102,51 +101,6 @@ export const SEED_PINNED_CUES: PinnedCueItem[] = [
     author: 'Mixer',
   },
 ];
-
-export const SEED_RF_OVERLAY: Record<number, RfOverlayInfo> = {
-  4: {
-    brand: 'shure_axient',
-    receiverId: 'AD4Q-1',
-    rxChannel: 1,
-    mappedTrack: 4,
-    txName: 'ALEX',
-    frequencyMhz: 542.375,
-    rfLevelDbm: -64,
-    rfPercent: 84,
-    batteryPercent: 78,
-    batteryMinutesRemaining: 310,
-    rfDropout: false,
-    lowBatteryAlert: false,
-  },
-  5: {
-    brand: 'sound_devices_a20',
-    receiverId: 'NEXUS-A',
-    rxChannel: 2,
-    mappedTrack: 5,
-    txName: 'SARAH',
-    frequencyMhz: 548.125,
-    rfLevelDbm: -69,
-    rfPercent: 74,
-    batteryPercent: 12,
-    batteryMinutesRemaining: 28,
-    rfDropout: false,
-    lowBatteryAlert: true,
-  },
-  6: {
-    brand: 'wisycom',
-    receiverId: 'MCR54-1',
-    rxChannel: 3,
-    mappedTrack: 6,
-    txName: 'MARCUS',
-    frequencyMhz: 554.85,
-    rfLevelDbm: -73,
-    rfPercent: 66,
-    batteryPercent: 61,
-    batteryMinutesRemaining: 225,
-    rfDropout: false,
-    lowBatteryAlert: false,
-  },
-};
 
 export const SEED_QC_MARKERS: QcMarkerItem[] = [
   {

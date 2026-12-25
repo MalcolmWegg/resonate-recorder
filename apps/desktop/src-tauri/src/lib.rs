@@ -8,6 +8,7 @@ pub mod audio_io;
 pub mod audio_output;
 mod auto_roll;
 pub mod block_clock;
+mod bridges;
 pub mod bus_matrix;
 pub mod bus_matrix_types;
 pub mod cart_setup;

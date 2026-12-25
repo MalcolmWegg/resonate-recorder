@@ -529,13 +529,23 @@ pub fn set_track_mix_send(
         .0
         .lock()
         .map_err(|_| "engine lock poisoned".to_owned())?;
-    if let Ok(mut g) = eng.audio_out.mixer.lock() {
-        g.apply_track_send(&patch);
-    }
-    if let (Some(on), Some(t)) = (patch.mute, eng.state.tracks.get_mut(patch.index)) {
-        t.mute = on; // what the track list shows, also after a reload
-    }
+    eng.set_mix_send(&patch)?;
     Ok(eng.audio_out.snapshot())
+}
+
+impl DesktopEngine {
+    /// Fader, pan, mute and sends of one track, from the screen or a remote control.
+    pub(crate) fn set_mix_send(&mut self, patch: &TrackMixSendPatchDto) -> Result<(), String> {
+        let track = self.state.tracks.get_mut(patch.index);
+        let track = track.ok_or_else(|| format!("there is no track {}", patch.index + 1))?;
+        if let Some(on) = patch.mute {
+            track.mute = on; // what the track list shows, also after a reload
+        }
+        if let Ok(mut g) = self.audio_out.mixer.lock() {
+            g.apply_track_send(patch);
+        }
+        Ok(())
+    }
 }
 
 #[cfg(test)]

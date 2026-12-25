@@ -31,6 +31,9 @@ rr-playback = { path = "../../../crates/rr-playback" }
 crossbeam-channel = "0.5"
 rtrb = "0.3"
 libloading = "0.8"
+# MIDI controllers and footswitches (`bridges`).
+midir = "0.11"
+serialport = { version = "4.10", default-features = false }
 time = { version = "0.3", features = ["local-offset", "macros"] }
 
 # The one Tauri uses: brings a window back whose own process has died.

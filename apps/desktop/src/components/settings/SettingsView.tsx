@@ -4,6 +4,7 @@ import { useLayoutStore } from '../../stores/layoutStore';
 import { useRuntimeStore } from '../../stores/runtimeStore';
 import { useTracksStore } from '../../stores/tracksStore';
 import { AudioEngineTab } from './AudioEngineTab';
+import { BridgesCard } from './BridgesCard';
 import { CompanionControlCard } from './CompanionControlCard';
 import { AlwaysRecordCard } from './AlwaysRecordCard';
 import { StorageTab } from './StorageTab';
@@ -33,7 +34,7 @@ export function SettingsView() {
             ['audio', 'AUDIO ENGINE'],
             ['drives', 'DRIVE MIRRORING'],
             ['templates', 'TRACK TEMPLATES'],
-            ['control', 'CONTROL & MIXING STN'],
+            ['control', 'REMOTE CONTROL'],
             ['appearance', 'APPEARANCE & PROFILE'],
             ['system', 'SYSTEM & MODELS'],
           ] as Array<[SettingsTab, string]>
@@ -99,7 +100,7 @@ export function SettingsView() {
           </div>
         )}
 
-        {tab === 'control' && <CompanionControlCard />}
+        {tab === 'control' && (<><CompanionControlCard /><BridgesCard /></>)}
 
         {tab === 'appearance' && (
           <div className="bg-bg-panel border border-border-hard p-3 flex flex-col gap-3 font-mono text-xs">

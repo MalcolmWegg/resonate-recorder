@@ -1,10 +1,10 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { showRadio } from '../stores/radioStore';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { App } from '../App';
 import {
   SEED_PINNED_CUES,
   SEED_QC_MARKERS,
-  SEED_RF_OVERLAY,
   SEED_SIDES_DOC,
   SEED_TRANSCRIPTS,
 } from '../ipc/intelligenceSeed';
@@ -47,7 +47,6 @@ describe('Milestone 7 Signature Differentiators UI', () => {
       activeSpeakerTracks: [4],
       nextSpeakerTracks: [5],
       nextSpeakerLabel: 'NEXT: CH 06 SARAH',
-      rfByTrack: SEED_RF_OVERLAY,
       qcMarkers: SEED_QC_MARKERS,
       transcripts: [
         ...SEED_TRANSCRIPTS,
@@ -153,8 +152,18 @@ describe('Milestone 7 Signature Differentiators UI', () => {
     expect(screen.queryByText('60Hz HUM')).not.toBeInTheDocument();
 
     // RF / TX Battery overlay badges on Lav track strips
-    expect(screen.getByTitle(/TX Batt 78%/i)).toBeInTheDocument();
-    expect(screen.getByTitle(/TX Batt 12%/i)).toBeInTheDocument();
+    const mic = {
+      name: 'ANNA', frequencyMhz: 542.375, rfDbm: -64, antennas: 'AB', linked: true,
+      batteryPercent: 78, batteryBars: 4, batteryMinutes: 310, muted: false, batteryLow: false,
+    };
+    act(() => showRadio([
+      { ...mic, track: 4 },
+      { ...mic, track: 5, batteryPercent: null, batteryBars: 1, batteryMinutes: null, muted: true, batteryLow: true },
+      { ...mic, track: 6, linked: false, batteryPercent: null, batteryBars: null, batteryMinutes: null },
+    ]));
+    expect(screen.getByTitle('ANNA · 542.375 MHz · -64 dBm · antenna AB · battery 78% · 5:10 h left').textContent).toBe('78%');
+    expect(screen.getByTitle(/battery 1\/5 · muted at the transmitter/).textContent).toBe('1/5M');
+    expect(screen.getByTitle(/no transmitter is heard/).textContent).toBe('OFF');
     expect(screen.getByTitle(/currently speaking/i)).toBeInTheDocument();
     expect(screen.getByTitle(/next speaker cue/i)).toBeInTheDocument();
 

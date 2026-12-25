@@ -1,25 +1,3 @@
-export type RfBrandKind =
-  | 'shure_axient'
-  | 'sound_devices_a20'
-  | 'wisycom'
-  | 'lectrosonics'
-  | 'sennheiser_ew_dx';
-
-export interface RfOverlayInfo {
-  brand: RfBrandKind;
-  receiverId: string;
-  rxChannel: number;
-  mappedTrack: number;
-  txName: string;
-  frequencyMhz: number;
-  rfLevelDbm: number;
-  rfPercent: number;
-  batteryPercent: number;
-  batteryMinutesRemaining: number | null;
-  rfDropout: boolean;
-  lowBatteryAlert: boolean;
-}
-
 export type QcIssueKind =
   | 'rf_dropout'
   | 'rf_squelch_hit'

@@ -9,6 +9,7 @@ use std::fs;
 use std::path::PathBuf;
 use tauri::State;
 
+use crate::bus_matrix_types::TrackMixSendPatchDto as MixSend;
 use crate::commands::SharedEngine;
 use crate::engine_bridge::DesktopEngine;
 use crate::take_ops_bridge::{edit_take, RetagTakeReq};
@@ -59,7 +60,6 @@ pub(crate) fn build_control_status(engine: &DesktopEngine) -> ControlStatus {
         tone_active: s.tone_active,
         dpc_healthy: s.dpc_severity != "RED",
         meter_peaks_dbfs: Vec::new(),
-        rf_channels: Vec::new(),
     }
 }
 
@@ -148,6 +148,14 @@ pub(crate) fn dispatch_control_action(
         ControlAction::SlateLatchToggle => engine.toggle_talk(TalkKey::Slate),
         ControlAction::PrivateLinePtt { active } => engine.set_talk(TalkKey::PrivateLine, active),
         ControlAction::PrivateLineLatchToggle => engine.toggle_talk(TalkKey::PrivateLine),
+        ControlAction::SetTrackGain { track, gain_db } => engine.set_mix_send(&MixSend {
+            fader_db: Some(gain_db),
+            ..MixSend::of(track)
+        }),
+        ControlAction::SetTrackMute { track, mute } => engine.set_mix_send(&MixSend {
+            mute: Some(mute),
+            ..MixSend::of(track)
+        }),
         // Never let a button look as if it had worked.
         other => Err(format!("{other:?} is not possible by remote control")),
     };
@@ -279,6 +287,17 @@ mod tests {
             dispatch_control_action(&mut e, solo);
             assert!(e.state.tracks[0].solo, "solo ON sent twice");
         }
+        let gain_db = -7.0;
+        dispatch_control_action(&mut e, ControlAction::SetTrackGain { track: 2, gain_db });
+        let mute = true;
+        dispatch_control_action(&mut e, ControlAction::SetTrackMute { track: 2, mute });
+        let send = e.audio_out.snapshot().track_sends[2].clone();
+        assert_eq!((send.fader_db, send.mute), (-7.0, true));
+        let gain_db = f32::NAN;
+        dispatch_control_action(&mut e, ControlAction::SetTrackGain { track: 2, gain_db });
+        let send = e.audio_out.snapshot().track_sends[2].clone();
+        assert_eq!(send.fader_db, -7.0, "no number, no change");
+        assert!(e.state.tracks[2].mute, "the track list shows it");
         dispatch_control_action(&mut e, ControlAction::ClearSolos);
         assert!(e.state.tracks.iter().all(|t| !t.solo));
         assert!(!e.state.banners.iter().any(|b| b.code == "REMOTE"));

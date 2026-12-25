@@ -45,6 +45,8 @@ pub struct AppSettings {
     pub separate_recorder: bool,
     /// The cart is kept on the recording drive instead of here (`show_settings`).
     pub strict_nda: bool,
+    /// OSC, MIDI controller, footswitches (`bridges`). All off until turned on.
+    pub bridges: crate::bridges::BridgeSettings,
 }
 
 fn read(path: &Path) -> Option<AppSettings> {
@@ -211,6 +213,7 @@ mod tests {
             },
             separate_recorder: true,
             strict_nda: true,
+            bridges: crate::bridges::BridgeSettings::default(),
         };
         assert!(save_to(&path, &s).is_ok());
         assert_eq!(load_from(&path), s);

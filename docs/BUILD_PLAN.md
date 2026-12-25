@@ -23,7 +23,7 @@ This is the single ordered execution map unifying `SPEC.md`, `DESIGN_PHILOSOPHY.
 
 ### Milestone 4 — `rr-reports` & `rr-control` (Delivery & Cart Ecosystem)
 - **`rr-reports`:** Landscape PDF Sound Report (with strikethrough False Takes & logo), CSV, Avid ALE, `.RPP` export, 1-Click DIT Wrap Pack.
-- **`rr-control`:** Mixing Station universal OSC/REST/WS bridge, 5 wireless RF receiver plugins (Shure, Sound Devices A20, Wisycom, Lectrosonics, Sennheiser), MIDI MMC + bidirectional Mackie Control, GPIO/Serial, 3-pedal USB default, `127.0.0.1`-default HTTP/WS + PIN/QR LAN Web Companion.
+- **`rr-control`:** Mixing Station universal OSC/REST/WS bridge, wireless RF receivers (Shure and Sennheiser EW-DX built; Sound Devices A20, Wisycom, Lectrosonics wait for the makers' protocol documents), MIDI MMC + bidirectional Mackie Control, GPIO/Serial, 3-pedal USB default, `127.0.0.1`-default HTTP/WS + PIN/QR LAN Web Companion.
 
 ### Milestone 4.5 — `rr-playback` (Show Playback, Thumper, BPM & Toolkit)
 - **Submodules:** `take_player.rs` (hard-yields on REC), `show_engine.rs` (simultaneous Play+REC, Multi-Bus PA/Earwig/LTC/Video Village/Thumper), `thumper.rs` (`50 Hz` accented Beat-1 pulse), `bpm.rs` (Auto-BPM + Tap + Grid), `markers.rs`, `varispeed.rs`, `sample_pad.rs`, `playlist.rs`, `spectrum.rs` (FFT + Waterfall Spectrogram), `clip_finder.rs`.
