@@ -129,6 +129,8 @@ export const cmdImportSidesPdfBytes = (title: string, pdfBytes: number[]) =>
   invokeBridge<RustSidesDocDto>('import_sides_pdf_bytes', { title, pdfBytes });
 export const cmdSetTrackName = (index: number, name: string) =>
   invokeBridge<void>('set_track_name', { index, name });
+/** The track that records SLATE, -1 = none. */
+export const cmdSetSlateTrack = (index: number) => invokeBridge<null>('set_slate_track', { index });
 export const cmdSetTrackInputSource = (index: number, inputSource: number) =>
   invokeBridge<void>('set_track_input_source', { index, inputSource });
 export const cmdRetagTakeMetadata = (req: {

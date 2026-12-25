@@ -68,6 +68,7 @@ pub fn build_default_tracks(count: usize) -> Vec<TrackDto> {
                 dugan_gr_db: 0.0,
                 input_source: Some(i),
                 ltc_channel: ltc,
+                slate: false,
             }
         })
         .collect()

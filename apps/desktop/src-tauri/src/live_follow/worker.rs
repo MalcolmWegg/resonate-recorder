@@ -68,7 +68,7 @@ pub fn mix_taps(state: &FullStateDto, out: &OutputMatrixStateDto) -> Vec<MixTap>
         .iter()
         .find(|t| t.ltc_channel)
         .and_then(|t| t.input_source);
-    let speech = |t: &TrackDto| !t.ltc_channel && t.input_source != timecode;
+    let speech = |t: &TrackDto| !t.ltc_channel && !t.slate && t.input_source != timecode;
     let mut taps: Vec<MixTap> = state
         .tracks
         .iter()

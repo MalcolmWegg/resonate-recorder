@@ -252,6 +252,8 @@ pub fn open_capture(req: OpenRequest) -> Result<OpenedStream, String> {
                         bus_slot,
                         health: worker_health,
                         talkback,
+                        slate_gate: SlateGate::default(),
+                        behind: Duration::ZERO,
                     },
                     cmd_rx,
                 )
@@ -311,6 +313,9 @@ struct WorkerSinks {
     bus_slot: BusMonitorSlot,
     health: Arc<CaptureHealth>,
     talkback: Arc<TalkbackInput>,
+    slate_gate: SlateGate,
+    /// How long ago the first sample of what is being processed came in.
+    behind: Duration,
 }
 
 impl WorkerSinks {
@@ -345,7 +350,8 @@ impl WorkerSinks {
             }
         }
         // PRIVATE LINE must never be recorded (Q62): from here on the talkback mic is silence.
-        let block = &*self.talkback.silenced(block, ch);
+        // Only SLATE gets through, if a track is chosen for it.
+        let block = &*(self.talkback).kept(block, ch, sr, self.behind, &mut self.slate_gate);
         let start_abs = live_dsp.abs_frames();
         live_dsp.push_block(block);
         if let Some(take) = self.take.as_mut() {
@@ -385,6 +391,7 @@ fn run_capture_worker(
     let mut pump = |cons: &mut rtrb::Consumer<f32>, sinks: &mut WorkerSinks| {
         let moved = drain_ring(cons, ch, &mut block);
         let mut rest = &block[..];
+        sinks.behind = Duration::from_secs_f64((rest.len() / ch) as f64 / f64::from(sample_rate));
         while let Some(h) = holes
             .peek()
             .ok()
@@ -464,6 +471,8 @@ mod tests {
                 bus_slot: Arc::default(),
                 health: Arc::default(),
                 talkback: Arc::default(),
+                slate_gate: SlateGate::default(),
+                behind: Duration::ZERO,
             },
         )
     }
@@ -614,6 +623,9 @@ mod tests {
         let (bus_tx, bus_rx) = crossbeam_channel::bounded(64);
         let talkback = Arc::new(TalkbackInput::default());
         talkback.set(Some(2));
+        // Also when a track is chosen for SLATE.
+        talkback.keep_slate(true);
+        talkback.open(false, true);
         let (mut prod, _holes, cmd_tx, dsp, h) = worker_with(
             4,
             WorkerSinks {
@@ -622,6 +634,8 @@ mod tests {
                 bus_slot: Arc::new(Mutex::new(Some(bus_tx))),
                 health: Arc::default(),
                 talkback,
+                slate_gate: SlateGate::default(),
+                behind: Duration::ZERO,
             },
         );
         let frame = [0.1_f32, 0.2, 0.9, 0.4];

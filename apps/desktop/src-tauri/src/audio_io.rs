@@ -46,7 +46,7 @@ pub use out_stream::{open_out_stream, Stream};
 
 use crate::drive_writer::TakeFeed;
 use crate::live_dsp_bridge::{LiveDspTap, LiveLtcSnapshot, LtcAnchor};
-use crate::talkback::TalkbackInput;
+use crate::talkback::{SlateGate, TalkbackInput};
 
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, SyncSender};

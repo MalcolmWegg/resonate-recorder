@@ -10,19 +10,77 @@ fn settled(t: &mut Talkback, slate: bool, private: bool, mic: Option<f32>) -> Ta
     f
 }
 
+fn keep(mic: &TalkbackInput, block: &[f32], ch: usize) -> Vec<f32> {
+    let mut gate = SlateGate::default();
+    mic.kept(block, ch, 48_000, Duration::ZERO, &mut gate)
+        .into_owned()
+}
+
 #[test]
 fn only_the_mic_is_silenced_for_recording() {
     let block: Vec<f32> = (1..=6).map(|v| v as f32).collect();
     let mic = TalkbackInput::default();
-    assert!(matches!(mic.silenced(&block, 3), Cow::Borrowed(b) if b == block));
+    assert_eq!(keep(&mic, &block, 3), block);
     mic.set(Some(1));
-    assert_eq!(*mic.silenced(&block, 3), [1.0, 0.0, 3.0, 4.0, 0.0, 6.0]);
+    for (slate, private) in [(false, false), (true, false), (false, true), (true, true)] {
+        mic.open(slate, private);
+        let kept = keep(&mic, &block, 3);
+        assert_eq!(kept, [1.0, 0.0, 3.0, 4.0, 0.0, 6.0], "no track is chosen");
+    }
     mic.set(Some(3));
-    assert_eq!(
-        *mic.silenced(&block, 3),
-        block,
-        "this interface has no such input"
-    );
+    assert_eq!(keep(&mic, &block, 3), block, "no such input");
+}
+
+/// The mic is spoken into all the time. Its channel of what is kept, for one second in blocks
+/// of 10 ms, while `keys` works the keys.
+fn spoken(mic: &TalkbackInput, behind: Duration, keys: impl Fn(usize)) -> Vec<f32> {
+    let mut gate = SlateGate::default();
+    let block = vec![0.5_f32; 480 * 2];
+    let mut out = Vec::new();
+    for n in 0..100 {
+        keys(n);
+        let kept = mic.kept(&block, 2, 48_000, behind, &mut gate);
+        assert!(kept.iter().step_by(2).all(|s| *s == 0.5), "the other input");
+        out.extend(kept.iter().skip(1).step_by(2));
+    }
+    out
+}
+
+#[test]
+fn the_slate_track_has_slate_and_silence_at_all_other_times() {
+    let mic = TalkbackInput::default();
+    mic.set(Some(1));
+    mic.keep_slate(true);
+    let got = spoken(&mic, Duration::ZERO, |n| {
+        mic.open((20..60).contains(&n), false)
+    });
+    let at = |block: usize| &got[block * 480..(block + 1) * 480];
+    assert!(at(19).iter().chain(at(61)).all(|s| *s == 0.0));
+    assert!(at(21).iter().chain(at(59)).all(|s| *s == 0.5));
+    let steps = got.windows(2).map(|w| (w[1] - w[0]).abs());
+    assert!(steps.fold(0.0, f32::max) < 0.003, "a click");
+}
+
+#[test]
+fn a_private_line_never_gets_onto_the_slate_track() {
+    let mic = TalkbackInput::default();
+    mic.set(Some(1));
+    mic.keep_slate(true);
+    // From SLATE straight to PRIVATE LINE: not one sample more, not even the fade.
+    let got = spoken(&mic, Duration::ZERO, |n| mic.open(n < 50, n >= 50));
+    assert!(got[49 * 480..50 * 480].iter().all(|s| *s == 0.5));
+    assert!(got[50 * 480..].iter().all(|s| *s == 0.0));
+    // Both at once cannot be, and if it were, the private line counts.
+    mic.open(true, true);
+    assert!(!mic.slate_is_kept(Duration::ZERO));
+    // The other way round: its last words may still be on their way, longer on a computer that
+    // was busy.
+    mic.open(false, true);
+    mic.open(true, false);
+    assert!(!mic.slate_is_kept(Duration::ZERO));
+    std::thread::sleep(PRIVATE_TAIL + Duration::from_millis(20));
+    assert!(mic.slate_is_kept(Duration::ZERO));
+    assert!(!mic.slate_is_kept(Duration::from_secs(2)));
 }
 
 #[test]

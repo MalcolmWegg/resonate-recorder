@@ -38,6 +38,9 @@ pub struct TrackDto {
     #[serde(with = "crate::input_route::serde_opt_source")]
     pub input_source: Option<usize>,
     pub ltc_channel: bool,
+    /// Has the mixer's voice on SLATE and nothing else. It is patched to the talkback mic.
+    #[serde(default)]
+    pub slate: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

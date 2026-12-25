@@ -58,6 +58,8 @@ pub struct TrackSetup {
     pub auto_mix: bool,
     pub automix_weight_db: f32,
     pub stereo_linked_next: Option<bool>,
+    /// It records SLATE and nothing else.
+    pub slate: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -99,6 +101,7 @@ impl DesktopEngine {
                     auto_mix: false,
                     automix_weight_db: t.dugan_weight_db,
                     stereo_linked_next: Some(t.stereo_linked_next),
+                    slate: t.slate,
                 })
                 .collect(),
             outputs: OutputSetup {
@@ -154,9 +157,14 @@ impl DesktopEngine {
             }
         }
         let mic = cart.outputs.talkback_input;
-        if mic.is_some() && self.state.tracks.iter().all(|t| t.input_source != mic) {
+        for (t, saved) in self.state.tracks.iter_mut().zip(&cart.tracks) {
+            t.slate = saved.slate && mic.is_some() && t.input_source == mic && !t.ltc_channel;
+        }
+        let alone = |t: &crate::types::TrackDto| t.slate || t.input_source != mic;
+        if mic.is_some() && self.state.tracks.iter().all(alone) {
             self.reserve_talkback(mic);
         }
+        self.keep_slate();
         self.audio_out.ltc_waiting = cart.outputs.ltc_running && cart.outputs.device_id.is_some();
         let Ok(mut out) = self.audio_out.mixer.lock() else {
             return;
@@ -294,6 +302,7 @@ mod tests {
         e.state.monitor.level_pct = 40;
         e.state.monitor.meter_tap = METER_POST.into();
         e.set_talkback_input(Some(20)).expect("free input");
+        e.set_slate_track(Some(9)).expect("slate track");
         let ltc = e
             .state
             .tracks
@@ -349,6 +358,9 @@ mod tests {
         drop(m);
         assert!(e.audio_out.ltc_waiting, "timecode is to go out again");
         assert_eq!(e.audio.talkback.get(), Some(20));
+        assert!(e.state.tracks[9].slate && e.state.tracks.iter().filter(|t| t.slate).count() == 1);
+        e.audio.talkback.open(true, false);
+        assert!(e.audio.talkback.slate_is_kept(Duration::ZERO));
         assert_eq!(e.state.monitor.meter_tap, METER_POST);
         let _ = std::fs::remove_dir_all(&dir);
     }

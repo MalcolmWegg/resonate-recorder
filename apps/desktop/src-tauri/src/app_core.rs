@@ -206,6 +206,7 @@ pub fn commands<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send +
         crate::audio_output::set_track_mix_send,
         crate::talk_commands::set_talk,
         crate::talk_commands::set_talkback_input,
+        crate::talk_commands::set_slate_track,
         crate::waveform_popout_bridge::read_take_waveform,
         crate::companion_bridge::get_companion_info,
         crate::companion_bridge::set_companion_enabled,

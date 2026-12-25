@@ -230,3 +230,38 @@ fn turning_the_outputs_off_closes_the_mic() {
     assert!(!e.state.monitor.private_line_active);
     assert_ne!(e.state_rev, rev, "the key on screen must go dark");
 }
+
+#[test]
+fn one_track_records_slate_and_goes_with_the_mic() {
+    let mut e = cart();
+    let kept = |e: &DesktopEngine| {
+        e.audio.talkback.open(true, false);
+        let kept = e.audio.talkback.slate_is_kept(std::time::Duration::ZERO);
+        e.audio.talkback.open(false, false);
+        kept
+    };
+    assert!(!kept(&e), "off as delivered");
+    let ltc = e.state.tracks.iter().position(|t| t.ltc_channel);
+    assert!(e.set_slate_track(ltc).is_err() && e.set_slate_track(Some(99)).is_err());
+    e.state.tracks[9].armed = false;
+    e.set_slate_track(Some(9)).expect("chosen");
+    let t = &e.state.tracks[9];
+    assert_eq!((t.name.as_str(), t.input_source), ("SLATE", Some(MIC)));
+    assert!(t.slate && t.armed && kept(&e));
+    // Heard as before, and the track itself adds nothing to it.
+    only_on(heard(&e), &[]);
+    e.set_talk(TalkKey::PrivateLine, true).expect("opens");
+    only_on(heard(&e), &[BUS_IFB_2]);
+    e.set_talk(TalkKey::PrivateLine, false).expect("closes");
+
+    e.set_talkback_input(Some(21)).expect("another input");
+    assert_eq!(e.state.tracks[9].input_source, Some(21));
+    e.set_slate_track(Some(8)).expect("another track");
+    assert!(!e.state.tracks[9].slate && e.state.tracks[9].input_source.is_none());
+    e.patch_track(8, Some(8)).expect("back to its input");
+    assert!(!e.state.tracks[8].slate && !kept(&e));
+    e.set_slate_track(Some(8)).expect("chosen");
+    e.set_talkback_input(None).expect("no mic");
+    assert!(!e.state.tracks[8].slate && e.state.tracks[8].input_source.is_none());
+    assert!(e.set_slate_track(Some(8)).is_err(), "nothing to record");
+}

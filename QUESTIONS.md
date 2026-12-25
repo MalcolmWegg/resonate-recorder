@@ -49,13 +49,13 @@ When Malcolm answers a question, change `[OPEN]` to `[ANSWERED]`, record the dec
   2. Leave it out; the pre-roll length is known from the settings.
 - **Decision (Malcolm, 2026-12-24):** Write it, checked with `mediainfo` and `ffprobe`. Done. Still worth one look in Resolve, Avid, Premiere and REAPER before a job.
 
-### [OPEN] Q-20261223-05 — Is the voice slate recorded?
+### [ANSWERED] Q-20261223-05 — Is the voice slate recorded?
 - **Milestone / Crate:** Hardening (`apps/desktop`, SLATE)
 - **Context:** Q62 sends SLATE to Mix L/R, IFBs and phones. The recorder writes the inputs, not Mix L/R, so the slate is in no file.
 - **Options:**
   1. **(Recommended)** Record it on a track of its own, chosen in I/O Patch, off by default.
   2. Leave it out of the files.
-- **Temporary Action Taken:** Option 2, as it was.
+- **Decision (Malcolm, 2026-12-24):** Option 1. Done: `RECORD SLATE ON` beside the talkback mic in I/O Patch, OUTPUTS.
 
 ### [OPEN] Q-20261223-06 — A real PIN for the guest lock
 - **Milestone / Crate:** Hardening (`apps/desktop`)

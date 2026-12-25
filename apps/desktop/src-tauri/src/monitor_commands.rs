@@ -114,6 +114,7 @@ impl DesktopEngine {
         mixer.monitor.apply(controls);
         mixer.take_levels(&mut self.meters.mix);
         let open = (mixer.state.slate_active, mixer.state.private_line_active);
+        self.audio.talkback.open(open.0, open.1);
         let shown = &mut self.state.monitor;
         if open != (shown.slate_active, shown.private_line_active) {
             // Closed without the key (outputs off, IFB 2 shared, input gone): it goes dark too.

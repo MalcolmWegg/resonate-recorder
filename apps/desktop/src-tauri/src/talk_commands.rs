@@ -8,6 +8,7 @@ use crate::bus_matrix::OutputMatrixStateDto;
 use crate::commands::SharedEngine;
 use crate::engine_bridge::DesktopEngine;
 use crate::input_route;
+use crate::types::TrackDto;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -57,6 +58,7 @@ impl DesktopEngine {
             TalkKey::Slate => (on, out.private_line_active && !on),
             TalkKey::PrivateLine => (out.slate_active && !on, on),
         };
+        self.audio.talkback.open(slate, private);
         out.slate_active = slate;
         out.private_line_active = private;
         self.state.monitor.slate_active = slate;
@@ -79,7 +81,8 @@ impl DesktopEngine {
             return Err("Cannot change I/O routing while recording".into());
         }
         if let Some(ch) = input {
-            if let Some(t) = self.state.tracks.iter().find(|t| t.input_source == input) {
+            let user = |t: &&TrackDto| t.input_source == input && !t.slate;
+            if let Some(t) = self.state.tracks.iter().find(user) {
                 return Err(format!(
                     "IN {} feeds track {} ({}). Unpatch that track first, or pick another input",
                     ch + 1,
@@ -89,6 +92,41 @@ impl DesktopEngine {
             }
         }
         self.reserve_talkback(input);
+        // The slate track goes with the mic.
+        match self.state.tracks.iter().find(|t| t.slate).map(|t| t.index) {
+            Some(i) if input.is_some() => self.patch(i, input, true),
+            Some(i) => self.patch(i, None, false),
+            None => Ok(()),
+        }
+    }
+
+    /// The track that records SLATE (`None` = no track). It loses the input it had.
+    pub fn set_slate_track(&mut self, index: Option<usize>) -> Result<(), String> {
+        if self.is_recording() {
+            return Err("Cannot change I/O routing while recording".into());
+        }
+        let mic = self.audio.talkback.get();
+        if let Some(i) = index {
+            let track = self.state.tracks.get(i).ok_or("there is no such track")?;
+            if track.ltc_channel {
+                return Err("the timecode track cannot record SLATE".into());
+            }
+            if mic.is_none() {
+                return Err("choose a talkback mic first".into());
+            }
+        }
+        let before = self.state.tracks.iter().find(|t| t.slate).map(|t| t.index);
+        if let Some(old) = before.filter(|_| before != index) {
+            self.patch(old, None, false)?;
+        }
+        if let Some(i) = index {
+            self.patch(i, mic, true)?;
+            if let Some(t) = self.state.tracks.get_mut(i).filter(|_| before != index) {
+                t.name = "SLATE".into();
+                t.armed = true;
+            }
+        }
+        self.bump_state_rev();
         Ok(())
     }
 
@@ -101,19 +139,37 @@ impl DesktopEngine {
         }
     }
 
+    /// Let the capture worker know whether SLATE is to be kept.
+    pub(crate) fn keep_slate(&self) {
+        let mic = self.audio.talkback.get();
+        let kept = |t: &TrackDto| t.slate && mic.is_some() && t.input_source == mic;
+        self.audio
+            .talkback
+            .keep_slate(self.state.tracks.iter().any(kept));
+    }
+
     /// Patch a track to a hardware input (`None` = unpatched). The talkback mic is not for tracks.
     pub fn patch_track(&mut self, index: usize, route: Option<usize>) -> Result<(), String> {
-        if let Some(ch) = route.filter(|_| route == self.audio.talkback.get()) {
+        let slate = self.state.tracks.get(index).is_some_and(|t| t.slate);
+        if let Some(ch) = route.filter(|_| !slate && route == self.audio.talkback.get()) {
             return Err(format!(
-                "IN {} is the talkback mic, which is never recorded. Choose another talkback input first (I/O Patch, Outputs)",
+                "IN {} is the talkback mic. To record SLATE choose a track beside the mic, for anything else choose another talkback input (I/O Patch, Outputs)",
                 ch + 1
             ));
         }
+        self.patch(index, route, slate && route == self.audio.talkback.get())
+    }
+
+    fn patch(&mut self, index: usize, route: Option<usize>, slate: bool) -> Result<(), String> {
         crate::take_ops_bridge::set_track_input_state(&mut self.state, index, route)?;
         // The mix, IFB and headphones follow the patch (unpatched = silent).
         if let Ok(mut mixer) = self.audio_out.mixer.lock() {
             mixer.set_track_input_source(index, route);
         }
+        if let Some(t) = self.state.tracks.get_mut(index) {
+            t.slate = slate;
+        }
+        self.keep_slate();
         Ok(())
     }
 }
@@ -144,6 +200,16 @@ pub fn set_talkback_input(
         .map_err(|_| "engine lock poisoned".to_owned())?;
     g.set_talkback_input(input_route::from_wire(input))?;
     Ok(g.audio_out.snapshot())
+}
+
+/// `index` of the track that records SLATE, -1 = none.
+#[tauri::command]
+pub fn set_slate_track(engine: State<'_, SharedEngine>, index: i64) -> Result<(), String> {
+    let mut g = engine
+        .0
+        .lock()
+        .map_err(|_| "engine lock poisoned".to_owned())?;
+    g.set_slate_track(input_route::from_wire(index))
 }
 
 #[cfg(test)]

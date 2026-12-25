@@ -224,12 +224,14 @@ export function CrosspointMatrix() {
                     >
                       <button
                         type="button"
-                        disabled={isRecording || colIdx === talkbackInput}
+                        disabled={isRecording || (colIdx === talkbackInput && !track.slate)}
                         aria-label={`Route Input ${colIdx + 1} to Track ${track.number}`}
                         aria-pressed={patched}
                         title={
                           colIdx === talkbackInput
-                            ? `IN ${colIdx + 1} is the talkback mic and is never recorded`
+                            ? track.slate
+                              ? `Track ${track.number} records SLATE from the talkback mic. Click to stop that`
+                              : `IN ${colIdx + 1} is the talkback mic. Only the slate track can have it (Outputs)`
                             : patched
                               ? `Click to unpatch IN ${colIdx + 1} from Track ${track.number}`
                               : undefined

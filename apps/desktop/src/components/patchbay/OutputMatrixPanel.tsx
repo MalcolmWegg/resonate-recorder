@@ -4,6 +4,7 @@ import { InUseOption } from '../common/InUseOption';
 import { TalkKey } from '../common/TalkKey';
 import { chosenDeviceId, useOutputMatrixStore } from '../../stores/outputMatrixStore';
 import { BusLevelBar } from './BusLevelBar';
+import { SlateTrackPicker } from './SlateTrackPicker';
 import { TalkbackMicPicker } from './TalkbackMicPicker';
 
 const OUT_CHANNELS = Array.from({ length: 16 }, (_, i) => i + 1);
@@ -54,6 +55,7 @@ export function OutputMatrixPanel() {
 
         <div className="flex flex-wrap items-center gap-1.5">
           <TalkbackMicPicker />
+          <SlateTrackPicker />
           <TalkKey talk="slate" />
           <TalkKey talk="private_line" />
 

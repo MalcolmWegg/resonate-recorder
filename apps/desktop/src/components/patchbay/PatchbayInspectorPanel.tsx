@@ -33,7 +33,7 @@ export function PatchbayInspectorPanel({
             <span className="text-[10px] text-text-muted">
               {track.inputSource < 0
                 ? 'UNPATCHED (NO INPUT)'
-                : `PATCHED ← HW IN ${String(track.inputSource + 1).padStart(2, '0')}`}
+                : `${track.slate ? 'SLATE ONLY' : 'PATCHED'} ← HW IN ${String(track.inputSource + 1).padStart(2, '0')}`}
             </span>
           </div>
           <input

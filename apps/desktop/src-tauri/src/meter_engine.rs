@@ -1,7 +1,7 @@
 //! Meter ballistics (54 dB/s default DAW peak fall-off, 1.5s peak hold).
 //! Meters only ever show real captured input — nothing is synthesized.
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use rr_core::{linear_to_dbfs, CLIP_THRESHOLD_DBFS};
 use rr_playback::spectrum::SpectrumAnalyzer;
@@ -122,7 +122,7 @@ pub(crate) fn rta_source_mask(tracks: &[TrackDto]) -> u64 {
     let any_pfl = tracks.iter().any(|t| t.pfl && t.input_source.is_some());
     tracks
         .iter()
-        .filter(|t| !t.ltc_channel)
+        .filter(|t| !t.ltc_channel && !t.slate)
         .filter(|t| if any_pfl { t.pfl } else { t.armed && !t.mute })
         .filter_map(|t| t.input_source)
         .filter(|&src| src < 64)
@@ -169,8 +169,8 @@ impl MeterProcessor {
     /// The level a track's meter shows: its input as recorded, or what the fader leaves of it.
     fn metered(&self, i: usize, track: &TrackDto) -> f32 {
         let input = self.bases_buf[i];
-        // Timecode never enters the mix, so it has no level there.
-        if !self.post_fader || track.ltc_channel {
+        // Timecode and the slate track never enter the mix, so they have no level there.
+        if !self.post_fader || track.ltc_channel || track.slate {
             input
         } else if self.mix.live {
             self.mix.tracks.get(i).copied().unwrap_or(0.0)
@@ -203,7 +203,8 @@ impl MeterProcessor {
         };
         for (i, track) in tracks.iter().enumerate() {
             // Only the real hardware input is metered; no interface = silence (-inf).
-            self.bases_buf[i] = if audio.live_active {
+            let kept = !track.slate || audio.talkback.slate_is_kept(Duration::ZERO);
+            self.bases_buf[i] = if audio.live_active && kept {
                 track
                     .input_source
                     .and_then(|src| hw_peaks.get(src).copied())
@@ -382,6 +383,7 @@ mod rta_tests {
             dugan_gr_db: 0.0,
             input_source: src,
             ltc_channel: false,
+            slate: false,
         }
     }
 

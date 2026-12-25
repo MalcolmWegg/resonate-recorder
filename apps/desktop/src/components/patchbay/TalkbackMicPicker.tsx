@@ -6,7 +6,7 @@ import { CanvasMeter } from '../meters/CanvasMeter';
 
 const PICK_REFUSED = 'TALKBACK_INPUT';
 
-/** The input of the mixer's own mic (SLATE and PL IFB). It is never recorded, so no track may use it. */
+/** The input of the mixer's own mic (SLATE and PL IFB). No track may use it but the slate track. */
 export function TalkbackMicPicker() {
   const talkbackInput = useOutputMatrixStore((s) => s.matrix.talkbackInput);
   const setTalkbackInput = useOutputMatrixStore((s) => s.setTalkbackInput);
@@ -29,7 +29,7 @@ export function TalkbackMicPicker() {
   return (
     <label
       className="flex items-center gap-2 font-mono text-[11px] text-text-secondary"
-      title="Your own mic for SLATE and PL IFB. Its input is never recorded"
+      title="Your own mic for SLATE and PL IFB. PL IFB is never recorded, SLATE only on the track you choose for it"
     >
       TALKBACK MIC
       <select
@@ -44,7 +44,7 @@ export function TalkbackMicPicker() {
       >
         <option value={-1}>NONE (SLATE = TONE)</option>
         {inputs.map((input) => {
-          const user = tracks.find((t) => t.inputSource === input);
+          const user = tracks.find((t) => t.inputSource === input && !t.slate);
           return (
             <option key={input} value={input} disabled={Boolean(user)}>
               IN {input + 1}

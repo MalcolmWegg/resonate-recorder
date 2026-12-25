@@ -40,6 +40,8 @@ export interface TrackInfo {
   /** Hardware input channel (0-based); `UNPATCHED_INPUT` (-1) = no input routed (silent). */
   inputSource: number;
   ltcChannel: boolean;
+  /** Records SLATE and nothing else. It is patched to the talkback mic. */
+  slate?: boolean;
 }
 
 export interface TakeEntry {

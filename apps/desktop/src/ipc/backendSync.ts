@@ -106,6 +106,7 @@ export function applySnapshot(snap: FullStateSnapshot): void {
               name: b.name,
               inputSource: b.inputSource,
               ltcChannel: b.ltcChannel,
+              slate: b.slate,
             }
           : t;
       }),

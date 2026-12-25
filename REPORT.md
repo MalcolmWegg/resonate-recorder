@@ -364,6 +364,7 @@ Found by a search through the code (after 0.1.5, never released unless it says s
 80. An edit made while a take rolled (or right before the app was closed) was in the take list, but never got into the files if the app ended before they were written. The take log now knows that an edit is owed, and the next start writes it.
 
 **Asked for by Malcolm**
+- After 0.1.5: **SLATE on a track of its own** (I/O Patch, OUTPUTS, `RECORD SLATE ON`; off as delivered). It has the voice while SLATE is open and silence otherwise. PRIVATE LINE cannot get onto it.
 - After 0.1.5: **several takes changed at once** in the take list: SELECT (or Ctrl + click), then EDIT n TAKES for scene, roll, notes, flags and track names. All of them change or none. With a new roll the files go to its folder on both drives.
 - After 0.1.5: **RECORDER AND WINDOW APART** in Settings, off by default: recorder and window run as two programs, and each brings the other back after a crash (`docs/RELIABILITY_AND_DPC.md` 1.1).
 - After 0.1.5: **an ASIO driver that crashes or hangs no longer ends the app or the take.** Each driver runs in a process of its own (`docs/ASIO_BUILD_GUIDE.md` 2a).
