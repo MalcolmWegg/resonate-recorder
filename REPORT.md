@@ -386,6 +386,7 @@ Found by a search through the code (after 0.1.5, never released unless it says s
 102. LAVS left out a lav that carries the name of its character.
 103. Trim could only go up on a touch screen. A tap opens keys for up, down and 0 dB.
 104. Small: PLAYBACK was missing in the headphone bar of the patchbay; F1-F8 on the sample pads never worked and are gone; × in the SIDES screen closed something out of sight; Esc closes questions, reports and import; MUTE has the same colour everywhere; grey text is easier to read; ★ / WILD / FALSE are larger and FALSE stands apart; internal numbers (Q..) are gone from the screen.
+105. With SIDES open on a small screen (1366 x 768 at 125 %) the level meters were 18 pixels wide. They keep their room now; HPF, phase and automix keys show when the list is wider.
 
 **Asked for by Malcolm**
 - After 0.1.5: **REMOTE CONTROL** in Settings: OSC, MIDI keys with LEARN, MMC, Mackie Control, footswitches on a serial port, and radio mics (Shure, Sennheiser EW-DX) at the meters with alarms. All off as delivered (`docs/CART_QUICK_START.md` 5).

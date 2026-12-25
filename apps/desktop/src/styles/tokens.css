@@ -131,6 +131,23 @@ optgroup {
   .slate-notes { grid-column: 3; grid-row: 1 / span 2; }
 }
 
+/* One track: by the width the list really has (Sides drawer open, small screen, UI SCALE). */
+.track-list {
+  container: track-list / inline-size;
+}
+.track-row {
+  grid-template-columns: 6px 26px 44px 42px 40px 34px 156px minmax(0, 1fr) 44px 82px 34px 26px 50px 48px;
+}
+/* The meter comes first: without room for both, HPF, Ø and automix wait for a wider list. */
+@container track-list (max-width: 860px) {
+  .track-row {
+    grid-template-columns: 6px 26px 44px 42px 40px 34px 116px minmax(0, 1fr) 44px 82px 48px;
+  }
+  .track-row > .track-dsp {
+    display: none;
+  }
+}
+
 /* Hardware instrument flat key feel — in @layer components so Tailwind status bg/border utilities win cleanly */
 @layer components {
   .hw-key {

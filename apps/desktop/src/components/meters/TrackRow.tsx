@@ -111,7 +111,7 @@ export function TrackRow({ track, onArmSwipeStart, onArmSwipeEnter }: TrackRowPr
         e.preventDefault();
         setMenuPos({ x: e.clientX, y: e.clientY });
       }}
-      className={`grid grid-cols-[6px_26px_44px_42px_40px_34px_156px_1fr_44px_82px_34px_26px_50px_48px] items-center gap-1 px-1.5 ${dc.row} border-b ${
+      className={`track-row grid items-center gap-1 px-1.5 ${dc.row} border-b ${
         isActiveSpeaker
           ? 'border-border-soft bg-status-ok/5'
           : isNextSpeaker
@@ -225,7 +225,7 @@ export function TrackRow({ track, onArmSwipeStart, onArmSwipeEnter }: TrackRowPr
         disabled={track.ltcChannel}
         onClick={() => cycleTrackHpf(track.index)}
         aria-label={`HPF Track ${track.number}`}
-        className={`hw-key ${dc.btn} font-mono ${
+        className={`track-dsp hw-key ${dc.btn} font-mono ${
           hpf > 0 ? 'border-border-active text-border-active' : 'text-text-muted'
         }`}
         title="High-Pass Filter (OFF / 80Hz / 120Hz)"
@@ -238,7 +238,7 @@ export function TrackRow({ track, onArmSwipeStart, onArmSwipeEnter }: TrackRowPr
         disabled={track.ltcChannel}
         onClick={() => toggleTrackPhase(track.index)}
         aria-label={`Phase Track ${track.number}`}
-        className={`hw-key ${dc.btn} font-mono ${
+        className={`track-dsp hw-key ${dc.btn} font-mono ${
           track.phaseInvert ? 'border-status-warn text-status-warn' : 'text-text-muted'
         }`}
         title="Phase Polarity Invert (Ø)"
@@ -250,7 +250,7 @@ export function TrackRow({ track, onArmSwipeStart, onArmSwipeEnter }: TrackRowPr
         type="button"
         disabled={track.ltcChannel}
         onClick={() => cycleDuganMode(track.index)}
-        className={`hw-key ${dc.btn} font-mono flex flex-col items-center justify-center px-1 ${
+        className={`track-dsp hw-key ${dc.btn} font-mono flex flex-col items-center justify-center px-1 ${
           track.duganMode === 'AUTO'
             ? 'border-status-ok text-status-ok'
             : track.duganMode === 'MANUAL'

@@ -62,7 +62,7 @@ export function TrackTable() {
       )}
 
       {meterOrientation === 'horizontal' ? (
-        <div className="flex-1 overflow-y-auto">
+        <div className="track-list flex-1 overflow-y-auto">
           {visible.map((track) => (
             <div
               key={track.index}
