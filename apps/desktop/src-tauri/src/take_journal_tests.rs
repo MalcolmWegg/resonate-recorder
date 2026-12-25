@@ -370,3 +370,57 @@ fn a_backup_saved_as_the_same_folder_is_left_out_and_said() {
     assert!(e.state.banners.iter().any(said));
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn a_damaged_take_list_is_kept_and_told_and_a_new_one_works() {
+    let dir = temp("list");
+    let list = dir.join("take_log.sqlite");
+    fs::write(&list, vec![0x5a; 8192]).expect("garbage");
+    let mut e = DesktopEngine::with_folders(Some(&dir.display().to_string()), None);
+    let told = |e: &DesktopEngine| {
+        let of = |b: &&crate::types::BannerDto| b.code == BANNER_TAKE_LIST;
+        e.state.banners.iter().find(of).map(|b| b.message.clone())
+    };
+    assert!(told(&e).is_some_and(|m| m.contains("damaged")));
+    let kept = |n: &str| n.starts_with("take_log-damaged-");
+    let names = fs::read_dir(&dir).expect("folder").flatten();
+    let kept = names.filter(|f| f.file_name().to_str().is_some_and(kept));
+    assert_eq!(kept.count(), 1);
+
+    e.allow_offline_record = true;
+    e.start_record().expect("rec");
+    e.stop_record().expect("stop");
+    let again = DesktopEngine::with_folders(Some(&dir.display().to_string()), None);
+    assert_eq!((again.state.takes.len(), told(&again)), (1, None));
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_take_list_that_cannot_be_read_is_not_written_over() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = temp("unreadable");
+    let folder = dir.display().to_string();
+    let mut e = DesktopEngine::with_folders(Some(&folder), None);
+    e.allow_offline_record = true;
+    e.start_record().expect("rec");
+    e.stop_record().expect("stop");
+    assert!(crate::persistence_bridge::finish_saving(
+        std::time::Duration::from_secs(5)
+    ));
+    let list = dir.join("take_log.sqlite");
+    let let_in = |mode| fs::set_permissions(&list, fs::Permissions::from_mode(mode));
+    let_in(0o000).expect("closed");
+    let mut later = DesktopEngine::with_folders(Some(&folder), None);
+    let_in(0o644).expect("open");
+    let of = |b: &&crate::types::BannerDto| b.code == BANNER_TAKE_LIST;
+    let told = later
+        .state
+        .banners
+        .iter()
+        .find(of)
+        .map(|b| b.message.clone());
+    assert!(told.is_some_and(|m| m.contains("cannot be read")));
+    assert_ne!(later.next_take_id(), e.state.takes[0].id, "written over");
+    let _ = fs::remove_dir_all(&dir);
+}

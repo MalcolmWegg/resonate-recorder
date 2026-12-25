@@ -11,9 +11,7 @@ use crate::always_record_bridge::AlwaysRecordEngine;
 use crate::audio_io::LiveAudioSession;
 use crate::audio_output::LiveAudioOutput;
 use crate::meter_engine::MeterProcessor;
-use crate::persistence_bridge::{
-    load_session_from_disk, persist_take_and_manifest, save_error, save_manifest_to_disk,
-};
+use crate::persistence_bridge::{persist_take_and_manifest, save_error, save_manifest_to_disk};
 use crate::playback_bridge::AudioPlaybackEngine;
 use crate::recorder_bridge::{build_start_params, bytes_per_sec, DiskRecorder, StoragePathsDto};
 use crate::seed::{build_default_monitor, build_default_tracks, DEFAULT_TRACK_COUNT};
@@ -74,6 +72,7 @@ pub struct DesktopEngine {
     pub(crate) auto_roll: crate::auto_roll::AutoRoll,
     rec_sample_rate: u32,
     rec_drop_base: u64,
+    rec_left_out_base: u64,
     pub(crate) last_take_seq: u64,
     /// Description of the rolling take, left on the drive if the app or computer stops.
     journal: Option<TakeJournal>,
@@ -165,6 +164,7 @@ impl DesktopEngine {
             auto_roll: crate::auto_roll::AutoRoll::default(),
             rec_sample_rate: 48_000,
             rec_drop_base: 0,
+            rec_left_out_base: 0,
             last_take_seq: 0,
             journal: None,
             recovered_takes: Vec::new(),
@@ -172,7 +172,7 @@ impl DesktopEngine {
         };
         engine.reopen_folders(primary, backup);
         let pdir = std::path::PathBuf::from(engine.recorder.storage_paths().primary_dir);
-        load_session_from_disk(&mut engine.state, &pdir);
+        engine.read_show(&pdir);
         engine.find_backup_copies();
         engine.recovered_takes = engine.recover_interrupted_takes();
         engine.refresh_drives();
@@ -261,7 +261,7 @@ impl DesktopEngine {
         let s = &self.state;
         let (rate, bits, fps) = (s.sample_rate, s.bit_depth, s.fps.clone());
         let names: Vec<String> = s.tracks.iter().map(|t| t.name.clone()).collect();
-        load_session_from_disk(&mut self.state, std::path::Path::new(&updated.primary_dir));
+        self.read_show(std::path::Path::new(&updated.primary_dir));
         self.state.sample_rate = rate;
         self.state.bit_depth = bits;
         self.state.fps = fps;
@@ -560,6 +560,11 @@ impl DesktopEngine {
             .health
             .dropped_samples
             .load(std::sync::atomic::Ordering::Relaxed);
+        self.rec_left_out_base = self
+            .audio
+            .health
+            .left_out
+            .load(std::sync::atomic::Ordering::Relaxed);
         self.rec_start_tc = samples_to_tc_str(time_reference, rate, sample_rate);
         self.clear_banner(BANNER_TAKE_RECOVERED);
         self.clear_banner("SETTINGS");
@@ -697,8 +702,7 @@ impl DesktopEngine {
             notes = join_notes(&notes, n);
         }
         if dropped > 0 {
-            let ms = self.dropped_ms(dropped);
-            let msg = format!("AUDIO DROPOUT in this take: ~{ms} ms lost, replaced with silence");
+            let msg = format!("AUDIO DROPOUT in this take: {}", self.loss(dropped));
             self.push_banner("CRITICAL", BANNER_DROPOUT, &msg);
             notes = join_notes(&notes, &msg);
         }
@@ -890,6 +894,18 @@ impl DesktopEngine {
         self.meters.set_ballistics(decay_db_per_sec, peak_hold_secs);
     }
 
+    fn loss(&self, dropped: u64) -> String {
+        let left_out = &self.audio.health.left_out;
+        let hole = left_out.load(std::sync::atomic::Ordering::Relaxed);
+        let hole = self.dropped_ms(hole.saturating_sub(self.rec_left_out_base));
+        let ms = self.dropped_ms(dropped);
+        if hole == 0 {
+            return format!("~{ms} ms lost, replaced with silence");
+        }
+        let secs = hole / 1000;
+        format!("~{ms} ms lost. A pause of {secs} s is left out: the sound after it stands {secs} s too early in the file")
+    }
+
     fn dropped_ms(&self, samples: u64) -> u64 {
         let channels = self.audio.active_channels.max(1) as u64;
         samples / channels * 1000 / u64::from(self.rec_sample_rate.max(1))
@@ -918,10 +934,7 @@ impl DesktopEngine {
                 self.push_banner(
                     "CRITICAL",
                     BANNER_DROPOUT,
-                    &format!(
-                        "AUDIO DROPOUT: ~{} ms lost in this take, replaced with silence",
-                        self.dropped_ms(dropped)
-                    ),
+                    &format!("AUDIO DROPOUT IN THIS TAKE: {}", self.loss(dropped)),
                 );
             }
             self.warn_about_failed_drives();

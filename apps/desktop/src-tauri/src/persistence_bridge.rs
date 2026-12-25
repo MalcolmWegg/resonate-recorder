@@ -56,8 +56,11 @@ fn saved<T, E: std::fmt::Display>(dir: &Path, result: Result<T, E>) {
     }
 }
 
+const TAKE_LIST: &str = "take_log.sqlite";
+
 /// Load persisted `project.json` and SQLite takes from `primary_dir` if present.
-pub fn load_session_from_disk(state: &mut FullStateDto, primary_dir: &Path) {
+/// `Err`: the takes in there could not be read, and what to tell the operator.
+pub fn load_session_from_disk(state: &mut FullStateDto, primary_dir: &Path) -> Result<(), String> {
     finish_saving(Duration::from_secs(5));
     if let Ok(manifest) = ProjectManifest::load(primary_dir) {
         if !manifest.project_name.trim().is_empty() {
@@ -82,20 +85,43 @@ pub fn load_session_from_disk(state: &mut FullStateDto, primary_dir: &Path) {
         }
     }
 
-    if primary_dir.join("take_log.sqlite").is_file() {
-        if let Ok(db) = ProjectTakeDb::open(primary_dir) {
-            if let Ok(records) = db.search_takes("", None) {
-                if !records.is_empty() {
-                    // The log is in recording order; the app keeps the newest take first.
-                    state.takes = records
-                        .into_iter()
-                        .rev()
-                        .map(|r| take_record_to_dto(r, primary_dir))
-                        .collect();
-                }
-            }
+    if !primary_dir.join(TAKE_LIST).is_file() {
+        return Ok(());
+    }
+    let read = ProjectTakeDb::open(primary_dir).and_then(|db| db.search_takes("", None));
+    let records = read.map_err(|e| {
+        if e.is_damaged_list() {
+            put_list_aside(primary_dir)
+        } else {
+            format!("The take list in {} cannot be read ({e}). The recordings are not affected. Restart to try again", primary_dir.display())
+        }
+    })?;
+    if !records.is_empty() {
+        // The log is in recording order; the app keeps the newest take first.
+        state.takes = records
+            .into_iter()
+            .rev()
+            .map(|r| take_record_to_dto(r, primary_dir))
+            .collect();
+    }
+    Ok(())
+}
+
+/// Nothing can be written into a damaged list either. The next take starts a new one.
+fn put_list_aside(dir: &Path) -> String {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    let aside = format!("take_log-damaged-{}.sqlite", now.map_or(0, |d| d.as_secs()));
+    // Its two helpers first: a new list would take them for its own.
+    for end in ["-wal", "-shm", ""] {
+        let from = dir.join(format!("{TAKE_LIST}{end}"));
+        if !from.exists() {
+            continue;
+        }
+        if let Err(e) = std::fs::rename(&from, dir.join(format!("{aside}{end}"))) {
+            return format!("The take list {} is damaged and cannot be put aside ({e}). New takes are recorded, but not listed after a restart", from.display());
         }
     }
+    format!("The take list in {} was damaged. It is kept as {aside} and a new one is started. The recordings are all still there", dir.display())
 }
 
 /// Persist `project.json` atomically to `primary_dir`.
@@ -294,7 +320,7 @@ mod tests {
         fs::rename(&old, &new).expect("another letter");
 
         let mut state = state;
-        load_session_from_disk(&mut state, &new);
+        load_session_from_disk(&mut state, &new).expect("list");
         assert_eq!(state.takes.len(), 2);
         for t in &state.takes {
             assert!(t.verified, "{} is reported as missing", t.id);
@@ -317,7 +343,7 @@ mod tests {
             take.mirror_verified = mark;
             persist_take_and_manifest(&take, &state, &dir);
             let mut again = DesktopEngine::new().state.clone();
-            load_session_from_disk(&mut again, &dir);
+            load_session_from_disk(&mut again, &dir).expect("list");
             assert_eq!(again.takes[0].mirror_verified, mark, "{id}");
         }
         let _ = fs::remove_dir_all(&dir);
@@ -346,7 +372,7 @@ mod tests {
         persist_take_and_manifest(&circled, &engine.state, &dir);
 
         let mut reloaded = DesktopEngine::new();
-        load_session_from_disk(&mut reloaded.state, &dir);
+        load_session_from_disk(&mut reloaded.state, &dir).expect("list");
         assert_eq!(reloaded.state.project, "PERSIST_TEST");
         assert_eq!(reloaded.state.scene, "44B");
         assert_eq!(reloaded.state.take, 9);

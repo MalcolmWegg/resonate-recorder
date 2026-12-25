@@ -267,6 +267,8 @@ impl CallbackTiming {
 pub struct CaptureHealth {
     /// Samples lost: thrown away by the system, or because the callback->worker ring was full.
     pub dropped_samples: AtomicU64,
+    /// Those of them no silence stands in for: the gap was too long.
+    pub left_out: AtomicU64,
     /// Set when the stream reports an error (device unplugged, driver reset ...).
     pub stream_failed: AtomicBool,
     pub stream_error: Mutex<Option<String>>,
@@ -280,6 +282,7 @@ pub struct CaptureHealth {
 impl CaptureHealth {
     pub fn reset(&self) {
         self.dropped_samples.store(0, Ordering::Relaxed);
+        self.left_out.store(0, Ordering::Relaxed);
         self.stream_failed.store(false, Ordering::Relaxed);
         self.frames_captured.store(0, Ordering::Relaxed);
         self.last_buffer_frames.store(0, Ordering::Relaxed);

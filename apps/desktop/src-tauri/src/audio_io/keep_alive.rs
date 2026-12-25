@@ -17,6 +17,8 @@ pub(crate) const WATCH_EVERY: Duration = Duration::from_millis(100);
 const QUIET_LOOKS: u32 = 8;
 /// The same when the sound system has reported an error as well.
 const FAILED_LOOKS: u32 = 2;
+/// Looks with sound after an error until it counts as a hiccup.
+const GOOD_LOOKS: u32 = 3;
 /// Looks between further attempts.
 const RETRY_LOOKS: u32 = 10;
 
@@ -64,6 +66,27 @@ impl StallWatch {
         } else {
             Look::Stopped
         }
+    }
+}
+
+/// Notices that the sound goes on although an error was reported.
+#[derive(Default)]
+struct Hiccup {
+    good: u32,
+}
+
+impl Hiccup {
+    fn is_over(&mut self, look: Look, failed: bool, restarted: bool) -> bool {
+        match look {
+            Look::Running if failed => self.good += 1,
+            Look::Waiting => {}
+            _ => self.good = 0,
+        }
+        let over = self.good > 0 && (restarted || self.good >= GOOD_LOOKS);
+        if over {
+            self.good = 0;
+        }
+        over
     }
 }
 
@@ -220,12 +243,11 @@ pub(super) fn keep_alive(
     let mut known = Comeback::new(id, true, need, &dev);
     let (mut stream, mut dev) = (Some(stream), Some(dev));
     let (mut watch, mut restarted) = (StallWatch::default(), false);
+    let mut hiccup = Hiccup::default();
     while stop.recv_timeout(WATCH_EVERY) == Err(RecvTimeoutError::Timeout) {
-        let look = watch.look(
-            health.frames_captured.load(Ordering::Relaxed),
-            health.stream_failed.load(Ordering::Relaxed),
-        );
-        if look == Look::Running && restarted {
+        let failed = health.stream_failed.load(Ordering::Relaxed);
+        let look = watch.look(health.frames_captured.load(Ordering::Relaxed), failed);
+        if hiccup.is_over(look, failed, restarted) {
             restarted = false;
             health.clear_stream_error();
         }
@@ -284,6 +306,18 @@ mod tests {
         assert_eq!(w.look(21, false), Look::Running, "it came back");
         let looks = [w.look(21, true), w.look(21, true), w.look(22, true)];
         assert_eq!(looks, [Look::Waiting, Look::Stopped, Look::Running]);
+    }
+
+    #[test]
+    fn an_error_that_did_not_stop_the_sound_is_over_soon() {
+        let mut h = Hiccup::default();
+        let mut on = |look, failed| h.is_over(look, failed, false);
+        assert!(!on(Look::Running, false), "nothing was wrong");
+        let looks = [Look::Running, Look::Waiting, Look::Running, Look::Running];
+        assert_eq!(looks.map(|l| on(l, true)), [false, false, false, true]);
+        assert!(!on(Look::Running, true) && !on(Look::Running, true));
+        assert!(!on(Look::Stopped, true) && !on(Look::Running, true), "gone");
+        assert!(h.is_over(Look::Running, true, true), "started again");
     }
 
     trait Positions {

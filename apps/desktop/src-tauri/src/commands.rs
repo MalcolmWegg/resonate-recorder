@@ -245,6 +245,9 @@ pub(crate) async fn reopen_audio_device(
             Err(guard.audio.device_status_tuple())
         } else {
             let sr = sample_rate.unwrap_or(guard.state.sample_rate);
+            // The tape is laid out for this input. It gets nothing of the next one before it is
+            // started for that.
+            guard.audio.set_always_rec_sink(None);
             Ok(guard.audio.prepare_open(&input_id, &output_id, sr))
         }
     };
@@ -525,6 +528,11 @@ pub fn set_always_record_config(
     engine: State<'_, SharedEngine>,
     config: crate::always_record_bridge::AlwaysRecordConfigDto,
 ) -> Result<crate::always_record_bridge::AlwaysRecordStatusDto, String> {
+    if config.enabled && !config.target_dir.trim().is_empty() {
+        // Said at once if it cannot be, and before the engine is locked.
+        std::fs::create_dir_all(crate::always_record_bridge::tape_folder(&config))
+            .map_err(|e| format!("create _AlwaysRecord dir: {e}"))?;
+    }
     let mut guard = lock_engine(&engine)?;
     let (src_ch, sr) = if guard.audio.live_active {
         (
@@ -547,12 +555,13 @@ pub fn set_always_record_config(
     drop(guard);
     // Running again after a restart, without anybody having to think of it.
     crate::app_settings::update(|s| s.always_record = Some(cfg))?;
-    Ok(status)
+    Ok(status.measured())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn get_always_record_status(
     engine: State<'_, SharedEngine>,
 ) -> Result<crate::always_record_bridge::AlwaysRecordStatusDto, String> {
-    Ok(lock_engine(&engine)?.always_record.status())
+    let status = lock_engine(&engine)?.always_record.status();
+    Ok(status.measured())
 }

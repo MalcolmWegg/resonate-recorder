@@ -182,12 +182,7 @@ impl AlwaysRecordEngine {
             return Ok(None);
         }
 
-        let ar_dir = PathBuf::from(self.config.target_dir.trim()).join("_AlwaysRecord");
-        if let Err(e) = fs::create_dir_all(&ar_dir) {
-            let e = format!("create _AlwaysRecord dir: {e}");
-            say(&self.fault, Some(e.clone()));
-            return Err(e);
-        }
+        let ar_dir = tape_folder(&self.config);
 
         self.layout = self.resolve_layout(state);
         let (selected_ch, sources): (Vec<usize>, Vec<Option<usize>>) =
@@ -237,22 +232,25 @@ impl AlwaysRecordEngine {
         if let Ok(mut m) = status_msg.lock() {
             m.clone_from(&armed);
         }
-        // Report the real state immediately instead of "ARMED" until the first block arrives.
-        if let Ok(space) = query_disk_space(&ar_dir) {
-            let free_gb = space.0 as f64 / (1024.0 * 1024.0 * 1024.0);
-            if free_gb < min_free_gb {
-                if let Ok(mut p) = paused_flag.lock() {
-                    *p = true;
-                }
-                if let Ok(mut m) = status_msg.lock() {
-                    *m = format!(
-                        "PAUSED — Drive free space {free_gb:.1} GB < {min_free_gb:.0} GB safety floor (protects the take drive)"
-                    );
+        // The engine is locked here, and a drive that hangs must not hold up REC and STOP.
+        std::thread::spawn(move || {
+            if let Err(e) = fs::create_dir_all(&ar_dir) {
+                say(&fault, Some(format!("create _AlwaysRecord dir: {e}")));
+            }
+            // Report the real state immediately instead of "ARMED" until the first block arrives.
+            if let Ok(space) = query_disk_space(&ar_dir) {
+                let free_gb = space.0 as f64 / (1024.0 * 1024.0 * 1024.0);
+                if free_gb < min_free_gb {
+                    if let Ok(mut p) = paused_flag.lock() {
+                        *p = true;
+                    }
+                    if let Ok(mut m) = status_msg.lock() {
+                        *m = format!(
+                            "PAUSED — Drive free space {free_gb:.1} GB < {min_free_gb:.0} GB safety floor (protects the take drive)"
+                        );
+                    }
                 }
             }
-        }
-
-        std::thread::spawn(move || {
             let mut writer: Option<BwfWriter> = None;
             let mut seg_frames: u64 = 0;
             let seg_limit_frames = SEGMENT_SECS * u64::from(sr);
@@ -367,16 +365,15 @@ impl AlwaysRecordEngine {
         Ok(Some(audio_tx))
     }
 
+    /// Everything but what is in the folder: see [`AlwaysRecordStatusDto::measured`].
     pub fn status(&self) -> AlwaysRecordStatusDto {
-        let ar_dir = PathBuf::from(self.config.target_dir.trim()).join("_AlwaysRecord");
-        let (used_bytes, count) = measure_segments(&ar_dir);
         let fault = self.fault();
         AlwaysRecordStatusDto {
             active: self.config.enabled && self.stop_tx.is_some() && fault.is_none(),
             target_dir: self.config.target_dir.clone(),
-            used_gb: used_bytes as f64 / (1024.0 * 1024.0 * 1024.0),
+            used_gb: 0.0,
             max_gb: self.config.max_gb,
-            segment_count: count,
+            segment_count: 0,
             paused_low_space: self.paused_low_space.lock().map(|g| *g).unwrap_or(false),
             status_message: match fault {
                 Some(e) => format!("NOT RECORDING: {e}"),
@@ -388,6 +385,24 @@ impl AlwaysRecordEngine {
             },
         }
     }
+}
+
+impl AlwaysRecordStatusDto {
+    /// Reads the folder, so not while the engine is locked.
+    pub fn measured(mut self) -> Self {
+        let folder = Path::new(self.target_dir.trim()).join(TAPE);
+        let (bytes, count) = measure_segments(&folder);
+        self.used_gb = bytes as f64 / (1024.0 * 1024.0 * 1024.0);
+        self.segment_count = count;
+        self
+    }
+}
+
+const TAPE: &str = "_AlwaysRecord";
+
+/// Where the tape of these settings lies.
+pub fn tape_folder(cfg: &AlwaysRecordConfigDto) -> PathBuf {
+    Path::new(cfg.target_dir.trim()).join(TAPE)
 }
 
 fn open_next_segment(

@@ -51,11 +51,11 @@ pub async fn install_live_follow() -> Result<LiveFollowPackStatus, String> {
         .map_err(|e| e.to_string())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn remove_live_follow(lf: State<'_, LiveFollowState>) -> Result<bool, String> {
-    if let Ok(mut g) = lf.0.lock() {
-        g.take();
-    }
+    // Waited for without the lock: REC asks for it too, on the window's thread.
+    let listener = lf.0.lock().ok().and_then(|mut g| g.take());
+    drop(listener);
     remove_live_follow_pack(&models_dir()).map_err(|e| e.to_string())
 }
 
@@ -83,8 +83,9 @@ pub fn start_live_follow(
     let mut g =
         lf.0.lock()
             .map_err(|_| "live follow state poisoned".to_owned())?;
-    g.take();
+    let before = g.take();
     *g = Some(LiveFollowWorker::start(
+        before,
         Arc::clone(&engine.0),
         scene,
         lines,
@@ -106,8 +107,10 @@ pub fn live_follow_new_take(lf: State<'_, LiveFollowState>) -> Result<(), String
 
 #[tauri::command]
 pub fn stop_live_follow(lf: State<'_, LiveFollowState>) -> Result<(), String> {
-    if let Ok(mut g) = lf.0.lock() {
-        g.take();
+    if let Ok(g) = lf.0.lock() {
+        if let Some(w) = g.as_ref() {
+            w.stop();
+        }
     }
     Ok(())
 }

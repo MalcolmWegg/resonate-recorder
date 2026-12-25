@@ -4,11 +4,11 @@
 use std::net::{IpAddr, UdpSocket};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use crossbeam_channel::unbounded;
+use crossbeam_channel::{unbounded, Receiver};
 use rr_control::{
-    BindMode, CompanionSidesSync, ControlStatus, HttpControlServer, HttpServerConfig,
+    BindMode, CompanionSidesSync, ControlEvent, ControlStatus, HttpControlServer, HttpServerConfig,
 };
 use serde::Serialize;
 use tauri::State;
@@ -18,6 +18,8 @@ use crate::control_playback_bridge::build_control_status;
 use crate::engine_bridge::DesktopEngine;
 
 pub const COMPANION_PORT: u16 = 8787;
+/// How often the phones are told the state.
+const TELL_EVERY: Duration = Duration::from_millis(200);
 
 #[derive(Debug, Clone, Serialize, Default)]
 #[serde(rename_all = "camelCase")]
@@ -114,15 +116,12 @@ fn start_with_pin(
     let worker = std::thread::spawn(move || {
         let mut relay = crate::companion_sides::SidesRelay::default();
         while !stop.load(Ordering::SeqCst) {
-            while let Ok(ev) = rx.try_recv() {
-                SharedEngine::act(&engine, ev.action);
-            }
             send_status(&engine, |status| {
                 let _ = server.update_status(status);
             });
             let desktop = sides.lock().ok().and_then(|s| s.clone());
             crate::companion_sides::relay_step(&mut relay, desktop, &server);
-            std::thread::sleep(Duration::from_millis(200));
+            act_until(Instant::now() + TELL_EVERY, &rx, &engine);
         }
         server.shutdown();
     });
@@ -130,6 +129,13 @@ fn start_with_pin(
         g.worker = Some(worker);
     }
     Ok(info)
+}
+
+/// REC and STOP from a phone act when they come, not at the next round.
+fn act_until(end: Instant, rx: &Receiver<ControlEvent>, engine: &Arc<Mutex<DesktopEngine>>) {
+    while let Ok(ev) = rx.recv_deadline(end) {
+        SharedEngine::act(engine, ev.action);
+    }
 }
 
 /// Hand the present state to `send`. The engine is free again while it is sent: a phone that
@@ -225,5 +231,26 @@ mod tests {
         let mut free = false;
         send_status(&engine, |_| free = engine.try_lock().is_ok());
         assert!(free, "a phone that does not read would freeze the recorder");
+    }
+
+    #[test]
+    fn a_command_does_not_wait_for_the_next_round() {
+        let engine = Arc::new(Mutex::new(DesktopEngine::new()));
+        let (tx, rx) = unbounded();
+        let there = Arc::clone(&engine);
+        std::thread::spawn(move || act_until(Instant::now() + Duration::from_secs(5), &rx, &there));
+        std::thread::sleep(Duration::from_millis(50)); // It waits already.
+        let patch = rr_control::MetadataPatch {
+            scene: Some("77".into()),
+            ..Default::default()
+        };
+        let action = rr_control::ControlAction::UpdateMetadata(patch);
+        let event = ControlEvent::now(rr_control::ControlSource::HttpApi, action);
+        tx.send(event).expect("sent");
+        let began = Instant::now();
+        while engine.lock().expect("engine").state.scene != "77" {
+            assert!(began.elapsed() < Duration::from_secs(2), "it waits");
+            std::thread::sleep(Duration::from_millis(5));
+        }
     }
 }

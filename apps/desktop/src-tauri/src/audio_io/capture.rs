@@ -322,6 +322,7 @@ impl WorkerSinks {
     /// Silence standing in for lost audio. Headphones never waited for it, so they skip it.
     fn fill(&mut self, live_dsp: &LiveDspTap, samples: u64, ch: usize, sr: u32) {
         if samples > MAX_FILL_SECS * u64::from(sr) * ch as u64 {
+            self.health.left_out.fetch_add(samples, Ordering::Relaxed);
             return;
         }
         let block = vec![0.0; ch * 4096];

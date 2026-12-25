@@ -1,7 +1,7 @@
 //! Rescue of a missed take, also behind the Time-Machine button. The sound is copied without
 //! the engine lock: it can be gigabytes, and REC, STOP, meters and timecode must not wait.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use tauri::State;
@@ -12,7 +12,7 @@ use crate::always_record_rescue::{
 use crate::commands::SharedEngine;
 use crate::engine_bridge::DesktopEngine;
 use crate::persistence_bridge::persist_take_and_manifest;
-use crate::types::TakeDto;
+use crate::types::{FullStateDto, TakeDto};
 
 /// Seconds the live RAM ring can hold.
 const RAM_SECS: u32 = 60;
@@ -64,15 +64,27 @@ pub fn run(shared: &Mutex<DesktopEngine>, ask: &Ask) -> Result<TakeDto, String> 
     };
 
     let mut g = lock()?;
+    list(&mut g, &take, state, &folder);
+    Ok(take)
+}
+
+fn list(g: &mut DesktopEngine, take: &TakeDto, mut then: FullStateDto, folder: &Path) {
+    if Path::new(&g.recorder_primary_dir()) != folder {
+        // Another folder was chosen meanwhile. The take belongs to the show it was written into.
+        if then.take == take.take && then.scene == take.scene {
+            then.take = then.take.saturating_add(1);
+        }
+        persist_take_and_manifest(take, &then, folder);
+        return;
+    }
     // The rescued take used this number, so the next roll must not. A take that is rolling has
     // the number already and counts on by itself when it stops.
     if !g.is_recording() && g.state.take == take.take && g.state.scene == take.scene {
         g.state.take = g.state.take.saturating_add(1);
     }
-    persist_take_and_manifest(&take, &g.state, &folder);
+    persist_take_and_manifest(take, &g.state, folder);
     g.state.takes.insert(0, take.clone());
     g.bump_state_rev();
-    Ok(take)
 }
 
 async fn in_background(shared: Arc<Mutex<DesktopEngine>>, ask: Ask) -> Result<TakeDto, String> {
@@ -103,6 +115,28 @@ pub async fn rescue_missed_take_by_tc(
 mod tests {
     use super::*;
     use rr_bwf::{BextChunk, BwfWriter, IxmlMetadata, SampleFormat, WavFormat, WriterConfig};
+
+    #[test]
+    fn a_rescue_that_ends_in_another_folder_stays_with_its_show() {
+        let base = std::env::temp_dir().join(format!("rr-rescue-moved-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (old, new) = (base.join("old"), base.join("new"));
+        let mut e = DesktopEngine::new();
+        let folder = |p: &Path| p.display().to_string();
+        e.set_storage_paths(folder(&old), None).expect("old");
+        (e.state.scene, e.state.take) = ("12".into(), 5);
+        let then = e.state.clone();
+        e.set_storage_paths(folder(&new), None).expect("new");
+        e.state.scene = "99".into();
+        let mut take = crate::seed::test_take();
+        (take.scene, take.take) = ("12".into(), 5);
+        list(&mut e, &take, then, &old);
+        assert!(e.state.takes.is_empty(), "it is not in this show");
+        e.set_storage_paths(folder(&old), None).expect("back");
+        let s = &e.state;
+        assert_eq!((s.scene.as_str(), s.take, s.takes.len()), ("12", 6, 1));
+        let _ = std::fs::remove_dir_all(&base);
+    }
 
     #[test]
     fn a_rescue_while_rolling_leaves_the_rolling_take_its_number() {

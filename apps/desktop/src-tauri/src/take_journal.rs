@@ -15,12 +15,12 @@ use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use rr_bwf::{needs_recovery, read_metadata, recover_file, RecoveryOptions};
 
 use crate::engine_bridge::DesktopEngine;
-use crate::persistence_bridge::{persist_take_and_manifest, save_later};
+use crate::persistence_bridge::{load_session_from_disk, persist_take_and_manifest, save_later};
 use crate::recorder_bridge::same_folder;
 use crate::tc_clock::{format_duration_hms, local_date_time_strings, local_utc_offset_secs};
 use crate::types::TakeDto;
@@ -28,6 +28,7 @@ use crate::types::TakeDto;
 pub const JOURNAL_FILE: &str = "take-in-progress.json";
 pub const BANNER_TAKE_RECOVERED: &str = "TAKE_RECOVERED";
 pub const BANNER_FOLDER: &str = "REC_FOLDER";
+pub const BANNER_TAKE_LIST: &str = "TAKE_LIST";
 
 /// Takes that can wait for the log at once. The next one is told it has no description.
 const JOURNAL_FILES: usize = 20;
@@ -335,6 +336,19 @@ impl DesktopEngine {
             .unwrap_or(0);
         self.last_take_seq = self.last_take_seq.max(last) + 1;
         format!("tk-{:04}", self.last_take_seq)
+    }
+
+    /// Scene, take, roll and take list of the show in `folder`.
+    pub(crate) fn read_show(&mut self, folder: &Path) {
+        self.clear_banner(BANNER_TAKE_LIST);
+        if let Err(e) = load_session_from_disk(&mut self.state, folder) {
+            self.push_banner("CRITICAL", BANNER_TAKE_LIST, &e);
+            // The IDs in there are not known. A new take must not get one of them: it would be
+            // written over that take as soon as the list can be read again.
+            let now = SystemTime::now().duration_since(UNIX_EPOCH);
+            let far = now.map_or(1_000_000, |d| d.as_secs());
+            self.last_take_seq = self.last_take_seq.max(far);
+        }
     }
 
     /// Start in the recording folders of the last session. A drive that is not connected is

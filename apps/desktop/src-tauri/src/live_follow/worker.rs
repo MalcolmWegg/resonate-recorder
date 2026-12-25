@@ -188,7 +188,10 @@ impl Ctx {
 }
 
 impl LiveFollowWorker {
+    /// `before` ends first. It may be loading its model for seconds, so this is not waited for
+    /// here, on the thread of the window.
     pub fn start(
+        before: Option<Self>,
         shared: Arc<Mutex<DesktopEngine>>,
         scene: String,
         lines: Vec<ScriptLine>,
@@ -203,13 +206,21 @@ impl LiveFollowWorker {
         let ctx = Ctx { shared, scene };
         let join = std::thread::Builder::new()
             .name("rr-live-follow".into())
-            .spawn(move || run(ctx, lines, pack, flags))
+            .spawn(move || {
+                drop(before);
+                run(ctx, lines, pack, flags);
+            })
             .ok();
         Self {
             stop,
             new_take,
             join,
         }
+    }
+
+    /// It ends as soon as it can. Nobody waits for it.
+    pub fn stop(&self) {
+        self.stop.store(true, Ordering::Relaxed);
     }
 
     /// A take started: forget the position (a pickup or "back to one" may start anywhere)
@@ -362,6 +373,29 @@ fn run(ctx: Ctx, lines: Vec<ScriptLine>, pack: LiveFollowPackStatus, flags: Flag
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_window_does_not_wait_for_a_listener_that_is_loading() {
+        let ended = Arc::new(AtomicBool::new(false));
+        let done = Arc::clone(&ended);
+        let loading = LiveFollowWorker {
+            stop: Arc::default(),
+            new_take: Arc::default(),
+            join: Some(std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_secs(1));
+                done.store(true, Ordering::Relaxed);
+            })),
+        };
+        let engine = Arc::new(Mutex::new(DesktopEngine::new()));
+        let nowhere = std::env::temp_dir().join("rr-no-live-follow-here");
+        let pack = rr_storage::live_follow_pack_status(&nowhere);
+        let began = std::time::Instant::now();
+        let next = LiveFollowWorker::start(Some(loading), engine, "1".into(), Vec::new(), pack);
+        next.stop();
+        assert!(began.elapsed() < Duration::from_millis(500), "it hangs");
+        drop(next);
+        assert!(ended.load(Ordering::Relaxed), "two at the same time");
+    }
 
     #[test]
     fn mixdown_sums_selected_inputs_with_gain() {

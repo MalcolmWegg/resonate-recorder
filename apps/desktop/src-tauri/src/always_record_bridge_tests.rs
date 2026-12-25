@@ -37,8 +37,12 @@ fn a_tape_that_cannot_write_does_not_say_it_is_running() {
         .expect("sink");
     assert!(ar.status().active);
     // The drive goes: a plain file is where the folder was.
-    fs::remove_dir_all(dir.join("_AlwaysRecord")).expect("rm");
-    fs::write(dir.join("_AlwaysRecord"), b"x").expect("file");
+    let tape = dir.join("_AlwaysRecord");
+    while !tape.is_dir() {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    fs::remove_dir_all(&tape).expect("rm");
+    fs::write(&tape, b"x").expect("file");
     for n in 0..100 {
         let _ = tx.try_send(ArChunk {
             abs_frame: n * 480,
