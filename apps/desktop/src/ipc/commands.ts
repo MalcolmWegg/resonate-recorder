@@ -43,27 +43,20 @@ export const cmdExportReport = (format: ReportFormat, roll: string) =>
   invokeBridge<ReportExportResult>('export_report', { format: format.toLowerCase(), roll });
 export const cmdRunPreflight = () => invokeBridge<PreflightReport>('run_preflight_audit');
 
-export const cmdGetRuntimeEnv = (projectDir?: string, strictNda?: boolean) =>
-  invokeBridge<RuntimeEnvInfo>('get_runtime_env', { projectDir, strictNda });
+export const cmdGetRuntimeEnv = () => invokeBridge<RuntimeEnvInfo>('get_runtime_env');
 export const cmdCheckForUpdates = (enabled: boolean, endpointUrl?: string) =>
   invokeBridge<UpdateStatusInfo>('check_for_updates', { enabled, endpointUrl });
 export const cmdOpenReleasePage = (url: string) => invokeBridge<void>('open_release_page', { url });
 /** Downloads and checks the build `tag`, starts its installer and closes the app. */
 export const cmdInstallUpdate = (tag: string) => invokeBridge<void>('install_update', { tag });
-export const cmdGetWhisperModels = (projectDir?: string, strictNda?: boolean) =>
-  invokeBridge<WhisperModelItem[]>('get_whisper_models', { projectDir, strictNda });
+export const cmdGetWhisperModels = () => invokeBridge<WhisperModelItem[]>('get_whisper_models');
 export const cmdInstallWhisperModel = (payload: {
   modelId: string;
   customUrl?: string;
   expectedSha256?: string;
-  projectDir?: string;
-  strictNda?: boolean;
 }) => invokeBridge<WhisperModelItem>('install_whisper_model', payload);
-export const cmdDeleteWhisperModel = (
-  modelId: string,
-  projectDir?: string,
-  strictNda?: boolean,
-) => invokeBridge<boolean>('delete_whisper_model', { modelId, projectDir, strictNda });
+export const cmdDeleteWhisperModel = (modelId: string) =>
+  invokeBridge<boolean>('delete_whisper_model', { modelId });
 
 export const cmdListAudioDevices = () => invokeBridge<AudioDeviceList>('list_audio_devices');
 export const cmdSelectAudioDevice = (inputId: string, outputId: string) =>

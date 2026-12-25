@@ -13,6 +13,7 @@ import { useStartupStore } from '../stores/startupStore';
 import { isTauriRuntime } from './daemonClient';
 import type { FullStateSnapshot, MeterFrame } from './types';
 import { useDiagnosticsStore } from '../stores/diagnosticsStore';
+import { followShow } from '../stores/kept';
 import { useMonitorStore } from '../stores/monitorStore';
 import { useOutputMatrixStore } from '../stores/outputMatrixStore';
 import { useSlateStore } from '../stores/slateStore';
@@ -63,6 +64,7 @@ export function reportBackendError(message: string, code = SYNC_ERROR_CODE): voi
 
 /** Apply a backend snapshot to every store (without echoing changes back). */
 export function applySnapshot(snap: FullStateSnapshot): void {
+  followShow(snap.showRev);
   applying = true;
   try {
     useSlateStore.setState({

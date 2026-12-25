@@ -16,7 +16,11 @@ Designed around the **30-Second First Roll** rule: launch on a fresh Windows car
 ### Option B — Zero-Install Portable USB Edition (`-win64-portable.zip`)
 1. Extract `ResonateRecorder-v<ver>-win64-portable.zip` directly onto a fast USB-C SSD or cart thumb drive.
 2. **Keep `portable.flag` beside `ResonateRecorder.exe`.** All settings, profiles, cache, and offline Whisper models stay strictly inside `./resonate-data/` with **zero writes to Windows AppData or Registry**.
-3. For studio-confidential shoots: Sides, scripts and transcripts are always stored with the recordings (`.resonate/` and next to each take), never on the computer. Settings, track names and speech models do stay on the computer (or in `./resonate-data/` in the portable edition); **Strict Studio NDA Mode (Q54)** cannot move those yet.
+3. For studio-confidential shoots: Sides, scripts and transcripts are always stored with the recordings (`.resonate/` and next to each take), never on the computer. Track names, patch, cue points, pen marks and name templates are kept on the computer (or in `./resonate-data/` in the portable edition).
+   - **STRICT NDA MODE** (Settings, SYSTEM & MODELS) moves these to `.resonate/config/` on the recording drive, with a copy on the backup, and takes them off the computer. Restart the app once after you turn it on: the open windows still have traces, the next start removes them.
+   - On the computer stay the names of the recording folders, the interface, the timecode mode and the speech models. A deleted file can be recoverable with special tools: turn the mode on before you type the first name.
+   - Each drive brings its own show: when you pick its folder, its track names and patch are loaded. An empty drive takes over the names that are on the cart now.
+   - Drive not connected at the start: the app says so and starts with default names. Nothing on the drive is overwritten. Connect it and start again, or pick its folder.
 
 ---
 

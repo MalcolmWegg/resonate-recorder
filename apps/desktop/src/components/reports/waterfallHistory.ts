@@ -1,3 +1,4 @@
+import { keep, readKept } from '../../stores/kept';
 import { FLOOR_DB } from './spectrumRenderer';
 
 /** How much time the waterfall shows from top to bottom. */
@@ -14,20 +15,12 @@ export const DEFAULT_SPAN_SECS = 15;
 const SPAN_KEY = 'rr.waterfallSpanSecs';
 
 export function loadSpan(): number {
-  try {
-    const saved = Number(window.localStorage?.getItem(SPAN_KEY));
-    return WATERFALL_SPANS.some((s) => s.secs === saved) ? saved : DEFAULT_SPAN_SECS;
-  } catch {
-    return DEFAULT_SPAN_SECS;
-  }
+  const saved = Number(readKept(SPAN_KEY));
+  return WATERFALL_SPANS.some((s) => s.secs === saved) ? saved : DEFAULT_SPAN_SECS;
 }
 
 export function saveSpan(secs: number): void {
-  try {
-    window.localStorage?.setItem(SPAN_KEY, String(secs));
-  } catch {
-    // A setting that cannot be kept still works until the app closes.
-  }
+  keep(SPAN_KEY, String(secs));
 }
 
 /** At most this many samples a second, whatever the refresh rate of the screen. */

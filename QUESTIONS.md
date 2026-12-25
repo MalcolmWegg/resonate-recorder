@@ -73,13 +73,13 @@ When Malcolm answers a question, change `[OPEN]` to `[ANSWERED]`, record the dec
   2. Say what it should do and it comes back.
 - **Temporary Action Taken:** The key is gone.
 
-### [OPEN] Q-20261223-08 — Strict NDA mode (Q54)
+### [ANSWERED] Q-20261223-08 — Strict NDA mode (Q54)
 - **Milestone / Crate:** Hardening (`apps/desktop`, settings)
 - **Context:** Sides and transcripts are always stored with the recordings. Settings, track names and speech models stay on the computer, and the key cannot move them: it goes back to OFF.
 - **Options:**
   1. **(Recommended)** Make it move settings and track names to the recording drive; models hold nothing confidential and may stay.
   2. Move everything, models too (about 150 MB for each drive).
-- **Temporary Action Taken:** The text beside the key says what is and is not kept with the recordings.
+- **Answer (2026-12-24, work queue):** Option 1. Built. Folder names, interface, timecode mode and speech models stay on the computer.
 
 ### [ANSWERED] Q-20261223-09 — SAFE EJECT, `.mhl`, reports at NEW ROLL, DIT Wrap Pack
 - **Milestone / Crate:** Hardening (`apps/desktop`, reports)

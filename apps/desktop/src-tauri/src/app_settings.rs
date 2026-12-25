@@ -3,14 +3,17 @@
 //! Stored as `desktop-settings.json` in the runtime config dir (next to the app in portable
 //! mode, per-user AppData otherwise).
 
-use std::fs;
-use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use serde::{Deserialize, Serialize};
 
+use crate::safe_file::{self, older};
+use crate::show_settings;
 use crate::tc_settings::TcSettings;
+
+/// Something is wrong with the settings since the start.
+pub const BANNER: &str = "SETTINGS";
 
 const SETTINGS_FILE: &str = "desktop-settings.json";
 /// Serialises load-modify-save (the timecode clock saves from its own thread).
@@ -40,27 +43,23 @@ pub struct AppSettings {
     pub tc: TcSettings,
     /// Recorder and windows as two programs (`two_programs`), from the next start on.
     pub separate_recorder: bool,
+    /// The cart is kept on the recording drive instead of here (`show_settings`).
+    pub strict_nda: bool,
 }
 
-fn settings_path() -> PathBuf {
+fn read(path: &Path) -> Option<AppSettings> {
+    safe_file::read(path)
+}
+
+pub fn settings_path() -> PathBuf {
     rr_storage::resolve_current_exe_paths(None, false)
         .config_dir
         .join(SETTINGS_FILE)
 }
 
-fn read(path: &Path) -> Option<AppSettings> {
-    serde_json::from_str(&fs::read_to_string(path).ok()?).ok()
-}
-
-/// The settings as they were one save earlier.
-fn older(path: &Path) -> PathBuf {
-    path.with_extension("json.bak")
-}
-
+/// The settings file as it is on this computer. In STRICT NDA mode it has no cart.
 pub fn load_from(path: &Path) -> AppSettings {
-    read(path)
-        .or_else(|| read(&older(path)))
-        .unwrap_or_default()
+    safe_file::read_either(path).unwrap_or_default()
 }
 
 /// What to tell the operator when the settings could not be read. `None` = all is well.
@@ -69,65 +68,68 @@ fn problem_with(path: &Path) -> Option<&'static str> {
         None
     } else if read(&older(path)).is_some() {
         Some("SETTINGS FILE DAMAGED — the copy from one save earlier is used. Check folders and tracks before you roll")
-    } else if path.exists() || older(path).exists() {
+    } else if safe_file::is_there(path) {
         Some("SETTINGS FILE DAMAGED — default folder, no backup, no interface. Set them again before you roll")
     } else {
         None
     }
 }
 
-pub fn problem() -> Option<&'static str> {
-    problem_with(&settings_path())
+pub fn problem() -> Option<String> {
+    let own = problem_with(&settings_path()).map(str::to_owned);
+    own.or_else(show_settings::problem)
 }
 
 /// Put the good copy in the place of a damaged file, so that there are two again.
 fn mend_at(path: &Path) {
     if let (None, Some(good)) = (read(path), read(&older(path))) {
-        let _ = save_to(path, &good);
+        let _ = safe_file::save(path, &good);
     }
 }
 
 /// At the start, after [`problem`] was asked for.
 pub fn mend() {
-    let _guard = UPDATE_LOCK.lock();
+    let _guard = lock();
     mend_at(&settings_path());
 }
 
-/// Write to a temp file, then rename. The old file stays as a second copy.
-pub fn save_to(path: &Path, settings: &AppSettings) -> Result<(), String> {
-    if let Some(dir) = path.parent() {
-        fs::create_dir_all(dir).map_err(|e| format!("create settings dir: {e}"))?;
-    }
-    let json =
-        serde_json::to_string_pretty(settings).map_err(|e| format!("encode settings: {e}"))?;
-    let tmp = path.with_extension("json.tmp");
-    let mut file = fs::File::create(&tmp).map_err(|e| format!("write settings: {e}"))?;
-    // Without the sync a power cut can leave an empty file behind.
-    file.write_all(json.as_bytes())
-        .and_then(|()| file.sync_all())
-        .map_err(|e| format!("write settings: {e}"))?;
-    drop(file);
-    if read(path).is_some() {
-        fs::rename(path, older(path)).map_err(|e| format!("keep old settings: {e}"))?;
-    }
-    fs::rename(&tmp, path).map_err(|e| format!("save settings: {e}"))
-}
-
 pub fn save_error() -> Option<String> {
-    SAVE_ERROR.lock().ok()?.clone()
+    let own = SAVE_ERROR.lock().ok().and_then(|e| e.clone());
+    own.or_else(show_settings::error)
 }
 
+/// Nobody else changes the settings while this is held.
+pub fn lock() -> MutexGuard<'static, ()> {
+    UPDATE_LOCK.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Is the cart kept on the recording drive (`show_settings`)?
+pub fn strict_nda() -> bool {
+    load_from(&settings_path()).strict_nda
+}
+
+/// All settings, wherever they are kept.
 pub fn load() -> AppSettings {
-    load_from(&settings_path())
+    let mut s = load_from(&settings_path());
+    if s.strict_nda {
+        s.cart = show_settings::cart();
+    }
+    s
 }
 
-/// Load, modify and save the settings file.
+/// Load, modify and save the settings.
 pub fn update(f: impl FnOnce(&mut AppSettings)) -> Result<(), String> {
-    let _guard = UPDATE_LOCK.lock();
+    let _guard = lock();
     let path = settings_path();
-    let mut s = load_from(&path);
+    let mut s = load();
     f(&mut s);
-    let res = save_to(&path, &s);
+    if s.strict_nda {
+        show_settings::keep_cart(s.cart.take());
+        if read(&path).as_ref() == Some(&s) {
+            return Ok(());
+        }
+    }
+    let res = safe_file::save(&path, &s);
     if let Ok(mut e) = SAVE_ERROR.lock() {
         *e = res.as_ref().err().cloned();
     }
@@ -137,6 +139,8 @@ pub fn update(f: impl FnOnce(&mut AppSettings)) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::safe_file::save as save_to;
+    use std::fs;
 
     #[test]
     fn a_file_cut_off_by_a_power_cut_does_not_reset_the_cart() {
@@ -206,6 +210,7 @@ mod tests {
                 ..TcSettings::default()
             },
             separate_recorder: true,
+            strict_nda: true,
         };
         assert!(save_to(&path, &s).is_ok());
         assert_eq!(load_from(&path), s);

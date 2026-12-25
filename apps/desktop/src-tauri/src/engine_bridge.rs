@@ -134,6 +134,7 @@ impl DesktopEngine {
                 dpc_peak_us: 0,
                 dpc_p99_us: 0,
                 dpc_severity: "NONE".into(),
+                show_rev: 0,
             },
             audio: {
                 let a = LiveAudioSession::new(64);

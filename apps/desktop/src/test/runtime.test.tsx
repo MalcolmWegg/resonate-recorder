@@ -9,7 +9,6 @@ import { useTransportStore } from '../stores/transportStore';
 describe('Milestone 6 System, Portable Runtime, Updates & Whisper Models UI', () => {
   beforeEach(() => {
     useRuntimeStore.setState({
-      strictNdaMode: false,
       updateCheckEnabled: true,
       busyModelId: null,
       statusMessage: null,
@@ -24,16 +23,15 @@ describe('Milestone 6 System, Portable Runtime, Updates & Whisper Models UI', ()
     });
   });
 
-  it('toggles Strict NDA mode, runs silent update check, and downloads/removes Whisper base.en', async () => {
+  it('locks STRICT NDA without a recorder, runs silent update check, and downloads/removes Whisper base.en', async () => {
     render(<SettingsView />);
 
     fireEvent.click(screen.getByRole('button', { name: /SYSTEM & MODELS/i }));
     expect(screen.getByText(/PORTABLE USB \(portable\.flag\)/i)).toBeInTheDocument();
     expect(screen.getByText(/ZERO TELEMETRY/i)).toBeInTheDocument();
 
-    // Q54 Strict Studio NDA toggle
-    fireEvent.click(screen.getByRole('button', { name: /STRICT NDA MODE: OFF/i }));
-    expect(await screen.findByText(/STRICT STUDIO NDA \(PROJECT ONLY\)/i)).toBeInTheDocument();
+    // Q54: without the recorder nobody could move anything
+    expect(screen.getByRole('button', { name: /STRICT NDA MODE: OFF/i })).toBeDisabled();
 
     // Q27 Silent update check + Air-gapped disable
     fireEvent.click(screen.getByRole('button', { name: 'CHECK FOR UPDATE' }));

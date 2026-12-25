@@ -39,8 +39,11 @@ pub mod report_bridge;
 pub mod rescue_commands;
 mod roll_delivery;
 mod runtime_bridge;
+mod safe_file;
 pub mod screen;
 pub mod seed;
+mod show_commands;
+mod show_settings;
 pub mod sides_session;
 pub mod single_instance;
 mod take_batch;
@@ -99,11 +102,20 @@ fn window_commands(invoke: tauri::ipc::Invoke) -> bool {
     handler(invoke)
 }
 
+/// The windows as set up in `tauri.conf.json`. In STRICT NDA mode they keep nothing.
+fn window_context() -> tauri::Context {
+    let mut context = tauri::generate_context!();
+    for window in &mut context.config_mut().app.windows {
+        window.incognito = show_commands::windows_are_private();
+    }
+    context
+}
+
 /// Launch the app. A program that was started to be the window of a recorder is only that.
 pub fn run() {
     let paths = rr_storage::resolve_current_exe_paths(None, false);
     if two_programs::is_the_window() {
-        runtime_bridge::keep_window_data_with_app(&paths);
+        runtime_bridge::place_window_data(&paths);
         return two_programs::window::run();
     }
     let Some(only_copy) = single_instance::claim(&paths.config_dir) else {
@@ -115,7 +127,7 @@ pub fn run() {
     if two_programs::wanted() {
         return two_programs::recorder::run(core, only_copy);
     }
-    runtime_bridge::keep_window_data_with_app(&paths);
+    runtime_bridge::place_window_data(&paths);
     run_as_one(core, only_copy);
 }
 
@@ -155,7 +167,7 @@ fn run_as_one(core: app_core::Core, only_copy: single_instance::OnlyCopy) {
             }
         });
 
-    match builder.build(tauri::generate_context!()) {
+    match builder.build(window_context()) {
         Ok(app) => app.run(move |_, event| {
             if let tauri::RunEvent::ExitRequested { api, .. } = &event {
                 if web_guard::is_building() {

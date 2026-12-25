@@ -89,6 +89,7 @@ pub async fn open_popout_window(
         .title(&title)
         .inner_size(920.0, 760.0)
         .resizable(true)
+        .incognito(crate::show_commands::windows_are_private())
         // Dropped files go to the page (sides, cues, pads), not to Tauri.
         .disable_drag_drop_handler()
         .build()

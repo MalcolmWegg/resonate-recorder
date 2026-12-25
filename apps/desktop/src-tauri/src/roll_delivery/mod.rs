@@ -18,6 +18,7 @@ pub mod eject;
 mod lists;
 pub mod pack;
 mod platform;
+pub use platform::mount_of;
 #[cfg(test)]
 mod roll_delivery_tests;
 pub mod view;

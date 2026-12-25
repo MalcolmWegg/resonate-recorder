@@ -1,7 +1,7 @@
 //! Tauri v2 runtime environment (Portable / Installed / Strict NDA), silent update check (Q27/Q28),
 //! and offline Whisper model catalog & 1-click downloader (Q53).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use rr_diagnostics::{
     check_for_update, find_installer, InstallerKind, UpdateCheckResult, UpdateConfig,
@@ -82,10 +82,30 @@ impl From<WhisperModelStatus> for WhisperModelDto {
 
 /// Portable: what the window itself remembers (layout, cue points, ink on the sides) goes into
 /// the app's folder too. WebView2 would leave it on the computer. Call it before any window.
-pub fn keep_window_data_with_app(paths: &AppDataPaths) {
-    if let Some(dir) = window_data_dir(paths) {
+/// In STRICT NDA mode what earlier windows have left there goes; the new ones leave nothing.
+pub fn place_window_data(paths: &AppDataPaths) {
+    let own = window_data_dir(paths);
+    if let Some(dir) = &own {
         std::env::set_var("WEBVIEW2_USER_DATA_FOLDER", dir);
     }
+    if crate::show_commands::windows_are_private() {
+        for dir in own.into_iter().chain(left_by_windows(&paths.root_dir)) {
+            // Refused while an older window still ends: then it goes at the next start.
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+}
+
+/// Where the system keeps the windows' data. It is named after the app, next to its own folder.
+fn left_by_windows(root: &Path) -> Vec<PathBuf> {
+    const ID: &str = "ca.resonateproductions.recorder";
+    if cfg!(target_os = "macos") {
+        let home = std::env::var_os("HOME").map(PathBuf::from);
+        let library = home.map(|h| h.join("Library"));
+        let dirs = library.map(|l| [l.join("WebKit").join(ID), l.join("Caches").join(ID)]);
+        return dirs.into_iter().flatten().collect();
+    }
+    root.parent().map(|p| p.join(ID)).into_iter().collect()
 }
 
 /// `None` = leave it to the system: not portable, or a drive that cannot be written. WebView2
@@ -188,20 +208,9 @@ pub fn map_update_result(
     }
 }
 
-fn active_paths(project_dir: Option<String>, strict_nda: Option<bool>) -> AppDataPaths {
-    let proj = project_dir
-        .filter(|s| !s.trim().is_empty())
-        .map(PathBuf::from);
-    resolve_current_exe_paths(proj.as_deref(), strict_nda.unwrap_or(false))
-}
-
 #[tauri::command]
-pub fn get_runtime_env(
-    project_dir: Option<String>,
-    strict_nda: Option<bool>,
-) -> Result<RuntimeEnvDto, String> {
-    let paths = active_paths(project_dir, strict_nda);
-    Ok(build_runtime_env_dto(&paths))
+pub fn get_runtime_env() -> RuntimeEnvDto {
+    build_runtime_env_dto(&resolve_current_exe_paths(None, false))
 }
 
 /// Asks the release page, or `endpoint_url`. Waits for the network.
@@ -260,11 +269,8 @@ pub fn open_release_page(url: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn get_whisper_models(
-    project_dir: Option<String>,
-    strict_nda: Option<bool>,
-) -> Result<Vec<WhisperModelDto>, String> {
-    let paths = active_paths(project_dir, strict_nda);
+pub fn get_whisper_models() -> Result<Vec<WhisperModelDto>, String> {
+    let paths = resolve_current_exe_paths(None, false);
     Ok(list_whisper_models(&paths.models_dir)
         .into_iter()
         .map(WhisperModelDto::from)
@@ -276,10 +282,8 @@ pub async fn install_whisper_model(
     model_id: String,
     custom_url: Option<String>,
     expected_sha256: Option<String>,
-    project_dir: Option<String>,
-    strict_nda: Option<bool>,
 ) -> Result<WhisperModelDto, String> {
-    let paths = active_paths(project_dir, strict_nda);
+    let paths = resolve_current_exe_paths(None, false);
     // Hundreds of megabytes: never on the window's thread.
     tauri::async_runtime::spawn_blocking(move || {
         download_whisper_model(
@@ -296,12 +300,8 @@ pub async fn install_whisper_model(
 }
 
 #[tauri::command]
-pub fn delete_whisper_model(
-    model_id: String,
-    project_dir: Option<String>,
-    strict_nda: Option<bool>,
-) -> Result<bool, String> {
-    let paths = active_paths(project_dir, strict_nda);
+pub fn delete_whisper_model(model_id: String) -> Result<bool, String> {
+    let paths = resolve_current_exe_paths(None, false);
     remove_whisper_model(&paths.models_dir, &model_id).map_err(|e| e.to_string())
 }
 

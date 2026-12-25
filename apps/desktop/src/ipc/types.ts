@@ -138,6 +138,8 @@ export interface FullStateSnapshot extends TcReadout, TcSettingsFields {
   dpcPeakUs: number;
   dpcP99Us: number;
   dpcSeverity: DpcSeverity;
+  /** Another value: the recording drive has brought another show (STRICT NDA). */
+  showRev?: number;
 }
 
 export interface ReportExportResult {
@@ -198,7 +200,7 @@ export interface ResonateProfile {
   meterTap: MeterTap;
 }
 
-export type RuntimeMode = 'portable' | 'installed' | 'strict_nda';
+export type RuntimeMode = 'portable' | 'installed';
 
 export interface RuntimeEnvInfo {
   version: string;

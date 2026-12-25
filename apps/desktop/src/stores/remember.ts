@@ -1,7 +1,9 @@
-/** Small screen settings that are kept on this computer. */
+import { keep, readKept } from './kept';
+
+/** Small screen settings that are kept from one start to the next. */
 export function remembered<T>(key: string, fallback: T): T {
   try {
-    const raw = window.localStorage?.getItem(key);
+    const raw = readKept(key);
     return raw ? (JSON.parse(raw) as T) : fallback;
   } catch {
     return fallback;
@@ -9,9 +11,5 @@ export function remembered<T>(key: string, fallback: T): T {
 }
 
 export function remember(key: string, value: unknown): void {
-  try {
-    window.localStorage?.setItem(key, JSON.stringify(value));
-  } catch {
-    // Storage is full or blocked: the setting still works until the app closes
-  }
+  keep(key, JSON.stringify(value));
 }

@@ -2,22 +2,20 @@ import { useEffect, useState } from 'react';
 import { cmdOpenReleasePage } from '../../ipc/commands';
 import { useRuntimeStore } from '../../stores/runtimeStore';
 import { InstallUpdate } from './InstallUpdate';
+import { StrictNdaKey } from './StrictNdaKey';
 
 const MODE_LABELS: Record<string, string> = {
   portable: 'PORTABLE USB (portable.flag)',
   installed: 'INSTALLED (OS APPDATA)',
-  strict_nda: 'STRICT STUDIO NDA (PROJECT ONLY)',
 };
 
 export function UpdateRuntimeCard() {
   const {
     runtimeEnv,
-    strictNdaMode,
     updateCheckEnabled,
     updateStatus,
     installingUpdate,
     refreshRuntime,
-    toggleStrictNda,
     toggleUpdateCheck,
     runUpdateCheck,
   } = useRuntimeStore();
@@ -54,25 +52,11 @@ export function UpdateRuntimeCard() {
             Data: {runtimeEnv.dataDir}
           </div>
           <div className="text-[11px] text-text-secondary">
-            AppData Footprint: {runtimeEnv.usesAppdata ? 'OS Local AppData' : 'ZERO AppData Writes'}
+            {runtimeEnv.usesAppdata ? 'In your user folder on this computer' : 'Beside the app, nothing in the user folder'}
           </div>
         </div>
 
-        <div className="flex flex-col gap-1.5 items-start md:items-end justify-center">
-          <button
-            type="button"
-            onClick={() => void toggleStrictNda()}
-            className={`hw-key px-3 min-h-[40px] text-[11px] ${
-              strictNdaMode ? 'border-status-warn text-status-warn' : ''
-            }`}
-          >
-            {strictNdaMode ? 'STRICT NDA MODE: ON' : 'STRICT NDA MODE: OFF'}
-          </button>
-          <span className="text-[10px] text-text-secondary">
-            Sides and transcripts are always kept with the recordings. Settings, track names and
-            speech models stay on this computer: this key cannot move them yet.
-          </span>
-        </div>
+        <StrictNdaKey />
       </div>
 
       <div className="flex flex-wrap items-center justify-between gap-2 bg-bg-inset border border-border-soft p-2.5">

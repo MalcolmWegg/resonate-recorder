@@ -1,4 +1,6 @@
-/** Track name templates: two built in, the others saved on this computer. */
+import { remember, remembered } from './remember';
+
+/** Track name templates: two built in, the others saved. */
 const KEY = 'resonate.trackTemplates.v1';
 
 export interface TrackTemplate {
@@ -14,18 +16,11 @@ export function loadTemplates(cartNames: string[]): TrackTemplate[] {
     },
     { name: 'Cart 16ch Full ISO', trackNames: cartNames },
   ];
-  try {
-    const saved = JSON.parse(window.localStorage?.getItem(KEY) ?? '[]') as TrackTemplate[];
-    return [...builtIn.filter((b) => !saved.some((t) => t.name === b.name)), ...saved];
-  } catch {
-    return builtIn;
-  }
+  const saved = remembered<TrackTemplate[]>(KEY, []);
+  if (!Array.isArray(saved)) return builtIn;
+  return [...builtIn.filter((b) => !saved.some((t) => t.name === b.name)), ...saved];
 }
 
 export function persistTemplates(templates: TrackTemplate[]): void {
-  try {
-    window.localStorage?.setItem(KEY, JSON.stringify(templates));
-  } catch {
-    // Storage is full or blocked: the templates still work until the app closes
-  }
+  remember(KEY, templates);
 }

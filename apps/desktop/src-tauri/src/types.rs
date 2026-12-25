@@ -203,6 +203,9 @@ pub struct FullStateDto {
     pub dpc_peak_us: u64,
     pub dpc_p99_us: u64,
     pub dpc_severity: String,
+    /// Another value: the recording drive has brought another show, load the screens again.
+    #[serde(default)]
+    pub show_rev: u32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

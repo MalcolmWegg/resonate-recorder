@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import type { ShowCueItem, TakeEntry } from '../ipc/types';
+import { remember, remembered } from './remember';
 
 /** Cue points of the takes and songs marked last are kept. */
 const MAX_KEPT = 300;
@@ -17,12 +18,8 @@ export const songKey = (c: Pick<ShowCueItem, 'title' | 'durationSec'>): string =
 export type CuePoints = Record<number, number>;
 
 function load(storageKey: string): Record<string, CuePoints> {
-  try {
-    const saved: unknown = JSON.parse(window.localStorage.getItem(storageKey) ?? '{}');
-    return saved && typeof saved === 'object' && !Array.isArray(saved) ? (saved as Record<string, CuePoints>) : {};
-  } catch {
-    return {};
-  }
+  const saved = remembered<unknown>(storageKey, {});
+  return saved && typeof saved === 'object' && !Array.isArray(saved) ? (saved as Record<string, CuePoints>) : {};
 }
 
 interface CuePointsStore {
@@ -31,7 +28,7 @@ interface CuePointsStore {
   setPoint: (key: string, n: number, sec: number | null) => void;
 }
 
-/** They are kept on this computer, not in the audio file. */
+/** They are kept with the other screen settings, not in the audio file. */
 const cuePointsStore = (storageKey: string) => create<CuePointsStore>((set, get) => ({
   points: load(storageKey),
   setPoint: (key, n, sec) => {
@@ -42,11 +39,7 @@ const cuePointsStore = (storageKey: string) => create<CuePointsStore>((set, get)
     const all = Object.keys(mine).length > 0 ? { ...rest, [key]: mine } : rest;
     const points = Object.fromEntries(Object.entries(all).slice(-MAX_KEPT));
     set({ points });
-    try {
-      window.localStorage.setItem(storageKey, JSON.stringify(points));
-    } catch {
-      // No room: they still work until the app is closed.
-    }
+    remember(storageKey, points);
   },
 }));
 

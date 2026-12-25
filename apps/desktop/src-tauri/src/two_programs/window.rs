@@ -13,7 +13,7 @@ use tauri::{AppHandle, Emitter, Manager, Wry};
 use super::outbox::Outbox;
 use super::wire::{self, Frame, Head};
 use super::{pipes, AGAIN_ENV, AGAIN_FLAG};
-use crate::{screen, web_guard, window_commands, WINDOW_COMMANDS};
+use crate::{screen, web_guard, window_commands, window_context, WINDOW_COMMANDS};
 
 /// So many crashes shortly after each other: starting it again does not help.
 const GIVE_UP: u32 = 5;
@@ -106,7 +106,7 @@ pub fn run() {
         asking.ask(&at_ask, invoke);
         true
     });
-    match builder.build(tauri::generate_context!()) {
+    match builder.build(window_context()) {
         Ok(app) => app.run(|_, event| {
             if let tauri::RunEvent::ExitRequested { api, .. } = &event {
                 if web_guard::is_building() {

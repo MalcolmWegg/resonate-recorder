@@ -6,16 +6,17 @@
 //!
 //! Scene, take and roll belong to the show and live in `project.json` in the recording folder.
 
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use crate::app_settings;
+use crate::app_settings::{self, AppSettings};
 use crate::bus_matrix_types::TrackMixSendDto;
 use crate::commands::reopen_audio_device;
 use crate::engine_bridge::{DesktopEngine, BANNER_AUDIO_OPEN};
 use crate::monitor_commands::METER_POST;
+use crate::show_settings;
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -190,18 +191,41 @@ impl DesktopEngine {
     }
 }
 
+impl DesktopEngine {
+    /// The recording drive has brought the settings of another show. The outputs stay as they
+    /// are plugged and playing.
+    pub fn restore_show(&mut self, cart: &CartSetup) {
+        let waiting = self.audio_out.ltc_waiting;
+        let mut new = cart.clone();
+        new.phones = None;
+        new.outputs = OutputSetup {
+            sends: cart.outputs.sends.clone(),
+            talkback_input: cart.outputs.talkback_input,
+            ..self.cart_setup().outputs
+        };
+        self.restore_cart(&new);
+        self.audio_out.ltc_waiting = waiting;
+    }
+}
+
 /// Save the cart whenever it has changed.
 pub fn keep_saved(engine: Arc<Mutex<DesktopEngine>>, mut saved: Option<CartSetup>) {
     std::thread::spawn(move || loop {
         std::thread::sleep(Duration::from_secs(1));
-        let Ok(now) = engine.lock().map(|g| g.cart_setup()) else {
+        let cart = |g: MutexGuard<DesktopEngine>| (g.cart_setup(), g.state.show_rev);
+        let Ok((now, rev)) = engine.lock().map(cart) else {
             return;
         };
-        if saved.as_ref() != Some(&now)
-            && app_settings::update(|s| s.cart = Some(now.clone())).is_ok()
-        {
+        let keep = |s: &mut AppSettings| {
+            // Another drive with another show may have been opened since.
+            if show_settings::rev() == rev {
+                s.cart = Some(now.clone());
+            }
+        };
+        if saved.as_ref() != Some(&now) && app_settings::update(keep).is_ok() {
             saved = Some(now);
         }
+        show_settings::try_again();
         let Ok(mut g) = engine.lock() else {
             return;
         };

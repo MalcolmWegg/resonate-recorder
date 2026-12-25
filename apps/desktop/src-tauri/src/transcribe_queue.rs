@@ -406,7 +406,15 @@ fn with_whisper(
         .chars()
         .filter(char::is_ascii_alphanumeric)
         .collect();
-    let json_base = std::env::temp_dir().join(format!("rr-whisper-{safe_id}"));
+    // Beside the recordings and not in the computer's temp folder: it is what was said.
+    let Some(main) = engine.lock().ok().map(|g| g.recorder_primary_dir()) else {
+        return Outcome::Failed("the recorder does not answer".into());
+    };
+    let dir = Path::new(&main).join(".resonate").join("cache");
+    if let Err(e) = std::fs::create_dir_all(&dir) {
+        return Outcome::Failed(format!("{}: {e}", dir.display()));
+    }
+    let json_base = dir.join(format!("rr-whisper-{safe_id}"));
     let json_path = json_base.with_extension("json");
     let mut cmd = Command::new(program);
     cmd.arg("-m")

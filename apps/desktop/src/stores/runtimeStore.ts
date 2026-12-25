@@ -12,7 +12,6 @@ import type { RuntimeEnvInfo, UpdateStatusInfo, WhisperModelItem } from '../ipc/
 
 interface RuntimeStoreState {
   runtimeEnv: RuntimeEnvInfo;
-  strictNdaMode: boolean;
   updateCheckEnabled: boolean;
   updateStatus: UpdateStatusInfo;
   /** The confirmed build is being fetched; the app closes when its installer starts. */
@@ -21,7 +20,6 @@ interface RuntimeStoreState {
   busyModelId: string | null;
   statusMessage: string | null;
   refreshRuntime: () => Promise<void>;
-  toggleStrictNda: () => Promise<void>;
   toggleUpdateCheck: () => void;
   runUpdateCheck: () => Promise<void>;
   installUpdate: () => Promise<void>;
@@ -31,7 +29,6 @@ interface RuntimeStoreState {
 
 export const useRuntimeStore = create<RuntimeStoreState>((set, get) => ({
   runtimeEnv: DEFAULT_RUNTIME_ENV,
-  strictNdaMode: false,
   updateCheckEnabled: true,
   updateStatus: {
     status: 'idle',
@@ -47,34 +44,13 @@ export const useRuntimeStore = create<RuntimeStoreState>((set, get) => ({
   statusMessage: null,
 
   refreshRuntime: async () => {
-    const { strictNdaMode } = get();
     try {
-      const env = await cmdGetRuntimeEnv(undefined, strictNdaMode);
-      const models = await cmdGetWhisperModels(undefined, strictNdaMode);
+      const env = await cmdGetRuntimeEnv();
+      const models = await cmdGetWhisperModels();
       if (env) set({ runtimeEnv: env });
       if (models) set({ whisperModels: models });
     } catch (err) {
       set({ statusMessage: `Could not read the installed models: ${String(err)}` });
-    }
-  },
-
-  toggleStrictNda: async () => {
-    const next = !get().strictNdaMode;
-    set({ strictNdaMode: next });
-    const env = await cmdGetRuntimeEnv(undefined, next);
-    if (env) {
-      // Without a project folder the recorder stays in its normal mode: do not claim more.
-      set({ runtimeEnv: env, strictNdaMode: env.mode === 'strict_nda' });
-    } else {
-      set((s) => ({
-        runtimeEnv: {
-          ...s.runtimeEnv,
-          mode: next ? 'strict_nda' : 'portable',
-          usesAppdata: false,
-          dataDir: next ? '<PROJECT>/.resonate' : './resonate-data',
-          modelsDir: next ? '<PROJECT>/.resonate/models/whisper' : './resonate-data/models/whisper',
-        },
-      }));
     }
   },
 
@@ -155,7 +131,6 @@ export const useRuntimeStore = create<RuntimeStoreState>((set, get) => ({
     try {
       const res = await cmdInstallWhisperModel({
         modelId,
-        strictNda: get().strictNdaMode,
       });
       set((s) => ({
         busyModelId: null,
@@ -182,7 +157,7 @@ export const useRuntimeStore = create<RuntimeStoreState>((set, get) => ({
   removeModel: async (modelId) => {
     set({ busyModelId: modelId });
     try {
-      await cmdDeleteWhisperModel(modelId, undefined, get().strictNdaMode);
+      await cmdDeleteWhisperModel(modelId);
     } catch (err) {
       set({ busyModelId: null, statusMessage: `Could not remove ${modelId}: ${String(err)}` });
       return;

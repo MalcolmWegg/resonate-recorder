@@ -362,8 +362,10 @@ Found by a search through the code (after 0.1.5, never released unless it says s
 78. A take started in one window (or by a command of the screen) left every other window on STOPPED while it rolled, and STOP the other way round. Phone, Stream Deck and AUTO-ROLL were right already.
 79. A roll whose last take was deleted kept its reports and checksum lists, which told of a file that was gone. They go to `_Replaced` now.
 80. An edit made while a take rolled (or right before the app was closed) was in the take list, but never got into the files if the app ended before they were written. The take log now knows that an edit is owed, and the next start writes it.
+81. While a take was turned into text, its words lay in the computer's temp folder, and stayed there if the app ended in the middle. They lie beside the recordings now. (Found by reading the code.)
 
 **Asked for by Malcolm**
+- After 0.1.5: **STRICT NDA MODE works.** Track names, patch, cue points, pen marks and name templates go to the recording drive, with a copy on the backup, and off this computer; from the next start the windows keep nothing either. Each drive brings its own show. If the drive is away, the app says so and never writes over what is on it. Folder names, interface, timecode mode and speech models stay on the computer (`docs/CART_QUICK_START.md`).
 - After 0.1.5: **SLATE on a track of its own** (I/O Patch, OUTPUTS, `RECORD SLATE ON`; off as delivered). It has the voice while SLATE is open and silence otherwise. PRIVATE LINE cannot get onto it.
 - After 0.1.5: **several takes changed at once** in the take list: SELECT (or Ctrl + click), then EDIT n TAKES for scene, roll, notes, flags and track names. All of them change or none. With a new roll the files go to its folder on both drives.
 - After 0.1.5: **RECORDER AND WINDOW APART** in Settings, off by default: recorder and window run as two programs, and each brings the other back after a crash (`docs/RELIABILITY_AND_DPC.md` 1.1).
@@ -389,6 +391,8 @@ Found by a search through the code (after 0.1.5, never released unless it says s
 - One LTC OUT frame was skipped once at 25 fps on Linux; 16 repeats, old and new build, were clean.
 
 **Verified**
+- STRICT NDA MODE on Linux: 40/40, as one program and as two. Seven words of a show were looked for in every file of the user and temp folders: none while a take rolled, after STOP, or after a kill.
+- Slate track on Linux: 10/10, as one program and as two. PRIVATE LINE is digital silence, the voice is there sample for sample.
 - Items 1-16: full quality gate, and 206 checks in the real app on Linux without a failure; separate tracks 10/10.
 - Items 17-48: full quality gate (177 screen tests), then the real app with real clicks and keys.
   - Windows (virtual machine): call sheet and fixes 20/20, cue points, keys and Space 28/28, portable version 6/6, sleep in the middle of a take 9/9, seven screens at 100, 125 and 150 %.

@@ -38,13 +38,14 @@ impl Core {
         let settings_problem = app_settings::problem();
         let settings = app_settings::load();
         app_settings::mend();
+        crate::show_commands::windows_are_private();
         let engine = Arc::new(Mutex::new(DesktopEngine::with_folders(
             settings.primary_dir.as_deref(),
             settings.backup_dir.as_deref(),
         )));
         if let Ok(mut g) = engine.lock() {
             if let Some(problem) = settings_problem {
-                g.push_banner("CRITICAL", "SETTINGS", problem);
+                g.push_banner("CRITICAL", app_settings::BANNER, &problem);
             }
             if let Some(cart) = &settings.cart {
                 g.restore_cart(cart);
@@ -144,6 +145,8 @@ impl Core {
         let engine = Arc::clone(&self.engine);
         persistence_bridge::save_later(move || cart_setup::save_now(&engine));
         persistence_bridge::finish_saving(Duration::from_secs(10));
+        // In STRICT NDA mode the last changes to the cart went to the end of the queue.
+        persistence_bridge::finish_saving(Duration::from_secs(10));
         rr_diagnostics::normal_speed(&self.power_note);
     }
 }
@@ -236,7 +239,11 @@ pub fn commands<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send +
         crate::auto_roll::set_auto_roll,
         crate::commands::set_meter_ballistics,
         crate::commands::get_storage_paths,
-        crate::commands::set_storage_paths,
+        crate::show_commands::set_storage_paths,
+        crate::show_commands::get_window_items,
+        crate::show_commands::keep_window_items,
+        crate::show_commands::get_strict_nda,
+        crate::show_commands::set_strict_nda,
         crate::commands::play_take,
         crate::commands::stop_playback,
         crate::runtime_bridge::get_runtime_env,

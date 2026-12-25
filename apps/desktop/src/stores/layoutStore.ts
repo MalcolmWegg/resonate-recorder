@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { remember, remembered } from './remember';
 import type { ActiveView, RowDensity, ThemeMode, UiScale } from '../ipc/types';
 
 const STORAGE_KEY = 'resonate.layout.v1';
@@ -13,26 +14,6 @@ interface PersistedLayout {
   meterPeakHoldSecs: number;
   showRmsOverlay: boolean;
   takeBrowserOpen: boolean;
-}
-
-function loadPersisted(): Partial<PersistedLayout> {
-  if (typeof window === 'undefined' || !window.localStorage) return {};
-  try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) return {};
-    return JSON.parse(raw) as Partial<PersistedLayout>;
-  } catch {
-    return {};
-  }
-}
-
-function savePersisted(next: PersistedLayout): void {
-  if (typeof window === 'undefined' || !window.localStorage) return;
-  try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
-  } catch {
-    // Ignore quota/private-mode storage errors
-  }
 }
 
 function syncThemeAttr(theme: ThemeMode): void {
@@ -69,7 +50,7 @@ interface LayoutStoreState extends PersistedLayout {
   setStatusMessage: (msg: string) => void;
 }
 
-const saved = loadPersisted();
+const saved = remembered<Partial<PersistedLayout>>(STORAGE_KEY, {});
 const initialTheme: ThemeMode = saved.theme === 'sun' ? 'sun' : 'dark';
 syncThemeAttr(initialTheme);
 
@@ -79,7 +60,7 @@ const initialRowDensity: RowDensity =
 const DENSITY_ORDER: RowDensity[] = ['compact', 'normal', 'large'];
 
 function persistFrom(s: LayoutStoreState): void {
-  savePersisted({
+  remember(STORAGE_KEY, {
     theme: s.theme,
     uiScale: s.uiScale,
     tcFontSize: s.tcFontSize,

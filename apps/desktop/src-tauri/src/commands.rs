@@ -404,25 +404,6 @@ pub fn get_storage_paths(engine: State<'_, SharedEngine>) -> Result<StoragePaths
 }
 
 #[tauri::command]
-pub fn set_storage_paths(
-    engine: State<'_, SharedEngine>,
-    primary_dir: String,
-    backup_dir: Option<String>,
-) -> Result<StoragePathsDto, String> {
-    let mut guard = lock_engine(&engine)?;
-    let paths = guard.set_storage_paths(primary_dir, backup_dir)?;
-    for id in std::mem::take(&mut guard.recovered_takes) {
-        crate::take_verify::spawn_take_verification(Arc::clone(&engine.0), id);
-    }
-    // Come back to the same drives after a restart.
-    crate::app_settings::update(|s| {
-        s.primary_dir = Some(paths.primary_dir.clone());
-        s.backup_dir = paths.backup_dir.clone();
-    })?;
-    Ok(paths)
-}
-
-#[tauri::command]
 pub async fn play_take(
     engine: State<'_, SharedEngine>,
     file_path: String,
