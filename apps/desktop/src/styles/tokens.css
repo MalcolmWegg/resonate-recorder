@@ -108,44 +108,36 @@ optgroup {
 }
 
 /* Transport & Slate deck: lay out by the width the deck really has (Sides drawer open or not). */
-.slate-deck-wrap {
-  container: slate-deck / inline-size;
+[data-size='middle'] > .slate-deck,
+[data-size='wide'] > .slate-deck {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-rows: auto auto auto;
+  align-items: stretch;
 }
-@container slate-deck (min-width: 1120px) {
-  .slate-deck {
-    display: grid;
-    grid-template-columns: auto minmax(0, 1fr);
-    grid-template-rows: auto auto auto;
-    align-items: stretch;
-  }
-  .slate-transport { grid-column: 1; grid-row: 1; }
-  .slate-steppers { grid-column: 1; grid-row: 2; }
-  .slate-tc { grid-column: 2; grid-row: 1 / span 2; }
-  .slate-notes { grid-column: 1 / span 2; grid-row: 3; min-width: 0; }
+[data-size='middle'] .slate-transport,
+[data-size='wide'] .slate-transport { grid-column: 1; grid-row: 1; }
+[data-size='middle'] .slate-steppers,
+[data-size='wide'] .slate-steppers { grid-column: 1; grid-row: 2; }
+[data-size='middle'] .slate-tc,
+[data-size='wide'] .slate-tc { grid-column: 2; grid-row: 1 / span 2; }
+[data-size='middle'] .slate-notes { grid-column: 1 / span 2; grid-row: 3; min-width: 0; }
+[data-size='wide'] > .slate-deck {
+  grid-template-columns: auto auto minmax(260px, 1fr);
+  grid-template-rows: auto auto;
 }
-@container slate-deck (min-width: 1400px) {
-  .slate-deck {
-    grid-template-columns: auto auto minmax(260px, 1fr);
-    grid-template-rows: auto auto;
-  }
-  .slate-notes { grid-column: 3; grid-row: 1 / span 2; }
-}
+[data-size='wide'] .slate-notes { grid-column: 3; grid-row: 1 / span 2; min-width: 0; }
 
-/* One track: by the width the list really has (Sides drawer open, small screen, UI SCALE). */
-.track-list {
-  container: track-list / inline-size;
-}
+/* One track. The meter comes first: without room for both (sides open, small screen, UI SCALE)
+   HPF, phase and automix wait for a wider list. */
 .track-row {
   grid-template-columns: 6px 26px 44px 42px 40px 34px 156px minmax(0, 1fr) 44px 82px 34px 26px 50px 48px;
 }
-/* The meter comes first: without room for both, HPF, Ø and automix wait for a wider list. */
-@container track-list (max-width: 860px) {
-  .track-row {
-    grid-template-columns: 6px 26px 44px 42px 40px 34px 116px minmax(0, 1fr) 44px 82px 48px;
-  }
-  .track-row > .track-dsp {
-    display: none;
-  }
+[data-narrow='true'] .track-row {
+  grid-template-columns: 6px 26px 44px 42px 40px 34px 116px minmax(0, 1fr) 44px 82px 48px;
+}
+[data-narrow='true'] .track-row > .track-dsp {
+  display: none;
 }
 
 /* Hardware instrument flat key feel — in @layer components so Tailwind status bg/border utilities win cleanly */

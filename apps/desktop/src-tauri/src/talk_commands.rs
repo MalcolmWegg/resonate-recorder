@@ -26,6 +26,9 @@ impl DesktopEngine {
         } else {
             0
         };
+        // A track of its own records SLATE: that is somebody who hears it.
+        let recorded =
+            key == TalkKey::Slate && self.state.tracks.iter().any(|t| t.slate && t.armed);
         let mut mixer = self
             .audio_out
             .mixer
@@ -34,7 +37,7 @@ impl DesktopEngine {
         let out = &mut mixer.state;
         if on {
             let problem = match out.talkback_input {
-                _ if !out.enabled => Some("HW OUT is off".to_owned()),
+                _ if !out.enabled && !recorded => Some("HW OUT is off".to_owned()),
                 Some(_) if inputs == 0 => Some("no audio interface is open".to_owned()),
                 Some(ch) if ch >= inputs => Some(format!(
                     "the talkback mic is IN {}, and this interface has {inputs} inputs",

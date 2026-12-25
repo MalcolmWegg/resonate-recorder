@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { useWidth } from '../../hooks/useWidth';
 import { useLayoutStore } from '../../stores/layoutStore';
 import { useMonitorStore } from '../../stores/monitorStore';
 import { useTracksStore } from '../../stores/tracksStore';
@@ -34,6 +35,7 @@ export function TrackTable() {
     setTrackArmed(index, swipeArmValueRef.current, isRecording);
   };
 
+  const [box, width] = useWidth<HTMLElement>();
   const isReordered = displayOrder.some((idx, pos) => idx !== pos);
   const orderedTracks = displayOrder
     .map((idx) => tracks[idx])
@@ -42,6 +44,8 @@ export function TrackTable() {
 
   return (
     <section
+      ref={box}
+      data-narrow={width < 860}
       aria-label="Track Metering Bank"
       className="flex flex-col flex-1 min-h-0 bg-bg-base"
     >
@@ -62,7 +66,7 @@ export function TrackTable() {
       )}
 
       {meterOrientation === 'horizontal' ? (
-        <div className="track-list flex-1 overflow-y-auto">
+        <div className="flex-1 overflow-y-auto">
           {visible.map((track) => (
             <div
               key={track.index}

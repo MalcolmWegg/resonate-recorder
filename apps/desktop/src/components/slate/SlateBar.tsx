@@ -1,3 +1,4 @@
+import { useWidth } from '../../hooks/useWidth';
 import { TimecodeDisplay } from '../hero/TimecodeDisplay';
 import { QuickNotesInput } from './QuickNotesInput';
 import { RollSelector } from './RollSelector';
@@ -15,10 +16,12 @@ import { TransportActions } from './TransportActions';
  * Deck <  1120px — the same four blocks wrap as a flex row.
  */
 export function SlateBar() {
-  // Layout follows the width actually available to the deck (container query in tokens.css),
+  // Layout follows the width actually available to the deck (tokens.css),
   // not the window width — the Sides drawer can take ~400 px and used to push Notes off-screen.
+  const [ref, width] = useWidth<HTMLDivElement>();
+  const size = width >= 1400 ? 'wide' : width >= 1120 ? 'middle' : 'narrow';
   return (
-    <div className="slate-deck-wrap">
+    <div ref={ref} data-size={size}>
       <section
         aria-label="Transport and Slate Deck"
         className="slate-deck flex flex-wrap items-center gap-x-3 gap-y-1.5 px-2 py-1.5 bg-bg-panel border-t border-border-hard"

@@ -265,3 +265,18 @@ fn one_track_records_slate_and_goes_with_the_mic() {
     assert!(!e.state.tracks[8].slate && e.state.tracks[8].input_source.is_none());
     assert!(e.set_slate_track(Some(8)).is_err(), "nothing to record");
 }
+
+#[test]
+fn slate_goes_to_its_track_while_the_outputs_are_off() {
+    let mut e = cart();
+    drop(e.audio_out.turn_off());
+    let err = e
+        .set_talk(TalkKey::Slate, true)
+        .expect_err("nobody hears it");
+    assert!(err.contains("HW OUT is off"), "{err}");
+    e.set_slate_track(Some(9)).expect("slate track");
+    e.set_talk(TalkKey::Slate, true)
+        .expect("the track hears it");
+    assert!(e.audio_out.snapshot().slate_active);
+    e.set_talk(TalkKey::PrivateLine, true).expect_err("nobody");
+}
