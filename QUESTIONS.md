@@ -178,3 +178,19 @@ When Malcolm answers a question, change `[OPEN]` to `[ANSWERED]`, record the dec
   1. **(Recommended)** No switch. A driver that does not work this way can still be used through the Windows (WASAPI) line.
   2. Keep both ways, with a setting.
 - **Temporary Action Taken:** Option 1.
+
+### [OPEN] Q-20261225-01 — Should the recorder roll again by itself after it has crashed in a take?
+- **Milestone / Crate:** Hardening (`apps/desktop`, recorder and window apart)
+- **Context:** With RECORDER AND WINDOW APART on, a recorder that crashes is back after about 5 seconds. The take up to the crash is saved and repaired.
+- **Options:**
+  1. It comes back stopped, with a red message, and waits for REC. Nothing is recorded that nobody asked for.
+  2. **(Recommended)** It starts a new take by itself as soon as the interface is open, with the same scene and a note. A few seconds are lost instead of everything until somebody looks at the screen.
+- **Temporary Action Taken:** Option 1.
+
+### [OPEN] Q-20261225-02 — When does RECORDER AND WINDOW APART become the normal way?
+- **Milestone / Crate:** Hardening (`apps/desktop`)
+- **Context:** It works in the test machines on Windows and Linux. It has not seen a real interface, a real shoot or a Mac.
+- **Options:**
+  1. **(Recommended)** Off until it has done a few days on a real cart, then on for everybody in Windows and Linux.
+  2. On at once.
+- **Temporary Action Taken:** Option 1.

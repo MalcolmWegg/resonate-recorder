@@ -80,6 +80,19 @@ pub fn problem() -> Option<&'static str> {
     problem_with(&settings_path())
 }
 
+/// Put the good copy in the place of a damaged file, so that there are two again.
+fn mend_at(path: &Path) {
+    if let (None, Some(good)) = (read(path), read(&older(path))) {
+        let _ = save_to(path, &good);
+    }
+}
+
+/// At the start, after [`problem`] was asked for.
+pub fn mend() {
+    let _guard = UPDATE_LOCK.lock();
+    mend_at(&settings_path());
+}
+
 /// Write to a temp file, then rename. The old file stays as a second copy.
 pub fn save_to(path: &Path, settings: &AppSettings) -> Result<(), String> {
     if let Some(dir) = path.parent() {
@@ -145,6 +158,10 @@ mod tests {
             assert_eq!(load_from(&path), s, "folders lost after {rest:?}");
             assert!(problem_with(&path).is_some(), "the operator is not told");
         }
+        mend_at(&path);
+        assert_eq!(read(&path).as_ref(), Some(&s), "only one good copy left");
+        assert_eq!(read(&older(&path)).as_ref(), Some(&s));
+        fs::write(&path, "").expect("cut again");
         // Saving again must not replace the good copy with the damaged file.
         assert!(save_to(&path, &s).is_ok());
         assert_eq!(read(&older(&path)), Some(s));

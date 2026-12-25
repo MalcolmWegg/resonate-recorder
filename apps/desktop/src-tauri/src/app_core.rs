@@ -37,6 +37,7 @@ impl Core {
         }
         let settings_problem = app_settings::problem();
         let settings = app_settings::load();
+        app_settings::mend();
         let engine = Arc::new(Mutex::new(DesktopEngine::with_folders(
             settings.primary_dir.as_deref(),
             settings.backup_dir.as_deref(),

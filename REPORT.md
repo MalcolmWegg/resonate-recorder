@@ -357,8 +357,11 @@ Found by a search through the code (after 0.1.5, never released unless it says s
 73. When the process behind the window died (WebView2, WebKit), the recording went on but the window stayed empty, with no way to press STOP. It now comes back by itself and shows the take that rolls.
 74. The 1 kHz tone went silent when its output was unplugged or started again, and the app went on showing it as on. It comes back by itself, or the app says why not. A take that plays ends instead of playing into nothing.
 75. ASIO: a good driver could not be used when one that crashes came before it in Windows' list. Now it can.
+76. After a failure inside the app every key, STOP included, was answered with "engine state lock poisoned" for good, while the take rolled on. The keys work again within a moment, and the operator is told.
+77. A settings file damaged by a power cut was only made whole at the next change, 29 s later in the test. Until then there was one good copy. Now it is repaired at the start.
 
 **Asked for by Malcolm**
+- After 0.1.5: **RECORDER AND WINDOW APART** in Settings, off by default: recorder and window run as two programs, and each brings the other back after a crash (`docs/RELIABILITY_AND_DPC.md` 1.1).
 - After 0.1.5: **an ASIO driver that crashes or hangs no longer ends the app or the take.** Each driver runs in a process of its own (`docs/ASIO_BUILD_GUIDE.md` 2a).
 - After 0.1.5: **a closed roll delivers itself.** NEW ROLL writes PDF, CSV, ALE and RPP and the checksum lists `.mhl` and `.sha256` into the roll's folder on every drive, after reading every file back. An edit or another take later brings them up to date.
 - After 0.1.5: **a backup drive that was away gets the takes it missed**, by itself, read back. What was in their place is kept in `_Replaced`.

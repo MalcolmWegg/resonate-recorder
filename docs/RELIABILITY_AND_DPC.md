@@ -11,10 +11,23 @@
 
 ### 1.1 Overview
 
-> **Status, 2026-12-24: planned, not built.** Today the desktop app records in its own process, and
-> `rr-daemon` is a library with tests that has never opened a real interface. What works today: the
-> window (WebView2, WebKit) has a process of its own; when it dies the recording goes on and the window
-> comes back by itself. When the app itself is killed, the take is repaired at the next start.
+> **Status, 2026-12-25.** `rr-daemon` as described below (1.1 to 1.4) is a library with tests that has
+> never opened a real interface; the app does not use it. What the app has instead:
+>
+> - The page (WebView2, WebKit) has a process of its own. When it dies, the recording goes on and the
+>   page comes back by itself. ASIO drivers have one each (`ASIO_BUILD_GUIDE.md` 2a).
+> - **RECORDER AND WINDOW APART** (Settings, SYSTEM & MODELS; off by default, from the next start on;
+>   `RR_TWO_PROGRAMS=1` or `0` in the environment wins). The program that is started is the recorder:
+>   sound, files, timecode, companion, settings, high priority. It starts itself once more with
+>   `--window` for the windows, at normal priority, and talks to it through that program's standard
+>   input and output (`src-tauri/src/two_programs/`). No network, no name another program could open.
+>   - Window crashed or ended: a new one opens, at once for the first three times in a minute.
+>   - Window hangs: ended and replaced when it has not read for 20 s. It gets 90 s to open.
+>   - Recorder crashed or ended: the window starts it again, at most five times in a row. The take is
+>     repaired; the new recorder does not roll by itself (Q-20261225-01).
+>   - The recorder never waits for the window: messages queue, and of the meters only the newest is kept.
+>   - Not covered: a fault in the live-follow library or in a WASAPI driver still ends the recorder.
+> - When the whole app is killed, the take is repaired at the next start.
 
 Resonate Recorder is split into two OS processes:
 
