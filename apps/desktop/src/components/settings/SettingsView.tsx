@@ -8,6 +8,7 @@ import { CompanionControlCard } from './CompanionControlCard';
 import { AlwaysRecordCard } from './AlwaysRecordCard';
 import { StorageTab } from './StorageTab';
 import { ProfileTransferCard } from './ProfileTransferCard';
+import { TwoProgramsCard } from './TwoProgramsCard';
 import { UpdateRuntimeCard } from './UpdateRuntimeCard';
 import { SpeechPackCard } from './SpeechPackCard';
 import { WhisperModelsCard } from './WhisperModelsCard';
@@ -156,6 +157,7 @@ export function SettingsView() {
         {tab === 'system' && (
           <>
             <UpdateRuntimeCard />
+            <TwoProgramsCard />
             <SpeechPackCard />
             <WhisperModelsCard />
           </>

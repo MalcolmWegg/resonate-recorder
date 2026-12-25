@@ -3,15 +3,15 @@
 //! back; the page then asks for the state of the cart and shows the take that rolls.
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use tauri::{AppHandle, Builder, Manager, Webview, WebviewWindowBuilder, Wry};
 
-use crate::commands::SharedEngine;
+use crate::engine_bridge::DesktopEngine;
 
 pub const BANNER_WINDOW_BACK: &str = "WINDOW_BACK";
-const MAIN: &str = "main";
+use crate::screen::MAIN;
 
 /// What has died.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -25,10 +25,10 @@ enum Gone {
 
 /// Comes back at once, but does not spin when it dies again and again.
 #[derive(Default)]
-struct Pace(Vec<Instant>);
+pub struct Pace(Vec<Instant>);
 
 impl Pace {
-    fn wait(&mut self, now: Instant) -> Duration {
+    pub fn wait(&mut self, now: Instant) -> Duration {
         self.0
             .retain(|t| now.saturating_duration_since(*t) < Duration::from_secs(60));
         self.0.push(now);
@@ -39,6 +39,7 @@ impl Pace {
     }
 }
 
+static BACK: OnceLock<Box<dyn Fn() + Send + Sync>> = OnceLock::new();
 static PACE: Mutex<Pace> = Mutex::new(Pace(Vec::new()));
 /// The main window is being replaced. The program must not end because there is none.
 static BUILDING: AtomicBool = AtomicBool::new(false);
@@ -47,7 +48,9 @@ pub fn is_building() -> bool {
     BUILDING.load(Ordering::Acquire)
 }
 
-pub fn guard(builder: Builder<Wry>) -> Builder<Wry> {
+/// `back` is told when the main window had to come back.
+pub fn guard(builder: Builder<Wry>, back: impl Fn() + Send + Sync + 'static) -> Builder<Wry> {
+    let _ = BACK.set(Box::new(back));
     #[cfg(target_os = "macos")]
     let builder =
         builder.on_web_content_process_terminate(|webview| bring_back(webview, Gone::Page));
@@ -137,7 +140,9 @@ fn bring_back(webview: &Webview, gone: Gone) {
             eprintln!("resonate-desktop: window '{label}' did not come back: {e}");
         }
         if label == MAIN {
-            say_so(&app);
+            if let Some(back) = BACK.get() {
+                back();
+            }
         }
     });
 }
@@ -174,8 +179,8 @@ fn build_again(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
-fn say_so(app: &AppHandle) {
-    let engine = Arc::clone(&app.state::<SharedEngine>().0);
+/// Tell the operator that the window was gone, and that the take was not.
+pub fn say_so(engine: &Mutex<DesktopEngine>) {
     let Ok(mut g) = engine.lock() else { return };
     let text = if g.is_recording() {
         "THE WINDOW HAD TO START AGAIN. The take was not touched, it goes on"

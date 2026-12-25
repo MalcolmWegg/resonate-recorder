@@ -1,4 +1,4 @@
-import { Channel } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
 import { invokeBridge, isTauriRuntime } from './daemonClient';
 
 /** A driver that blocks the computer longer than a recording likes. */
@@ -25,9 +25,12 @@ export interface DriverVerdict {
 export const canCheckDrivers = () => isTauriRuntime() && /Windows/.test(navigator.userAgent);
 
 /** Asks Windows for permission, measures, and answers at the end. `started` gets the seconds. */
-export function cmdMeasureDrivers(started: (secs: number) => void) {
-  const channel = new Channel<number>();
-  channel.onmessage = started;
-  return invokeBridge<DriverVerdict>('measure_drivers', { started: channel });
+export async function cmdMeasureDrivers(started: (secs: number) => void) {
+  const stop = await listen<number>('driver-check-started', (e) => started(e.payload));
+  try {
+    return await invokeBridge<DriverVerdict>('measure_drivers');
+  } finally {
+    stop();
+  }
 }
 export const cmdStopMeasuringDrivers = () => invokeBridge<void>('stop_measuring_drivers');

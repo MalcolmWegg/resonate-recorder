@@ -17,7 +17,6 @@ use std::time::{Duration, Instant};
 use rr_intelligence::{ScriptFollower, ScriptLine};
 use rr_storage::LiveFollowPackStatus;
 use serde::Serialize;
-use tauri::{AppHandle, Emitter};
 
 use crate::bus_matrix_types::OutputMatrixStateDto;
 use crate::engine_bridge::DesktopEngine;
@@ -161,7 +160,6 @@ impl Drop for LiveFollowWorker {
 
 struct Ctx {
     shared: Arc<Mutex<DesktopEngine>>,
-    app: AppHandle,
     scene: String,
 }
 
@@ -173,9 +171,9 @@ impl Ctx {
         heard: &str,
         msg: Option<String>,
     ) {
-        let _ = self.app.emit(
+        crate::screen::tell(
             "script-follow",
-            ScriptFollowEvent {
+            &ScriptFollowEvent {
                 state: state.into(),
                 scene: self.scene.clone(),
                 element_id: pos.map(|p| p.element_id.clone()),
@@ -192,7 +190,6 @@ impl Ctx {
 impl LiveFollowWorker {
     pub fn start(
         shared: Arc<Mutex<DesktopEngine>>,
-        app: AppHandle,
         scene: String,
         lines: Vec<ScriptLine>,
         pack: LiveFollowPackStatus,
@@ -203,7 +200,7 @@ impl LiveFollowWorker {
             stop: Arc::clone(&stop),
             new_take: Arc::clone(&new_take),
         };
-        let ctx = Ctx { shared, app, scene };
+        let ctx = Ctx { shared, scene };
         let join = std::thread::Builder::new()
             .name("rr-live-follow".into())
             .spawn(move || run(ctx, lines, pack, flags))

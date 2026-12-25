@@ -19,7 +19,6 @@ use std::time::{Duration, Instant};
 
 use rr_diagnostics::{advice_for_driver, DriverReport, BLOCK_LIMIT_US};
 use serde::Serialize;
-use tauri::ipc::Channel;
 use tauri::State;
 
 use crate::commands::{lock_engine, SharedEngine};
@@ -103,28 +102,21 @@ fn in_the_way(engine: &DesktopEngine) -> Option<&'static str> {
     }
 }
 
-/// `started` is told when Windows has given permission and the measurement runs.
+/// `driver-check-started` goes out when Windows has given permission and the measurement runs.
 #[tauri::command]
-pub async fn measure_drivers(
-    window: tauri::WebviewWindow,
-    engine: State<'_, SharedEngine>,
-    started: Channel<u32>,
-) -> Result<DriverVerdictDto, String> {
+pub async fn measure_drivers(engine: State<'_, SharedEngine>) -> Result<DriverVerdictDto, String> {
     if let Some(why) = in_the_way(&*lock_engine(&engine)?) {
         return Err(why.to_owned());
     }
     let _turn = Turn::take().ok_or("It is measuring already")?;
     let shared = Arc::clone(&engine.0);
-    let owner = owner_of(&window);
     tauri::async_runtime::spawn_blocking(move || {
         measure(
             &shared,
             &std::env::temp_dir(),
             PATIENCE,
-            |order| start_helper(order, owner),
-            || {
-                let _ = started.send(MEASURE_SECS);
-            },
+            start_helper,
+            || crate::screen::tell("driver-check-started", &MEASURE_SECS),
         )
     })
     .await
@@ -244,15 +236,6 @@ fn wait_for<H: Helper>(
 }
 
 #[cfg(windows)]
-fn owner_of(window: &tauri::WebviewWindow) -> isize {
-    window.hwnd().map_or(0, |h| h.0 as isize)
-}
-#[cfg(not(windows))]
-fn owner_of(_: &tauri::WebviewWindow) -> isize {
-    0
-}
-
-#[cfg(windows)]
 use elevate::start_helper;
 
 #[cfg(not(windows))]
@@ -264,7 +247,7 @@ impl Helper for NoHelper {
     }
 }
 #[cfg(not(windows))]
-fn start_helper(_: &Order, _: isize) -> Result<NoHelper, String> {
+fn start_helper(_: &Order) -> Result<NoHelper, String> {
     Err("Only Windows can be measured".to_owned())
 }
 

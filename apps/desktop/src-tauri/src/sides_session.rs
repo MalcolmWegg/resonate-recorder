@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 use serde_json::Value;
 use tauri::ipc::Response;
-use tauri::{AppHandle, Emitter, State};
+use tauri::State;
 
 use crate::commands::SharedEngine;
 
@@ -33,7 +33,6 @@ fn write_atomic(path: &PathBuf, bytes: &[u8]) -> Result<(), String> {
 /// Save `{ doc, cues }` (the frontend's own shape) and tell other windows it changed.
 #[tauri::command]
 pub fn save_sides_session(
-    app: AppHandle,
     engine: State<'_, SharedEngine>,
     session: Value,
     origin: String,
@@ -41,7 +40,7 @@ pub fn save_sides_session(
     let path = session_dir(&engine)?.join("sides.json");
     let bytes = serde_json::to_vec(&session).map_err(|e| e.to_string())?;
     write_atomic(&path, &bytes)?;
-    let _ = app.emit("sides-session-changed", origin);
+    crate::screen::tell("sides-session-changed", &origin);
     Ok(())
 }
 
@@ -64,7 +63,6 @@ fn pdf_name(call_sheet: Option<bool>) -> &'static str {
 /// told once it is on the drive.
 #[tauri::command(async)]
 pub fn save_sides_pdf(
-    app: AppHandle,
     engine: State<'_, SharedEngine>,
     bytes: Vec<u8>,
     call_sheet: Option<bool>,
@@ -75,7 +73,7 @@ pub fn save_sides_pdf(
     } else {
         write_atomic(&path, &bytes)?;
     }
-    let _ = app.emit("sides-pdf-changed", ());
+    crate::screen::tell("sides-pdf-changed", &());
     Ok(())
 }
 

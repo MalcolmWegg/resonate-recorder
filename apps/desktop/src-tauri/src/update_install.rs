@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use rr_diagnostics::{download_installer, find_installer, InstallerKind, UpdateCheckResult};
 use rr_storage::{resolve_current_exe_paths, RuntimeMode};
-use tauri::{Manager, State};
+use tauri::State;
 
 use crate::commands::{lock_engine, SharedEngine};
 
@@ -50,11 +50,7 @@ fn fetch(tag: &str, kind: InstallerKind) -> Result<PathBuf, String> {
 }
 
 #[tauri::command]
-pub async fn install_update(
-    app: tauri::AppHandle,
-    engine: State<'_, SharedEngine>,
-    tag: String,
-) -> Result<(), String> {
+pub async fn install_update(engine: State<'_, SharedEngine>, tag: String) -> Result<(), String> {
     let kind = installed_by().ok_or("this copy was not installed with an installer")?;
     lock_engine(&engine)?.check_ui_close()?;
     let file = tauri::async_runtime::spawn_blocking(move || fetch(&tag, kind))
@@ -75,14 +71,7 @@ pub async fn install_update(
         lock_engine(&engine)?.installing_update = false;
         return Err(e);
     }
-    match app.get_webview_window("main") {
-        // The usual way out, with everything that belongs to it.
-        Some(main) => main.close().map_err(|e| format!("close the app now: {e}")),
-        None => {
-            app.exit(0);
-            Ok(())
-        }
-    }
+    crate::screen::close()
 }
 
 /// What to start, and with what: small progress window, no questions, open the app at the end.

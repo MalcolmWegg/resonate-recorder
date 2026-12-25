@@ -14,7 +14,7 @@ use rr_storage::{
     resolve_current_exe_paths, LiveFollowPackStatus,
 };
 use serde::Deserialize;
-use tauri::{AppHandle, State};
+use tauri::State;
 
 use crate::commands::SharedEngine;
 use worker::LiveFollowWorker;
@@ -62,7 +62,6 @@ pub fn remove_live_follow(lf: State<'_, LiveFollowState>) -> Result<bool, String
 /// Start (or restart) listening for `scene`. Returns false when the pack is not installed.
 #[tauri::command]
 pub fn start_live_follow(
-    app: AppHandle,
     engine: State<'_, SharedEngine>,
     lf: State<'_, LiveFollowState>,
     scene: String,
@@ -87,7 +86,6 @@ pub fn start_live_follow(
     g.take();
     *g = Some(LiveFollowWorker::start(
         Arc::clone(&engine.0),
-        app,
         scene,
         lines,
         pack,

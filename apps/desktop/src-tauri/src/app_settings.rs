@@ -38,6 +38,8 @@ pub struct AppSettings {
     pub always_record: Option<crate::always_record_bridge::AlwaysRecordConfigDto>,
     /// Timecode mode, user bits and the running clock.
     pub tc: TcSettings,
+    /// Recorder and windows as two programs (`two_programs`), from the next start on.
+    pub separate_recorder: bool,
 }
 
 fn settings_path() -> PathBuf {
@@ -186,6 +188,7 @@ mod tests {
                 }),
                 ..TcSettings::default()
             },
+            separate_recorder: true,
         };
         assert!(save_to(&path, &s).is_ok());
         assert_eq!(load_from(&path), s);

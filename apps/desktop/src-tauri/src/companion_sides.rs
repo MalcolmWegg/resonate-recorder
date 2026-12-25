@@ -6,29 +6,11 @@
 //! desktop drawer as `companion-cues-pinned` events.
 
 use std::collections::HashSet;
-use std::sync::OnceLock;
 
 use rr_control::{CompanionPinnedCue, CompanionSidesSync};
-use tauri::{AppHandle, Emitter, State};
+use tauri::State;
 
 use crate::companion_bridge::SharedCompanionInfo;
-
-static APP: OnceLock<AppHandle> = OnceLock::new();
-
-/// Remember the app handle so the companion loop can tell the UI about tablet cues.
-pub fn install_app_handle(app: AppHandle) {
-    let _ = APP.set(app);
-}
-
-pub fn app_handle() -> Option<AppHandle> {
-    APP.get().cloned()
-}
-
-fn emit_tablet_cues(cues: &[CompanionPinnedCue]) {
-    if let Some(app) = APP.get() {
-        let _ = app.emit("companion-cues-pinned", cues);
-    }
-}
 
 /// Keeps the server snapshot in step with the desktop and spots cues pinned on a tablet.
 #[derive(Default)]
@@ -85,7 +67,7 @@ pub fn relay_step(
         let _ = server.update_sides(sides);
     }
     if !fresh.is_empty() {
-        emit_tablet_cues(&fresh);
+        crate::screen::tell("companion-cues-pinned", &fresh);
     }
 }
 

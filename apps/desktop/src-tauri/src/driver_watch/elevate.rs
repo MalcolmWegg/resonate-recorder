@@ -43,7 +43,7 @@ impl Drop for Elevated {
 
 /// Comes back when the operator has answered. `owner` = window handle, so that the question
 /// comes to the front.
-pub fn start_helper(order: &Order, owner: isize) -> Result<Elevated, String> {
+pub fn start_helper(order: &Order) -> Result<Elevated, String> {
     let exe = std::env::current_exe().map_err(|e| format!("this program was not found: {e}"))?;
     let wide = |s: &OsStr| s.encode_wide().chain([0]).collect::<Vec<u16>>();
     let (verb, exe, args) = (
@@ -55,7 +55,7 @@ pub fn start_helper(order: &Order, owner: isize) -> Result<Elevated, String> {
     let mut info: SHELLEXECUTEINFOW = unsafe { std::mem::zeroed() };
     info.cbSize = std::mem::size_of::<SHELLEXECUTEINFOW>() as u32;
     info.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI;
-    info.hwnd = owner as _;
+    info.hwnd = crate::screen::owner() as _;
     info.lpVerb = verb.as_ptr();
     info.lpFile = exe.as_ptr();
     info.lpParameters = args.as_ptr();

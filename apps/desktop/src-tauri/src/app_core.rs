@@ -1,0 +1,277 @@
+//! Everything of the app but its windows: the engine, and what watches over it.
+
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use tauri::{Builder, Runtime};
+
+use crate::app_settings::AppSettings;
+use crate::commands::SharedEngine;
+use crate::companion_bridge::{self, CompanionRuntime, SharedCompanionInfo};
+use crate::engine_bridge::DesktopEngine;
+use crate::single_instance::OnlyCopy;
+use crate::{
+    app_settings, audio_io, cart_setup, commands, drive_space, live_follow, output_resume,
+    persistence_bridge, power_watch, roll_delivery, screen, take_verify,
+};
+
+pub const BANNER_FAILED_INSIDE: &str = "FAILED_INSIDE";
+/// Time between two looks at the meters.
+const FRAME: Duration = Duration::from_millis(16);
+
+pub struct Core {
+    pub engine: Arc<Mutex<DesktopEngine>>,
+    companion: Arc<Mutex<CompanionRuntime>>,
+    settings: AppSettings,
+    power_note: PathBuf,
+}
+
+impl Core {
+    /// Bring back the cart as it was left, but nothing that needs a window or takes long.
+    pub fn new(config_dir: &std::path::Path) -> Self {
+        let power_note = config_dir.join("power-mode-before.txt");
+        let speed = rr_diagnostics::full_speed(&power_note);
+        if cfg!(windows) {
+            eprintln!("resonate-desktop: {speed:?}");
+        }
+        let settings_problem = app_settings::problem();
+        let settings = app_settings::load();
+        let engine = Arc::new(Mutex::new(DesktopEngine::with_folders(
+            settings.primary_dir.as_deref(),
+            settings.backup_dir.as_deref(),
+        )));
+        if let Ok(mut g) = engine.lock() {
+            if let Some(problem) = settings_problem {
+                g.push_banner("CRITICAL", "SETTINGS", problem);
+            }
+            if let Some(cart) = &settings.cart {
+                g.restore_cart(cart);
+            }
+            g.restore_tc(settings.tc.clone());
+            // Starts as soon as the interface is open (`reconfigure_always_record`).
+            if let Some(tape) = &settings.always_record {
+                g.always_record.config = tape.clone();
+            }
+            for id in std::mem::take(&mut g.recovered_takes) {
+                take_verify::spawn_take_verification(Arc::clone(&engine), id);
+            }
+        }
+        let companion = Arc::new(Mutex::new(CompanionRuntime::default()));
+        // LAN Companion binds every interface, so it only starts if the operator turned it on.
+        if settings.companion_enabled {
+            if let Err(e) = companion_bridge::start_companion(Arc::clone(&engine), &companion) {
+                if let Ok(mut g) = engine.lock() {
+                    g.push_banner("WARNING", "COMPANION", &e);
+                }
+            }
+        }
+        Self {
+            engine,
+            companion,
+            settings,
+            power_note,
+        }
+    }
+
+    /// What the commands work with.
+    pub fn manage<R: Runtime>(&self, builder: Builder<R>) -> Builder<R> {
+        builder
+            .manage(SharedEngine(Arc::clone(&self.engine)))
+            .manage(live_follow::LiveFollowState::default())
+            .manage(SharedCompanionInfo(Arc::clone(&self.companion)))
+    }
+
+    /// Start the sound and everything that watches, once `screen` is there to be told.
+    pub fn begin(&self, only_copy: OnlyCopy) {
+        let engine = || Arc::clone(&self.engine);
+        // Re-open the interface the operator last used, so a restarted cart is live again.
+        if let Some(input) = self.settings.audio_input_id.clone() {
+            let output = self.settings.audio_output_id.clone();
+            let output = output.unwrap_or_else(|| audio_io::NONE_DEVICE_ID.to_owned());
+            tauri::async_runtime::spawn(cart_setup::reopen_last_interface(engine(), input, output));
+        }
+        output_resume::resume_ltc(engine(), self.settings.audio_input_id.is_some());
+        cart_setup::keep_saved(engine(), self.settings.cart.clone());
+        drive_space::watch(engine());
+        power_watch::watch(engine());
+        roll_delivery::watch(engine());
+        let sound = engine();
+        std::thread::spawn(move || loop {
+            std::thread::sleep(Duration::from_secs(1));
+            audio_io::comeback::follow_new_names(&sound);
+            if only_copy.asked_to_show() {
+                screen::front();
+            }
+        });
+        let meters = engine();
+        std::thread::spawn(move || loop {
+            std::thread::sleep(FRAME);
+            unlock_after_a_failure(&meters);
+            let Ok(mut guard) = meters.lock() else {
+                continue;
+            };
+            let before = guard.state.takes.first().map(|t| t.id.clone());
+            if guard.follow_camera() {
+                commands::after_stop(&meters, &guard, before);
+            }
+            let frame = guard.tick_meters();
+            let behind = guard.audio.live_active && guard.always_record.is_behind(&guard.state);
+            if guard.take_tc_moved() || behind {
+                // Always-Record stamps its files from the clock it was armed with, and records
+                // the tracks and inputs it was armed with.
+                commands::reconfigure_always_record(&mut guard);
+            }
+            screen::tell("meter-frame", &frame);
+        });
+    }
+
+    /// May the app close? If not, the screen shows why.
+    pub fn may_close(&self) -> bool {
+        let Ok(mut guard) = self.engine.lock() else {
+            return true;
+        };
+        let may = guard.check_ui_close().is_ok();
+        if !may {
+            screen::tell("state-sync", &guard.state);
+        }
+        may
+    }
+
+    /// The last thing before the program ends.
+    pub fn finish(&self) {
+        let engine = Arc::clone(&self.engine);
+        persistence_bridge::save_later(move || cart_setup::save_now(&engine));
+        persistence_bridge::finish_saving(Duration::from_secs(10));
+        rr_diagnostics::normal_speed(&self.power_note);
+    }
+}
+
+/// Something failed badly while it held the engine. From then on every key, also STOP, would only
+/// get "poisoned" for an answer, while the take still rolls. So the engine is handed out again.
+fn unlock_after_a_failure(engine: &Mutex<DesktopEngine>) {
+    if !engine.is_poisoned() {
+        return;
+    }
+    engine.clear_poison();
+    if let Ok(mut g) = engine.lock() {
+        g.push_banner(
+            "CRITICAL",
+            BANNER_FAILED_INSIDE,
+            "SOMETHING FAILED INSIDE THE APP. The last key may not have worked. A take that rolls goes on. Check it, and start the app again after the take",
+        );
+        g.bump_state_rev();
+    }
+}
+
+/// Every command that needs no window (the others: `window_commands`).
+pub fn commands<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync + 'static {
+    tauri::generate_handler![
+        crate::commands::get_full_state,
+        crate::commands::start_record,
+        crate::commands::stop_record,
+        crate::live_follow::live_follow_status,
+        crate::live_follow::install_live_follow,
+        crate::live_follow::remove_live_follow,
+        crate::live_follow::start_live_follow,
+        crate::live_follow::stop_live_follow,
+        crate::live_follow::live_follow_new_take,
+        crate::commands::mark_false_take,
+        crate::commands::step_scene,
+        crate::commands::set_slate,
+        crate::commands::set_project,
+        crate::commands::sync_tracks,
+        crate::commands::set_track_arm,
+        crate::commands::set_track_solo,
+        crate::commands::set_track_name,
+        crate::commands::set_track_input_source,
+        crate::commands::retag_take_metadata,
+        crate::commands::trash_take,
+        crate::commands::set_pre_roll_secs,
+        crate::commands::get_always_record_config,
+        crate::commands::set_always_record_config,
+        crate::commands::get_always_record_status,
+        crate::rescue_commands::rescue_missed_take,
+        crate::rescue_commands::rescue_missed_take_by_tc,
+        crate::monitor_commands::set_track_dsp,
+        crate::monitor_commands::set_monitor_state,
+        crate::audio_output::list_output_devices,
+        crate::audio_output::get_output_matrix_state,
+        crate::audio_output::set_hardware_output_enabled,
+        crate::audio_output::set_bus_output_route,
+        crate::audio_output::set_output_bus_options,
+        crate::audio_output::set_track_mix_send,
+        crate::talk_commands::set_talk,
+        crate::talk_commands::set_talkback_input,
+        crate::waveform_popout_bridge::read_take_waveform,
+        crate::companion_bridge::get_companion_info,
+        crate::companion_bridge::set_companion_enabled,
+        crate::two_programs::get_two_programs,
+        crate::two_programs::set_two_programs,
+        crate::companion_bridge::set_companion_view_without_pin,
+        crate::companion_sides::push_companion_sides,
+        crate::control_playback_bridge::detect_wav_bpm,
+        crate::control_playback_bridge::save_live_time_machine,
+        crate::commands::clear_all_clips,
+        crate::commands::toggle_tone,
+        crate::commands::request_ui_close,
+        crate::commands::export_report,
+        crate::roll_delivery::view::get_roll_delivery,
+        crate::roll_delivery::view::write_roll_lists,
+        crate::roll_delivery::eject::eject_drive,
+        crate::roll_delivery::pack::make_wrap_pack,
+        crate::roll_delivery::pack::cancel_wrap_pack,
+        crate::commands::run_preflight_audit,
+        crate::driver_watch::measure_drivers,
+        crate::driver_watch::stop_measuring_drivers,
+        crate::commands::list_audio_devices,
+        crate::commands::select_audio_device,
+        crate::commands::set_audio_format,
+        crate::tc_commands::set_tc_config,
+        crate::tc_commands::tc_action,
+        crate::auto_roll::set_auto_roll,
+        crate::commands::set_meter_ballistics,
+        crate::commands::get_storage_paths,
+        crate::commands::set_storage_paths,
+        crate::commands::play_take,
+        crate::commands::stop_playback,
+        crate::runtime_bridge::get_runtime_env,
+        crate::runtime_bridge::check_for_updates,
+        crate::runtime_bridge::open_release_page,
+        crate::update_install::install_update,
+        crate::runtime_bridge::get_whisper_models,
+        crate::runtime_bridge::install_whisper_model,
+        crate::runtime_bridge::delete_whisper_model,
+        crate::m7_bridge::import_sides_document,
+        crate::m7_bridge::import_sides_pdf_bytes,
+        crate::m7_bridge::import_callsheet_csv,
+        crate::m7_bridge::export_take_transcript_srt,
+        crate::transcribe_queue::load_take_transcripts,
+        crate::transcribe_queue::transcribe_take,
+        crate::transcribe_queue::speech_engine_ready,
+        crate::sides_session::save_sides_session,
+        crate::sides_session::load_sides_session,
+        crate::sides_session::save_sides_pdf,
+        crate::sides_session::load_sides_pdf,
+        crate::m7_bridge::save_time_machine_rehearsal,
+    ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_keys_still_work_after_something_failed_inside() {
+        let engine = Arc::new(Mutex::new(DesktopEngine::with_folders(None, None)));
+        let other = Arc::clone(&engine);
+        let failed = std::thread::spawn(move || {
+            let _held = other.lock();
+            std::panic::resume_unwind(Box::new("a fault"));
+        });
+        assert!(failed.join().is_err() && engine.lock().is_err());
+        unlock_after_a_failure(&engine);
+        let banners = engine.lock().map(|g| g.state.banners.len());
+        assert!(banners.is_ok_and(|n| n > 0), "locked out or not told");
+    }
+}

@@ -124,8 +124,8 @@ fn start_with_pin(
                     continue;
                 };
                 crate::take_verify::spawn_take_verification(Arc::clone(&engine), take_id);
-                if let (Some(job), Some(app)) = (job, crate::companion_sides::app_handle()) {
-                    enqueue(job, Arc::clone(&engine), app);
+                if let Some(job) = job {
+                    enqueue(job, Arc::clone(&engine));
                 }
             }
             send_status(&engine, |status| {

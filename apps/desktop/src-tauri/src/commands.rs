@@ -26,14 +26,13 @@ pub(crate) fn lock_engine<'a>(
 /// Start SHA-256 / mirror verification for a take that was just finished.
 /// Everything that follows a STOP, whoever pressed it.
 pub(crate) fn after_stop(
-    app: &tauri::AppHandle,
     engine: &Arc<Mutex<DesktopEngine>>,
     guard: &DesktopEngine,
     newest_before: Option<String>,
 ) {
     spawn_verify_if_new(engine, guard, newest_before);
     if let Some(job) = TranscribeJob::for_newest(&guard.state) {
-        enqueue(job, Arc::clone(engine), app.clone());
+        enqueue(job, Arc::clone(engine));
     }
 }
 
@@ -61,22 +60,16 @@ pub fn start_record(engine: State<'_, SharedEngine>) -> Result<FullStateDto, Str
 }
 
 #[tauri::command]
-pub fn stop_record(
-    app: tauri::AppHandle,
-    engine: State<'_, SharedEngine>,
-) -> Result<FullStateDto, String> {
+pub fn stop_record(engine: State<'_, SharedEngine>) -> Result<FullStateDto, String> {
     let mut guard = lock_engine(&engine)?;
     let before = guard.state.takes.first().map(|t| t.id.clone());
     guard.stop_record()?;
-    after_stop(&app, &engine.0, &guard, before);
+    after_stop(&engine.0, &guard, before);
     Ok(guard.state.clone())
 }
 
 #[tauri::command]
-pub fn mark_false_take(
-    app: tauri::AppHandle,
-    engine: State<'_, SharedEngine>,
-) -> Result<FullStateDto, String> {
+pub fn mark_false_take(engine: State<'_, SharedEngine>) -> Result<FullStateDto, String> {
     let mut guard = lock_engine(&engine)?;
     guard.mark_false_take()?;
     // Also for a take that was stopped before: the mark has to get into its files.
@@ -84,7 +77,7 @@ pub fn mark_false_take(
         crate::take_verify::spawn_take_verification(Arc::clone(&engine.0), t.id.clone());
     }
     if let Some(job) = TranscribeJob::for_newest(&guard.state) {
-        enqueue(job, Arc::clone(&engine.0), app);
+        enqueue(job, Arc::clone(&engine.0));
     }
     Ok(guard.state.clone())
 }

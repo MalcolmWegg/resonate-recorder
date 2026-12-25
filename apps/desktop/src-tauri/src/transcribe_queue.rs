@@ -14,7 +14,7 @@ use rr_storage::{
     list_whisper_models, live_follow_pack_status, resolve_current_exe_paths, WhisperModelStatus,
 };
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Emitter, State};
+use tauri::State;
 
 use crate::commands::SharedEngine;
 use crate::engine_bridge::DesktopEngine;
@@ -127,13 +127,13 @@ static QUEUE: OnceLock<Arc<Queue>> = OnceLock::new();
 const POLL: Duration = Duration::from_millis(250);
 
 /// Queue a take for transcription (starts the worker on first use).
-pub fn enqueue(job: TranscribeJob, engine: Arc<Mutex<DesktopEngine>>, app: AppHandle) {
+pub fn enqueue(job: TranscribeJob, engine: Arc<Mutex<DesktopEngine>>) {
     let q = QUEUE.get_or_init(|| {
         let q = Arc::new(Queue::default());
         let worker_q = Arc::clone(&q);
         let _ = std::thread::Builder::new()
             .name("rr-whisper-queue".into())
-            .spawn(move || worker(&worker_q, &engine, &app));
+            .spawn(move || worker(&worker_q, &engine));
         q
     });
     let mut jobs = q.jobs.lock().unwrap_or_else(PoisonError::into_inner);
@@ -204,7 +204,6 @@ pub async fn speech_engine_ready() -> bool {
 /// Write down a take that has no transcript yet.
 #[tauri::command]
 pub async fn transcribe_take(
-    app: AppHandle,
     engine: State<'_, SharedEngine>,
     take_id: String,
 ) -> Result<(), String> {
@@ -225,7 +224,7 @@ pub async fn transcribe_take(
         if !job.wav.is_file() {
             return Err(format!("{} cannot be found", job.wav.display()));
         }
-        enqueue(job, shared, app);
+        enqueue(job, shared);
         Ok(())
     })
     .await
@@ -267,7 +266,7 @@ fn rolling(engine: &Mutex<DesktopEngine>) -> bool {
         .unwrap_or(false)
 }
 
-fn worker(q: &Queue, engine: &Mutex<DesktopEngine>, app: &AppHandle) {
+fn worker(q: &Queue, engine: &Mutex<DesktopEngine>) {
     loop {
         let job = {
             let mut jobs = q.jobs.lock().unwrap_or_else(PoisonError::into_inner);
@@ -285,9 +284,9 @@ fn worker(q: &Queue, engine: &Mutex<DesktopEngine>, app: &AppHandle) {
             continue; // queued twice
         }
         let tell = |state: &str, message: String| {
-            let _ = app.emit(
+            crate::screen::tell(
                 "transcript-status",
-                TranscriptStatusEvent {
+                &TranscriptStatusEvent {
                     take_id: job.take_id.clone(),
                     state: state.into(),
                     message,
@@ -306,7 +305,7 @@ fn worker(q: &Queue, engine: &Mutex<DesktopEngine>, app: &AppHandle) {
                 if let Ok(json) = serde_json::to_string(&ev) {
                     let _ = std::fs::write(sidecar_path(&job.wav), json);
                 }
-                let _ = app.emit("transcript-ready", ev);
+                crate::screen::tell("transcript-ready", &ev);
             }
             Outcome::Done(None) => tell("none", String::new()),
             Outcome::Failed(e) => tell("failed", e),
