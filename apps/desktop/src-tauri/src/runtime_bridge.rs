@@ -1,14 +1,12 @@
 //! Tauri v2 runtime environment (Portable / Installed / Strict NDA), silent update check (Q27/Q28),
 //! and offline Whisper model catalog & 1-click downloader (Q53).
 
-use std::path::{Path, PathBuf};
-
 use rr_diagnostics::{
     check_for_update, find_installer, InstallerKind, UpdateCheckResult, UpdateConfig,
 };
 use rr_storage::{
     download_whisper_model, list_whisper_models, remove_whisper_model, resolve_current_exe_paths,
-    AppDataPaths, RuntimeMode, WhisperModelStatus,
+    AppDataPaths, WhisperModelStatus,
 };
 use serde::{Deserialize, Serialize};
 
@@ -78,48 +76,6 @@ impl From<WhisperModelStatus> for WhisperModelDto {
             sha256: m.sha256,
         }
     }
-}
-
-/// Portable: what the window itself remembers (layout, cue points, ink on the sides) goes into
-/// the app's folder too. WebView2 would leave it on the computer. Call it before any window.
-/// In STRICT NDA mode what earlier windows have left there goes; the new ones leave nothing.
-pub fn place_window_data(paths: &AppDataPaths) {
-    let own = window_data_dir(paths);
-    if let Some(dir) = &own {
-        std::env::set_var("WEBVIEW2_USER_DATA_FOLDER", dir);
-    }
-    if crate::show_commands::windows_are_private() {
-        for dir in own.into_iter().chain(left_by_windows(&paths.root_dir)) {
-            // Refused while an older window still ends: then it goes at the next start.
-            let _ = std::fs::remove_dir_all(dir);
-        }
-    }
-}
-
-/// Where the system keeps the windows' data. It is named after the app, next to its own folder.
-fn left_by_windows(root: &Path) -> Vec<PathBuf> {
-    const ID: &str = "ca.resonateproductions.recorder";
-    if cfg!(target_os = "macos") {
-        let home = std::env::var_os("HOME").map(PathBuf::from);
-        let library = home.map(|h| h.join("Library"));
-        let dirs = library.map(|l| [l.join("WebKit").join(ID), l.join("Caches").join(ID)]);
-        return dirs.into_iter().flatten().collect();
-    }
-    root.parent().map(|p| p.join(ID)).into_iter().collect()
-}
-
-/// `None` = leave it to the system: not portable, or a drive that cannot be written. WebView2
-/// does not open a window at all if it cannot write there.
-fn window_data_dir(paths: &AppDataPaths) -> Option<PathBuf> {
-    if !cfg!(any(windows, test)) || paths.mode != RuntimeMode::Portable {
-        return None;
-    }
-    let dir = paths.root_dir.join("window");
-    let probe = dir.join("write-test");
-    std::fs::create_dir_all(&dir).ok()?;
-    std::fs::write(&probe, b"ok").ok()?;
-    let _ = std::fs::remove_file(probe);
-    Some(dir)
 }
 
 /// The release this build was made for (set by the release workflow).
@@ -348,25 +304,5 @@ mod tests {
             assert_eq!(early.install_bytes, None);
             assert!(early.message.contains("not there yet"), "{}", early.message);
         }
-    }
-
-    #[test]
-    fn a_portable_copy_keeps_the_window_data_beside_the_app() {
-        let app = std::env::temp_dir().join(format!("rr-window-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&app);
-        std::fs::create_dir_all(&app).expect("folder");
-        assert_eq!(
-            window_data_dir(&resolve_runtime_paths(&app, None, false)),
-            None
-        );
-        std::fs::write(app.join(rr_storage::PORTABLE_FLAG_FILENAME), "").expect("flag");
-        let paths = resolve_runtime_paths(&app, None, false);
-        let dir = window_data_dir(&paths).expect("portable");
-        assert!(dir.starts_with(&app) && dir.is_dir());
-        // A drive that cannot be written: the window still has to open.
-        std::fs::remove_dir_all(&paths.root_dir).expect("clean");
-        std::fs::write(&paths.root_dir, "in the way").expect("file");
-        assert_eq!(window_data_dir(&paths), None);
-        let _ = std::fs::remove_dir_all(&app);
     }
 }

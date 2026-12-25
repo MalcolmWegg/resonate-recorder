@@ -465,6 +465,8 @@ impl DesktopEngine {
         if self.installing_update {
             return Err("An update is being installed".into());
         }
+        // The take is about what is heard from now on, however long the drive takes to be ready.
+        let pressed = from.unwrap_or_else(|| self.audio.live_dsp.abs_frames());
         if self.audio.opening {
             return Err("Audio interface is still opening — try again in a moment".into());
         }
@@ -524,7 +526,8 @@ impl DesktopEngine {
 
         let (time_reference, pre_roll) = if live.is_some() {
             let pre = u64::from(self.state.pre_roll_secs);
-            let ago = from.map_or(0, |f| self.audio.live_dsp.abs_frames().saturating_sub(f));
+            let now = self.audio.live_dsp.abs_frames();
+            let ago = now.saturating_sub(pressed);
             let want = pre * u64::from(sample_rate) + ago;
             self.audio.live_dsp.set_frame_rate(rate);
             let Some(info) = self.audio.attach_record(feed, want) else {
@@ -544,8 +547,7 @@ impl DesktopEngine {
             }
             self.update_tc();
             let time = self.tc.take_started(info.start_abs_frame);
-            let mark = from.map(|f| f.saturating_sub(info.start_abs_frame));
-            (time, mark.unwrap_or(info.preroll_frames))
+            (time, pressed.saturating_sub(info.start_abs_frame))
         } else {
             self.recorder.keep_feed(feed);
             let now_abs = self.audio.live_dsp.abs_frames();

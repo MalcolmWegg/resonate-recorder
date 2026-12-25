@@ -391,6 +391,8 @@ Found by a search through the code (after 0.1.5, never released unless it says s
 107. SLATE was refused while the outputs were off, as they are after a start, also with a track set to record it. The track gets it now.
 108. Linux: at a UI SCALE other than 100 % the track list and the bottom deck were laid out for another width than they had.
 109. With auto-follow paused by scrolling, hearing another scene still turned the page away from where the person was reading.
+110. Windows, STRICT NDA: if the last window was still closing at the start, its data (names, pen marks from before NDA) stayed on the computer until the next start. The app asks again until it is gone.
+111. A take began when the drive had made its file, not when REC was pressed: with pre-roll off and a slow drive up to 0.8 s after REC was missing (with pre-roll on the pre-roll was that much shorter). It begins at the press now.
 
 **Asked for by Malcolm**
 - After 0.1.5: **REMOTE CONTROL** in Settings: OSC, MIDI keys with LEARN, MMC, Mackie Control, footswitches on a serial port, and radio mics (Shure, Sennheiser EW-DX) at the meters with alarms. All off as delivered (`docs/CART_QUICK_START.md` 5).

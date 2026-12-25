@@ -66,6 +66,7 @@ pub mod types;
 pub mod update_install;
 pub mod waveform_popout_bridge;
 mod web_guard;
+mod window_data;
 
 use std::sync::Arc;
 
@@ -117,7 +118,7 @@ fn window_context() -> tauri::Context {
 pub fn run() {
     let paths = rr_storage::resolve_current_exe_paths(None, false);
     if two_programs::is_the_window() {
-        runtime_bridge::place_window_data(&paths);
+        window_data::place_window_data(&paths);
         return two_programs::window::run();
     }
     let Some(only_copy) = single_instance::claim(&paths.config_dir) else {
@@ -129,7 +130,7 @@ pub fn run() {
     if two_programs::wanted() {
         return two_programs::recorder::run(core, only_copy);
     }
-    runtime_bridge::place_window_data(&paths);
+    window_data::place_window_data(&paths);
     run_as_one(core, only_copy);
 }
 
