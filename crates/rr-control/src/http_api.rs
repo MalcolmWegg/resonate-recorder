@@ -154,11 +154,11 @@ impl HttpControlServer {
 
     /// Update live Production Sides & Auto-Follow snapshot and broadcast to Boom Op LAN clients.
     pub fn update_sides(&self, sides: CompanionSidesSync) -> Result<usize> {
-        let delivered = broadcast_sides_sync(&self.shared, &sides)?;
+        // Kept first, sent second: a tablet that connects in between asks for the new page.
         if let Ok(mut guard) = self.shared.sides.lock() {
-            *guard = sides;
+            *guard = sides.clone();
         }
-        Ok(delivered)
+        broadcast_sides_sync(&self.shared, &sides)
     }
 
     /// Read back the current Sides snapshot including any Boom Op pinned cues.

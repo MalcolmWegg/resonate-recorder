@@ -399,6 +399,7 @@ Found by a search through the code (after 0.1.5, fixed in 0.2.0, never released 
 115. The message that the input had been restarted could be gone before anyone read it. It stays until the next take now, with the reason, and is in the notes of the take.
 116. After a driver stopped, the app waited 0.2 s to be sure, and up to 0.6 s for the old process to end. It waits for neither now.
 117. A dropout in the pre-roll, or between REC and the first sound, was silence in the take without a word. It is reported and noted like any other now.
+118. A tablet was told it is connected just before it was put on the list for live changes. A change of the sides in that instant did not reach it. Found by a test that failed once on GitHub (run of 2026-12-26).
 
 **Asked for by Malcolm**
 - 0.2.0: **RESTART DRIVER** (Settings, AUDIO ENGINE, or `Ctrl+Shift+D`; twice while recording), for a driver that sounds broken in a way the app cannot hear for certain, such as swapped channels. The take goes on with a short silence. The rest of `docs/RELIABILITY_AND_DPC.md` 6 works by itself, see 112 to 116.

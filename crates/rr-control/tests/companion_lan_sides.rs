@@ -148,6 +148,31 @@ fn desktop_sides_reach_a_pin_unlocked_tablet_over_websocket() {
     server.shutdown();
 }
 
+/// A tablet that has been told it is connected is on the list: the very next change reaches it.
+#[test]
+fn a_tablet_gets_the_first_change_after_connecting() {
+    let (server, addr) = lan_server();
+    let offered = format!("rr-token.{}", login(addr));
+    let mut tablets = Vec::new();
+    for i in 1..=20 {
+        let (status, _, mut reader) = ws_upgrade(addr, Some(&offered));
+        assert!(status.contains("101"), "{status}");
+        let delivered = server.update_sides(CompanionSidesSync::default()).unwrap();
+        assert_eq!(delivered, i, "tablet {i} missed the change");
+        // The status always comes first, then the change.
+        let WsFrame::Text(first) = read_ws_frame(&mut reader).unwrap() else {
+            panic!("expected the status snapshot");
+        };
+        assert!(first.contains("\"roll\""));
+        let WsFrame::Text(second) = read_ws_frame(&mut reader).unwrap() else {
+            panic!("expected sides_sync");
+        };
+        assert!(second.contains("sides_sync"));
+        tablets.push(reader);
+    }
+    server.shutdown();
+}
+
 #[test]
 fn tablet_cues_are_validated_before_they_sync() {
     let (server, addr) = lan_server();

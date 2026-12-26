@@ -322,23 +322,19 @@ fn handle_websocket(
          Connection: Upgrade\r\n\
          {protocol}Sec-WebSocket-Accept: {accept}\r\n\r\n"
     );
-    if stream.write_all(handshake.as_bytes()).is_err() || stream.flush().is_err() {
-        return;
-    }
-
-    if let Ok(json) = shared
-        .status
-        .lock()
-        .map_err(|_| ControlError::ChannelClosed)
-        .and_then(|s| serde_json::to_string(&*s).map_err(ControlError::from))
-    {
-        let _ = write_ws_server_frame(&mut stream, &WsFrame::Text(json));
-    }
-
-    if let Ok(push_clone) = stream.try_clone() {
-        // The cart sends five times a second and never waits for a phone that is asleep.
-        let _ = push_clone.set_write_timeout(Some(Duration::from_millis(250)));
-        if let Ok(mut clients) = shared.ws_clients.lock() {
+    // The cart sends five times a second and never waits for a phone that is asleep.
+    let _ = stream.set_write_timeout(Some(Duration::from_millis(250)));
+    // Locked from "connected" until the tablet is on the list: no change falls in between, and
+    // the status is always the first message.
+    if let Ok(mut clients) = shared.ws_clients.lock() {
+        if stream.write_all(handshake.as_bytes()).is_err() || stream.flush().is_err() {
+            return;
+        }
+        let status = shared.status.lock().map(|s| serde_json::to_string(&*s));
+        if let Ok(Ok(json)) = status {
+            let _ = write_ws_server_frame(&mut stream, &WsFrame::Text(json));
+        }
+        if let Ok(push_clone) = stream.try_clone() {
             clients.push(push_clone);
         }
     }
