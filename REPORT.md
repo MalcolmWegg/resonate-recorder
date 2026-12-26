@@ -459,6 +459,14 @@ Found by a search through the code (after 0.1.5, never released unless it says s
   - All four processors busy, take of 300 s: no break in the sound and none in LTC OUT. LTC OUT for 90 s, twice, on an idle computer: 1 and 0 holes (before: 2 and 1).
   - Tone, playback, output before input, 44.1, 48 and 96 kHz, six changes of the input in a row: 13/14; the miss was a hole in the tone in the first seconds, while the app learns how many blocks the driver takes at once.
   - Not tried: a driver of a real interface.
+- **DPC spikes with ASIO, forced** (112 to 117). A test driver, written for this, that works like hardware (whoever is late loses blocks) and falls out of step, changes its rate or loses blocks when told to; a counter on one input shows every sample. Windows, virtual machine:
+  - Lost blocks (1, 5 and 37): the silence is exactly where they were, 0.0 s out of place. Before: 10 s of a 24.5 s take.
+  - The whole computer frozen from outside 126 times for 5 to 200 ms in a take of 603 s: 208 holes, 12.7 s of sound lost, 0.0 s out of place, no restart.
+  - Out of step 24 times at any place and moment, as one program and as two: noticed every time, after about 0.5 s with a spike and 2 s without. The restart cost 0.13 to 0.4 s, up to 1.7 s when the computer itself stood still. The sound after it is less than 0.4 ms from its place, once 6 and once 11 ms. Before: broken to the end of the take, no message.
+  - False alarms: none in 5.5 hours of speech and music at 9 buffer sizes, with a spike reported all the time and with none.
+  - Another rate: said by the driver, back in 0.12 s; not said, noticed after 2.5 s.
+  - FlexASIO, driver crashed, hung or killed: the take goes on after about 0.4 s of silence, at most one block (10 ms) out of place.
+  - Not tried: a real interface. What a Focusrite does after a spike is known from descriptions only.
 - Recorder and window apart, in the real app. Windows (virtual machine) 19/19: window killed three times in a take of 51 s (back in 1.0-2.4 s), a hung window replaced after 21 s, recorder killed (back in about 5 s with the take repaired); no sample lost up to there. Linux 7/7, with LTC OUT going on without a break over all new windows. The same mouse and keyboard tests pass as with one program.
 - Several takes changed at once, in the real app on Linux with real clicks, 36/36: files on both drives, the sound in them the same to the sample, an edit while a take rolls, and the app killed twelve times between 0 and 0.6 s after CHANGE with 13 takes: each time all of them were changed after the next start, or none, and every sample was there. The first tries found that only one of 13 was changed after such a kill. Not tried: a real power cut.
 - Not tested: a real interface, a real timecode box, Dante Virtual Soundcard, a real ASIO driver, macOS.
