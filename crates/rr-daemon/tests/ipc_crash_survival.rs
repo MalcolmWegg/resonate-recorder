@@ -1,13 +1,19 @@
 //! Integration tests for `rr-daemon` process isolation, Unix socket IPC, RFC 7396 delta ring,
 //! Q56 accidental close guard, watchdog verdicts, and UI crash/kill survival + reconnect resync.
 
+#[cfg(unix)]
 use std::time::{Duration, Instant};
 
+#[cfg(unix)]
 use rr_core::{VirtualAudioBackend, VirtualBackendConfig, VirtualPacing};
 use rr_daemon::{
-    apply_json_merge_patch, compute_json_merge_patch, temp_ipc_path, DaemonCommand, DaemonEngine,
-    EngineConfig, IpcClient, IpcEnvelope, IpcMessage, IpcServer, TransportState, WatchdogConfig,
-    WatchdogEvaluator, WatchdogInputs, PROTOCOL_VERSION,
+    apply_json_merge_patch, compute_json_merge_patch, WatchdogConfig, WatchdogEvaluator,
+    WatchdogInputs,
+};
+#[cfg(unix)]
+use rr_daemon::{
+    temp_ipc_path, DaemonCommand, DaemonEngine, EngineConfig, IpcClient, IpcEnvelope, IpcMessage,
+    IpcServer, TransportState, PROTOCOL_VERSION,
 };
 use serde_json::json;
 

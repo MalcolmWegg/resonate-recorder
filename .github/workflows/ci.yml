@@ -109,7 +109,9 @@ jobs:
           "CPAL_ASIO_DIR=$sdk" >> $env:GITHUB_ENV
           # The SDK's headers name each other from its top folder, which asio-sys does not pass on.
           "CXXFLAGS_x86_64_pc_windows_msvc=-I$sdk" >> $env:GITHUB_ENV
-          "BINDGEN_EXTRA_CLANG_ARGS=-I$sdk" >> $env:GITHUB_ENV
+          # The runner's Clang may be older than its Microsoft headers want. It only reads the
+          # declarations here, the code itself is compiled by cl.exe.
+          "BINDGEN_EXTRA_CLANG_ARGS=-I$sdk -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH" >> $env:GITHUB_ENV
           "LIBCLANG_PATH=C:\Program Files\LLVM\bin" >> $env:GITHUB_ENV
 
       - name: Build Windows x64 Tauri v2 MSI & NSIS bundles

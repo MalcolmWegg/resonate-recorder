@@ -169,7 +169,7 @@ mod linux {
 mod windows {
     use std::os::windows::ffi::OsStrExt;
     use std::os::windows::process::CommandExt;
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
     use std::process::Command;
 
     use super::{existing_ancestor, normalize_fs_name, HostProbe};
@@ -215,7 +215,7 @@ mod windows {
         ac_index(&powercfg(&["/query", "SCHEME_CURRENT", sub, setting])?)
     }
 
-    fn fs_name(path: &PathBuf) -> Option<String> {
+    fn fs_name(path: &Path) -> Option<String> {
         let real = existing_ancestor(path)?;
         let wide: Vec<u16> = real.as_os_str().encode_wide().chain(Some(0)).collect();
         let mut root = vec![0u16; 1024];
