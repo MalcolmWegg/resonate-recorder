@@ -331,7 +331,7 @@ Found with real clicks in the app (Linux and Windows):
 50. ASIO (never released): to list the devices, every ASIO driver on the computer was loaded into the app. One that crashes ended the app, also for someone who does not use ASIO. Each driver is now tried in a process of its own first; a bad one is left out and named in Settings.
 51. ASIO (never released): an interface used last whose driver has been uninstalled made the app load all the others at every start, a crashing one too. It now says that the driver is not installed.
 
-Found by a search through the code (after 0.1.5, never released unless it says so), each checked in the code and covered by a test where one is possible:
+Found by a search through the code (after 0.1.5, fixed in 0.2.0, never released unless it says so), each checked in the code and covered by a test where one is possible:
 
 52. A take that was cut off could be forgotten for good: the note that describes it was overwritten by the next take, also when a second copy of the app was open, or when the next take had the same file name. In 0.1.5 too.
 53. A cut-off take that can never be repaired was tried again at every start. After 7 days, with both recording folders there, it is now let go.
@@ -401,23 +401,23 @@ Found by a search through the code (after 0.1.5, never released unless it says s
 117. A dropout in the pre-roll, or between REC and the first sound, was silence in the take without a word. It is reported and noted like any other now.
 
 **Asked for by Malcolm**
-- After 0.1.5: **RESTART DRIVER** (Settings, AUDIO ENGINE, or `Ctrl+Shift+D`; twice while recording), for a driver that sounds broken in a way the app cannot hear for certain, such as swapped channels. The take goes on with a short silence. The rest of `docs/RELIABILITY_AND_DPC.md` 6 works by itself, see 112 to 116.
-- After 0.1.5: **REMOTE CONTROL** in Settings: OSC, MIDI keys with LEARN, MMC, Mackie Control, footswitches on a serial port, and radio mics (Shure, Sennheiser EW-DX) at the meters with alarms. All off as delivered (`docs/CART_QUICK_START.md` 5).
-- After 0.1.5: **STRICT NDA MODE works.** Track names, patch, cue points, pen marks and name templates go to the recording drive, with a copy on the backup, and off this computer; from the next start the windows keep nothing either. Each drive brings its own show. If the drive is away, the app says so and never writes over what is on it. Folder names, interface, timecode mode and speech models stay on the computer (`docs/CART_QUICK_START.md`).
-- After 0.1.5: **SLATE on a track of its own** (I/O Patch, OUTPUTS, `RECORD SLATE ON`; off as delivered). It has the voice while SLATE is open and silence otherwise. PRIVATE LINE cannot get onto it.
-- After 0.1.5: **several takes changed at once** in the take list: SELECT (or Ctrl + click), then EDIT n TAKES for scene, roll, notes, flags and track names. All of them change or none. With a new roll the files go to its folder on both drives.
-- After 0.1.5: **RECORDER AND WINDOW APART** in Settings, off by default: recorder and window run as two programs, and each brings the other back after a crash (`docs/RELIABILITY_AND_DPC.md` 1.1).
-- After 0.1.5: **an ASIO driver that crashes or hangs no longer ends the app or the take.** Each driver runs in a process of its own (`docs/ASIO_BUILD_GUIDE.md` 2a).
-- After 0.1.5: **a closed roll delivers itself.** NEW ROLL writes PDF, CSV, ALE and RPP and the checksum lists `.mhl` and `.sha256` into the roll's folder on every drive, after reading every file back. An edit or another take later brings them up to date.
-- After 0.1.5: **a backup drive that was away gets the takes it missed**, by itself, read back. What was in their place is kept in `_Replaced`.
-- After 0.1.5: **SAFE EJECT** and **WRAP PACK** in REPORTS & DPC. All of this waits as soon as a take rolls.
-- After 0.1.5: **FIND WHAT STUTTERS** in REPORTS & DPC (Windows). It asks for administrator rights, measures for a moment, and names the driver that holds the computer up longest, with advice. Not possible while recording. Only a helper runs as administrator, never the recorder.
-- After 0.1.5: **AUTO-ROLL**, in the timecode panel, with a badge beside the timecode: a take begins when the timecode of the camera starts, with the pre-roll before its first frame, and ends 2 s after it stops. Timecode that runs already starts nothing, STOP works as always, and a take begun by hand is only ended by hand.
-- After 0.1.5: **a marker `REC START`** in the file where REC was pressed, when there is a pre-roll. On the exact sample, on every drive, kept when notes are changed.
-- After 0.1.5: **battery in the title bar**, only on a computer that has one (a UPS that Windows can read counts too). Red alarm when the supply goes, at 25 % and at 10 %. When Windows goes to sleep because the battery is empty, the take is closed first.
-- After 0.1.5: **INSTALL UPDATE** in Settings. After a second press the app fetches the installer from the release page, checks size and SHA-256, starts it, closes, and is opened again by it. Refused while recording, and no take can start once the installer is about to run. Copies that were not installed (portable, Linux, macOS) still get the download page.
-- After 0.1.5: **ASIO in the Windows installers** (SDK 2.3.5 under the GPLv3).
-- After 0.1.5: **1-9 in SHOW CUES are nine places in the chosen song**, as in RECORDED TAKES. They belong to the file, not to its number in the list.
+- 0.2.0: **RESTART DRIVER** (Settings, AUDIO ENGINE, or `Ctrl+Shift+D`; twice while recording), for a driver that sounds broken in a way the app cannot hear for certain, such as swapped channels. The take goes on with a short silence. The rest of `docs/RELIABILITY_AND_DPC.md` 6 works by itself, see 112 to 116.
+- 0.2.0: **REMOTE CONTROL** in Settings: OSC, MIDI keys with LEARN, MMC, Mackie Control, footswitches on a serial port, and radio mics (Shure, Sennheiser EW-DX) at the meters with alarms. All off as delivered (`docs/CART_QUICK_START.md` 5).
+- 0.2.0: **STRICT NDA MODE works.** Track names, patch, cue points, pen marks and name templates go to the recording drive, with a copy on the backup, and off this computer; from the next start the windows keep nothing either. Each drive brings its own show. If the drive is away, the app says so and never writes over what is on it. Folder names, interface, timecode mode and speech models stay on the computer (`docs/CART_QUICK_START.md`).
+- 0.2.0: **SLATE on a track of its own** (I/O Patch, OUTPUTS, `RECORD SLATE ON`; off as delivered). It has the voice while SLATE is open and silence otherwise. PRIVATE LINE cannot get onto it.
+- 0.2.0: **several takes changed at once** in the take list: SELECT (or Ctrl + click), then EDIT n TAKES for scene, roll, notes, flags and track names. All of them change or none. With a new roll the files go to its folder on both drives.
+- 0.2.0: **RECORDER AND WINDOW APART** in Settings, off by default: recorder and window run as two programs, and each brings the other back after a crash (`docs/RELIABILITY_AND_DPC.md` 1.1).
+- 0.2.0: **an ASIO driver that crashes or hangs no longer ends the app or the take.** Each driver runs in a process of its own (`docs/ASIO_BUILD_GUIDE.md` 2a).
+- 0.2.0: **a closed roll delivers itself.** NEW ROLL writes PDF, CSV, ALE and RPP and the checksum lists `.mhl` and `.sha256` into the roll's folder on every drive, after reading every file back. An edit or another take later brings them up to date.
+- 0.2.0: **a backup drive that was away gets the takes it missed**, by itself, read back. What was in their place is kept in `_Replaced`.
+- 0.2.0: **SAFE EJECT** and **WRAP PACK** in REPORTS & DPC. All of this waits as soon as a take rolls.
+- 0.2.0: **FIND WHAT STUTTERS** in REPORTS & DPC (Windows). It asks for administrator rights, measures for a moment, and names the driver that holds the computer up longest, with advice. Not possible while recording. Only a helper runs as administrator, never the recorder.
+- 0.2.0: **AUTO-ROLL**, in the timecode panel, with a badge beside the timecode: a take begins when the timecode of the camera starts, with the pre-roll before its first frame, and ends 2 s after it stops. Timecode that runs already starts nothing, STOP works as always, and a take begun by hand is only ended by hand.
+- 0.2.0: **a marker `REC START`** in the file where REC was pressed, when there is a pre-roll. On the exact sample, on every drive, kept when notes are changed.
+- 0.2.0: **battery in the title bar**, only on a computer that has one (a UPS that Windows can read counts too). Red alarm when the supply goes, at 25 % and at 10 %. When Windows goes to sleep because the battery is empty, the take is closed first.
+- 0.2.0: **INSTALL UPDATE** in Settings. After a second press the app fetches the installer from the release page, checks size and SHA-256, starts it, closes, and is opened again by it. Refused while recording, and no take can start once the installer is about to run. Copies that were not installed (portable, Linux, macOS) still get the download page.
+- 0.2.0: **ASIO in the Windows installers** (SDK 2.3.5 under the GPLv3).
+- 0.2.0: **1-9 in SHOW CUES are nine places in the chosen song**, as in RECORDED TAKES. They belong to the file, not to its number in the list.
 - Space stops a take only with a double tap; one tap still records. F9 and Ctrl + Space stop with one press.
 - Cue points 1-9 in recorded takes (set, play, clear; kept after a restart), show cues on 1-9, keys to play and move, and keys for the screens, sides, auto-follow, take list and circled take. All are in the list under F1.
 - The call sheet is apart from the script: its pages are taken out of the sides and lie behind the CALL SHEET key, over the script, which stays where it is and goes on following. A call sheet that comes as its own PDF goes behind the same key and never replaces the sides.
