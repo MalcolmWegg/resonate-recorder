@@ -17,29 +17,32 @@ When Malcolm answers a question, change `[OPEN]` to `[ANSWERED]`, record the dec
 
 ---
 
-### [OPEN] Q-20261223-01 — What PRE / PST on a mixer strip does
+### [ANSWERED] Q-20261223-01 — What PRE / PST on a mixer strip does
 - **Milestone / Crate:** Hardening (`apps/desktop`, output mixer)
 - **Context:** The button existed without a function and was labelled "ISO Pre-Fader vs Post-Fader". Recorded tracks are always raw (Q48, Q50), so it cannot be about the recording.
 - **Options:**
   1. **(Recommended)** It sets where IFB 1 and IFB 2 take this track: `PST` follows the fader, `PRE` ignores it. MUTE cuts both.
   2. Per strip: which level its meter shows, instead of the one global PRE/POST button of Q50.
 - **Temporary Action Taken:** Option 1, with `PST` as the default because that is what the IFB feeds did before.
+- **Decision (Malcolm, 2026-12-26):** Option 1, as it is.
 
-### [OPEN] Q-20261223-02 — Programme level under the private line
+### [ANSWERED] Q-20261223-02 — Programme level under the private line
 - **Milestone / Crate:** Hardening (`apps/desktop`, output mixer)
 - **Context:** Q62 says where PRIVATE LINE goes, not what happens to the sound the boom op is listening to.
 - **Options:**
   1. **(Recommended)** Turn it down by 20 dB while the line is open, as SLATE does.
   2. Leave it at full level and add the voice on top.
 - **Temporary Action Taken:** Option 1.
+- **Decision (Malcolm, 2026-12-26):** Option 1, as it is.
 
-### [OPEN] Q-20261223-03 — Move false takes to `FalseTakes/`
+### [ANSWERED] Q-20261223-03 — Move false takes to `FalseTakes/`
 - **Milestone / Crate:** Hardening (`apps/desktop`, takes)
 - **Context:** The spec moves a false take to its own folder. The app tags the file on every drive but leaves it in place. Moving is a second change to a finished recording, on up to three drives, and breaks links post may already have made.
 - **Options:**
   1. **(Recommended)** Leave the file where it is; the tag, the take list and the reports say it is false.
   2. Move it on every drive, as the spec says.
 - **Temporary Action Taken:** Option 1; the documents say so.
+- **Decision (Malcolm, 2026-12-26):** Option 1: the file stays where it is.
 
 ### [ANSWERED] Q-20261223-04 — WAV `cue ` marker where REC was pressed
 - **Milestone / Crate:** Hardening (`rr-bwf`, recorder)
@@ -57,21 +60,23 @@ When Malcolm answers a question, change `[OPEN]` to `[ANSWERED]`, record the dec
   2. Leave it out of the files.
 - **Decision (Malcolm, 2026-12-24):** Option 1. Done: `RECORD SLATE ON` beside the talkback mic in I/O Patch, OUTPUTS.
 
-### [OPEN] Q-20261223-06 — A real PIN for the guest lock
+### [ANSWERED] Q-20261223-06 — A real PIN for the guest lock
 - **Milestone / Crate:** Hardening (`apps/desktop`)
 - **Context:** The lock printed a PIN that did nothing. The text is now honest: no PIN, anybody can unlock.
 - **Options:**
   1. **(Recommended)** Leave it without a PIN: a forgotten PIN on set is worse than a curious visitor.
   2. Add a PIN.
 - **Temporary Action Taken:** Option 1.
+- **Decision (Malcolm, 2026-12-26):** Option 1: no PIN.
 
-### [OPEN] Q-20261223-07 — What the PREP key should do
+### [ANSWERED] Q-20261223-07 — What the PREP key should do
 - **Milestone / Crate:** Hardening (`apps/desktop`, title bar)
 - **Context:** Q64 names PREP mode. The key changed a word on the screen and nothing else.
 - **Options:**
   1. **(Recommended)** Leave it out until it has a purpose, for example bigger cells for building the patch before the day.
   2. Say what it should do and it comes back.
 - **Temporary Action Taken:** The key is gone.
+- **Decision (Malcolm, 2026-12-26):** Option 1: the key stays out.
 
 ### [ANSWERED] Q-20261223-08 — Strict NDA mode (Q54)
 - **Milestone / Crate:** Hardening (`apps/desktop`, settings)
@@ -89,37 +94,41 @@ When Malcolm answers a question, change `[OPEN]` to `[ANSWERED]`, record the dec
   2. Drop some of them.
 - **Answer (2026-12-24, work queue):** Option 1. All four are built.
 
-### [OPEN] Q-20261223-10 — Changing the recording folder
+### [ANSWERED] Q-20261223-10 — Changing the recording folder
 - **Milestone / Crate:** Hardening (`apps/desktop`, storage)
 - **Context:** Each folder has its own take list, roll and scene. Format, track names and patch belong to the cart.
 - **Options:**
   1. **(Recommended)** As it is: choosing a folder shows that folder's takes, the cart stays patched as it was.
   2. Take the track names from the folder as well.
 - **Temporary Action Taken:** Option 1.
+- **Decision (Malcolm, 2026-12-26):** Option 1: the cart stays patched as it was.
 
-### [OPEN] Q-20261223-11 — MSI and EXE installers side by side
+### [ANSWERED] Q-20261223-11 — MSI and EXE installers side by side
 - **Milestone / Crate:** Hardening (packaging)
 - **Context:** Both installers use the same folder. With both installed, removing the EXE one also deletes the app of the MSI one. EXE over EXE and MSI over MSI are fine.
 - **Options:**
   1. **(Recommended)** Publish only the EXE installer and the portable zip.
   2. Keep both and warn on the download page.
 - **Temporary Action Taken:** None; both are still built.
+- **Decision (Malcolm, 2026-12-26):** Option 1: only the EXE installer and the portable zip. To build.
 
-### [OPEN] Q-20261223-12 — Output buffer length on Windows
+### [ANSWERED] Q-20261223-12 — Output buffer length on Windows
 - **Milestone / Crate:** Hardening (`apps/desktop`, outputs)
 - **Context:** A longer output buffer gives fewer gaps in LTC OUT on a busy computer, and more delay in the headphones.
 - **Options:**
   1. **(Recommended)** Keep it short, and decide after the test on the real interface.
   2. Longer buffer for LTC OUT only, if it has its own device.
 - **Temporary Action Taken:** Option 1.
+- **Decision (Malcolm, 2026-12-26):** Option 1: short, look again after the test on the real interface.
 
-### [OPEN] Q-20261223-13 — High priority on Linux and Mac
+### [ANSWERED] Q-20261223-13 — High priority on Linux and Mac
 - **Milestone / Crate:** Hardening (`rr-diagnostics`)
 - **Context:** The high priority and the power mode are done on Windows only. Linux needs a right given by the system (rtkit or a group) to raise priority.
 - **Options:**
   1. **(Recommended)** Windows now; Linux and Mac when they are used on a job.
   2. All three now.
 - **Temporary Action Taken:** Option 1. The app asks all three to stay awake; only Windows has been checked.
+- **Decision (Malcolm, 2026-12-26):** Option 2: high priority on Windows, Linux and Mac now. To build.
 
 ### [ANSWERED] Q-20261224-01 — What 1-9 do on the PLAYBACK screen
 - **Milestone / Crate:** Playback (`apps/desktop`)
@@ -137,13 +146,14 @@ When Malcolm answers a question, change `[OPEN]` to `[ANSWERED]`, record the dec
   2. Leave it out.
 - **Decision (Malcolm, 2026-12-24):** ASIO is part of the app: option 1, without waiting for the test with a real interface. Still open: Steinberg's own agreement before a commercial licence is sold.
 
-### [OPEN] Q-20261224-04 — A take when the battery is empty
+### [ANSWERED] Q-20261224-04 — A take when the battery is empty
 - **Milestone / Crate:** Hardening (`apps/desktop`, power)
 - **Context:** Windows puts the computer to sleep by itself when the battery is almost empty (5 % as a rule). A take that is still open then may never be closed properly.
 - **Options:**
   1. **(Recommended)** Roll until the very moment Windows goes to sleep, then close the take. Nothing is lost before that. Closing the lid or pressing Sleep with more than 15 % left keeps the take rolling, as before.
   2. Close the take earlier, at a fixed level such as 7 %.
 - **Temporary Action Taken:** Option 1. On Linux nothing tells the app in time; there the file is secured every second and repaired at the next start.
+- **Decision (Malcolm, 2026-12-26):** Option 1: roll until Windows goes to sleep.
 
 ### [ANSWERED] Q-20261224-03 — More against stutter and bad ASIO drivers
 - **Milestone / Crate:** Hardening (`rr-diagnostics`, `apps/desktop`)
@@ -155,90 +165,101 @@ When Malcolm answers a question, change `[OPEN]` to `[ANSWERED]`, record the dec
   4. Leave it.
 - **Decision (Malcolm, 2026-12-24):** Both (option 3).
 
-### [OPEN] Q-20261224-05 — Which takes are copied without asking when a drive comes back?
+### [ANSWERED] Q-20261224-05 — Which takes are copied without asking when a drive comes back?
 - **Milestone / Crate:** Hardening (`apps/desktop`, delivery)
 - **Context:** A backup card may be changed every day. Copying all older takes to each new card would fill it.
 - **Options:**
   1. **(Recommended)** Only takes that a connected backup drive should have got and did not. Closing a roll also copies takes of that roll that never had a backup.
   2. Every take in the list that is not on the drive.
 - **Temporary Action Taken:** Option 1.
+- **Decision (Malcolm, 2026-12-26):** Option 1: only takes that a connected backup drive missed.
 
-### [OPEN] Q-20261224-06 — Auto-Roll with timecode that runs already
+### [ANSWERED] Q-20261224-06 — Auto-Roll with timecode that runs already
 - **Milestone / Crate:** Hardening (`apps/desktop`, Auto-Roll)
 - **Context:** Cameras on REC RUN start their timecode with each take. A timecode box or a camera on FREE RUN sends it all day, so it says nothing about a take.
 - **Options:**
   1. **(Recommended)** Only a start of the timecode rolls. If it runs already, the badge says `AUTO-ROLL WAITS`, and REC works by hand.
   2. Roll at once whenever timecode is there.
 - **Temporary Action Taken:** Option 1.
+- **Decision (Malcolm, 2026-12-26):** Option 1: only a start of the timecode rolls.
 
-### [OPEN] Q-20261224-07 — A switch back to ASIO inside the app?
+### [ANSWERED] Q-20261224-07 — A switch back to ASIO inside the app?
 - **Milestone / Crate:** Hardening (`apps/desktop`, ASIO)
 - **Context:** ASIO drivers now run in a process of their own. A switch for the old way was thought of, in case a driver does not work like that. The old way ends the app when a driver crashes, and it would be a second path to keep right.
 - **Options:**
   1. **(Recommended)** No switch. A driver that does not work this way can still be used through the Windows (WASAPI) line.
   2. Keep both ways, with a setting.
 - **Temporary Action Taken:** Option 1.
+- **Decision (Malcolm, 2026-12-26):** Option 1: no switch.
 
-### [OPEN] Q-20261225-01 — Should the recorder roll again by itself after it has crashed in a take?
+### [ANSWERED] Q-20261225-01 — Should the recorder roll again by itself after it has crashed in a take?
 - **Milestone / Crate:** Hardening (`apps/desktop`, recorder and window apart)
 - **Context:** With RECORDER AND WINDOW APART on, a recorder that crashes is back after about 5 seconds. The take up to the crash is saved and repaired.
 - **Options:**
   1. It comes back stopped, with a red message, and waits for REC. Nothing is recorded that nobody asked for.
   2. **(Recommended)** It starts a new take by itself as soon as the interface is open, with the same scene and a note. A few seconds are lost instead of everything until somebody looks at the screen.
 - **Temporary Action Taken:** Option 1.
+- **Decision (Malcolm, 2026-12-26):** Option 2: it starts a new take by itself, same scene, with a note. To build.
 
-### [OPEN] Q-20261225-02 — When does RECORDER AND WINDOW APART become the normal way?
+### [ANSWERED] Q-20261225-02 — When does RECORDER AND WINDOW APART become the normal way?
 - **Milestone / Crate:** Hardening (`apps/desktop`)
 - **Context:** It works in the test machines on Windows and Linux. It has not seen a real interface, a real shoot or a Mac.
 - **Options:**
   1. **(Recommended)** Off until it has done a few days on a real cart, then on for everybody in Windows and Linux.
   2. On at once.
 - **Temporary Action Taken:** Option 1.
+- **Decision (Malcolm, 2026-12-26):** Option 1: off until it has done a few days on a real cart.
 
-### [OPEN] Q-20261225-03 — Should the file get a new name when scene or take number is changed later?
+### [ANSWERED] Q-20261225-03 — Should the file get a new name when scene or take number is changed later?
 - **Milestone / Crate:** Take list (`apps/desktop`)
 - **Context:** A take `14_T03.WAV` that is changed to scene 15 says scene 15 inside the file, in the list and in the reports, and the file is still called `14_T03.WAV`. That was so before and is the same for several takes at once.
 - **Options:**
   1. **(Recommended)** The file keeps its name. What was already copied to somebody else can still be matched.
   2. The file gets the new name on both drives.
 - **Temporary Action Taken:** Option 1.
+- **Decision (Malcolm, 2026-12-26):** Option 2: the file gets the new name on both drives. To build.
 
-### [OPEN] Q-20261225-04 — Radio mics of Sound Devices A20, Wisycom, Lectrosonics and Spectera
+### [ANSWERED] Q-20261225-04 — Radio mics of Sound Devices A20, Wisycom, Lectrosonics and Spectera
 - **Milestone / Crate:** Remote control (`rr-control`)
 - **Context:** None of these makers publishes how their receivers are read over the network. What was in the code was made up. Sennheiser EW-DX from firmware 4 uses another, encrypted way with a password.
 - **Options:**
   1. **(Recommended)** Ask the makers for their documents, those first that you use yourself, and build each with a real receiver at hand.
   2. Watch the traffic between a receiver and the maker's own program. Can break with every firmware.
 - **Temporary Action Taken:** Option 1. They are not offered in Settings.
+- **Decision (Malcolm, 2026-12-26):** He uses Shure or Sennheiser EW-DX; which one, and the EW-DX firmware, is still to be asked. A20, Wisycom, Lectrosonics and Spectera are not needed now.
 
-### [OPEN] Q-20261225-05 — Mixing Station: which console, and is its desktop program on the cart?
+### [ANSWERED] Q-20261225-05 — Mixing Station: which console, and is its desktop program on the cart?
 - **Milestone / Crate:** Remote control (`rr-control`)
 - **Context:** Mixing Station can be asked from outside only in its desktop version, with the port switched on there. The names of its values are different for each console, and it shows the list only while a console is connected. The addresses in the code were made up.
 - **Options:**
   1. **(Recommended)** You name the console and save that list once from your cart (it is shown at `http://localhost:<port>` in a browser). Track names then fill empty tracks only.
   2. Leave it out of v1.0.0.
 - **Temporary Action Taken:** Not offered in Settings.
+- **Decision (Malcolm, 2026-12-26):** Allen & Heath dLive or Avantis; which one is still to be asked. Mixing Station may run on the cart computer or on another device on the network, so the address must be free to choose. To build.
 
-### [OPEN] Q-20261225-06 — FALSE TAKE while recording: one press or two?
+### [ANSWERED] Q-20261225-06 — FALSE TAKE while recording: one press or two?
 - **Milestone / Crate:** Slate deck (`apps/desktop`)
 - **Context:** FALSE TAKE also ends a take in progress. Space was made a double tap so that nobody ends a take by accident.
 - **Options:**
   1. **(Recommended)** Two presses within 3 s while recording, one when stopped.
   2. One press, as before.
 - **Temporary Action Taken:** Option 1.
+- **Decision (Malcolm, 2026-12-26):** Option 1: two presses while recording.
 
-### [OPEN] Q-20261225-07 — Songs and sample pads are gone after a restart
+### [ANSWERED] Q-20261225-07 — Songs and sample pads are gone after a restart
 - **Milestone / Crate:** Playback (`apps/desktop`)
 - **Context:** The app gets a dropped song without the place it came from, so after a restart the cue list and the pads are empty.
 - **Options:**
   1. **(Recommended)** Keep a copy of each song with the show (in STRICT NDA mode on the recording drive) and bring the list back at the start.
   2. Leave it: load the songs again.
 - **Temporary Action Taken:** Option 2, nothing changed.
+- **Decision (Malcolm, 2026-12-26):** Option 1: keep a copy of each song with the show and bring the list back. To build.
 
-### [OPEN] Q-20261225-08 — A driver out of step in the middle of a take: restart it without asking?
+### [ANSWERED] Q-20261225-08 — A driver out of step in the middle of a take: restart it without asking?
 - **Milestone / Crate:** Windows ASIO (`apps/desktop`)
 - **Context:** The sound of such a driver is of no use until it is started again. That costs a short silence, about 0.15 to 0.6 s in the test machine, perhaps more with a real interface. A false alarm would cost the same in a good take; there was none in the tests.
 - **Options:**
   1. **(Recommended)** Restart at once, say so, and write it into the notes of the take.
   2. Only warn while recording; the operator presses RESTART DRIVER.
 - **Temporary Action Taken:** Option 1.
+- **Decision (Malcolm, 2026-12-26):** Option 1: restart at once.
