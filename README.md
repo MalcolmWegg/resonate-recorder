@@ -1,101 +1,145 @@
 # Resonate Recorder
 
-**Open-source (GNU AGPLv3) cross-platform (Windows, macOS, Linux) production sound cart recorder** — a crash-safe, zero-telemetry, hardware-instrument alternative to Boom Recorder / Metacorder built in Rust + Tauri v2 + React.
+**A free multitrack recorder for production sound carts.** It records up to 64 tracks to two drives at once, reads every take back to check it after you cut, and keeps rolling if its window crashes. Built by a working sound mixer, for Windows, Linux and macOS.
 
-> **Release Status (Q60):** Milestones 0–6 are implemented and verified in CI (Linux + Windows x64). Public **`v1.0.0`** will ship after Milestone 7 (Signature Differentiators) and real Windows cart hardware sign-off ([`docs/WINDOWS_FIELD_TEST_CHECKLIST.md`](docs/WINDOWS_FIELD_TEST_CHECKLIST.md)).
+**[Download the latest test build](https://github.com/MalcolmWegg/resonate-recorder/releases)** · [Your first roll in 30 seconds](docs/CART_QUICK_START.md) · [What is tested, and what is not](#status)
 
----
+![A take rolling: twelve tracks, locked timecode, radio mic batteries, and the script following the actors](docs/screenshots/cart-view.png)
 
-## Screenshots
-
-![Resonate Recorder — Main Cart View](docs/screenshots/cart-view.png)
-
-| Live Cart Mixer | 64ch Crosspoint I/O Matrix |
-| :---: | :---: |
-| ![Live Cart Mixer](docs/screenshots/mixer-view.png) | ![64ch Crosspoint I/O Matrix](docs/screenshots/io-matrix.png) |
-
-| Show Playback, 50 Hz Thumper & Sample Pads | FFT / Waterfall Spectrogram & DPC Pre-Flight |
-| :---: | :---: |
-| ![Show Playback Deck](docs/screenshots/playback-view.png) | ![Reports & DPC Diagnostics](docs/screenshots/reports-dpc.png) |
+- **No subscription, no account, no telemetry.** Free on paid jobs too.
+- **Works offline.** Script follow and transcripts run on your cart, after a one-time download. Your audio and scripts never leave it.
+- **Standard files.** Broadcast WAV with iXML, plus PDF, CSV, ALE and REAPER reports.
 
 ---
 
-## Key Capabilities
+## Never lose a take
 
-- **Crash-Safe Broadcast WAV / RF64 (`rr-bwf`):** Poly & Mono 16/24/32f, BEXT v2, iXML 2.10 + `sTRK` dual compatibility (Resolve, Avid, Premiere, Pro Tools), WAV `cue ` pre-roll markers, 5s/1s header flushing, and SHA-256 bit-identical in-place re-tagging (externally verified with `mediainfo` & `ffprobe`).
-- **SMPTE 12M Timecode & Auto-Roll (`rr-timecode`):** Pure-Rust LTC synth & decoder across `23.976 / 24 / 25 / 29.97 DF / 29.97 NDF / 30` fps, mid-take free-run fallback, MTC, BLE TC trait, drift watchdog, and Auto-Roll with 5s pre-roll.
-- **Lock-Free 64–512ch Audio Engine (`rr-core`):** Zero-alloc / zero-lock RT callback, `rtrb` 3–10s pre-roll ring buffer, 60fps `-20 dBFS` metering, Dugan automixer, `-1.0 dBFS` Mix limiter, separate `SLATE` vs hard-blocked `PL` IFB comms, WASAPI + MIT-clean ASIO COM discovery + Dual-ASIO `rr-asio-worker`, and built-in Virtual Test Signal Generator.
-- **Triple-Drive Mirroring & SD DIT Workflow (`rr-storage`):** Primary + Backup + 3rd full mirror, Volume-GUID drive binding, 64–256 MB RAM stall-absorber queues, `_PART2` auto-split, SD live/post-take with read-back SHA-256 & 1-tap Safe Eject, Silverstack `.mhl`, Catch-Up Sync, `rclone` uploader, SQLite WAL + `project.json`, Portable USB (`portable.flag`) & Strict Studio NDA mode, and 1-click offline Whisper model manager.
-- **Production Sides & Take Transcripts (`rr-intelligence`):** Import sides as PDF (text PDFs from any screenwriting app, including CID-font, watermarked, call-sheet-bundled and 2-up landscape sides), Final Draft `.fdx`, Fountain or plain text. Scenes, character cues, parentheticals, dual dialogue, `(MORE)`/`(CONT'D)` page breaks and revision `*` marks are kept; watermarks, cover pages and call sheets are dropped. Scanned PDFs (no text layer) are refused with a clear message. **Live auto-follow** listens to the program mix and follows the script word by word, so pickups and "back to one" land on the right line without anyone punching in a cue. Click **INSTALL LIVE FOLLOW** once (about 60 MB: an offline streaming English recogniser, sherpa-onnx + a 20M-parameter Zipformer, Apache-2.0); nothing leaves the machine. It runs on one low-priority thread, reads a copy of the inputs (never the audio callback) and backs off for 30 s if the capture path ever drops samples. Without the pack it falls back to following whoever is talking from the lav meters: name each lav after its character (e.g. `LAV JUNE`). After each take, offline Whisper (`whisper-cli` + a model from the built-in manager) writes a transcript with real per-sentence timestamps: it waits until you stop rolling (and steps aside if you roll again), runs at the lowest CPU priority, puts **▶ Txx @ timecode** links on the lines that were spoken, and saves the transcript and `.srt` next to the take. The loaded sides, original PDF, pinned cues and pen marks are kept in the project folder (`.resonate/intelligence/`), so they survive a restart; cues stay on their line when revised pages arrive, and POP-OUT opens the same live script in its own window.
-- **DPC Watchdog & Out-of-Process Daemon (`rr-diagnostics`, `rr-daemon`):** Core-0/MMCSS Set Mode, ETW DPC driver attribution, wedged-driver circuit breaker, silent zero-telemetry update check, and UI-crash-surviving recording daemon.
-- **Delivery, Control & Show Playback (`rr-reports`, `rr-control`, `rr-playback`):** Pure-Rust PDF/CSV/ALE/RPP sound reports + 1-Click DIT Wrap Pack, radio mic battery and signal from Shure and Sennheiser EW-DX receivers, MIDI/MMC/Mackie/OSC/serial footswitches/Stream Deck HTTP+WS, simultaneous Show Playback + 50 Hz accented Thumper + BPM Grid + Sample Pad + FFT/Waterfall Spectrogram.
-- **Precision Cart UI (`apps/desktop`):** Tauri v2 + React dark-mode & Sun/Exterior daylight UI with isolated 60fps Canvas meters, touch Slate Keypad, Crosspoint I/O Matrix, and portable `resonate-profile.json`.
+- **Two drives at once.** After STOP, every take is read back from both drives and compared. The take list shows `2 OK` when both copies are the same.
+- **A backup drive that drops out catches up.** Pull it in the middle of a take and the main drive keeps rolling. When it comes back, the takes it missed are copied and checked by themselves.
+- **A crash does not cost you the take.** The file header is kept up to date while you roll. After a crash or a power cut, the app repairs the take and puts it back in the list.
+- **Pre-roll.** The take starts a few seconds before you pressed REC (5 by default), with a marker in the file at the exact spot.
+- **Save the last minute.** Not rolling when something good happened? `SAVE LAST` writes it from memory. Always-Record keeps going back further.
+- **It tells you.** Lost sound, a drive that has gone, timecode that jumped or a low battery shows on screen, in words.
+
+![The take list: both copies checked, circled and wild takes, and notes](docs/screenshots/take-list.png)
+
+## Timecode
+
+- Reads and generates LTC at 23.976, 24, 25, 29.97 DF, 29.97 NDF and 30 fps.
+- Follow LTC, jam once, time of day, free run or record run, with user bits.
+- If the timecode drops out in the middle of a take, the clock keeps counting from the last good frame.
+- **Auto-Roll:** starts when the camera's timecode starts, pre-roll included, and stops two seconds after it stops.
+
+## A script that follows the actors
+
+![The script page following the dialogue word by word during a take](docs/screenshots/script-follow.png)
+
+- Load your sides as a PDF, Final Draft, Fountain or plain text. Watermarks, cover pages and call sheets are left out. Scanned PDFs without text can't be read.
+- **Auto-follow listens to the mix** and highlights the line being spoken. Pickups and "back to one" land on the right line without anyone punching in cues.
+- Each line shows its track number, and the cart marks who is talking and who is next.
+- After each take you get a transcript with timestamps. Search the take list for what was said.
+- Send the live script to the boom op's phone or tablet over the cart's network.
+
+## Mix and monitor
+
+![The mixer during a take, with IFB sends, automix and timecode output](docs/screenshots/mixer-view.png)
+
+- Faders, pan, low cut, phase and gain for every track, with a Dugan-style automixer for the lavs.
+- Two IFB sends, plus solo and PFL to headphones.
+- **SLATE** goes to the mix, and to a track of its own if you want it. **PRIVATE LINE** goes to the boom op only and never gets into a recording.
+- Battery, signal and mute from Shure Axient Digital, ULX-D and SLX-D and Sennheiser EW-DX (up to firmware 3), right beside the meters.
+
+## Hand over the roll
+
+![Roll delivery: checksums on both drives, wrap pack and safe eject, below the spectrum analyser](docs/screenshots/reports-dpc.png)
+
+- **NEW ROLL** closes the roll and writes the PDF, CSV, ALE and REAPER reports with `.mhl` and `.sha256` checksum lists to every drive.
+- **WRAP PACK** puts the takes, reports, transcripts and checksums into one folder for post, with separate mono files if they want them.
+- **SAFE EJECT** reads everything back before it lets go of the drive.
+- Fix scene, roll, notes, flags or track names on several takes at once. The files change with the list, and the sound in them stays the same to the sample.
+
+## Playback on set
+
+![Song playback with cue points, tempo and sample pads](docs/screenshots/playback-view.png)
+
+- Play songs with nine cue points, A-B loop, varispeed and automatic tempo.
+- 50 Hz thumper, click and eight sample pads.
+- Playback comes out of the computer's default output. It can't be sent to the cart's own outputs yet.
+
+## Fits your cart
+
+![Daylight mode while recording](docs/screenshots/sun-mode.png)
+
+- **SUN** switches to high contrast for exteriors.
+- Control it from a Stream Deck, OSC, MIDI, Mackie Control or a footswitch.
+- The Windows installers have ASIO built in. If the driver crashes in the middle of a take, the app restarts it, the take goes on, and the gap is filled and reported.
+- On Windows, **FIND WHAT STUTTERS** names the driver that is holding your computer up.
+- **STRICT NDA MODE** keeps track names, patch and script notes on the recording drive and off the computer.
 
 ---
 
-## Documentation
+## Status
 
-- **Cart Quick Start (30-Second First Roll):** [`docs/CART_QUICK_START.md`](docs/CART_QUICK_START.md)
-- **ASIO & Dante Virtual Soundcard Build Guide:** [`docs/ASIO_BUILD_GUIDE.md`](docs/ASIO_BUILD_GUIDE.md)
-- **Windows Hardware Field-Test Checklist:** [`docs/WINDOWS_FIELD_TEST_CHECKLIST.md`](docs/WINDOWS_FIELD_TEST_CHECKLIST.md)
-- **Contributing & Engineering Guardrails:** [`CONTRIBUTING.md`](CONTRIBUTING.md)
-- **Architecture & Specifications:** [`SPEC.md`](SPEC.md), [`docs/DESIGN_PHILOSOPHY.md`](docs/DESIGN_PHILOSOPHY.md), [`docs/BUILD_PLAN.md`](docs/BUILD_PLAN.md), [`PROGRESS.md`](PROGRESS.md)
+**Version 0.2.0 is a test build. Don't make it your only recorder on a paid day yet.**
+
+| | |
+| :--- | :--- |
+| **Tested** | The real app on Windows 11 and Linux, in virtual machines with virtual sound cards. Longest take: 67 minutes to two drives on Windows, 0 samples lost. In the middle of takes we have killed the app's window, pulled drives and crashed audio drivers. |
+| **Not tested yet** | A real audio interface, a real timecode box, Dante Virtual Soundcard, and macOS. |
+
+Version 1.0 comes after it has passed the [field test](docs/WINDOWS_FIELD_TEST_CHECKLIST.md) on a real cart. If you try it on yours, [tell us how it went](https://github.com/MalcolmWegg/resonate-recorder/issues).
+
+### Planned
+
+These are not in the app yet:
+
+- More than 64 tracks
+- Two ASIO devices at once
+- A third drive as a full copy
+- Cloud upload
+- Timecode over MIDI and Bluetooth
+- Radio mic status from Sound Devices A20, Wisycom, Lectrosonics and Sennheiser Spectera
+- Mixing Station
 
 ---
 
-## Quick Build & Verification
+## Under the hood
+
+Rust, with a Tauri and React interface.
+
+- **Files:** polyphonic Broadcast WAV (separate mono files in the wrap pack), RF64 for long takes, 16 or 24 bit or 32-bit float, up to 192 kHz. BEXT v2 and iXML with track names, checked with `mediainfo` and `ffprobe`.
+- **Audio:** the recording callback never waits for a lock or asks for memory. Reports, transcripts and copies wait while you roll.
+- **Speech:** sherpa-onnx follows the script (a one-time download of about 60 MB) and Whisper writes the transcripts, both at low priority.
+
+More: [ASIO and Dante guide](docs/ASIO_BUILD_GUIDE.md) · [Reliability](docs/RELIABILITY_AND_DPC.md) · [File format](docs/BWF_IXML_SPEC.md) · [Full specification](SPEC.md) · [Contributing](CONTRIBUTING.md)
+
+### Build it yourself
 
 ```bash
-# Full 6-stage quality gate (modularity, zero-panic, fmt, clippy -D warnings,
-# debug + release workspace tests with mediainfo/ffprobe, Win64 cross-compile)
+# Desktop app
+cd apps/desktop && npm ci && npx @tauri-apps/cli@2 build
+
+# All checks: format, clippy, tests, Windows cross-compile
 ./scripts/check-quality.sh
-
-# Desktop UI tests & production bundle
-cd apps/desktop && npm ci && npm test && npm run build
-
-# Tauri v2 desktop backend tests
-cd apps/desktop/src-tauri && cargo clippy --all-targets -- -D warnings && cargo test
 ```
-
-### Windows Packaging (`.msi`, `-setup.exe`, Portable `.zip`)
-
-```powershell
-# 1. Build daemon + Tauri v2 Windows installers
-cargo build --release -p rr-daemon
-cd apps\desktop
-npm ci
-npx @tauri-apps/cli@2 build --bundles msi,nsis
-
-# 2. Assemble zero-install Portable ZIP (with portable.flag) & SHA256SUMS.txt
-cd ..\..
-.\scripts\package-windows-portable.ps1 -Version 0.1.0 -OutDir dist-release
-```
-
 
 ---
 
-## License & Commercial Dual-Licensing
+## Built by a working sound mixer
+
+Made by **Malcolm** at **[Resonate Productions](https://resonateproductions.ca)**, because you shouldn't need a subscription to run a reliable recorder on your own cart.
+
+Also from me: **[TrueKeep](https://truekeepinvoice.com)**, invoicing and time cards for freelance film and AV crew.
+
+### Made with AI, and open about it
+
+This project was built with AI coding tools. It is not a one-prompt throwaway: every workflow, timecode rule and cart decision was specified and directed by a working mixer, and the code is held to [written rules](CONTRIBUTING.md) and automated tests. It is open source so that Rust, audio and Tauri developers and other mixers can check it, challenge it and make it better. Issues, reviews, field tests and pull requests are welcome.
+
+## License
+
+- **Free for sound mixers**, including on paid commercial work, under the [GNU AGPLv3](LICENSE).
+- **Companies** that want to build it into a closed product, or need support, can buy a [commercial license](COMMERCIAL-LICENSE.md).
 
 The Windows installers contain Steinberg's ASIO SDK, used under the GPLv3 ([details](docs/ASIO_BUILD_GUIDE.md)). ASIO is a trademark and software of Steinberg Media Technologies GmbH.
 
-Resonate Recorder is dual-licensed under the **GNU Affero General Public License v3.0 ([`LICENSE`](LICENSE))** and a **Commercial License ([`COMMERCIAL-LICENSE.md`](COMMERCIAL-LICENSE.md))**:
-
-- **Free for Sound Mixers:** Working production sound mixers and freelancers can download and use Resonate Recorder 100% free — including on paid commercial sets.
-- **Anti-Theft Copyleft (AGPLv3):** Competitors and vendors cannot absorb this codebase into closed-source subscription products or hosted services without open-sourcing their entire product under AGPLv3.
-- **Commercial Licensing:** Corporations, studios, rental houses, and OEMs seeking proprietary integration, private forks, or enterprise support can purchase a commercial license (see [`COMMERCIAL-LICENSE.md`](COMMERCIAL-LICENSE.md)).
-
----
-
-## Built by a Working Sound Mixer
-
-Built by **Malcolm** at **[Resonate Productions](https://resonateproductions.ca)** because working sound mixers shouldn't have to pay recurring monthly subscriptions just to run a reliable, crash-safe recorder on their own cart.
-
-If this saves you money or stress on set, check out **[TrueKeep Invoice](https://truekeepinvoice.com)** — invoicing, running client tabs, gear kit rentals, day-rates/OT timecards, and **real-time tax set-asides per invoice** built specifically for freelance sound mixers, A1s, and film/AV crew.
-
----
-
-## Transparency: AI-Assisted Development & Call for Contributors
-
-This project was built with the assistance of AI coding tools — **and it is not a one-prompt throwaway build.** Every workflow, audio/timecode requirement, BWF/iXML contract, and cart UI decision was specified, directed, and iterated on with care by a working production sound mixer, backed by written architecture specs ([`SPEC.md`](SPEC.md)), strict modularity and zero-panic engineering gates ([`CONTRIBUTING.md`](CONTRIBUTING.md)), external `mediainfo`/`ffprobe` verification, and automated CI.
-
-Resonate Recorder is open-sourced under GNU AGPLv3 specifically so **real Rust, audio DSP, Tauri, and cross-platform developers** — as well as fellow production sound mixers — can audit the code, challenge assumptions, catch edge cases, and help harden it into a rock-solid, set-proven tool. Issues, code reviews, hardware field tests, and PRs are very welcome.
+<sub>The photos show the real 0.2.0 app on Linux. The show, *Low Tide*, is made up, the sound is played in from files, and the radio mic receivers are simulated.</sub>
