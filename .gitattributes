@@ -1,0 +1,2 @@
+# Git on Windows changes the line ends of files that look like text. A PDF is broken by that.
+*.pdf binary
