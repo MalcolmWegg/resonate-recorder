@@ -5,6 +5,8 @@ import { useTransportStore } from '../stores/transportStore';
 /** Banner codes raised/cleared by the backend health monitor. */
 export const BACKEND_BANNER_CODES = [
   'AUDIO_DEVICE',
+  'AUDIO_RATE',
+  'AUDIO_RESTART',
   'DROPOUT',
   'REC_FAIL',
   'BACKUP_FAIL',

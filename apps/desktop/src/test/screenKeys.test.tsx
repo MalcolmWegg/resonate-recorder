@@ -8,9 +8,11 @@ import { App } from '../App';
 import { stripKind } from '../components/mixer/stripKind';
 import { TemplatesCard } from '../components/settings/TemplatesCard';
 import { SpaceCapRow } from '../components/settings/SpaceCapRow';
+import { useHotkeys } from '../hooks/useHotkeys';
 import { useUiScale } from '../hooks/useUiScale';
 import { createInitialSnapshot } from '../ipc/virtualSim';
 import { importResonateProfileJson, clearClipsAction } from '../stores/actions';
+import { pressRestartDriver, useRestartHint } from '../stores/restartDriver';
 import { FALSE_AGAIN_MS, pressFalseTake, useFalseHint } from '../stores/falsePress';
 import { useIntelligenceStore } from '../stores/intelligenceStore';
 import { useLayoutStore } from '../stores/layoutStore';
@@ -40,6 +42,41 @@ afterEach(() => {
   cleanup();
   vi.useRealTimers();
   delete (window as { __TAURI_INTERNALS__?: object }).__TAURI_INTERNALS__;
+});
+
+describe('RESTART DRIVER', () => {
+  const restarts = () => calls('restart_audio_driver').length;
+
+  beforeEach(() => {
+    window.__TAURI_INTERNALS__ = {};
+  });
+
+  it('takes one press when stopped and two in a take', async () => {
+    pressRestartDriver();
+    await waitFor(() => expect(restarts()).toBe(1));
+    roll('recording');
+    pressRestartDriver();
+    expect(useRestartHint.getState().asking).toBe(true);
+    pressRestartDriver();
+    await waitFor(() => expect(restarts()).toBe(2));
+    expect(useTransportStore.getState().transport).toBe('recording');
+  });
+
+  it('is on Ctrl+Shift+D, and a held key is one press', async () => {
+    const { unmount } = renderHook(() => useHotkeys());
+    for (const repeat of [false, true, true]) {
+      fireEvent.keyDown(window, { key: 'D', ctrlKey: true, shiftKey: true, repeat });
+    }
+    await waitFor(() => expect(restarts()).toBe(1));
+    unmount();
+  });
+
+  it('says why when there is nothing to restart', async () => {
+    invoke.mockRejectedValue('No audio interface is open');
+    pressRestartDriver();
+    const shown = () => useTransportStore.getState().banners.map((b) => b.message).join();
+    await waitFor(() => expect(shown()).toMatch(/not restarted: No audio interface/));
+  });
 });
 
 describe('FALSE TAKE', () => {

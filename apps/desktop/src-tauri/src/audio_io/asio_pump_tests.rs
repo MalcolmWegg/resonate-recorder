@@ -174,6 +174,9 @@ fn everyone_hears_that_the_driver_is_gone_and_is_let_go() {
         tell("in"),
     );
     assert!(r.users.records() && !r.users.have_ended());
+    assert!(!r.users.want_it_again());
+    r.users.start_again();
+    assert!(r.users.want_it_again());
     r.users.play(Box::new(|_, _| {}), tell("out"));
     r.users.end("crashed");
     assert!(!r.users.records() && r.users.have_ended());
@@ -186,5 +189,53 @@ fn everyone_hears_that_the_driver_is_gone_and_is_let_go() {
     assert_eq!(
         *told.lock().expect("told"),
         ["out: crashed", "in: crashed", "late: crashed"]
+    );
+}
+
+/// Blocks the interface has gone on without are missing where they were lost, at once.
+#[test]
+fn what_the_driver_lost_is_missing_in_its_place() {
+    let mut r = rig(FMT);
+    let got = Got::default();
+    r.users.record(recorder(&got), quiet());
+    r.block(0, 1.0);
+    r.driver.lost(5);
+    r.block(60 * MS, 2.0);
+    assert_eq!(r.pump.turn(|| 60 * MS), Ok(true));
+    assert_eq!(*got.lock().expect("got"), [(1.0, 60, 0), (2.0, 0, 2_400)]);
+}
+
+/// The driver was held up, or says that it was, and from then on every block is torn.
+#[test]
+fn a_driver_that_is_out_of_step_after_a_spike_has_to_go() {
+    let run = |said: bool, paused: u64| {
+        let mut r = rig(FMT);
+        let sound = |n: i64| 0.2 * (n as f32 * 0.021).sin() + 0.1 * (n as f32 * 0.0333).sin();
+        (0..600_i64).find(|b| {
+            if *b == 300 && said {
+                r.driver.stumbled();
+            }
+            let now = *b as u64 * 10 * MS + if *b >= 300 { paused } else { 0 };
+            r.driver.block(
+                now,
+                |_| {},
+                |to| {
+                    for (i, w) in to.iter().enumerate() {
+                        let frame = (i / usize::from(FMT.ins)) as i64;
+                        let old = *b >= 300 && frame >= 100;
+                        let n = b * 480 + frame - if old { 960 } else { 0 };
+                        w.store(sound(n).to_bits(), Ordering::Relaxed);
+                    }
+                },
+            );
+            r.pump.turn(|| now) == Err(Wrong::OutOfStep)
+        })
+    };
+    for (said, paused) in [(true, 0), (false, 40 * MS)] {
+        assert!(run(said, paused).is_some_and(|b| b < 360), "{said}");
+    }
+    assert!(
+        run(false, 0).is_some_and(|b| b > 480),
+        "without a spike later"
     );
 }

@@ -53,6 +53,7 @@ impl RtCapture {
     #[cfg(any(test, all(windows, feature = "asio")))]
     pub(super) fn driver_block(&mut self, b: &super::asio_pump::Block<'_>) {
         let frames = b.samples.len() / self.channels.max(1);
+        self.health.runs_at.store(b.runs_at, Ordering::Relaxed);
         if b.skipped > 0 {
             self.lose(b.skipped * self.channels.max(1) as u64);
             self.gap.skipped(b.skipped, self.sample_rate);
@@ -254,6 +255,7 @@ pub fn open_capture(req: OpenRequest) -> Result<OpenedStream, String> {
                         talkback,
                         slate_gate: SlateGate::default(),
                         behind: Duration::ZERO,
+                        filled: Filled::default(),
                     },
                     cmd_rx,
                 )
@@ -316,6 +318,28 @@ struct WorkerSinks {
     slate_gate: SlateGate,
     /// How long ago the first sample of what is being processed came in.
     behind: Duration,
+    filled: Filled,
+}
+
+/// Where silence stands in for lost sound: a take that begins with sound from before REC has to
+/// tell of the holes in it.
+#[derive(Default)]
+struct Filled(std::collections::VecDeque<(u64, u64)>);
+
+impl Filled {
+    /// `frames` of silence end at the absolute frame `end`.
+    fn note(&mut self, end: u64, frames: u64) {
+        if self.0.len() >= 256 {
+            self.0.pop_front();
+        }
+        self.0.push_back((end, frames));
+    }
+
+    /// Frames of silence after the absolute frame `start`.
+    fn since(&self, start: u64) -> u64 {
+        let after = |(end, frames): &(u64, u64)| end.saturating_sub(start).min(*frames);
+        self.0.iter().map(after).sum()
+    }
 }
 
 impl WorkerSinks {
@@ -337,6 +361,8 @@ impl WorkerSinks {
         }
         self.bus_slot = bus;
         self.health = health;
+        self.filled
+            .note(live_dsp.abs_frames(), samples / ch.max(1) as u64);
     }
 
     fn process(&mut self, live_dsp: &LiveDspTap, block: &[f32], ch: usize, sr: u32) {
@@ -421,13 +447,15 @@ fn run_capture_worker(
                 } => {
                     let (pre, now_abs) = live_dsp.snapshot_last(wanted);
                     let preroll_frames = (pre.len() / ch) as u64;
+                    let start_abs_frame = now_abs.saturating_sub(preroll_frames);
                     for chunk in pre.chunks(ch * PREROLL_CHUNK_FRAMES) {
                         feed.push(chunk.to_vec());
                     }
                     sinks.take = Some(feed);
                     let _ = reply.send(RecordAttachInfo {
                         preroll_frames,
-                        start_abs_frame: now_abs.saturating_sub(preroll_frames),
+                        start_abs_frame,
+                        lost_frames: sinks.filled.since(start_abs_frame),
                         now_abs_frame: now_abs,
                         sample_rate,
                         ltc_anchor: live_dsp.ltc_snapshot().anchor,
@@ -474,6 +502,7 @@ mod tests {
                 talkback: Arc::default(),
                 slate_gate: SlateGate::default(),
                 behind: Duration::ZERO,
+                filled: Filled::default(),
             },
         )
     }
@@ -499,6 +528,40 @@ mod tests {
             run_capture_worker(cons, holes, ch, 48_000, d, sinks, cmd_rx)
         });
         (prod, hole_tx, cmd_tx, dsp, h)
+    }
+
+    /// A hole from before REC is in the take when its pre-roll reaches back that far.
+    #[test]
+    fn a_hole_in_the_preroll_is_told() {
+        let (mut prod, mut holes, cmd_tx, dsp, h) = worker_fixture(2);
+        assert!(holes
+            .push(Hole {
+                at: 4_000,
+                samples: 3_000
+            })
+            .is_ok());
+        prod.push_entire_slice(&[0.5; 8_000]).expect("fits");
+        while dsp.abs_frames() < 5_500 {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        // 2000 frames of sound, 1500 of silence, 2000 of sound.
+        for (preroll_frames, lost) in [(0, 0), (2_000, 0), (2_500, 500), (9_000, 1_500)] {
+            let (feed, _rx) = TakeFeed::into_memory(2);
+            let (reply, info) = mpsc::channel();
+            let attach = WorkerCmd::AttachRecord {
+                feed,
+                preroll_frames,
+                reply,
+            };
+            cmd_tx.send(attach).expect("attach");
+            assert_eq!(
+                info.recv().expect("reply").lost_frames,
+                lost,
+                "{preroll_frames}"
+            );
+        }
+        drop((prod, cmd_tx));
+        h.join().expect("worker");
     }
 
     /// Pre-roll + live audio must arrive as one contiguous, frame-aligned stream for
@@ -596,6 +659,7 @@ mod tests {
                 samples: &samples,
                 age: rt.started.elapsed() - end,
                 skipped,
+                runs_at: 0,
             });
         };
         (0..100).for_each(|i| block(&mut rt, i * 10, 0));
@@ -637,6 +701,7 @@ mod tests {
                 talkback,
                 slate_gate: SlateGate::default(),
                 behind: Duration::ZERO,
+                filled: Filled::default(),
             },
         );
         let frame = [0.1_f32, 0.2, 0.9, 0.4];

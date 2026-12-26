@@ -1,4 +1,5 @@
 import { useFalseHint } from '../../stores/falsePress';
+import { useRestartHint } from '../../stores/restartDriver';
 import { useSpaceHint } from '../../stores/spaceStop';
 import { useTransportStore } from '../../stores/transportStore';
 
@@ -7,6 +8,7 @@ export function RecStatusBanner() {
     useTransportStore();
   const spaceHint = useSpaceHint((s) => s.shown);
   const falseHint = useFalseHint((s) => s.asking);
+  const restartHint = useRestartHint((s) => s.asking);
 
   return (
     <div className="flex flex-col">
@@ -18,9 +20,11 @@ export function RecStatusBanner() {
           <span>
             {falseHint
               ? '● STILL RECORDING — PRESS FALSE TAKE AGAIN TO STOP AND MARK IT FALSE'
-              : spaceHint
-                ? '● STILL RECORDING — TAP SPACE TWICE QUICKLY TO STOP'
-                : '● RECORDING ACTIVE — LIVE-ROLL LOCKS ENGAGED (SR / DRIVES / ARM LOCKED)'}
+              : restartHint
+                ? '● STILL RECORDING — PRESS RESTART DRIVER AGAIN: ABOUT HALF A SECOND OF SILENCE'
+                : spaceHint
+                  ? '● STILL RECORDING — TAP SPACE TWICE QUICKLY TO STOP'
+                  : '● RECORDING ACTIVE — LIVE-ROLL LOCKS ENGAGED (SR / DRIVES / ARM LOCKED)'}
           </span>
           <span>PRE-ROLL {preRollEnabled ? `${preRollSecs}s` : 'OFF'}</span>
         </div>

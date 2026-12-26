@@ -234,3 +234,11 @@ When Malcolm answers a question, change `[OPEN]` to `[ANSWERED]`, record the dec
   1. **(Recommended)** Keep a copy of each song with the show (in STRICT NDA mode on the recording drive) and bring the list back at the start.
   2. Leave it: load the songs again.
 - **Temporary Action Taken:** Option 2, nothing changed.
+
+### [OPEN] Q-20261225-08 — A driver out of step in the middle of a take: restart it without asking?
+- **Milestone / Crate:** Windows ASIO (`apps/desktop`)
+- **Context:** The sound of such a driver is of no use until it is started again. That costs a short silence, about 0.15 to 0.6 s in the test machine, perhaps more with a real interface. A false alarm would cost the same in a good take; there was none in the tests.
+- **Options:**
+  1. **(Recommended)** Restart at once, say so, and write it into the notes of the take.
+  2. Only warn while recording; the operator presses RESTART DRIVER.
+- **Temporary Action Taken:** Option 1.

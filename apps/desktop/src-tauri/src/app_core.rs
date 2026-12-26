@@ -245,6 +245,7 @@ pub fn commands<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send +
         crate::commands::list_audio_devices,
         crate::commands::select_audio_device,
         crate::commands::set_audio_format,
+        crate::commands::restart_audio_driver,
         crate::tc_commands::set_tc_config,
         crate::tc_commands::tc_action,
         crate::auto_roll::set_auto_roll,

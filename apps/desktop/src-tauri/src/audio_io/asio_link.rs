@@ -46,6 +46,8 @@ const HIGH_PRIORITY: u32 = 0x80;
 pub enum Said {
     Ready(Format),
     Runs,
+    /// It has let go of the interface; only its process is still there.
+    Stopped,
     Refused(String),
 }
 
@@ -313,7 +315,10 @@ impl Link {
             if !matches!(self.child.try_wait(), Ok(None)) {
                 return;
             }
-            std::thread::sleep(Duration::from_millis(5));
+            // The end of a process can take half a second. The next one need not wait for it.
+            if let Ok(Said::Stopped) = self.said.recv_timeout(Duration::from_millis(5)) {
+                break;
+            }
         }
         self.kill();
     }

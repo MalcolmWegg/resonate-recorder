@@ -9,12 +9,16 @@
 
 #[cfg(all(windows, feature = "asio"))]
 pub(crate) mod asio;
+#[cfg(any(test, all(windows, feature = "asio")))]
+mod asio_count;
 #[cfg(all(windows, feature = "asio"))]
 mod asio_driver;
 #[cfg(all(windows, feature = "asio"))]
 pub(crate) mod asio_host;
 #[cfg(all(windows, feature = "asio"))]
 mod asio_link;
+#[cfg(any(test, all(windows, feature = "asio")))]
+mod asio_pace;
 #[cfg(any(test, all(windows, feature = "asio")))]
 mod asio_plan;
 #[cfg(any(test, all(windows, feature = "asio")))]
@@ -23,6 +27,8 @@ mod asio_pump;
 mod asio_ring;
 #[cfg(any(test, all(windows, feature = "asio")))]
 mod asio_samples;
+#[cfg(any(test, all(windows, feature = "asio")))]
+mod asio_tear;
 #[cfg(any(test, all(windows, feature = "asio")))]
 mod asio_watch;
 mod capture;
@@ -262,6 +268,13 @@ impl CallbackTiming {
     }
 }
 
+#[derive(Debug, Clone, Default)]
+pub struct InputRestarts {
+    pub count: u64,
+    pub why: String,
+    pub last: Option<std::time::Instant>,
+}
+
 /// Health counters shared by the callback, the worker, the stream error handler and the UI.
 #[derive(Default)]
 pub struct CaptureHealth {
@@ -272,6 +285,12 @@ pub struct CaptureHealth {
     /// Set when the stream reports an error (device unplugged, driver reset ...).
     pub stream_failed: AtomicBool,
     pub stream_error: Mutex<Option<String>>,
+    /// The interface runs at this rate although its driver says another one (0 = all is well).
+    pub runs_at: AtomicU32,
+    /// How often the stream was opened again by itself since the app runs, and the last reason.
+    pub restarts: Mutex<InputRestarts>,
+    /// The stream is over for certain: open it again at once.
+    pub stream_ended: AtomicBool,
     /// Frames delivered by the driver since the stream was opened (0 = not flowing yet).
     pub frames_captured: AtomicU64,
     /// Frames in the most recent driver callback (actual buffer size).
@@ -284,6 +303,8 @@ impl CaptureHealth {
         self.dropped_samples.store(0, Ordering::Relaxed);
         self.left_out.store(0, Ordering::Relaxed);
         self.stream_failed.store(false, Ordering::Relaxed);
+        self.stream_ended.store(false, Ordering::Relaxed);
+        self.runs_at.store(0, Ordering::Relaxed);
         self.frames_captured.store(0, Ordering::Relaxed);
         self.last_buffer_frames.store(0, Ordering::Relaxed);
         if let Ok(mut g) = self.stream_error.lock() {
@@ -297,6 +318,23 @@ impl CaptureHealth {
         if let Ok(mut g) = self.stream_error.lock() {
             *g = None;
         }
+    }
+
+    /// The last trouble, for as long as it lasts.
+    fn trouble(&self) -> Option<String> {
+        self.stream_error.lock().ok().and_then(|g| g.clone())
+    }
+
+    fn was_restarted(&self, why: Option<String>) {
+        if let Ok(mut g) = self.restarts.lock() {
+            g.count += 1;
+            g.why = why.unwrap_or_else(|| "it had stopped".to_owned());
+            g.last = Some(std::time::Instant::now());
+        }
+    }
+
+    pub fn restarts(&self) -> InputRestarts {
+        self.restarts.lock().map(|g| g.clone()).unwrap_or_default()
     }
 
     fn report_stream_error(&self, msg: String) {
@@ -327,6 +365,8 @@ pub struct RecordAttachInfo {
     pub start_abs_frame: u64,
     /// Absolute capture frame at the moment of attach (== start + pre-roll).
     pub now_abs_frame: u64,
+    /// Frames before the attach that are silence standing in for lost sound.
+    pub lost_frames: u64,
     pub sample_rate: u32,
     pub ltc_anchor: Option<LtcAnchor>,
 }
@@ -385,6 +425,16 @@ pub struct LiveAudioSession {
     bus_monitor_tx: BusMonitorSlot,
     stop_tx: Option<Sender<()>>,
     cmd_tx: Option<Sender<WorkerCmd>>,
+}
+
+/// Is it an ASIO driver that runs? Then everyone who uses it is told when it stops.
+#[cfg(all(windows, feature = "asio"))]
+fn restart_asio(id: &str) -> bool {
+    id.starts_with(asio::PREFIX) && asio::start_again()
+}
+#[cfg(not(all(windows, feature = "asio")))]
+fn restart_asio(_: &str) -> bool {
+    false
 }
 
 impl LiveAudioSession {
@@ -589,6 +639,21 @@ impl LiveAudioSession {
         self.live_active
             && self.active_input_id == input
             && !self.health.stream_failed.load(Ordering::Relaxed)
+    }
+
+    /// Close and open the input again as it is, also in a take: the operator hears that it is
+    /// broken. What is returned does it, and may take a moment.
+    pub fn restart_input(&self) -> Result<impl FnOnce() + Send + 'static, String> {
+        if !self.live_active {
+            return Err("No audio interface is open".to_owned());
+        }
+        let (health, id) = (Arc::clone(&self.health), self.active_input_id.clone());
+        Ok(move || {
+            if !restart_asio(&id) {
+                health.report_stream_error("it was restarted by hand".to_owned());
+                health.stream_ended.store(true, Ordering::Release);
+            }
+        })
     }
 
     pub fn device_status_tuple(&self) -> (String, String, bool, String) {

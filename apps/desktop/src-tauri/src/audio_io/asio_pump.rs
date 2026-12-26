@@ -4,7 +4,9 @@
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use super::asio_pace::{Pace, PaceWatch};
 use super::asio_ring::{Arrived, Broken, Format, RecorderEnd, Words};
+use super::asio_tear::Tear;
 
 /// Output is handed over this long before the driver asks for it.
 const AHEAD: Duration = Duration::from_millis(12);
@@ -22,6 +24,8 @@ pub struct Block<'a> {
     pub age: Duration,
     /// Frames lost before it because this program was held up.
     pub skipped: u64,
+    /// The rate it really has, if that is not the one the driver says, or 0.
+    pub runs_at: u32,
 }
 
 pub type Record = Box<dyn FnMut(&Block<'_>) + Send>;
@@ -41,6 +45,8 @@ struct Joined {
     next: u64,
     record: Option<User<Record>>,
     play: Vec<User<Play>>,
+    /// Somebody wants the driver to be started again.
+    again: bool,
     /// Why there will be no more sound.
     ended: Option<String>,
 }
@@ -87,6 +93,14 @@ impl Users {
         self.lock().record.is_some()
     }
 
+    pub fn start_again(&self) {
+        self.lock().again = true;
+    }
+
+    pub fn want_it_again(&self) -> bool {
+        self.lock().again
+    }
+
     pub fn have_ended(&self) -> bool {
         self.lock().ended.is_some()
     }
@@ -115,6 +129,44 @@ impl Users {
     }
 }
 
+/// Why the driver has to be started again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Wrong {
+    Memory,
+    OutOfStep,
+    /// It runs at another rate than before.
+    Rate,
+}
+
+impl From<Broken> for Wrong {
+    fn from(_: Broken) -> Self {
+        Self::Memory
+    }
+}
+
+/// Notices when a driver was held up, against what is usual for it.
+#[derive(Default)]
+struct Rhythm {
+    last: Option<u64>,
+    usual: f64,
+    stumbles: u32,
+}
+
+impl Rhythm {
+    fn is_spike(&mut self, a: &Arrived, block: Duration, stumbles: u32) -> bool {
+        let said = std::mem::replace(&mut self.stumbles, stumbles) != stumbles;
+        let block = block.as_nanos() as f64;
+        let Some(last) = self.last.replace(a.time) else {
+            self.usual = block;
+            return false;
+        };
+        let pause = a.time.saturating_sub(last) as f64;
+        let late = pause > self.usual.max(block) * 1.5 + 2e6;
+        self.usual = (self.usual * 0.999).max(pause.min(block * 8.0));
+        said || late || a.skipped > 0
+    }
+}
+
 pub struct Pump<M> {
     end: RecorderEnd<M>,
     fmt: Format,
@@ -127,6 +179,9 @@ pub struct Pump<M> {
     most: u32,
     /// The newest block when output was last handed over.
     served: Option<Arrived>,
+    rhythm: Rhythm,
+    tear: Tear,
+    pace: PaceWatch,
 }
 
 impl<M: Words> Pump<M> {
@@ -142,12 +197,15 @@ impl<M: Words> Pump<M> {
             ahead: blocks(AHEAD).clamp(1, fmt.out_slots()),
             most: blocks(FAR_AHEAD).max(4).min(fmt.out_slots()),
             served: None,
+            rhythm: Rhythm::default(),
+            tear: Tear::new(usize::from(fmt.ins), fmt.block, fmt.rate),
+            pace: PaceWatch::new(fmt.block, fmt.rate),
         }
     }
 
     /// Hand on whatever has come and fill up the output. `now`: the clock both processes share,
     /// in nanoseconds. False when nothing had come.
-    pub fn turn(&mut self, now: impl Fn() -> u64) -> Result<bool, Broken> {
+    pub fn turn(&mut self, now: impl Fn() -> u64) -> Result<bool, Wrong> {
         let Some(newest) = self.end.newest()? else {
             return Ok(false);
         };
@@ -173,12 +231,25 @@ impl<M: Words> Pump<M> {
                 self.end.put(&self.mix);
             }
         }
+        let stumbles = self.end.stumbles();
         while let Some(a) = self.end.take(&mut self.samples)? {
+            if self.rhythm.is_spike(&a, self.fmt.block_time(), stumbles) {
+                self.tear.spike();
+            }
+            if self.tear.is_out_of_step(&self.samples) {
+                return Err(Wrong::OutOfStep);
+            }
+            let runs_at = match self.pace.block(a.time, a.skipped) {
+                Pace::Right => 0,
+                Pace::Wrong(rate) => rate,
+                Pace::Changed => return Err(Wrong::Rate),
+            };
             if let Some(u) = users.record.as_mut() {
                 (u.work)(&Block {
                     samples: &self.samples,
                     age: Duration::from_nanos(now().saturating_sub(a.time)).min(OLDEST),
                     skipped: u64::from(a.skipped) * u64::from(self.fmt.block),
+                    runs_at,
                 });
             }
         }

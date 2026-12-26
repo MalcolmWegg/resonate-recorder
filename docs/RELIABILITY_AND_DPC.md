@@ -376,6 +376,22 @@ All tests run in CI on every PR and nightly on `main`. Hardware-in-the-loop test
 ---
 
 ## 6. Safe Wedged-Driver Detection & Sub-Second Auto-Reset
+> **Status, 2026-12-25.** What the app does (`src-tauri/src/audio_io/`), which differs from the plan below:
+>
+> - **Lost blocks** (`asio_count.rs`). The driver's own sample count says at once how many are missing. Silence goes
+>   in exactly there. No restart. A driver that does not count is measured by the clock, which takes 2 s.
+> - **Out of step** (`asio_tear.rs`). The driver goes on, but hands over the half of its buffers that is being filled.
+>   Every block then has a break at its edge. A pause, a lost block, or `kAsioResyncRequest` / `kAsioOverload` only
+>   makes the app listen more closely: it restarts the driver when the break is in every block for half a second after
+>   such a sign, or for two seconds without one. Hiss, silence and a steady tone do not show it; any other channel does.
+> - **Another sample rate** (`asio_pace.rs`). Blocks come at another pace than the driver says, for 2 s: restart once,
+>   then the warning WRONG SAMPLE RATE. If the driver itself says that its rate has changed, it is restarted at once and
+>   set back.
+> - **Crash, or no block for 0.6 s**: restart (`ASIO_BUILD_GUIDE.md` 2a).
+> - The take stays one file. The hole is filled with silence, timecode goes on, and the reason is in its notes.
+> - **RESTART DRIVER**: Settings, AUDIO ENGINE, or `Ctrl+Shift+D`, twice while recording.
+> - Not noticed by itself: channels that have changed places.
+
 To recover from Windows DPC hangovers (wedged/garbled/channel-shifted ASIO drivers) **without ever causing false resets on clean takes**:
 
 - **Strict Hard-Wedge Triggers ONLY (Zero False Positives):**

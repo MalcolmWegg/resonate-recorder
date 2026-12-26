@@ -1,4 +1,5 @@
 import { CanvasMeter } from '../meters/CanvasMeter';
+import { RestartDriverKey } from './RestartDriverKey';
 import { InUseOption } from '../common/InUseOption';
 import { useEffect, useState } from 'react';
 import { cmdListAudioDevices, cmdSelectAudioDevice, cmdSetAudioFormat, cmdSetMeterBallistics } from '../../ipc/commands';
@@ -99,6 +100,7 @@ export function AudioEngineTab() {
         <div className="font-bold text-border-active uppercase">
           AUDIO INTERFACE &amp; ENGINE {isRec ? '— LOCKED DURING RECORDING' : ''}
         </div>
+        <RestartDriverKey live={!!devices?.liveActive} />
         <button
           type="button"
           disabled={isRec || busy}

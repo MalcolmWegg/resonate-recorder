@@ -43,6 +43,7 @@ Designed around the **30-Second First Roll** rule: launch on a fresh Windows car
 | `Space` | Tap = Record, double tap = Stop | Disabled when typing in text fields |
 | `Ctrl+R` / `F9` | Record / Stop (always active) | **Yes — always works** |
 | `Ctrl+F` | False Take | **Yes** |
+| `Ctrl+Shift+D` | Restart the audio driver when the sound is robotic, crackles or is on the wrong channels (twice while recording: a short silence, the take goes on) | **Yes** |
 | `Ctrl+W` | Wild Track toggle | **Yes** |
 | `F8` | SLATE: tap = stays on, hold = talk while held | **Yes** |
 | `F7` | PRIVATE LINE to the Boom Op: tap = stays on, hold = talk while held | **Yes** |

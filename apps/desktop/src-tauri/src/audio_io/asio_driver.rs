@@ -194,6 +194,15 @@ impl Driver {
         unsafe { sdk::ASIOOutputReady() == 0 }
     }
 
+    /// Samples since the start, as the driver counts them.
+    pub fn position() -> Option<i64> {
+        let mut at = sdk::ASIOSamples { hi: 0, lo: 0 };
+        let mut time = sdk::ASIOTimeStamp { hi: 0, lo: 0 };
+        // SAFETY: allowed inside a callback; both live through the call.
+        let known = unsafe { sdk::ASIOGetSamplePosition(&mut at, &mut time) } == 0;
+        known.then(|| whole(at.hi, at.lo))
+    }
+
     pub fn unload(self) {
         // SAFETY: in the order of Steinberg's own example. Stopping twice does no harm.
         unsafe {
@@ -203,6 +212,21 @@ impl Driver {
             sdk::remove_current_driver();
         }
     }
+}
+
+fn whole(hi: u32, lo: u32) -> i64 {
+    (u64::from(hi) << 32 | u64::from(lo)) as i64
+}
+
+/// The count that came with a block.
+///
+/// # Safety
+/// `time` is null or what the driver has just passed on.
+pub unsafe fn position_in(time: *const ASIOTime) -> Option<i64> {
+    const POSITION_IS_VALID: u32 = 2;
+    let info = time.as_ref()?.timeInfo;
+    let (flags, at) = (info.flags, info.samplePosition);
+    (flags & POSITION_IS_VALID != 0).then(|| whole(at.hi, at.lo))
 }
 
 /// Everything the device list needs to know about the driver `name`.

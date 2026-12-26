@@ -51,6 +51,7 @@ const SHORTCUTS: Array<{ title: string; rows: Row[] }> = [
       { keys: 'Ctrl/⌘ + W', action: 'Arm / Disarm Wild Track' },
       { keys: 'Ctrl/⌘ + P', action: 'Toggle Pre-Roll Buffer' },
       { keys: 'Alt + C', action: 'Clear All Red Clip Latches' },
+      { keys: 'Ctrl/⌘ + Shift + D', action: 'Restart the Audio Driver (Twice While Recording)' },
     ],
   },
   {

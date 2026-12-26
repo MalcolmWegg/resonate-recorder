@@ -19,7 +19,9 @@ const IN_WRITTEN: usize = 0;
 const IN_READ: usize = APART;
 const OUT_WRITTEN: usize = 2 * APART;
 const OUT_PLAYED: usize = 3 * APART;
-const COUNTERS: usize = 4 * APART;
+/// How often the driver has said that it stumbled.
+const STUMBLED: usize = 4 * APART;
+const COUNTERS: usize = 5 * APART;
 /// In front of every block of input: its number, when it came (two halves), and how many
 /// blocks of output were played by then.
 const HEAD: usize = 4;
@@ -109,6 +111,16 @@ impl<M: Words> DriverEnd<M> {
         })
     }
 
+    /// The interface went on without us for this many blocks.
+    pub fn lost(&mut self, blocks: u32) {
+        self.number = self.number.wrapping_add(blocks);
+    }
+
+    /// The driver says itself that it fell behind.
+    pub fn stumbled(&self) {
+        self.mem.words()[STUMBLED].fetch_add(1, Ordering::Relaxed);
+    }
+
     /// One block at `now` (nanoseconds). `play` gets the samples to play, or `None`: silence.
     /// `record` gets the place for the new samples; it is not called when the recorder is so
     /// far behind that there is none. The next block then shows how much is missing.
@@ -185,6 +197,11 @@ impl<M: Words> RecorderEnd<M> {
             next: 0,
             out_written: 0,
         })
+    }
+
+    /// Changes whenever the driver has said that it stumbled.
+    pub fn stumbles(&self) -> u32 {
+        self.mem.words()[STUMBLED].load(Ordering::Relaxed)
     }
 
     fn unread(&self) -> Result<u32, Broken> {

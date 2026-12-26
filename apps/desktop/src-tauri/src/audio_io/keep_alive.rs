@@ -60,6 +60,11 @@ impl StallWatch {
         if frames == 0 || self.quiet < limit {
             return Look::Waiting;
         }
+        self.stopped()
+    }
+
+    /// It will not come back by itself: no need to wait and see.
+    fn stopped(&mut self) -> Look {
         self.quiet = 0;
         if std::mem::replace(&mut self.retrying, true) {
             Look::StillStopped
@@ -202,6 +207,7 @@ fn record_asio(lease: &super::asio::Lease, mut loan: OnLoan, health: Arc<Capture
         Box::new(move |why| {
             if in_use.load(Ordering::Acquire) {
                 health.report_stream_error(why.to_owned());
+                health.stream_ended.store(true, Ordering::Release);
             }
         }),
     )
@@ -243,10 +249,14 @@ pub(super) fn keep_alive(
     let mut known = Comeback::new(id, true, need, &dev);
     let (mut stream, mut dev) = (Some(stream), Some(dev));
     let (mut watch, mut restarted) = (StallWatch::default(), false);
-    let mut hiccup = Hiccup::default();
+    let (mut hiccup, mut why) = (Hiccup::default(), None);
     while stop.recv_timeout(WATCH_EVERY) == Err(RecvTimeoutError::Timeout) {
         let failed = health.stream_failed.load(Ordering::Relaxed);
-        let look = watch.look(health.frames_captured.load(Ordering::Relaxed), failed);
+        let look = if health.stream_ended.swap(false, Ordering::Acquire) {
+            watch.stopped()
+        } else {
+            watch.look(health.frames_captured.load(Ordering::Relaxed), failed)
+        };
         if hiccup.is_over(look, failed, restarted) {
             restarted = false;
             health.clear_stream_error();
@@ -255,6 +265,9 @@ pub(super) fn keep_alive(
             continue;
         }
         restarted = true;
+        if look == Look::Stopped {
+            why = health.trouble();
+        }
         // Close the old stream first: most drivers allow only one user.
         drop(stream.take());
         // Restarting the same device is quickest. If that did not help, look for it afresh.
@@ -266,6 +279,7 @@ pub(super) fn keep_alive(
         }) {
             Ok(d) => {
                 dev = Some(d);
+                health.was_restarted(why.take());
                 "restarting it".to_owned()
             }
             Err(e) => {
@@ -306,6 +320,9 @@ mod tests {
         assert_eq!(w.look(21, false), Look::Running, "it came back");
         let looks = [w.look(21, true), w.look(21, true), w.look(22, true)];
         assert_eq!(looks, [Look::Waiting, Look::Stopped, Look::Running]);
+        assert_eq!(w.stopped(), Look::Stopped, "it said so itself");
+        let again = (0..20).map(|_| w.look(22, true));
+        assert_eq!(again.filter(|l| *l == Look::StillStopped).count(), 2);
     }
 
     #[test]

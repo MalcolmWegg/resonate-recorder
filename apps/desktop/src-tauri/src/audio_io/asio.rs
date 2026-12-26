@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use super::asio_driver;
 use super::asio_link::{clock, Event, Link, Mapping, NoStart};
 use super::asio_plan::{Lost, Plan, Runs, Wish};
-use super::asio_pump::{Gone, Play, Pump, Record, Users};
+use super::asio_pump::{Gone, Play, Pump, Record, Users, Wrong};
 use super::asio_ring::{Format, RecorderEnd};
 use super::asio_watch::{Quiet, Restarts, LOOK};
 use super::devices::{AudioDeviceDto, Need};
@@ -178,6 +178,10 @@ fn serve(
             link.end();
             return None;
         }
+        if users.want_it_again() {
+            link.end();
+            break "it was restarted by hand".to_owned();
+        }
         // Also after the end: what the driver has delivered is still there.
         match pump.as_mut().map(|p| p.turn(clock)) {
             Some(Ok(_)) if ended => break link.last_words(),
@@ -185,6 +189,15 @@ fn serve(
                 break "the ASIO driver does not deliver any more".to_owned()
             }
             Some(Ok(_)) => {}
+            Some(Err(wrong @ (Wrong::OutOfStep | Wrong::Rate))) => {
+                // It still answers: let it put its interface in order.
+                link.end();
+                break match wrong {
+                    Wrong::Rate => "the interface changed its sample rate",
+                    _ => "the ASIO driver was out of step",
+                }
+                .to_owned();
+            }
             _ => break "the ASIO driver has damaged its memory".to_owned(),
         }
     };
@@ -280,6 +293,14 @@ pub fn list(input: bool) -> Vec<AudioDeviceDto> {
         })
     });
     ready.collect()
+}
+
+/// Start the driver in use again, for everyone who uses it. False when there is none.
+pub fn start_again() -> bool {
+    let mut state = state();
+    state.tidy();
+    let users = state.session.as_ref().map(|s| &s.users);
+    users.inspect(|u| u.start_again()).is_some()
 }
 
 /// What is wrong with the drivers that are not in the list.

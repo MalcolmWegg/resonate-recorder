@@ -4,11 +4,13 @@
 //! The backend is the single source of truth for transport, slate and take state: the UI
 //! only reflects what this engine reports.
 
+use std::time::Duration;
+
 use rr_core::{ToneConfig, ToneGenerator};
 use rr_storage::{scene_step_letter, scene_step_number};
 
 use crate::always_record_bridge::AlwaysRecordEngine;
-use crate::audio_io::LiveAudioSession;
+use crate::audio_io::{InputRestarts, LiveAudioSession};
 use crate::audio_output::LiveAudioOutput;
 use crate::meter_engine::MeterProcessor;
 use crate::persistence_bridge::{persist_take_and_manifest, save_error, save_manifest_to_disk};
@@ -31,6 +33,8 @@ pub const BANNER_DROPOUT: &str = "DROPOUT";
 pub const BANNER_REC_FAIL: &str = "REC_FAIL";
 pub const BANNER_BACKUP_FAIL: &str = "BACKUP_FAIL";
 pub const BANNER_UNPATCHED: &str = "UNPATCHED";
+pub const BANNER_AUDIO_RESTART: &str = "AUDIO_RESTART";
+pub const BANNER_AUDIO_RATE: &str = "AUDIO_RATE";
 pub const BANNER_NO_INPUT: &str = "NO_INPUT";
 pub const BANNER_PREROLL_SHORT: &str = "PREROLL_SHORT";
 pub const BANNER_LTC_LOST: &str = "LTC_LOST";
@@ -73,6 +77,8 @@ pub struct DesktopEngine {
     rec_sample_rate: u32,
     rec_drop_base: u64,
     rec_left_out_base: u64,
+    /// Restarts of the input before this take.
+    restarts_base: u64,
     pub(crate) last_take_seq: u64,
     /// Description of the rolling take, left on the drive if the app or computer stops.
     journal: Option<TakeJournal>,
@@ -165,6 +171,7 @@ impl DesktopEngine {
             rec_sample_rate: 48_000,
             rec_drop_base: 0,
             rec_left_out_base: 0,
+            restarts_base: 0,
             last_take_seq: 0,
             journal: None,
             recovered_takes: Vec::new(),
@@ -524,6 +531,8 @@ impl DesktopEngine {
         let feed = self.recorder.start(params)?;
         let rate = parse_frame_rate(&self.state.fps);
 
+        // Of the sound before now that is in the take: lost samples, and its length.
+        let (mut lost, mut head) = (0, Duration::ZERO);
         let (time_reference, pre_roll) = if live.is_some() {
             let pre = u64::from(self.state.pre_roll_secs);
             let now = self.audio.live_dsp.abs_frames();
@@ -534,6 +543,9 @@ impl DesktopEngine {
                 let _ = self.recorder.stop();
                 return Err("Audio capture is not responding — reselect the interface".into());
             };
+            lost = info.lost_frames * self.audio.active_channels as u64;
+            head =
+                Duration::from_secs_f64(info.preroll_frames as f64 / f64::from(sample_rate.max(1)));
             if pre > 0 && info.preroll_frames + u64::from(sample_rate) / 10 < want {
                 let got = info.preroll_frames.saturating_sub(ago) as f64;
                 let got = got / f64::from(sample_rate.max(1));
@@ -561,12 +573,17 @@ impl DesktopEngine {
             .audio
             .health
             .dropped_samples
-            .load(std::sync::atomic::Ordering::Relaxed);
+            .load(std::sync::atomic::Ordering::Relaxed)
+            .saturating_sub(lost);
         self.rec_left_out_base = self
             .audio
             .health
             .left_out
             .load(std::sync::atomic::Ordering::Relaxed);
+        let before = self.audio.health.restarts();
+        let is_in_it = before.last.is_some_and(|t| t.elapsed() < head);
+        self.restarts_base = before.count - u64::from(is_in_it);
+        self.clear_banner(BANNER_AUDIO_RESTART);
         self.rec_start_tc = samples_to_tc_str(time_reference, rate, sample_rate);
         self.clear_banner(BANNER_TAKE_RECOVERED);
         self.clear_banner("SETTINGS");
@@ -706,6 +723,9 @@ impl DesktopEngine {
         if dropped > 0 {
             let msg = format!("AUDIO DROPOUT in this take: {}", self.loss(dropped));
             self.push_banner("CRITICAL", BANNER_DROPOUT, &msg);
+            notes = join_notes(&notes, &msg);
+        }
+        if let Some(msg) = self.restarted() {
             notes = join_notes(&notes, &msg);
         }
         if self.tc.lost_in_take {
@@ -914,6 +934,29 @@ impl DesktopEngine {
         samples / channels * 1000 / u64::from(self.rec_sample_rate.max(1))
     }
 
+    /// Since the last take began. A restart can be over before anyone has read why.
+    fn restarted(&self) -> Option<String> {
+        let InputRestarts { count, why, .. } = self.audio.health.restarts();
+        let times = count.saturating_sub(self.restarts_base);
+        (times > 0).then(|| format!("AUDIO INPUT RESTARTED {times} x (last time: {why})"))
+    }
+
+    /// The driver says one sample rate and the interface runs at another one.
+    fn warn_about_the_rate(&mut self) {
+        let runs_at = &self.audio.health.runs_at;
+        match runs_at.load(std::sync::atomic::Ordering::Relaxed) {
+            hz if hz > 0 && self.audio.live_active => {
+                let said = self.audio.active_sample_rate;
+                self.push_banner(
+                    "CRITICAL",
+                    BANNER_AUDIO_RATE,
+                    &format!("WRONG SAMPLE RATE: the interface runs at about {hz} Hz, its driver says {said} Hz. Pitch and length of recordings are wrong. Set {said} Hz in the driver's panel and in Windows, then select the interface again"),
+                );
+            }
+            _ => self.clear_banner(BANNER_AUDIO_RATE),
+        }
+    }
+
     /// Raise/clear backend health banners from live telemetry.
     fn update_health_banners(&mut self, stream_error: Option<String>, dropped_total: u64) {
         match stream_error.filter(|_| self.audio.live_active) {
@@ -926,6 +969,10 @@ impl DesktopEngine {
                 self.push_banner("CRITICAL", BANNER_AUDIO_DEVICE, &msg);
             }
             None => self.clear_banner(BANNER_AUDIO_DEVICE),
+        }
+        self.warn_about_the_rate();
+        if let Some(msg) = self.restarted() {
+            self.push_banner("WARNING", BANNER_AUDIO_RESTART, &msg);
         }
         if self.audio.live_active && self.audio.frames_captured() > 0 {
             self.clear_banner(BANNER_AUDIO_OPEN);
@@ -1073,6 +1120,52 @@ mod tests {
         assert!(eng.start_record().is_ok());
         assert!(eng.stop_record().is_ok());
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn a_restart_of_the_input_stays_on_the_screen_and_in_the_notes() {
+        let (mut eng, tmp) = temp_engine("restart");
+        let shown = |eng: &DesktopEngine| {
+            let mut banners = eng.state.banners.iter();
+            banners.any(|b| b.code == BANNER_AUDIO_RESTART)
+        };
+        let restart = |eng: &DesktopEngine| {
+            let mut now = eng.audio.health.restarts.lock().expect("restarts");
+            (now.count, now.why) = (3, "out of step".into());
+        };
+        eng.start_record().expect("roll");
+        eng.tick_meters();
+        assert!(!shown(&eng));
+        restart(&eng);
+        eng.tick_meters();
+        assert!(shown(&eng));
+        let take = eng.stop_record().expect("stop");
+        assert!(format!("{take:?}").contains("RESTARTED 3 x (last time: out of step)"));
+        eng.start_record().expect("roll");
+        eng.tick_meters();
+        assert!(!shown(&eng), "the next take is whole");
+        eng.stop_record().expect("stop");
+        let take = format!("{:?}", eng.state.takes.first());
+        assert!(!take.contains("RESTARTED"), "{take}");
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn a_wrong_sample_rate_is_shown_until_it_is_right() {
+        let mut eng = DesktopEngine::new();
+        eng.audio.live_active = true;
+        for (runs_at, shown) in [(44_100, true), (0, false)] {
+            let health = &eng.audio.health;
+            health
+                .runs_at
+                .store(runs_at, std::sync::atomic::Ordering::Relaxed);
+            eng.tick_meters();
+            let mut banners = eng.state.banners.iter();
+            let is_shown =
+                banners.any(|b| b.code == BANNER_AUDIO_RATE && b.message.contains("44100"));
+            assert_eq!(is_shown, shown);
+        }
+        eng.audio.live_active = false;
     }
 
     #[test]

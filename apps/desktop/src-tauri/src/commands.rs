@@ -365,6 +365,16 @@ pub async fn select_audio_device(
     Ok(res)
 }
 
+/// The key for a driver that sounds broken. It works in a take: that costs a short hole, which is
+/// filled with silence and reported.
+#[tauri::command]
+pub async fn restart_audio_driver(engine: State<'_, SharedEngine>) -> Result<(), String> {
+    let restart = lock_engine(&engine)?.audio.restart_input()?;
+    tauri::async_runtime::spawn_blocking(restart)
+        .await
+        .map_err(|e| format!("the driver could not be started again: {e}"))
+}
+
 #[tauri::command]
 pub async fn set_audio_format(
     engine: State<'_, SharedEngine>,

@@ -13,6 +13,7 @@ import { useLayoutStore } from '../stores/layoutStore';
 import type { TalkKeyId } from '../stores/outputMatrixStore';
 import { useSlateStore } from '../stores/slateStore';
 import { pressFalseTake } from '../stores/falsePress';
+import { pressRestartDriver } from '../stores/restartDriver';
 import { dropHeldTalk, pressTalk, releaseTalk } from '../stores/talkPress';
 import { useTakesStore } from '../stores/takesStore';
 import { spaceTap } from '../stores/spaceStop';
@@ -29,6 +30,7 @@ const SHIFTED: Record<string, (() => void) | undefined> = {
   },
   s: () => useIntelligenceStore.getState().toggleSidesDrawer(),
   a: () => useIntelligenceStore.getState().toggleAutoFollow(),
+  d: pressRestartDriver,
 };
 
 /** Q62: tap = latch, hold = push-to-talk. */

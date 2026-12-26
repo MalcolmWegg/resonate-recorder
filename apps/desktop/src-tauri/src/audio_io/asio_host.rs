@@ -11,8 +11,9 @@ use std::time::{Duration, Instant};
 
 use windows_sys::Win32::System::Threading::SetEvent;
 
+use super::asio_count::OwnCount;
 use super::asio_driver::{
-    crash_quietly, pass_on_messages, ASIOBufferInfo, ASIOCallbacks, ASIOTime, Driver,
+    crash_quietly, pass_on_messages, position_in, ASIOBufferInfo, ASIOCallbacks, ASIOTime, Driver,
 };
 use super::asio_link::{clock, Mapping, Said, Share, SAYS};
 use super::asio_plan::Wish;
@@ -22,6 +23,7 @@ use super::asio_samples::Sample;
 /// What the driver's callback works with. It is made before the driver starts and never freed.
 struct Work {
     end: DriverEnd<Mapping>,
+    count: OwnCount,
     ins: Vec<Channel>,
     outs: Vec<Channel>,
     frames: usize,
@@ -45,6 +47,8 @@ struct Trouble {
 static WORK: AtomicPtr<Work> = AtomicPtr::new(std::ptr::null_mut());
 /// A second call while one is still running would share its memory.
 static BUSY: AtomicBool = AtomicBool::new(false);
+/// It says that it fell behind.
+static STUMBLED: AtomicBool = AtomicBool::new(false);
 static BLOCKS: AtomicU32 = AtomicU32::new(0);
 /// Something was changed in the driver's panel.
 static CHANGED: AtomicBool = AtomicBool::new(false);
@@ -57,21 +61,21 @@ static CALLBACKS: ASIOCallbacks = ASIOCallbacks {
 };
 
 unsafe extern "C" fn switch(half: i32, _: i32) {
+    handle(half, Driver::position());
+}
+
+unsafe fn handle(half: i32, position: Option<i64>) {
     if BUSY.swap(true, Ordering::Acquire) {
         return;
     }
     if let Some(work) = WORK.load(Ordering::Acquire).as_mut() {
-        work.block(usize::from(half != 0));
+        work.block(usize::from(half != 0), position);
     }
     BUSY.store(false, Ordering::Release);
 }
 
-unsafe extern "C" fn switch_with_time(
-    time: *mut ASIOTime,
-    half: i32,
-    direct: i32,
-) -> *mut ASIOTime {
-    switch(half, direct);
+unsafe extern "C" fn switch_with_time(time: *mut ASIOTime, half: i32, _: i32) -> *mut ASIOTime {
+    handle(half, position_in(time).or_else(Driver::position));
     time
 }
 
@@ -83,7 +87,7 @@ unsafe extern "C" fn rate_changed(_: asio_sys::asio_import::ASIOSampleRate) {
 unsafe extern "C" fn message(what: i32, value: i32, _: *mut std::ffi::c_void, _: *mut f64) -> i32 {
     match what {
         // Is `value` understood?
-        1 => i32::from(matches!(value, 2 | 3 | 5 | 6 | 7)),
+        1 => i32::from(matches!(value, 2 | 3 | 5 | 6 | 7 | 15)),
         // ASIO 2.
         2 => 2,
         // It wants to be started again. Whether there is a reason is looked up outside of here.
@@ -91,8 +95,13 @@ unsafe extern "C" fn message(what: i32, value: i32, _: *mut std::ffi::c_void, _:
             CHANGED.store(true, Ordering::Relaxed);
             1
         }
-        // Out of step; its delay has changed; blocks may come with their time.
-        5..=7 => 1,
+        // Out of step; too late.
+        5 | 15 => {
+            STUMBLED.store(true, Ordering::Relaxed);
+            1
+        }
+        // Its delay has changed; blocks may come with their time.
+        6 | 7 => 1,
         _ => 0,
     }
 }
@@ -100,8 +109,12 @@ unsafe extern "C" fn message(what: i32, value: i32, _: *mut std::ffi::c_void, _:
 impl Work {
     /// # Safety
     /// Only from the driver's callback, for the half of its buffers that is ours now.
-    unsafe fn block(&mut self, half: usize) {
+    unsafe fn block(&mut self, half: usize, position: Option<i64>) {
         let now = clock();
+        self.end.lost(self.count.lost_before(position, now));
+        if STUMBLED.swap(false, Ordering::Relaxed) {
+            self.end.stumbled();
+        }
         if let Some(t) = self.trouble.as_ref().filter(|t| Instant::now() >= t.at) {
             if t.crash {
                 std::ptr::null_mut::<u32>().write_volatile(1);
@@ -232,6 +245,7 @@ fn work(wish: &Wish) -> Result<(), String> {
     let mem = Mapping::from_recorder(share, fmt.words())?;
     let work = Box::new(Work {
         end: DriverEnd::new(mem, fmt).ok_or("the shared memory is too small")?,
+        count: OwnCount::new(fmt.block, fmt.rate),
         ins: channels,
         outs,
         frames: fmt.block as usize,
@@ -261,6 +275,7 @@ fn work(wish: &Wish) -> Result<(), String> {
         }
     }
     driver.unload();
+    say(&Said::Stopped);
     Ok(())
 }
 
