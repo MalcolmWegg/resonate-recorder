@@ -27,11 +27,16 @@ pub fn is_there(path: &Path) -> bool {
 }
 
 /// Write to a temp file, then rename. A damaged file never takes the place of the good copy.
+/// Seen once on an overloaded computer: the file was gone before it was renamed. So once more.
 pub fn save<T: Serialize + DeserializeOwned>(path: &Path, value: &T) -> Result<(), String> {
+    let json = serde_json::to_string_pretty(value).map_err(|e| format!("encode settings: {e}"))?;
+    write::<T>(path, &json).or_else(|_| write::<T>(path, &json))
+}
+
+fn write<T: DeserializeOwned>(path: &Path, json: &str) -> Result<(), String> {
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir).map_err(|e| format!("create settings dir: {e}"))?;
     }
-    let json = serde_json::to_string_pretty(value).map_err(|e| format!("encode settings: {e}"))?;
     let tmp = path.with_extension("json.tmp");
     let mut file = fs::File::create(&tmp).map_err(|e| format!("write settings: {e}"))?;
     // Without the sync a power cut can leave an empty file behind.
