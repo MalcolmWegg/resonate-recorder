@@ -74,6 +74,8 @@ pub struct DesktopEngine {
     /// Copies, reports and checksum lists to be made between takes.
     pub(crate) owed: crate::roll_delivery::Owed,
     pub(crate) auto_roll: crate::auto_roll::AutoRoll,
+    /// A take to be started because a crash cut one off.
+    pub(crate) roll_again: Option<crate::roll_again::RollAgain>,
     rec_sample_rate: u32,
     rec_drop_base: u64,
     rec_left_out_base: u64,
@@ -168,6 +170,7 @@ impl DesktopEngine {
             had_mains: false,
             owed: crate::roll_delivery::Owed::default(),
             auto_roll: crate::auto_roll::AutoRoll::default(),
+            roll_again: None,
             rec_sample_rate: 48_000,
             rec_drop_base: 0,
             rec_left_out_base: 0,
@@ -675,6 +678,7 @@ impl DesktopEngine {
 
     pub fn stop_record(&mut self) -> Result<&FullStateDto, String> {
         if !self.is_recording() {
+            self.do_not_roll_again();
             return Ok(&self.state);
         }
         if self.rec_live {

@@ -6,6 +6,8 @@ use std::sync::OnceLock;
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
 
+use crate::roll_again::Rolls;
+
 pub const MAIN: &str = "main";
 
 pub trait Screen: Send + Sync {
@@ -15,6 +17,8 @@ pub trait Screen: Send + Sync {
     fn front(&self);
     /// Close the app the usual way.
     fn close(&self) -> Result<(), String>;
+    /// Said again and again: does a take roll, and who began it.
+    fn rolls(&self, _: Rolls) {}
     /// The main window as Windows knows it, for questions Windows itself asks. 0 = not known.
     fn owner(&self) -> isize;
 }
@@ -29,6 +33,12 @@ pub fn install(screen: impl Screen + 'static) {
 pub fn tell<T: Serialize + ?Sized>(event: &str, what: &T) {
     if let (Some(s), Ok(json)) = (SCREEN.get(), serde_json::to_string(what)) {
         s.tell(event, json);
+    }
+}
+
+pub fn rolls(who: Rolls) {
+    if let Some(s) = SCREEN.get() {
+        s.rolls(who);
     }
 }
 

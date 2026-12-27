@@ -8,6 +8,7 @@
 use serde::Serialize;
 
 use crate::app_settings;
+use crate::roll_again::Crash;
 
 mod outbox;
 mod pipes;
@@ -17,7 +18,8 @@ mod wire;
 
 /// Starts this program as the windows of a recorder.
 const WINDOW_FLAG: &str = "--window";
-/// Starts the recorder again after a crash. The next argument says how many times in a row.
+/// Starts the recorder again after a crash. Behind it: how many times in a row, who had begun
+/// the take that rolled, and when it crashed.
 const AGAIN_FLAG: &str = "--after-crash";
 /// Tells the windows how often the recorder has crashed lately.
 const AGAIN_ENV: &str = "RR_AFTER_CRASH";
@@ -26,13 +28,34 @@ pub fn is_the_window() -> bool {
     std::env::args().nth(1).as_deref() == Some(WINDOW_FLAG)
 }
 
-/// How many crashes in a row led to this start. 0 = the user started it.
-fn crashes_before() -> u32 {
-    let mut args = std::env::args().skip(1);
+/// How it came to this start. `None` = the user started it.
+fn after_crash() -> Option<Crash> {
+    read_crash(std::env::args().skip(1))
+}
+
+fn read_crash(mut args: impl Iterator<Item = String>) -> Option<Crash> {
     if args.next().as_deref() != Some(AGAIN_FLAG) {
-        return 0;
+        return None;
     }
-    args.next().and_then(|n| n.parse().ok()).unwrap_or(1)
+    let count = args.next().and_then(|n| n.parse().ok()).unwrap_or(1);
+    let rolled = args.next().and_then(|w| serde_json::from_str(&w).ok());
+    let at = args.next().and_then(|n| n.parse().ok());
+    Some(Crash {
+        count,
+        rolled: rolled.unwrap_or_default(),
+        at: at.unwrap_or(0),
+    })
+}
+
+/// The arguments that `read_crash` reads.
+fn tell_crash(crash: Crash) -> Vec<String> {
+    let who = serde_json::to_string(&crash.rolled).unwrap_or_default();
+    vec![
+        AGAIN_FLAG.into(),
+        crash.count.to_string(),
+        who,
+        crash.at.to_string(),
+    ]
 }
 
 /// From this start on, that is: the switch works from the next one on.
@@ -65,4 +88,28 @@ pub fn get_two_programs() -> TwoPrograms {
 pub fn set_two_programs(enabled: bool) -> Result<TwoPrograms, String> {
     app_settings::update(|s| s.separate_recorder = enabled)?;
     Ok(get_two_programs())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::roll_again::Rolls;
+
+    #[test]
+    fn the_next_recorder_learns_how_the_last_one_ended() {
+        for rolled in [Rolls::No, Rolls::ByHand, Rolls::ByCamera] {
+            let crash = Crash {
+                count: 2,
+                rolled,
+                at: 1_766_800_000_123,
+            };
+            assert_eq!(read_crash(tell_crash(crash).into_iter()), Some(crash));
+        }
+        assert_eq!(read_crash(std::iter::empty()), None);
+        let old = [AGAIN_FLAG.to_owned(), "4".to_owned()];
+        assert_eq!(
+            read_crash(old.into_iter()).map(|c| c.rolled),
+            Some(Rolls::No)
+        );
+    }
 }

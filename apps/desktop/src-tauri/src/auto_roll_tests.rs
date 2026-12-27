@@ -241,3 +241,26 @@ fn a_take_begun_by_hand_while_the_camera_had_one_is_left_alone() {
     s.camera(false).wait(10_000);
     assert_eq!((s.did.len(), s.recording), (1, true));
 }
+
+#[test]
+fn after_a_crash_in_a_take_of_the_camera_it_goes_on_and_the_camera_still_ends_it() {
+    let mut s = Set::armed();
+    s.roll.carry_on();
+    s.camera(true).wait(2_000);
+    assert_eq!((s.did.len(), s.phase()), (1, "rolling"));
+    s.camera(false).wait(3_000);
+    assert_eq!((s.did.len(), s.did.last()), (2, Some(&Do::Stop)));
+    // Only that once: a box that runs after a STOP by hand is left alone.
+    s.camera(true).wait(3_000);
+    s.recording = false;
+    s.wait(5_000);
+    assert_eq!((s.did.len(), s.phase()), (3, "runs_already"));
+}
+
+#[test]
+fn after_a_crash_nothing_rolls_if_the_camera_was_cut_meanwhile() {
+    let mut s = Set::armed();
+    s.roll.carry_on();
+    s.wait(5_000);
+    assert!(s.did.is_empty());
+}

@@ -17,6 +17,7 @@ use super::outbox::Outbox;
 use super::wire::{self, Frame, Head};
 use super::{AGAIN_ENV, WINDOW_FLAG};
 use crate::app_core::{self, Core};
+use crate::roll_again::Rolls;
 use crate::screen::{self, Screen};
 use crate::single_instance::OnlyCopy;
 use crate::web_guard::{self, Pace};
@@ -34,7 +35,6 @@ const OPENING: Duration = Duration::from_secs(90);
 /// The program may take so long to end after it has closed the pipe.
 const LEAVING: Duration = Duration::from_secs(5);
 
-pub const BANNER_RECORDER_BACK: &str = "RECORDER_BACK";
 static RUNNING: AtomicBool = AtomicBool::new(false);
 
 pub fn is_running() -> bool {
@@ -46,6 +46,7 @@ pub fn is_running() -> bool {
 struct Link {
     now: Mutex<Option<Arc<Outbox>>>,
     owner: AtomicIsize,
+    rolls: Mutex<Rolls>,
 }
 
 impl Link {
@@ -60,6 +61,8 @@ impl Link {
 
     fn set(&self, out: Option<Arc<Outbox>>) {
         self.owner.store(0, Ordering::Release);
+        // New windows know nothing yet, and are told with the next look.
+        *self.rolls.lock().unwrap_or_else(PoisonError::into_inner) = Rolls::No;
         *self.now.lock().unwrap_or_else(PoisonError::into_inner) = out;
     }
 }
@@ -82,6 +85,13 @@ impl Screen for There {
         match self.0.push(Head::Close) {
             true => Ok(()),
             false => Err("close the app now".to_owned()),
+        }
+    }
+
+    fn rolls(&self, who: Rolls) {
+        let mut last = self.0.rolls.lock().unwrap_or_else(PoisonError::into_inner);
+        if *last != who && self.0.push(Head::Rolls { who }) {
+            *last = who;
         }
     }
 
@@ -206,14 +216,8 @@ pub fn run(core: Core, only_copy: OnlyCopy) {
     RUNNING.store(true, Ordering::Release);
     let link = Arc::new(Link::default());
     screen::install(There(Arc::clone(&link)));
-    if super::crashes_before() > 0 {
-        if let Ok(mut g) = core.engine.lock() {
-            g.push_banner(
-                "CRITICAL",
-                BANNER_RECORDER_BACK,
-                "THE RECORDER HAD TO START AGAIN. If a take was rolling it ended there. Check the inputs and press REC",
-            );
-        }
+    if let (Some(crash), Ok(mut g)) = (super::after_crash(), core.engine.lock()) {
+        g.back_after_crash(crash);
     }
     core.begin(only_copy);
     Recorder { core, engine, link }.keep_windows_open();
@@ -361,7 +365,10 @@ impl Life {
 fn start_window() -> std::io::Result<Child> {
     let mut cmd = Command::new(std::env::current_exe()?);
     cmd.arg(WINDOW_FLAG)
-        .env(AGAIN_ENV, super::crashes_before().to_string())
+        .env(
+            AGAIN_ENV,
+            super::after_crash().map_or(0, |c| c.count).to_string(),
+        )
         .stdin(Stdio::piped())
         .stdout(Stdio::piped());
     let child = cmd.spawn()?;

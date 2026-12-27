@@ -27,6 +27,8 @@ use crate::types::TakeDto;
 
 pub const JOURNAL_FILE: &str = "take-in-progress.json";
 pub const BANNER_TAKE_RECOVERED: &str = "TAKE_RECOVERED";
+/// Begins the note of a take that was cut off.
+pub const CUT_OFF: &str = "TAKE CUT OFF";
 pub const BANNER_FOLDER: &str = "REC_FOLDER";
 pub const BANNER_TAKE_LIST: &str = "TAKE_LIST";
 
@@ -302,7 +304,7 @@ impl DesktopEngine {
         let secs = take.duration_secs;
         take.notes = join_notes(
             &take.notes,
-            &format!("TAKE CUT OFF when the app or computer stopped, {secs:.1} s saved"),
+            &format!("{CUT_OFF} when the app or computer stopped, {secs:.1} s saved"),
         );
         take.id = self.next_take_id();
         self.push_banner(

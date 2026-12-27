@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use tauri::{Builder, Runtime};
 
@@ -122,6 +122,8 @@ impl Core {
             if guard.follow_camera() {
                 commands::after_stop(&meters, &guard, before);
             }
+            guard.roll_again_if_owed(Instant::now());
+            screen::rolls(guard.who_rolls());
             let frame = guard.tick_meters();
             let behind = guard.audio.live_active && guard.always_record.is_behind(&guard.state);
             if guard.take_tc_moved() || behind {

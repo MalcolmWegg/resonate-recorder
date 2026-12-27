@@ -34,8 +34,8 @@ export function TwoProgramsCard() {
       </div>
       <div className="text-text-secondary">
         The recorder and its window run as two programs. If the window crashes or hangs, the take goes on
-        and a new window opens. If the recorder crashes, the window starts it again. New: try it before a
-        shoot.
+        and a new window opens. If the recorder crashes, the window starts it again, and a take that was
+        rolling goes on by itself in a new take. New: try it before a shoot.
       </div>
       {running !== wanted && (
         <div role="status" className="text-status-warn">

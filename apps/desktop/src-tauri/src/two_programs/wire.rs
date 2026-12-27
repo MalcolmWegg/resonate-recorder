@@ -4,6 +4,8 @@ use std::io::{self, ErrorKind, Read, Write};
 
 use serde::{Deserialize, Serialize};
 
+use crate::roll_again::Rolls;
+
 const MAGIC: [u8; 4] = *b"RRw1";
 const MAX_HEAD: u32 = 1 << 20;
 const MAX_BODY: u32 = 1 << 30;
@@ -38,6 +40,10 @@ pub enum Head {
         name: String,
     },
     Front,
+    /// A take rolls now, or no longer. The windows tell the next recorder after a crash.
+    Rolls {
+        who: Rolls,
+    },
     /// Close as if the user had.
     Close,
     /// The recorder ends, and not by a crash.

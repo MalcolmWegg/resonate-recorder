@@ -24,7 +24,10 @@
 >   - Window crashed or ended: a new one opens, at once for the first three times in a minute.
 >   - Window hangs: ended and replaced when it has not read for 20 s. It gets 90 s to open.
 >   - Recorder crashed or ended: the window starts it again, at most five times in a row. The take is
->     repaired; the new recorder does not roll by itself (Q-20261225-01).
+>     repaired. If one was rolling, a new take of the same scene starts by itself as soon as the
+>     interface is open, with a note that says how much is missing (Q-20261225-01). A take begun by
+>     AUTO-ROLL only goes on if the camera's timecode still runs. STOP before that ends it, and after
+>     more than 3 crashes in a row, or 2 minutes without an interface, nothing rolls by itself.
 >   - The recorder never waits for the window: messages queue, and of the meters only the newest is kept.
 >   - Not covered: a fault in the live-follow library or in a WASAPI driver still ends the recorder.
 > - When the whole app is killed, the take is repaired at the next start.

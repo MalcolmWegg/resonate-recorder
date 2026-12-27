@@ -36,6 +36,8 @@ pub struct AutoRoll {
     machine: AutoRollMachine,
     /// Nothing happens until the timecode has stood still once.
     wait_for_stop: bool,
+    /// ... except once: a crash cut off a take of the camera, whose timecode may still run.
+    carry_on: bool,
     /// The rolling take was begun by the timecode.
     rolling: bool,
     /// Start of the timecode run that is not being recorded yet, and when that was last tried.
@@ -90,6 +92,7 @@ impl Default for AutoRoll {
             enabled: false,
             machine: machine(),
             wait_for_stop: true,
+            carry_on: false,
             rolling: false,
             owed: None,
             last: None,
@@ -110,6 +113,7 @@ impl AutoRoll {
     fn rearm(&mut self) {
         self.machine = machine();
         self.wait_for_stop = true;
+        self.carry_on = false;
         self.rolling = false;
         self.owed = None;
     }
@@ -117,6 +121,15 @@ impl AutoRoll {
     /// REC was pressed: this take is not ours to end.
     pub fn begun_by_hand(&mut self) {
         self.rearm();
+    }
+
+    /// The take that rolled before a crash was the camera's: record if its timecode runs now.
+    pub fn carry_on(&mut self) {
+        self.carry_on = true;
+    }
+
+    pub fn hears_timecode(&self) -> bool {
+        self.last.is_some()
     }
 
     /// The camera has begun this take, so it may also end it.
@@ -172,6 +185,10 @@ impl AutoRoll {
         if recording && !self.rolling {
             self.rearm();
             return None;
+        }
+        if self.carry_on && self.last.is_some() {
+            self.carry_on = false;
+            self.wait_for_stop = false;
         }
         if self.wait_for_stop {
             self.wait_for_stop = self.quiet_ms() <= STOPPED_MS;
@@ -262,7 +279,7 @@ impl DesktopEngine {
         });
         let mut ended = false;
         match what {
-            Some(Do::Start(from)) => match self.start_record_from(Some(from)).map(|_| ()) {
+            Some(Do::Start(from)) => match self.start_after_crash(from) {
                 Ok(()) => {
                     self.auto_roll.started();
                     self.clear_banner(BANNER_AUTO_ROLL);

@@ -38,6 +38,7 @@ pub mod recorder_bridge;
 pub mod recorder_meta;
 pub mod report_bridge;
 pub mod rescue_commands;
+mod roll_again;
 mod roll_delivery;
 mod runtime_bridge;
 mod safe_file;

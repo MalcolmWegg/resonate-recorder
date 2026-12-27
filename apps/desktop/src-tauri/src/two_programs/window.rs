@@ -12,7 +12,8 @@ use tauri::{AppHandle, Emitter, Manager, Wry};
 
 use super::outbox::Outbox;
 use super::wire::{self, Frame, Head};
-use super::{pipes, AGAIN_ENV, AGAIN_FLAG};
+use super::{pipes, AGAIN_ENV};
+use crate::roll_again::{now_ms, Crash, Rolls};
 use crate::{screen, web_guard, window_commands, window_context, WINDOW_COMMANDS};
 
 /// So many crashes shortly after each other: starting it again does not help.
@@ -121,6 +122,7 @@ pub fn run() {
 /// Do what the recorder says until it is gone.
 fn listen(app: &AppHandle, mut from: std::fs::File, asked: &Asked) {
     let started = Instant::now();
+    let mut rolled = Rolls::No;
     let ended = loop {
         let Ok(Some(Frame { head, body })) = wire::read(&mut from) else {
             break false;
@@ -138,18 +140,20 @@ fn listen(app: &AppHandle, mut from: std::fs::File, asked: &Asked) {
                     let _ = main.close();
                 }
             }
+            Head::Rolls { who } => rolled = who,
             Head::End => break true,
             _ => {}
         }
     };
     if !ended {
         eprintln!("resonate-desktop: the recorder is gone");
-        start_recorder_again(started.elapsed());
+        start_recorder_again(started.elapsed(), rolled);
     }
     app.exit(0);
 }
 
-fn start_recorder_again(ran: Duration) {
+fn start_recorder_again(ran: Duration, rolled: Rolls) {
+    let at = now_ms();
     let before = std::env::var(AGAIN_ENV).ok().and_then(|n| n.parse().ok());
     let Some((count, wait)) = next_start(before.unwrap_or(0), ran) else {
         return eprintln!("resonate-desktop: the recorder keeps crashing, it stays closed");
@@ -160,7 +164,7 @@ fn start_recorder_again(ran: Duration) {
     }
     let started = std::env::current_exe().and_then(|exe| {
         Command::new(exe)
-            .args([AGAIN_FLAG, &count.to_string()])
+            .args(super::tell_crash(Crash { count, rolled, at }))
             .env_remove(AGAIN_ENV)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
