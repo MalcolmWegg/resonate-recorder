@@ -110,7 +110,7 @@ When Malcolm answers a question, change `[OPEN]` to `[ANSWERED]`, record the dec
   1. **(Recommended)** Publish only the EXE installer and the portable zip.
   2. Keep both and warn on the download page.
 - **Temporary Action Taken:** None; both are still built.
-- **Decision (Malcolm, 2026-12-26):** Option 1: only the EXE installer and the portable zip. To build.
+- **Decision (Malcolm, 2026-12-26):** Option 1: only the EXE installer and the portable zip. Built 2026-12-27.
 
 ### [ANSWERED] Q-20261223-12 — Output buffer length on Windows
 - **Milestone / Crate:** Hardening (`apps/desktop`, outputs)

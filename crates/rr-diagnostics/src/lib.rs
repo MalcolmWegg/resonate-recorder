@@ -25,7 +25,7 @@ pub use etw_dpc::{
 };
 pub use full_speed::{full_speed, keep_this_process_fast, normal_speed, FullSpeed};
 pub use host_probe::{probe_host, HostProbe};
-pub use installer::{download_installer, find_installer, InstallerKind};
+pub use installer::{download_installer, find_installer};
 pub use jitter::{
     create_jitter_monitor, DpcSeverity, JitterAnalyzer, JitterProbe, JitterSample, JitterSummary,
     JitterThresholds, JITTER_RING_CAPACITY,

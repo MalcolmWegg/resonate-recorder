@@ -124,3 +124,19 @@ jobs:
           releaseCommitish: ${{ github.sha }}
           releaseDraft: false
           prerelease: true
+
+      - name: Portable ZIP & checksums (Windows)
+        if: matrix.platform == 'windows-latest'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.plan.outputs.tag }}
+        run: |
+          version=$(node -p "require('./apps/desktop/src-tauri/tauri.conf.json').version")
+          built='apps/desktop/src-tauri/target/${{ matrix.target }}/release'
+          cargo build --release -p rr-daemon
+          pwsh -File scripts/package-windows-portable.ps1 -Version "$version" \
+            -DesktopExe "$built/resonate-desktop.exe" -BundleDir "$built/bundle"
+          # The release page puts dots where a file name has spaces.
+          sed -i 's/Resonate Recorder/Resonate.Recorder/' dist-release/SHA256SUMS.txt
+          gh release upload "${TAG/__VERSION__/$version}" dist-release/*.zip dist-release/SHA256SUMS.txt --clobber

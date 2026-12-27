@@ -29,7 +29,7 @@
   },
   "bundle": {
     "active": true,
-    "targets": "all",
+    "targets": ["nsis", "app", "dmg", "deb", "rpm", "appimage"],
     "publisher": "Resonate Productions",
     "copyright": "Copyright (c) 2026 Resonate Productions (GNU AGPLv3 / Commercial Dual-License)",
     "category": "Music",
@@ -45,10 +45,6 @@
     ],
     "windows": {
       "digestAlgorithm": "sha256",
-      "wix": {
-        "language": "en-US",
-        "upgradeCode": "7C3D8B4E-1F52-4A96-B4B2-9E1A3E4C8D01"
-      },
       "nsis": {
         "installMode": "both",
         "languages": [

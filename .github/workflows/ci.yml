@@ -63,7 +63,7 @@ jobs:
         run: ./scripts/package-portable-dryrun.sh
 
   windows-x64-package:
-    name: Windows x64 Tests, MSI/NSIS Installers & Portable ZIP
+    name: Windows x64 Tests, Installer & Portable ZIP
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -114,9 +114,9 @@ jobs:
           "BINDGEN_EXTRA_CLANG_ARGS=-I$sdk -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH" >> $env:GITHUB_ENV
           "LIBCLANG_PATH=C:\Program Files\LLVM\bin" >> $env:GITHUB_ENV
 
-      - name: Build Windows x64 Tauri v2 MSI & NSIS bundles
+      - name: Build the Windows installer
         working-directory: apps/desktop
-        run: npx @tauri-apps/cli@2 build --bundles msi,nsis --features asio
+        run: npx @tauri-apps/cli@2 build --bundles nsis --features asio
 
       - name: Assemble zero-install Portable ZIP (portable.flag) & SHA256SUMS
         shell: pwsh
@@ -124,12 +124,11 @@ jobs:
           $version = (Select-String -Path Cargo.toml -Pattern 'version\s*=\s*"([^"]+)"' | Select-Object -First 1).Matches.Groups[1].Value
           ./scripts/package-windows-portable.ps1 -Version $version -OutDir dist-release
 
-      - name: Upload Windows MSI, NSIS EXE & Portable ZIP artifacts
+      - name: Upload the installer & Portable ZIP
         uses: actions/upload-artifact@v4
         with:
           name: resonate-recorder-win64-artifacts
           path: |
-            dist-release/*.msi
             dist-release/*.exe
             dist-release/*.zip
             dist-release/SHA256SUMS.txt

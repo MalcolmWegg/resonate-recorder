@@ -1,9 +1,8 @@
 //! Tauri v2 runtime environment (Portable / Installed / Strict NDA), silent update check (Q27/Q28),
 //! and offline Whisper model catalog & 1-click downloader (Q53).
 
-use rr_diagnostics::{
-    check_for_update, find_installer, InstallerKind, UpdateCheckResult, UpdateConfig,
-};
+use crate::update_install::InstalledBy;
+use rr_diagnostics::{check_for_update, find_installer, UpdateCheckResult, UpdateConfig};
 use rr_storage::{
     download_whisper_model, list_whisper_models, remove_whisper_model, resolve_current_exe_paths,
     AppDataPaths, WhisperModelStatus,
@@ -101,7 +100,7 @@ pub fn build_runtime_env_dto(paths: &AppDataPaths) -> RuntimeEnvDto {
 /// `installed_by`: see `update_install`. `None` = only the download page can be opened.
 pub fn map_update_result(
     res: UpdateCheckResult,
-    installed_by: Option<InstallerKind>,
+    installed_by: Option<InstalledBy>,
 ) -> UpdateStatusDto {
     match res {
         UpdateCheckResult::UpToDate {
@@ -125,7 +124,7 @@ pub fn map_update_result(
             current_version: current.clone(),
             latest_version: Some(release.version.clone()),
             install_bytes: installed_by
-                .and_then(|kind| find_installer(&release, kind))
+                .and_then(|_| find_installer(&release))
                 .map(|a| a.size_bytes),
             tag: Some(release.tag_name.clone()),
             release_url: Some(release.release_url.clone()),
@@ -135,8 +134,10 @@ pub fn map_update_result(
                 release.tag_name,
                 release.published_at.get(..10).unwrap_or_default(),
                 match installed_by {
-                    Some(kind) if find_installer(&release, kind).is_none() =>
+                    Some(_) if find_installer(&release).is_none() =>
                         " Its installer is not there yet: try again in half an hour.",
+                    Some(InstalledBy::Msi) =>
+                        " Windows will ask whether to uninstall the old one: answer YES.",
                     _ => "",
                 }
             ),
@@ -290,7 +291,7 @@ mod tests {
         }
         };
         let digest = format!(r#","digest":"sha256:{}""#, "a".repeat(64));
-        let own = map_update_result(found(&digest), Some(InstallerKind::Setup));
+        let own = map_update_result(found(&digest), Some(InstalledBy::Setup));
         assert_eq!(
             (own.tag.as_deref(), own.install_bytes),
             (Some("v0.1.6"), Some(9))
@@ -299,8 +300,11 @@ mod tests {
         let portable = map_update_result(found(&digest), None);
         assert_eq!(portable.install_bytes, None);
         assert!(!portable.message.contains("not there yet"));
-        for (digest, kind) in [("", InstallerKind::Setup), (&*digest, InstallerKind::Msi)] {
-            let early = map_update_result(found(digest), Some(kind));
+        let msi = map_update_result(found(&digest), Some(InstalledBy::Msi));
+        assert_eq!(msi.install_bytes, Some(9));
+        assert!(msi.message.ends_with("answer YES."), "{}", msi.message);
+        for kind in [InstalledBy::Setup, InstalledBy::Msi] {
+            let early = map_update_result(found(""), Some(kind));
             assert_eq!(early.install_bytes, None);
             assert!(early.message.contains("not there yet"), "{}", early.message);
         }

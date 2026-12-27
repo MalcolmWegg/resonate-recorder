@@ -13,51 +13,27 @@ use crate::updater::{curl, ReleaseAsset, ReleaseInfo};
 const DOWNLOADS: &str = "https://github.com/MalcolmWegg/resonate-recorder/releases/download/";
 const MAX_BYTES: u64 = 500 * 1024 * 1024;
 
-/// How this copy was installed. The other kind would install it a second time.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum InstallerKind {
-    Setup,
-    Msi,
-}
-
-impl InstallerKind {
-    fn suffix(self) -> &'static str {
-        match self {
-            Self::Setup => "_x64-setup.exe",
-            Self::Msi => "_x64_en-US.msi",
-        }
-    }
-
-    fn file_name(self) -> &'static str {
-        match self {
-            Self::Setup => "resonate-recorder-setup.exe",
-            Self::Msi => "resonate-recorder.msi",
-        }
-    }
-}
+/// The end of the name of the only installer there is for Windows.
+const SUFFIX: &str = "_x64-setup.exe";
 
 /// `None` while the release does not have it (yet), or gives no checksum for it.
-pub fn find_installer(release: &ReleaseInfo, kind: InstallerKind) -> Option<&ReleaseAsset> {
+pub fn find_installer(release: &ReleaseInfo) -> Option<&ReleaseAsset> {
     release.assets.iter().find(|a| {
-        a.name.ends_with(kind.suffix())
+        a.name.ends_with(SUFFIX)
             && a.sha256.as_ref().is_some_and(|h| h.len() == 64)
             && (1..=MAX_BYTES).contains(&a.size_bytes)
     })
 }
 
 /// Download `asset` into `dir` and check it. The file is there only if it is right.
-pub fn download_installer(
-    asset: &ReleaseAsset,
-    kind: InstallerKind,
-    dir: &Path,
-) -> Result<PathBuf, String> {
+pub fn download_installer(asset: &ReleaseAsset, dir: &Path) -> Result<PathBuf, String> {
     let plain = |c: char| c.is_ascii_alphanumeric() || "/.-_:%+".contains(c);
     if !asset.download_url.starts_with(DOWNLOADS) || !asset.download_url.chars().all(plain) {
         return Err("it is not on the release page of Resonate Recorder".to_owned());
     }
     std::fs::create_dir_all(dir).map_err(|e| format!("no folder for the download: {e}"))?;
     // The name is ours, not the network's.
-    let target = dir.join(kind.file_name());
+    let target = dir.join("resonate-recorder-setup.exe");
     let part = target.with_extension("part");
     let _ = std::fs::remove_file(&target);
     let status = curl()
@@ -113,17 +89,20 @@ mod tests {
       {"name":"R_0.1.5_x64_en-US.msi","browser_download_url":"https://x/msi","size":3}]}"#;
 
     #[test]
-    fn takes_the_installer_this_copy_came_from_and_only_with_a_checksum() {
-        let release = crate::parse_release_json(PAGE).expect("release");
-        let setup = find_installer(&release, InstallerKind::Setup).expect("setup");
+    fn takes_the_setup_program_and_only_with_a_checksum() {
+        let mut release = crate::parse_release_json(PAGE).expect("release");
+        let setup = find_installer(&release).expect("setup");
         assert_eq!(setup.download_url, "https://x/exe");
-        assert_eq!(find_installer(&release, InstallerKind::Msi), None);
+        for asset in &mut release.assets {
+            asset.sha256 = None;
+        }
+        assert_eq!(find_installer(&release), None);
     }
 
     #[test]
     fn a_damaged_or_foreign_file_is_never_kept() {
         let release = crate::parse_release_json(PAGE).expect("release");
-        let setup = find_installer(&release, InstallerKind::Setup).expect("setup");
+        let setup = find_installer(&release).expect("setup");
         let dir = std::env::temp_dir().join(format!("rr-installer-{}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("folder");
         let file = dir.join("f");
@@ -134,7 +113,7 @@ mod tests {
         std::fs::write(&file, "ab").expect("write");
         assert!(check_file(&file, setup).is_err(), "too short");
         assert!(
-            download_installer(setup, InstallerKind::Setup, &dir).is_err(),
+            download_installer(setup, &dir).is_err(),
             "an address that is not ours"
         );
         let _ = std::fs::remove_dir_all(&dir);

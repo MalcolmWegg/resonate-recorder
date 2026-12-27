@@ -6,12 +6,12 @@ Designed around the **30-Second First Roll** rule: launch on a fresh Windows car
 
 ## 1. Choose Your Windows Distribution
 
-### Option A — Standard Windows Installer (`.msi` or `-setup.exe`)
+### Option A — Standard Windows Installer (`-setup.exe`)
 1. Verify checksum against `SHA256SUMS.txt`:
    ```powershell
-   Get-FileHash .\ResonateRecorder_0.1.0_x64_en-US.msi -Algorithm SHA256
+   Get-FileHash ".\Resonate.Recorder_<ver>_x64-setup.exe" -Algorithm SHA256
    ```
-2. Run the `.msi` (or NSIS `-setup.exe`) installer. Settings and downloaded Whisper models are stored under `%LOCALAPPDATA%\ResonateRecorder\`.
+2. Run it. A copy that an older `.msi` put in is removed first: answer YES when Windows asks. Takes and settings stay. Settings and downloaded Whisper models are stored under `%LOCALAPPDATA%\ResonateRecorder\`.
 
 ### Option B — Zero-Install Portable USB Edition (`-win64-portable.zip`)
 1. Extract `ResonateRecorder-v<ver>-win64-portable.zip` directly onto a fast USB-C SSD or cart thumb drive.

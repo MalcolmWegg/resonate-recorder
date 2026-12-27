@@ -70,15 +70,15 @@ if (Test-Path $zipPath) {
 }
 Compress-Archive -Path $stageDir -DestinationPath $zipPath -CompressionLevel Optimal
 
-# Collect MSI and NSIS installers if present
+# Collect the installer if present
 if (Test-Path $BundleDir) {
-    Get-ChildItem -Path $BundleDir -Recurse -Include *.msi, *.exe | ForEach-Object {
+    Get-ChildItem -Path $BundleDir -Recurse -Include *.exe | ForEach-Object {
         Copy-Item -Path $_.FullName -Destination (Join-Path $OutDir $_.Name) -Force
     }
 }
 
 # Generate SHA256SUMS.txt across all release artifacts
-$hashLines = Get-ChildItem -Path $OutDir -File | Where-Object { $_.Extension -in ".zip", ".msi", ".exe" } | Sort-Object Name | ForEach-Object {
+$hashLines = Get-ChildItem -Path $OutDir -File | Where-Object { $_.Extension -in ".zip", ".exe" } | Sort-Object Name | ForEach-Object {
     $h = (Get-FileHash -Algorithm SHA256 -Path $_.FullName).Hash.ToLowerInvariant()
     "$h  $($_.Name)"
 }

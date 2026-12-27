@@ -34,7 +34,7 @@ rustup target add x86_64-pc-windows-gnu
 
 ### Windows 10/11 x64
 1. Install **Visual Studio Build Tools** (Desktop development with C++), **Rust (`rustup`)**, **Node.js 22+**, and **WebView2 Runtime**.
-2. Optional WiX Toolset v3 / NSIS for building `.msi` and `-setup.exe` bundles (automatically handled by Tauri CLI v2).
+2. Optional NSIS for building the `-setup.exe` (automatically handled by Tauri CLI v2).
 3. For optional Steinberg ASIO SDK builds, see [`docs/ASIO_BUILD_GUIDE.md`](docs/ASIO_BUILD_GUIDE.md).
 
 ---

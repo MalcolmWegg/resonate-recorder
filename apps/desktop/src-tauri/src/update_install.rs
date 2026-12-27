@@ -3,14 +3,22 @@
 
 use std::path::{Path, PathBuf};
 
-use rr_diagnostics::{download_installer, find_installer, InstallerKind, UpdateCheckResult};
+use rr_diagnostics::{download_installer, find_installer, UpdateCheckResult};
 use rr_storage::{resolve_current_exe_paths, RuntimeMode};
 use tauri::State;
 
 use crate::commands::{lock_engine, SharedEngine};
 
+/// How this copy was installed. There is no MSI any more: the setup program removes such a copy
+/// before it installs the new one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InstalledBy {
+    Setup,
+    Msi,
+}
+
 /// `None` = this copy cannot replace itself: portable, not Windows, or never installed.
-pub fn installed_by() -> Option<InstallerKind> {
+pub fn installed_by() -> Option<InstalledBy> {
     if !cfg!(windows) || resolve_current_exe_paths(None, false).mode == RuntimeMode::Portable {
         return None;
     }
@@ -18,18 +26,18 @@ pub fn installed_by() -> Option<InstallerKind> {
 }
 
 /// Each installer leaves its own way to uninstall beside the app.
-fn kind_in(app_dir: &Path) -> Option<InstallerKind> {
+fn kind_in(app_dir: &Path) -> Option<InstalledBy> {
     if app_dir.join("uninstall.exe").is_file() {
-        Some(InstallerKind::Setup)
+        Some(InstalledBy::Setup)
     } else if app_dir.join("Uninstall Resonate Recorder.lnk").is_file() {
-        Some(InstallerKind::Msi)
+        Some(InstalledBy::Msi)
     } else {
         None
     }
 }
 
 /// Fetch the installer of `tag`, the build the user has seen and confirmed.
-fn fetch(tag: &str, kind: InstallerKind) -> Result<PathBuf, String> {
+fn fetch(tag: &str) -> Result<PathBuf, String> {
     let release = match crate::runtime_bridge::look_for_update(None) {
         UpdateCheckResult::UpdateAvailable { release, .. } => release,
         UpdateCheckResult::OfflineSkipped { reason } => return Err(reason),
@@ -41,19 +49,18 @@ fn fetch(tag: &str, kind: InstallerKind) -> Result<PathBuf, String> {
             release.tag_name
         ));
     }
-    let asset = find_installer(&release, kind).ok_or("its installer is not there yet")?;
+    let asset = find_installer(&release).ok_or("its installer is not there yet")?;
     download_installer(
         asset,
-        kind,
         &std::env::temp_dir().join("resonate-recorder-update"),
     )
 }
 
 #[tauri::command]
 pub async fn install_update(engine: State<'_, SharedEngine>, tag: String) -> Result<(), String> {
-    let kind = installed_by().ok_or("this copy was not installed with an installer")?;
+    installed_by().ok_or("this copy was not installed with an installer")?;
     lock_engine(&engine)?.check_ui_close()?;
-    let file = tauri::async_runtime::spawn_blocking(move || fetch(&tag, kind))
+    let file = tauri::async_runtime::spawn_blocking(move || fetch(&tag))
         .await
         .map_err(|e| format!("the download stopped: {e}"))??;
     {
@@ -63,7 +70,7 @@ pub async fn install_update(engine: State<'_, SharedEngine>, tag: String) -> Res
         guard.installing_update = true;
     }
     // Windows may ask for permission first. This waits for the answer.
-    let started = tauri::async_runtime::spawn_blocking(move || run_installer(&file, kind))
+    let started = tauri::async_runtime::spawn_blocking(move || run_installer(&file))
         .await
         .map_err(|e| format!("the installer did not start: {e}"))
         .and_then(|r| r);
@@ -74,26 +81,16 @@ pub async fn install_update(engine: State<'_, SharedEngine>, tag: String) -> Res
     crate::screen::close()
 }
 
-/// What to start, and with what: small progress window, no questions, open the app at the end.
-#[cfg(any(windows, test))]
-fn command_for(file: &Path, kind: InstallerKind) -> (String, String) {
-    let file = file.display();
-    match kind {
-        InstallerKind::Setup => (file.to_string(), "/P /R /UPDATE".to_owned()),
-        InstallerKind::Msi => (
-            "msiexec.exe".to_owned(),
-            format!("/i \"{file}\" /passive /promptrestart AUTOLAUNCHAPP=True"),
-        ),
-    }
-}
+/// Small progress window, no questions, open the app at the end.
+#[cfg(windows)]
+const QUIETLY: &str = "/P /R /UPDATE";
 
 /// An installer needs more rights than the app has. Only the Windows shell can ask for them.
 #[cfg(windows)]
-fn run_installer(file: &Path, kind: InstallerKind) -> Result<(), String> {
+fn run_installer(file: &Path) -> Result<(), String> {
     use windows_sys::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
-    let (program, args) = command_for(file, kind);
     let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
-    let (verb, program, args) = (wide("open"), wide(&program), wide(&args));
+    let (verb, program, args) = (wide("open"), wide(&file.to_string_lossy()), wide(QUIETLY));
     // SAFETY: the three texts end in a zero and live until the call is back; the rest may be null.
     let code = unsafe {
         ShellExecuteW(
@@ -113,7 +110,7 @@ fn run_installer(file: &Path, kind: InstallerKind) -> Result<(), String> {
 }
 
 #[cfg(not(windows))]
-fn run_installer(_: &Path, _: InstallerKind) -> Result<(), String> {
+fn run_installer(_: &Path) -> Result<(), String> {
     Err("only the Windows app can install updates".to_owned())
 }
 
@@ -127,15 +124,9 @@ mod tests {
         std::fs::create_dir_all(&dir).expect("folder");
         assert_eq!(kind_in(&dir), None);
         std::fs::write(dir.join("Uninstall Resonate Recorder.lnk"), "").expect("write");
-        assert_eq!(kind_in(&dir), Some(InstallerKind::Msi));
+        assert_eq!(kind_in(&dir), Some(InstalledBy::Msi));
         std::fs::write(dir.join("uninstall.exe"), "").expect("write");
-        assert_eq!(kind_in(&dir), Some(InstallerKind::Setup));
+        assert_eq!(kind_in(&dir), Some(InstalledBy::Setup));
         let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn a_folder_with_spaces_reaches_the_installer_in_one_piece() {
-        let (_, args) = command_for(Path::new("/tmp/a b/r.msi"), InstallerKind::Msi);
-        assert!(args.starts_with("/i \"/tmp/a b/r.msi\" "), "{args}");
     }
 }
