@@ -1,6 +1,7 @@
 /**
  * Songs and sample pads are there again after a restart. The recorder keeps a copy of each file
- * (`songs.rs`); the list is kept with the other things the screens remember.
+ * (`songs.rs`); the list is kept with the other things the screens remember. Only the song picked,
+ * the next one and the last ones used are in memory, the others are fetched when picked.
  */
 import { invoke } from '@tauri-apps/api/core';
 import { remember, remembered } from '../stores/remember';
@@ -9,13 +10,15 @@ import { useTransportStore } from '../stores/transportStore';
 import { reportBackendError } from './backendSync';
 import { isTauriRuntime } from './daemonClient';
 import { registerSamplePadFile } from './playbackAudioEngine';
-import { loadCueFile } from './showPlayer';
+import { cueHasAudio, forgetCue, loadCueFile, makeRoom } from './showPlayer';
 import type { ShowCueItem } from './types';
 
 const LIST = 'resonate.songs.v1';
 /** A bigger file is played, but not kept. */
 const MAX_BYTES = 500_000_000;
 const PIECE = 384 * 1024;
+/** Unpacked songs in memory, about 13 minutes of them. */
+const MAX_UNPACKED = 300_000_000;
 const MIME: Record<string, string> = { wav: 'audio/wav', mp3: 'audio/mpeg', flac: 'audio/flac' };
 
 interface SavedPad {
@@ -63,6 +66,10 @@ export function keepSong(prefix: string, file: File): string | undefined {
       if (file.size > MAX_BYTES) throw new Error('the file is over 500 MB');
       await send(name, file);
       if (gone.has(name)) forgetSong(name);
+      else {
+        copied.add(name);
+        tidy();
+      }
     } catch (e) {
       const why = e instanceof Error ? e.message : String(e);
       reportBackendError(`${file.name} IS NOT KEPT, load it again after a restart: ${why}`, 'SONG_FILE');
@@ -74,6 +81,8 @@ export function keepSong(prefix: string, file: File): string | undefined {
 
 /** Taken off the list, perhaps before it was sent. */
 const gone = new Set<string>();
+/** The recorder has all of it: it can leave the memory. */
+const copied = new Set<string>();
 
 export function forgetSong(name: string | undefined): void {
   if (!name || !isTauriRuntime()) return;
@@ -81,15 +90,66 @@ export function forgetSong(name: string | undefined): void {
   void invoke('forget_song', { name }).catch(() => undefined);
 }
 
-async function loadSong(name: string): Promise<Blob> {
+/** Null: not wanted any more. */
+async function loadSong(name: string, wanted: () => boolean): Promise<Blob | null> {
   const pieces: Uint8Array<ArrayBuffer>[] = [];
   for (let at = 0; ; ) {
+    if (!wanted()) return null;
     const piece = atob(await invoke<string>('load_song', { name, at }));
     if (piece.length === 0) return new Blob(pieces, { type: MIME[name.split('.').pop() ?? ''] });
     pieces.push(Uint8Array.from(piece, (c) => c.charCodeAt(0)));
     at += piece.length;
     await pause(5);
   }
+}
+
+/** The song picked, and the one after it. */
+function needed(): ShowCueItem[] {
+  const { showCues, activeCueId } = useDiagnosticsStore.getState();
+  const at = showCues.findIndex((c) => c.id === activeCueId);
+  return at < 0 ? [] : showCues.slice(at, at + 2);
+}
+
+function tidy(): void {
+  const files = new Map(useDiagnosticsStore.getState().showCues.map((c) => [c.id, c.file]));
+  makeRoom(
+    MAX_UNPACKED,
+    needed().map((c) => c.id),
+    (id) => copied.has(files.get(id) ?? ''),
+  );
+}
+
+let fetching = false;
+
+/** Fetch the songs needed now that are not in memory, one after the other. */
+async function fetchNeeded(): Promise<void> {
+  if (fetching) return;
+  fetching = true;
+  const store = useDiagnosticsStore.getState;
+  const isNeeded = (id: string) => needed().some((c) => c.id === id);
+  const next = () =>
+    needed().find((c) => c.file && copied.has(c.file) && !cueHasAudio(c.id) && store().songStates[c.id] !== 'missing');
+  try {
+    for (let c = next(); c?.file; c = next()) {
+      const { id, file } = c;
+      store().setSongState(id, 'loading');
+      try {
+        const song = await loadSong(file, () => isNeeded(id));
+        if (song) await loadCueFile(id, song);
+        store().setSongState(id, null);
+      } catch {
+        store().setSongState(id, 'missing');
+      }
+      // Taken off the list meanwhile.
+      if (!store().showCues.some((x) => x.id === id)) {
+        forgetCue(id);
+        store().setSongState(id, null);
+      }
+    }
+  } finally {
+    fetching = false;
+  }
+  tidy();
 }
 
 function list(): SavedSongs {
@@ -102,37 +162,41 @@ function list(): SavedSongs {
   };
 }
 
-/** The list at once, then one song after the other. */
+/** The list at once, then the pads and the songs needed first. */
 async function restore(): Promise<void> {
   const saved = remembered<Partial<SavedSongs>>(LIST, {});
   const cues = Array.isArray(saved.cues) ? saved.cues : [];
   const pads = Array.isArray(saved.pads) ? saved.pads : [];
   const store = useDiagnosticsStore.getState;
-  const wait = (id: string) => store().setSongState(id, 'loading');
   cues.forEach((c) => {
+    if (c.file) copied.add(c.file);
     store().addCue(c);
-    wait(c.id);
   });
   pads.forEach((p) => {
     store().setSamplePad(p.id, p.label, p.file);
-    wait(p.file);
+    store().setSongState(p.file, 'loading');
   });
-  const load = async (key: string, file: string, use: (song: Blob) => unknown) => {
-    try {
-      await use(await loadSong(file));
-      store().setSongState(key, null);
-    } catch {
-      store().setSongState(key, 'missing');
-    }
-  };
+  void fetchNeeded();
   for (const p of pads) {
-    await load(p.file, p.file, (song) => {
-      // Another file may have been dropped on it meanwhile.
-      if (store().samplePads.find((x) => x.id === p.id)?.file === p.file) registerSamplePadFile(p.id, song);
-    });
+    // Another file may have been dropped on it meanwhile.
+    const isThere = () => store().samplePads.find((x) => x.id === p.id)?.file === p.file;
+    try {
+      const sound = await loadSong(p.file, isThere);
+      if (sound && isThere()) registerSamplePadFile(p.id, sound);
+      store().setSongState(p.file, null);
+    } catch {
+      store().setSongState(p.file, 'missing');
+    }
   }
-  for (const c of cues) {
-    if (c.file && store().showCues.some((x) => x.id === c.id)) await load(c.id, c.file, (song) => loadCueFile(c.id, song));
+  // The others are not fetched yet, but say now which are gone.
+  for (const { id, file } of cues) {
+    if (!file || cueHasAudio(id) || store().songStates[id]) continue;
+    try {
+      await invoke('load_song', { name: file, at: 0 });
+    } catch {
+      if (store().showCues.some((x) => x.id === id)) store().setSongState(id, 'missing');
+    }
+    await pause(5);
   }
 }
 
@@ -142,6 +206,7 @@ export function startSongs(): () => void {
   if (useDiagnosticsStore.getState().showCues.length === 0) void restore();
   let last = JSON.stringify(list());
   return useDiagnosticsStore.subscribe((s, prev) => {
+    if (s.activeCueId !== prev.activeCueId || s.showCues !== prev.showCues) void fetchNeeded();
     if (s.showCues === prev.showCues && s.samplePads === prev.samplePads) return;
     const now = list();
     const text = JSON.stringify(now);

@@ -51,7 +51,8 @@ export function ShowPlaybackPanel() {
   const handleAutoBpm = () => {
     if (!activeCue) return;
     const bpm = detectedTempo(activeCue.id);
-    if (bpm === null) setMessage('No clear beat detected in this cue — tap or type the BPM.');
+    if (songStates[activeCue.id]) setMessage('This song is not loaded yet.');
+    else if (bpm === null) setMessage('No clear beat detected in this cue — tap or type the BPM.');
     else {
       setCueBpm(bpm);
       setMessage(null);

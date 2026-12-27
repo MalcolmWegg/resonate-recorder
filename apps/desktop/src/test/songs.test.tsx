@@ -7,6 +7,7 @@ const rec = vi.hoisted(() => ({
   parts: new Map<string, string>(),
   kept: new Map<string, string>(),
   fail: '',
+  unpacked: new Set<string>(),
 }));
 vi.mock('@tauri-apps/api/core', () => ({
   invoke: vi.fn(async (cmd: string, args: { name: string; at: number; piece: string; last: boolean }) => {
@@ -35,7 +36,14 @@ vi.mock('../stores/kept', async (original) => ({
 }));
 vi.mock('../ipc/showPlayer', async (original) => ({
   ...(await original<object>()),
-  loadCueFile: vi.fn(async (_id: string, f: Blob) => ({ durationSec: f.size, peaks: [0.123456, 1], bpm: 90 })),
+  loadCueFile: vi.fn(async (id: string, f: Blob) => {
+    rec.unpacked.add(id);
+    return { durationSec: f.size, peaks: [0.123456, 1], bpm: 90 };
+  }),
+  cueHasAudio: (id: string) => rec.unpacked.has(id),
+  forgetCue: (id: string) => void rec.unpacked.delete(id),
+  makeRoom: (_max: number, inUse: string[], canReload: (id: string) => boolean) =>
+    rec.unpacked.forEach((id) => !inUse.includes(id) && canReload(id) && rec.unpacked.delete(id)),
 }));
 
 import { addCueFiles } from '../components/playback/cueFiles';
@@ -108,6 +116,34 @@ it('says which file is missing, and still loads the others', async () => {
   act(restart);
   await waitFor(() => expect(store().songStates).toEqual({ [store().showCues[0].id]: 'missing' }));
   expect(screen.getByText('FILE MISSING')).toBeInTheDocument();
+});
+
+it('fetches only the song picked and the next one, and the others when they are picked', async () => {
+  await addCueFiles(['a.wav', 'b.wav', 'c.wav', 'd.wav'].map((n) => file(n, 9)));
+  await waitFor(() => expect(rec.files.size).toBe(4));
+  act(restart);
+  const ids = store().showCues.map((c) => c.id);
+  const inMemory = () => ids.map((id) => (rec.unpacked.has(id) ? 1 : 0)).join('');
+  await waitFor(() => expect(inMemory()).toBe('1100'));
+  act(() => store().selectCue(ids[3]));
+  expect(store().songStates).toEqual({ [ids[3]]: 'loading' });
+  await waitFor(() => expect(inMemory()).toBe('0001'));
+  // Picked and left at once: not unpacked.
+  vi.mocked(loadCueFile).mockClear();
+  act(() => store().selectCue(ids[0]));
+  act(() => store().selectCue(ids[2]));
+  await waitFor(() => expect(inMemory()).toBe('0011'));
+  await waitFor(() => expect(store().songStates).toEqual({}));
+  expect(vi.mocked(loadCueFile).mock.calls.map((c) => c[0])).toEqual([ids[2]]);
+});
+
+it('a song the recorder has no copy of stays in memory', async () => {
+  rec.fail = 'keep_song';
+  await addCueFiles(['a.wav', 'b.wav', 'c.wav'].map((n) => file(n, 9)));
+  await waitFor(() => expect(store().showCues.every((c) => !c.file)).toBe(true));
+  act(() => store().selectCue(store().showCues[0].id));
+  await new Promise((r) => setTimeout(r, 30));
+  expect(rec.unpacked.size).toBe(3);
 });
 
 it('takes a song away with the second press, counts anew, and it stays away', async () => {

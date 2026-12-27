@@ -125,6 +125,29 @@ export function cueHasAudio(cueId: string): boolean {
   return buffers.has(cueId);
 }
 
+/** Unpacked, a song takes ten times the room of an MP3: about 23 MB a minute. */
+const bytesOf = (b: AudioBuffer) => b.length * b.numberOfChannels * 4;
+
+/**
+ * Unpacked songs beyond `maxBytes` leave the memory, the one not used for the longest time first.
+ * `inUse` count as used now. Only songs that `canReload` go, and never the one that plays.
+ */
+export function makeRoom(maxBytes: number, inUse: string[], canReload: (cueId: string) => boolean): void {
+  for (const id of [...inUse].reverse()) {
+    const b = buffers.get(id);
+    if (!b) continue;
+    buffers.delete(id);
+    buffers.set(id, b);
+  }
+  let total = [...buffers.values()].reduce((sum, b) => sum + bytesOf(b), 0);
+  for (const [id, b] of [...buffers]) {
+    if (total <= maxBytes) return;
+    if (inUse.includes(id) || voice?.cueId === id || !canReload(id)) continue;
+    buffers.delete(id);
+    total -= bytesOf(b);
+  }
+}
+
 export function forgetCue(cueId: string): void {
   if (voice?.cueId === cueId) stopCue();
   buffers.delete(cueId);
