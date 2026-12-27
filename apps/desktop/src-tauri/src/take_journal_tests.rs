@@ -203,6 +203,8 @@ fn a_take_started_right_after_stop_is_described_as_well() {
         all.map(|(_, t)| t.expect("readable").scene).collect()
     };
     assert_eq!(left(&dir), ["2"]);
+    // A drive in memory is so fast that both would have the same age.
+    std::thread::sleep(std::time::Duration::from_millis(20));
     fs::write(dir.join(JOURNAL_FILE), keep).expect("restore");
     assert_eq!(left(&dir), ["2", "1"], "by age, not by name");
     let _ = fs::remove_dir_all(&dir);
