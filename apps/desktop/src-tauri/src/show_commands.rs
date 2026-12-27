@@ -105,7 +105,18 @@ pub fn set_strict_nda(engine: State<'_, SharedEngine>, on: bool) -> Result<Stric
     if on && app_settings::load().primary_dir.is_none() {
         app_settings::update(|s| s.primary_dir = Some(main.clone()))?;
     }
+    let (from, to) = (
+        show_settings::config_dirs(),
+        show_settings::config_dirs_if(on),
+    );
+    let from = from.first().filter(|_| on != app_settings::strict_nda());
+    if let Some(from) = from {
+        crate::songs::copy_all(from, &to)?;
+    }
     show_settings::set_strict(on, cart)?;
+    if let Some(from) = from.filter(|_| on) {
+        crate::songs::remove_all(from)?;
+    }
     Ok(strict_now(&main))
 }
 

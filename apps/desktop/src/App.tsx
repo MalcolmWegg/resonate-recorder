@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { StartupScreen } from './components/common/StartupScreen';
 import { ShortcutsOverlayModal } from './components/common/ShortcutsOverlayModal';
 import { StatusFooterBar } from './components/common/StatusFooterBar';
@@ -25,6 +26,7 @@ import { useShowBeat } from './hooks/useShowBeat';
 import { useLiveScriptFollow } from './hooks/useLiveScriptFollow';
 import { useSidesAutoFollow } from './hooks/useSidesAutoFollow';
 import { useSidesSession } from './hooks/useSidesSession';
+import { startSongs } from './ipc/songFiles';
 import { useLayoutStore } from './stores/layoutStore';
 import { useStartupStore } from './stores/startupStore';
 
@@ -34,6 +36,7 @@ export function App() {
   useMeterLoop();
   useShowBeat();
   useSidesSession();
+  useEffect(() => startSongs(), []);
   useSidesAutoFollow();
   useLiveScriptFollow();
 

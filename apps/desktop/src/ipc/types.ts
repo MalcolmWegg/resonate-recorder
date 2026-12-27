@@ -177,6 +177,8 @@ export interface ShowCueItem {
   markers: { id: string; label: string; sec: number }[];
   /** Real waveform peaks (0..1) decoded from the cue file. */
   peaks: number[];
+  /** The copy the recorder keeps of it (`songFiles.ts`). */
+  file?: string;
 }
 
 export interface SamplePadItem {
@@ -185,6 +187,8 @@ export interface SamplePadItem {
   color: string;
   loop: boolean;
   active: boolean;
+  /** The copy the recorder keeps of it (`songFiles.ts`). */
+  file?: string;
 }
 
 export interface ResonateProfile {

@@ -67,12 +67,21 @@ export function playClickPulse(isBeatOne: boolean): void {
 }
 
 /** Register a dropped/browsed local audio File for a Sample Pad. */
-export function registerSamplePadFile(padId: number, file: File): void {
+export function registerSamplePadFile(padId: number, file: Blob): void {
   if (typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') return;
   const prev = padObjectUrls.get(padId);
   if (prev) URL.revokeObjectURL(prev);
   const url = URL.createObjectURL(file);
   padObjectUrls.set(padId, url);
+}
+
+/** The pad is empty again. */
+export function forgetSamplePad(padId: number): void {
+  padAudioEls.get(padId)?.pause();
+  padAudioEls.delete(padId);
+  const url = padObjectUrls.get(padId);
+  if (url) URL.revokeObjectURL(url);
+  padObjectUrls.delete(padId);
 }
 
 /** True when a real audio file has been loaded onto this pad. */

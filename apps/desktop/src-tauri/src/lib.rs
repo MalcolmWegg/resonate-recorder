@@ -48,6 +48,7 @@ mod show_commands;
 mod show_settings;
 pub mod sides_session;
 pub mod single_instance;
+pub mod songs;
 mod take_batch;
 pub mod take_journal;
 mod take_move;

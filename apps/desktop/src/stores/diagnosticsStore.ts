@@ -1,10 +1,13 @@
 import { create } from 'zustand';
 import { isDemo } from '../ipc/demoMode';
 import { createInitialSnapshot, generateLocalPreflight } from '../ipc/virtualSim';
-import { stopAllSamplePads } from '../ipc/playbackAudioEngine';
-import { cueHasAudio, playCue, stopCue } from '../ipc/showPlayer';
+import { forgetSamplePad, stopAllSamplePads } from '../ipc/playbackAudioEngine';
+import { cueHasAudio, forgetCue, playCue, stopCue } from '../ipc/showPlayer';
 import type { DpcSeverity } from '../ipc/meterTypes';
 import type { DriveInfo, PowerInfo, PreflightReport, SamplePadItem, ShowCueItem } from '../ipc/types';
+
+/** After a restart the songs are loaded one after the other. */
+export type SongState = 'loading' | 'missing';
 
 interface DiagnosticsStoreState {
   drives: DriveInfo[];
@@ -31,6 +34,7 @@ interface DiagnosticsStoreState {
   abLoopEndSec: number;
   tapTimestamps: number[];
   samplePads: SamplePadItem[];
+  songStates: Record<string, SongState>;
   setDrives: (drives: DriveInfo[]) => void;
   setPower: (power: PowerInfo | null) => void;
   setPreflight: (report: PreflightReport) => void;
@@ -55,7 +59,15 @@ interface DiagnosticsStoreState {
   tapTempo: () => void;
   setCueBpm: (bpm: number) => void;
   addCue: (cue: ShowCueItem) => void;
-  loadSamplePadFile: (id: number, filename: string) => void;
+  /** Off the list. The number in front of each title is its place there. */
+  removeCue: (id: string) => void;
+  /** No copy of it could be kept. */
+  dropSongFile: (file: string) => void;
+  loadSamplePadFile: (id: number, filename: string, file?: string) => void;
+  setSamplePad: (id: number, label: string, file?: string) => void;
+  clearSamplePad: (id: number) => void;
+  /** `key`: the ID of a cue, the file of a pad. `null`: it can be played. */
+  setSongState: (key: string, state: SongState | null) => void;
   setSamplePadActive: (id: number, active: boolean) => void;
 }
 
@@ -112,6 +124,7 @@ export const useDiagnosticsStore = create<DiagnosticsStoreState>((set, get) => (
   abLoopEndSec: 0,
   tapTimestamps: [],
   samplePads: EMPTY_PADS,
+  songStates: {},
   setDrives: (drives) => set({ drives }),
   setPower: (power) => set({ power }),
   setPreflight: (preflight) => set({ preflight }),
@@ -195,12 +208,35 @@ export const useDiagnosticsStore = create<DiagnosticsStoreState>((set, get) => (
       showCues: [...s.showCues, cue],
       activeCueId: s.activeCueId || cue.id,
     })),
-  loadSamplePadFile: (id, filename) =>
-    set((s) => ({
-      samplePads: s.samplePads.map((p) =>
-        p.id === id ? { ...p, label: filename.replace(/\.[^.]+$/, '').toUpperCase().slice(0, 18) } : p,
-      ),
-    })),
+  removeCue: (id) => {
+    const s = get();
+    const at = s.showCues.findIndex((c) => c.id === id);
+    if (at < 0) return;
+    forgetCue(id);
+    const showCues = s.showCues
+      .filter((c) => c.id !== id)
+      .map((c, i) => ({ ...c, title: c.title.replace(/^\d+ — /, `${String(i + 1).padStart(2, '0')} — `) }));
+    if (s.activeCueId === id || !s.activeCueId) s.selectCue(showCues[Math.min(at, showCues.length - 1)]?.id ?? '');
+    set({ showCues });
+  },
+  dropSongFile: (file) => {
+    const without = <T extends { file?: string }>(all: T[]) => all.map((x) => (x.file === file ? { ...x, file: undefined } : x));
+    set((s) => ({ showCues: without(s.showCues), samplePads: without(s.samplePads) }));
+  },
+  loadSamplePadFile: (id, filename, file) =>
+    get().setSamplePad(id, filename.replace(/\.[^.]+$/, '').toUpperCase().slice(0, 18), file),
+  setSamplePad: (id, label, file) =>
+    set((s) => ({ samplePads: s.samplePads.map((p) => (p.id === id ? { ...p, label, file } : p)) })),
+  clearSamplePad: (id) => {
+    forgetSamplePad(id);
+    get().setSamplePad(id, EMPTY_PAD_LABEL);
+    get().setSamplePadActive(id, false);
+  },
+  setSongState: (key, state) =>
+    set((s) => {
+      const { [key]: _, ...rest } = s.songStates;
+      return { songStates: state ? { ...rest, [key]: state } : rest };
+    }),
   setSamplePadActive: (id, active) =>
     set((s) => ({
       samplePads: s.samplePads.map((p) => (p.id === id ? { ...p, active } : p)),

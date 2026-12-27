@@ -1,4 +1,5 @@
 import { loadCueFile } from '../../ipc/showPlayer';
+import { keepSong } from '../../ipc/songFiles';
 import { useDiagnosticsStore } from '../../stores/diagnosticsStore';
 
 /** Decode dropped/browsed audio files into cues. Returns an error message, or null if all loaded. */
@@ -18,6 +19,7 @@ export async function addCueFiles(files: File[]): Promise<string | null> {
         durationSec: decoded.durationSec,
         peaks: decoded.peaks,
         markers: [{ id: `m-${id}`, label: 'START', sec: 0 }],
+        file: keepSong('cue', f),
       });
     } catch (err) {
       failed.push(`${f.name}: ${err instanceof Error ? err.message : String(err)}`);

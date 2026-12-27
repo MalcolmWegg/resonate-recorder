@@ -13,6 +13,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+base64 = "0.23"
 # "test" only adds a runtime without windows: the recorder uses it when it is a program of its
 # own (`two_programs`).
 tauri = { version = "2", features = ["test"] }

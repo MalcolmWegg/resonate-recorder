@@ -22,7 +22,11 @@ use crate::safe_file;
 const SHOW_FILE: &str = "show-settings.json";
 const WINDOW_FILE: &str = "window-items.json";
 /// These belong to the takes and sides of one show and do not go along to an empty drive.
-const OF_ONE_SHOW: [&str; 2] = ["resonate.takeCues.v1", "resonate.sides.markup.v1"];
+const OF_ONE_SHOW: [&str; 3] = [
+    "resonate.takeCues.v1",
+    "resonate.sides.markup.v1",
+    "resonate.songs.v1",
+];
 
 /// What the screens remember, as they wrote it.
 pub type Items = BTreeMap<String, String>;
@@ -320,6 +324,30 @@ pub fn set_strict(on: bool, cart: CartSetup) -> Result<(), String> {
     };
     now.rev = rev;
     Ok(())
+}
+
+/// The settings folders that can be reached now, the main one first.
+pub fn config_dirs() -> Vec<PathBuf> {
+    ask(|h| match &h.place {
+        Place::Computer(dir) => vec![dir.clone()],
+        Place::Drive(folders) => on_drives(folders),
+    })
+}
+
+/// The same after STRICT NDA mode has been turned on or off.
+pub fn config_dirs_if(strict: bool) -> Vec<PathBuf> {
+    if strict {
+        return on_drives(&folders_of(&app_settings::load()));
+    }
+    let settings = app_settings::settings_path();
+    settings.parent().map(PathBuf::from).into_iter().collect()
+}
+
+fn on_drives(folders: &[PathBuf]) -> Vec<PathBuf> {
+    let there = folders.iter().filter(|f| f.is_dir());
+    there
+        .filter_map(|f| on_drive(f).parent().map(PathBuf::from))
+        .collect()
 }
 
 /// Both on one drive: then the recordings stay on this computer, too.

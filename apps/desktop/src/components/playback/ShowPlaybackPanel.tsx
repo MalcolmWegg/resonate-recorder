@@ -7,7 +7,10 @@ import { clearSongCue, songCue } from '../../stores/songDeck';
 import { songKey, useSongCuesStore } from '../../stores/takeCuesStore';
 import { CueBar } from './CueBar';
 import { CueMarkerBar } from './CueMarkerBar';
+import { forgetSong } from '../../ipc/songFiles';
+import { RemoveButton } from './RemoveButton';
 import { SamplePadGrid } from './SamplePadGrid';
+import { SongStateText } from './SongStateText';
 
 /** Screen 3: Show/Cue Playback (real decoded cues, tempo, Thumper/Click, pads, A-B loop). */
 export function ShowPlaybackPanel() {
@@ -33,6 +36,8 @@ export function ShowPlaybackPanel() {
     stepAbLoop,
     tapTempo,
     setCueBpm,
+    removeCue,
+    songStates,
   } = useDiagnosticsStore();
 
   const activeCue = showCues.find((c) => c.id === activeCueId) ?? showCues[0];
@@ -241,21 +246,30 @@ export function ShowPlaybackPanel() {
             {showCues.map((c) => {
               const active = c.id === activeCue?.id;
               return (
-                <button
-                  key={c.id}
-                  type="button"
-                  onClick={() => selectCue(c.id)}
-                  className={`flex items-center justify-between px-2.5 py-2 border font-mono text-xs text-left ${
-                    active
-                      ? 'bg-bg-raised border-border-active text-text-primary'
-                      : 'bg-bg-inset border-border-soft text-text-secondary'
-                  }`}
-                >
-                  <span className="font-bold truncate mr-auto">{c.title}</span>
-                  <span className="text-[11px] text-text-muted tabular-nums ml-2 shrink-0">
-                    {c.bpm ?? '—'} BPM • {formatDur(c.durationSec)}
-                  </span>
-                </button>
+                <div key={c.id} className="flex items-stretch gap-1">
+                  <button
+                    type="button"
+                    onClick={() => selectCue(c.id)}
+                    className={`flex flex-1 min-w-0 items-center justify-between px-2.5 py-2 border font-mono text-xs text-left ${
+                      active
+                        ? 'bg-bg-raised border-border-active text-text-primary'
+                        : 'bg-bg-inset border-border-soft text-text-secondary'
+                    }`}
+                  >
+                    <span className="font-bold truncate mr-auto">{c.title}</span>
+                    <SongStateText state={songStates[c.id]} />
+                    <span className="text-[11px] text-text-muted tabular-nums ml-2 shrink-0">
+                      {c.bpm ?? '—'} BPM • {formatDur(c.durationSec)}
+                    </span>
+                  </button>
+                  <RemoveButton
+                    what={c.title}
+                    onRemove={() => {
+                      removeCue(c.id);
+                      forgetSong(c.file);
+                    }}
+                  />
+                </div>
               );
             })}
           </div>

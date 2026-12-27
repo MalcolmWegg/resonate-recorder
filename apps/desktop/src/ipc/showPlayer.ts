@@ -106,7 +106,7 @@ function mixToMono(buf: AudioBuffer): Float32Array {
 }
 
 /** Decode a dropped/browsed file and register it under `cueId`. Throws if it can't be decoded. */
-export async function loadCueFile(cueId: string, file: File): Promise<DecodedCue> {
+export async function loadCueFile(cueId: string, file: Blob): Promise<DecodedCue> {
   const ctx = getAudioContext();
   if (!ctx) throw new Error('Audio playback is not available in this window');
   const buf = await ctx.decodeAudioData(await file.arrayBuffer());

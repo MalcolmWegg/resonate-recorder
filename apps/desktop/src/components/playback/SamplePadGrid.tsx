@@ -1,8 +1,11 @@
 import { padHasAudio, registerSamplePadFile, triggerSamplePadAudio } from '../../ipc/playbackAudioEngine';
-import { useDiagnosticsStore } from '../../stores/diagnosticsStore';
+import { forgetSong, keepSong } from '../../ipc/songFiles';
+import { EMPTY_PAD_LABEL, useDiagnosticsStore } from '../../stores/diagnosticsStore';
+import { RemoveButton } from './RemoveButton';
+import { SongStateText } from './SongStateText';
 
 export function SamplePadGrid() {
-  const { samplePads, setSamplePadActive, loadSamplePadFile } = useDiagnosticsStore();
+  const { samplePads, songStates, setSamplePadActive, loadSamplePadFile, clearSamplePad } = useDiagnosticsStore();
 
   const trigger = (padId: number, loop: boolean) => {
     if (!padHasAudio(padId)) return;
@@ -10,12 +13,18 @@ export function SamplePadGrid() {
     setSamplePadActive(padId, playing);
   };
 
+  const empty = (padId: number, file?: string) => {
+    clearSamplePad(padId);
+    forgetSong(file);
+  };
+
   const handleDrop = (padId: number, e: React.DragEvent<HTMLButtonElement>) => {
     e.preventDefault();
     const file = e.dataTransfer?.files?.[0];
     if (file && /\.(wav|mp3|flac)$/i.test(file.name)) {
+      forgetSong(samplePads.find((p) => p.id === padId)?.file);
       registerSamplePadFile(padId, file);
-      loadSamplePadFile(padId, file.name);
+      loadSamplePadFile(padId, file.name, keepSong(`pad-${padId}`, file));
     }
   };
 
@@ -29,21 +38,26 @@ export function SamplePadGrid() {
 
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
         {samplePads.map((pad) => (
-          <button
-            key={pad.id}
-            type="button"
-            onClick={() => trigger(pad.id, pad.loop)}
-            onDragOver={(e) => e.preventDefault()}
-            onDrop={(e) => handleDrop(pad.id, e)}
-            style={{ borderColor: pad.active ? pad.color : undefined }}
-            className={`hw-key min-h-[64px] p-2 flex flex-col items-start justify-between text-left ${
-              pad.active ? 'bg-bg-inset' : ''
-            }`}
-          >
-            <span className="font-mono text-xs font-bold text-text-primary my-auto">
-              {pad.label}
-            </span>
-          </button>
+          <div key={pad.id} className="flex items-stretch gap-1 min-w-0">
+            <button
+              type="button"
+              onClick={() => trigger(pad.id, pad.loop)}
+              onDragOver={(e) => e.preventDefault()}
+              onDrop={(e) => handleDrop(pad.id, e)}
+              style={{ borderColor: pad.active ? pad.color : undefined }}
+              className={`hw-key min-h-[64px] p-2 flex flex-1 min-w-0 flex-col items-start justify-between text-left ${
+                pad.active ? 'bg-bg-inset' : ''
+              }`}
+            >
+              <span className="font-mono text-xs font-bold text-text-primary my-auto break-words min-w-0 max-w-full">
+                {pad.label}
+              </span>
+              <SongStateText state={pad.file ? songStates[pad.file] : undefined} />
+            </button>
+            {pad.label !== EMPTY_PAD_LABEL && (
+              <RemoveButton what={pad.label} onRemove={() => empty(pad.id, pad.file)} />
+            )}
+          </div>
         ))}
       </div>
     </section>
