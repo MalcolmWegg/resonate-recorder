@@ -16,7 +16,7 @@
 
 - **Two drives at once.** After STOP, every take is read back from both drives and compared. The take list shows `2 OK` when both copies are the same.
 - **A backup drive that drops out catches up.** Pull it in the middle of a take and the main drive keeps rolling. When it comes back, the takes it missed are copied and checked by themselves.
-- **A crash does not cost you the take.** The file header is kept up to date while you roll. After a crash or a power cut, the app repairs the take and puts it back in the list.
+- **A crash does not cost you the take.** The file header is kept up to date while you roll. After a crash or a power cut, the app repairs the take and puts it back in the list. If it crashed in the middle of a take, it rolls again by itself.
 - **Pre-roll.** The take starts a few seconds before you pressed REC (5 by default), with a marker in the file at the exact spot.
 - **Save the last minute.** Not rolling when something good happened? `SAVE LAST` writes it from memory. Always-Record keeps going back further.
 - **It tells you.** Lost sound, a drive that has gone, timecode that jumped or a low battery shows on screen, in words.
@@ -62,7 +62,7 @@
 
 ![Song playback with cue points, tempo and sample pads](docs/screenshots/playback-view.png)
 
-- Play songs with nine cue points, A-B loop, varispeed and automatic tempo.
+- Play songs with nine cue points, A-B loop, varispeed and automatic tempo. Songs and sample pads are there again after a restart.
 - 50 Hz thumper, click and eight sample pads.
 - Playback comes out of the computer's default output. It can't be sent to the cart's own outputs yet.
 

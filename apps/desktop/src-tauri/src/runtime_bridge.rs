@@ -1,7 +1,6 @@
 //! Tauri v2 runtime environment (Portable / Installed / Strict NDA), silent update check (Q27/Q28),
 //! and offline Whisper model catalog & 1-click downloader (Q53).
 
-use crate::update_install::InstalledBy;
 use rr_diagnostics::{check_for_update, find_installer, UpdateCheckResult, UpdateConfig};
 use rr_storage::{
     download_whisper_model, list_whisper_models, remove_whisper_model, resolve_current_exe_paths,
@@ -97,11 +96,8 @@ pub fn build_runtime_env_dto(paths: &AppDataPaths) -> RuntimeEnvDto {
     }
 }
 
-/// `installed_by`: see `update_install`. `None` = only the download page can be opened.
-pub fn map_update_result(
-    res: UpdateCheckResult,
-    installed_by: Option<InstalledBy>,
-) -> UpdateStatusDto {
+/// `installed`: see `update_install`. False = only the download page can be opened.
+pub fn map_update_result(res: UpdateCheckResult, installed: bool) -> UpdateStatusDto {
     match res {
         UpdateCheckResult::UpToDate {
             current_version,
@@ -123,8 +119,9 @@ pub fn map_update_result(
             status: "update_available".to_owned(),
             current_version: current.clone(),
             latest_version: Some(release.version.clone()),
-            install_bytes: installed_by
-                .and_then(|_| find_installer(&release))
+            install_bytes: installed
+                .then(|| find_installer(&release))
+                .flatten()
                 .map(|a| a.size_bytes),
             tag: Some(release.tag_name.clone()),
             release_url: Some(release.release_url.clone()),
@@ -133,12 +130,10 @@ pub fn map_update_result(
                 "Newer build: {} ({}). This is {current}.{}",
                 release.tag_name,
                 release.published_at.get(..10).unwrap_or_default(),
-                match installed_by {
-                    Some(_) if find_installer(&release).is_none() =>
-                        " Its installer is not there yet: try again in half an hour.",
-                    Some(InstalledBy::Msi) =>
-                        " Windows will ask whether to uninstall the old one: answer YES.",
-                    _ => "",
+                if installed && find_installer(&release).is_none() {
+                    " Its installer is not there yet: try again in half an hour."
+                } else {
+                    ""
                 }
             ),
         },
@@ -195,7 +190,7 @@ pub async fn check_for_updates(
         } else {
             UpdateCheckResult::Disabled
         };
-        map_update_result(found, crate::update_install::installed_by())
+        map_update_result(found, crate::update_install::is_installed())
     })
     .await
     .map_err(|e| format!("update check join error: {e}"))
@@ -274,7 +269,7 @@ mod tests {
         assert!(env.zero_telemetry);
         assert_eq!(env.version, env!("CARGO_PKG_VERSION"));
 
-        let disabled = map_update_result(UpdateCheckResult::Disabled, None);
+        let disabled = map_update_result(UpdateCheckResult::Disabled, false);
         assert_eq!(disabled.status, "disabled");
     }
 
@@ -291,22 +286,17 @@ mod tests {
         }
         };
         let digest = format!(r#","digest":"sha256:{}""#, "a".repeat(64));
-        let own = map_update_result(found(&digest), Some(InstalledBy::Setup));
+        let own = map_update_result(found(&digest), true);
         assert_eq!(
             (own.tag.as_deref(), own.install_bytes),
             (Some("v0.1.6"), Some(9))
         );
         assert!(!own.message.contains("not there yet"));
-        let portable = map_update_result(found(&digest), None);
+        let portable = map_update_result(found(&digest), false);
         assert_eq!(portable.install_bytes, None);
         assert!(!portable.message.contains("not there yet"));
-        let msi = map_update_result(found(&digest), Some(InstalledBy::Msi));
-        assert_eq!(msi.install_bytes, Some(9));
-        assert!(msi.message.ends_with("answer YES."), "{}", msi.message);
-        for kind in [InstalledBy::Setup, InstalledBy::Msi] {
-            let early = map_update_result(found(""), Some(kind));
-            assert_eq!(early.install_bytes, None);
-            assert!(early.message.contains("not there yet"), "{}", early.message);
-        }
+        let early = map_update_result(found(""), true);
+        assert_eq!(early.install_bytes, None);
+        assert!(early.message.contains("not there yet"), "{}", early.message);
     }
 }

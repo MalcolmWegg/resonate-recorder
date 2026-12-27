@@ -9,31 +9,19 @@ use tauri::State;
 
 use crate::commands::{lock_engine, SharedEngine};
 
-/// How this copy was installed. There is no MSI any more: the setup program removes such a copy
-/// before it installs the new one.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum InstalledBy {
-    Setup,
-    Msi,
+/// False = this copy cannot replace itself: portable, not Windows, or never installed.
+pub fn is_installed() -> bool {
+    let portable = resolve_current_exe_paths(None, false).mode == RuntimeMode::Portable;
+    let exe = std::env::current_exe().ok();
+    let folder = exe.as_deref().and_then(Path::parent);
+    cfg!(windows) && !portable && folder.is_some_and(installed_in)
 }
 
-/// `None` = this copy cannot replace itself: portable, not Windows, or never installed.
-pub fn installed_by() -> Option<InstalledBy> {
-    if !cfg!(windows) || resolve_current_exe_paths(None, false).mode == RuntimeMode::Portable {
-        return None;
-    }
-    kind_in(std::env::current_exe().ok()?.parent()?)
-}
-
-/// Each installer leaves its own way to uninstall beside the app.
-fn kind_in(app_dir: &Path) -> Option<InstalledBy> {
-    if app_dir.join("uninstall.exe").is_file() {
-        Some(InstalledBy::Setup)
-    } else if app_dir.join("Uninstall Resonate Recorder.lnk").is_file() {
-        Some(InstalledBy::Msi)
-    } else {
-        None
-    }
+/// Each installer leaves its own way to uninstall beside the app. The second one is that of the
+/// MSI of older builds; the setup program removes such a copy (`windows/hooks.nsh`).
+fn installed_in(app_dir: &Path) -> bool {
+    let uninstall = ["uninstall.exe", "Uninstall Resonate Recorder.lnk"];
+    uninstall.iter().any(|f| app_dir.join(f).is_file())
 }
 
 /// Fetch the installer of `tag`, the build the user has seen and confirmed.
@@ -58,7 +46,9 @@ fn fetch(tag: &str) -> Result<PathBuf, String> {
 
 #[tauri::command]
 pub async fn install_update(engine: State<'_, SharedEngine>, tag: String) -> Result<(), String> {
-    installed_by().ok_or("this copy was not installed with an installer")?;
+    if !is_installed() {
+        return Err("this copy was not installed with an installer".to_owned());
+    }
     lock_engine(&engine)?.check_ui_close()?;
     let file = tauri::async_runtime::spawn_blocking(move || fetch(&tag))
         .await
@@ -119,14 +109,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn knows_how_it_was_installed() {
+    fn knows_whether_it_was_installed() {
         let dir = std::env::temp_dir().join(format!("rr-kind-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).expect("folder");
-        assert_eq!(kind_in(&dir), None);
-        std::fs::write(dir.join("Uninstall Resonate Recorder.lnk"), "").expect("write");
-        assert_eq!(kind_in(&dir), Some(InstalledBy::Msi));
-        std::fs::write(dir.join("uninstall.exe"), "").expect("write");
-        assert_eq!(kind_in(&dir), Some(InstalledBy::Setup));
-        let _ = std::fs::remove_dir_all(&dir);
+        for file in ["uninstall.exe", "Uninstall Resonate Recorder.lnk"] {
+            std::fs::create_dir_all(&dir).expect("folder");
+            assert!(!installed_in(&dir));
+            std::fs::write(dir.join(file), "").expect("write");
+            assert!(installed_in(&dir), "{file}");
+            let _ = std::fs::remove_dir_all(&dir);
+        }
     }
 }

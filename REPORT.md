@@ -478,3 +478,29 @@ Found by a search through the code (after 0.1.5, fixed in 0.2.0, never released 
 - Several takes changed at once, in the real app on Linux with real clicks, 36/36: files on both drives, the sound in them the same to the sample, an edit while a take rolls, and the app killed twelve times between 0 and 0.6 s after CHANGE with 13 takes: each time all of them were changed after the next start, or none, and every sample was there. The first tries found that only one of 13 was changed after such a kill. Not tried: a real power cut.
 - Not tested: a real interface, a real timecode box, Dante Virtual Soundcard, a real ASIO driver, macOS.
 - Known, not fixed: auto-follow with the wrong slate often misses the first line; a take cannot be played on Linux while its `hw:` output is in use (the app says so).
+
+## 2026-12-27 — Console, radio mics, roll again, songs, names, priority, one installer
+
+Built after the answers of 2026-12-26 in `QUESTIONS.md`.
+
+- **Track names and colours from the console** through Mixing Station (dLive, Avantis), and Sennheiser EW-DX with firmware 4. Read only.
+- **The recorder rolls again by itself** after a crash in the middle of a take: a new take, same scene, with a note. After the fourth crash in a row it stays stopped.
+- **Songs and sample pads are there again after a restart.** The app keeps a copy; in STRICT NDA mode on the recording drive and not on the computer.
+- **Files get the new name** when scene, take number or wild track is changed, on both drives or on neither, outside and inside the file. What a rescue put behind the name stays, and a file that was never called after its take keeps its name.
+- **Priority on Linux and Mac**: see `docs/RELIABILITY_AND_DPC.md`. The app claimed before that Linux does this by itself; it does not.
+- **Windows: one setup program and the portable ZIP**, no MSI. The ZIP was missing on the release page and is now put there.
+
+Found and fixed on the way:
+
+- The first version of the songs sent a whole file at once. With 29 MB a rolling take of 87 s lost its timecode. Now small pieces, and none while a take rolls: 17/17 in the real app.
+- The camera's next take after a crash got the note about missing sound that belongs to the take before.
+- A real-time thread could be raised but not lowered again, so the watchdog did nothing. Found by its own test before it was used.
+- Settings were not saved once in six runs on an overloaded computer, and the app said so. The cause was not found; saving is now tried twice.
+- Rust 1.101 with the mingw linker makes Windows programs that crash at their start. The cross-compiled test builds use 1.100. The published builds use Microsoft's linker and are not affected.
+
+Tests:
+
+- Renaming, real app on Linux with two drives, 13 takes: 36/36, 52/52 and 36/36: 44 kills between 0 and 4 s after the change, some with one file moved and the rest not. In the first run, straight after a build on the same disk, one take had no backup copy after the restart; it did not come back, and a drive that was too busy to answer is the likely reason.
+- Priority: directly and through RealtimeKit, and refused by both. A thread that never pauses is back at normal priority after 0.1 s, and the program goes on.
+- Six takes of 90 s with 24 programs fighting for four processors, three with the build before and three with priority: before, one take lost 1.1 s of input; with priority none lost anything. Three takes each are too few to call it proven.
+- Not tested: a real console, a real receiver, priority on a Mac.
