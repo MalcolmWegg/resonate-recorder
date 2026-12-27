@@ -234,6 +234,7 @@ impl AlwaysRecordEngine {
         }
         // The engine is locked here, and a drive that hangs must not hold up REC and STOP.
         std::thread::spawn(move || {
+            crate::fast_thread::for_disk();
             if let Err(e) = fs::create_dir_all(&ar_dir) {
                 say(&fault, Some(format!("create _AlwaysRecord dir: {e}")));
             }

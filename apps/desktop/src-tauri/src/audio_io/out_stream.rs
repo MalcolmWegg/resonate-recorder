@@ -61,6 +61,7 @@ where
             self.cfg.sample_rate.0,
         );
         let mut priority = ProAudio::default();
+        let trouble = priority.trouble();
         let mut scratch = vec![0.0_f32; channels * 16_384];
         // Size of the sound card's buffer: the largest block it ever asked for.
         let mut buffer = 0;
@@ -81,7 +82,10 @@ where
                     *d = conv(s);
                 }
             },
-            move |err| failed(&err.to_string()),
+            move |err| {
+                trouble.lower();
+                failed(&err.to_string());
+            },
             None,
         )
     }

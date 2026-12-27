@@ -40,6 +40,8 @@ time = { version = "0.3", features = ["local-offset", "macros"] }
 # The one Tauri uses: brings a window back whose own process has died.
 [target.'cfg(target_os = "linux")'.dependencies]
 webkit2gtk = { version = "3.1", features = ["v2_20"] }
+# The one Tauri uses. Asks RealtimeKit for the priority of sound.
+dbus = "0.9"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

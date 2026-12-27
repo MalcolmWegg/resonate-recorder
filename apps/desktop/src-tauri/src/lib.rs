@@ -20,6 +20,7 @@ pub mod drive_space;
 pub mod drive_writer;
 pub mod driver_watch;
 pub mod engine_bridge;
+pub mod fast_thread;
 pub mod input_route;
 pub mod keep_awake;
 pub mod live_bridge;

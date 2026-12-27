@@ -184,6 +184,7 @@ impl OpeningDrive {
         let status = Arc::new(DriveStatus::default());
         let (st, folder, in_ch) = (Arc::clone(&status), dir.clone(), map.in_ch);
         std::thread::spawn(move || {
+            crate::fast_thread::for_disk();
             let _closed = ClosedAtEnd(Arc::clone(&st));
             let _ = names_tx.send(names_in(&folder).map_err(|e| e.to_string()));
             let Ok(name) = name_rx.recv() else { return };

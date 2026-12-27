@@ -120,6 +120,7 @@ where
     T: cpal::SizedSample + Copy + Send + 'static,
 {
     let mut priority = ProAudio::default();
+    let trouble = priority.trouble();
     let in_use = loan
         .rt
         .as_ref()
@@ -138,6 +139,7 @@ where
             }
         },
         move |err| {
+            trouble.lower();
             if !in_use.load(Ordering::Acquire) {
                 return;
             }

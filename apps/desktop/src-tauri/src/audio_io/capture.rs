@@ -241,6 +241,7 @@ pub fn open_capture(req: OpenRequest) -> Result<OpenedStream, String> {
         let worker_health = Arc::clone(&health);
         let worker = opener.in_time(|| {
             let worker = std::thread::spawn(move || {
+                crate::fast_thread::for_disk();
                 run_capture_worker(
                     consumer,
                     hole_rx,

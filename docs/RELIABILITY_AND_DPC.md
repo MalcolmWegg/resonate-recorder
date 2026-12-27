@@ -123,6 +123,14 @@ Applied automatically at daemon startup and re-verified every 30 s:
 | Timer resolution | `timeBeginPeriod(1)` | Requests 1 ms timer resolution for the process. Called at daemon start, `timeEndPeriod(1)` at shutdown. |
 | WebView2 GPU throttle (optional) | Tauri config + runtime flag | Disables WebView2 hardware acceleration and caps UI at 30 fps during recording. Reduces GPU DPC pressure from `nvlddmkm.sys` / `igdkmd64.sys`. Toggleable in Settings → Performance. |
 
+**Linux and Mac:** Sound callbacks run in real time (`SCHED_RR`, level 15) and the threads that
+write to the drives at nice -11. The app takes the right directly if the user has it (group
+`audio` on some systems), and asks RealtimeKit (`rtkit`) otherwise; without both it records at
+normal priority and says so on its standard error. A sound thread that works 100 ms without a pause,
+or whose device reports an error, goes back to normal priority at once: Linux ends a program whose
+real-time thread runs on. On the Mac the system gives sound its priority, and the drive threads ask
+for the class "user interactive". The Mac part has only been compiled, not tested.
+
 ### 2.3 Pre-Flight Cart Health Check
 
 Runs automatically when the user clicks **Arm** (and manually via Diagnostics → Pre-Flight Check). Each check is non-blocking and produces PASS / WARN / FAIL.

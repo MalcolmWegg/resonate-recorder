@@ -313,6 +313,7 @@ fn run_take_playback_worker(
     let feeder_stop = Arc::new(AtomicBool::new(false));
     let feeder_stop_cb = Arc::clone(&feeder_stop);
     let feeder = std::thread::spawn(move || {
+        crate::fast_thread::for_disk();
         let mut raw = Vec::<f32>::new();
         while !feeder_stop_cb.load(Ordering::Relaxed) {
             raw.clear();

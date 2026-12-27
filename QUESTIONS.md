@@ -128,7 +128,7 @@ When Malcolm answers a question, change `[OPEN]` to `[ANSWERED]`, record the dec
   1. **(Recommended)** Windows now; Linux and Mac when they are used on a job.
   2. All three now.
 - **Temporary Action Taken:** Option 1. The app asks all three to stay awake; only Windows has been checked.
-- **Decision (Malcolm, 2026-12-26):** Option 2: high priority on Windows, Linux and Mac now. To build.
+- **Decision (Malcolm, 2026-12-26):** Option 2: high priority on Windows, Linux and Mac now. Built 2026-12-27; the Mac part is compiled, not tested.
 
 ### [ANSWERED] Q-20261224-01 — What 1-9 do on the PLAYBACK screen
 - **Milestone / Crate:** Playback (`apps/desktop`)
@@ -217,7 +217,7 @@ When Malcolm answers a question, change `[OPEN]` to `[ANSWERED]`, record the dec
   1. **(Recommended)** The file keeps its name. What was already copied to somebody else can still be matched.
   2. The file gets the new name on both drives.
 - **Temporary Action Taken:** Option 1.
-- **Decision (Malcolm, 2026-12-26):** Option 2: the file gets the new name on both drives. To build.
+- **Decision (Malcolm, 2026-12-26):** Option 2: the file gets the new name on both drives. Built 2026-12-27.
 
 ### [ANSWERED] Q-20261225-04 — Radio mics of Sound Devices A20, Wisycom, Lectrosonics and Spectera
 - **Milestone / Crate:** Remote control (`rr-control`)
