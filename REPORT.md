@@ -492,9 +492,12 @@ Built after the answers of 2026-12-26 in `QUESTIONS.md`.
 
 Found and fixed on the way:
 
-- The first version of the songs sent a whole file at once. With 29 MB a rolling take of 87 s lost its timecode. Now small pieces, and none while a take rolls: 17/17 in the real app.
+- The first version of the songs sent a whole file at once. With 29 MB a rolling take of 87 s lost its timecode. Now small pieces, and a copy is never sent while a take rolls: 17/17 in the real app.
 - The camera's next take after a crash got the note about missing sound that belongs to the take before.
 - A real-time thread could be raised but not lowered again, so the watchdog did nothing. Found by its own test before it was used.
+- The songs that came back were all unpacked in memory: with 12 of 18 loaded the window used 1.5 GB, and after minutes it was still not done. Now only the song picked, the next one and the last ones used are in memory (300 MB). A song without a copy is never dropped.
+- The app's own security rule blocked Tauri's fast way between the screens and the recorder, so every call took a slow detour. Older than this round. Now allowed, for that one internal address. On the slow Windows test machine: one song of 29 MB fetched in 1.0 s, before 8.2 s; ready after picking it 3 to 5 s, before 11 to 17 s; 0.4 GB after 19 songs, before 1.2 GB. Processor load is the same (two runs each).
+- If the MSI and the setup program are both installed, Tauri's installer leaves the MSI there, and in an update it asked a question and hung. The setup program now takes the MSI away itself, without asking in an update.
 - Settings were not saved once in six runs on an overloaded computer, and the app said so. The cause was not found; saving is now tried twice.
 - Rust 1.101 with the mingw linker makes Windows programs that crash at their start. The cross-compiled test builds use 1.100. The published builds use Microsoft's linker and are not affected.
 
@@ -503,4 +506,7 @@ Tests:
 - Renaming, real app on Linux with two drives, 13 takes: 36/36, 52/52 and 36/36: 44 kills between 0 and 4 s after the change, some with one file moved and the rest not. In the first run, straight after a build on the same disk, one take had no backup copy after the restart; it did not come back, and a drive that was too busy to answer is the likely reason.
 - Priority: directly and through RealtimeKit, and refused by both. A thread that never pauses is back at normal priority after 0.1 s, and the program goes on.
 - Six takes of 90 s with 24 programs fighting for four processors, three with the build before and three with priority: before, one take lost 1.1 s of input; with priority none lost anything. Three takes each are too few to call it proven.
-- Not tested: a real console, a real receiver, priority on a Mac.
+- Setup program on Windows: over an MSI, over both, over itself, and uninstall: all pass without a question.
+- Songs on Windows, 10 takes with a song fetched while the take rolls (266 s) and 10 without (155 s): no loss with, one of 19 ms without. The virtual cable of the test machine breaks the timecode in both (51 and 44 times).
+- With the last build on Linux: songs 17/17, roll again 23/23, console 24/25 (the test did not get Mixing Station to change to the Avantis; the app showed the console that was there. It passed in earlier runs).
+- Not tested: a real console, a real receiver, priority on a Mac, the step of the release workflow that uploads the ZIP.

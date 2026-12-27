@@ -23,7 +23,7 @@ vi.mock('@tauri-apps/api/core', () => ({
     if (cmd === 'load_song') {
       const f = rec.files.get(name);
       if (f === undefined) throw new Error('the file is gone');
-      return btoa(f.slice(at, at + 100_000));
+      return Uint8Array.from(f.slice(at, at + 100_000), (c) => c.charCodeAt(0)).buffer;
     }
     return null;
   }),

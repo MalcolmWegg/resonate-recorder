@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use base64::{engine::general_purpose::STANDARD, Engine};
-use tauri::State;
+use tauri::{ipc::Response, State};
 
 use crate::commands::{lock_engine, SharedEngine};
 use crate::show_settings;
@@ -106,12 +106,16 @@ fn read(folders: &[PathBuf], name: &str, at: u64) -> Result<Vec<u8>, String> {
 }
 
 #[tauri::command(async)]
-pub fn load_song(engine: State<'_, SharedEngine>, name: String, at: u64) -> Result<String, String> {
+pub fn load_song(
+    engine: State<'_, SharedEngine>,
+    name: String,
+    at: u64,
+) -> Result<Response, String> {
     if lock_engine(&engine)?.is_recording() {
         std::thread::sleep(SLOWLY);
     }
     let piece = read(&show_settings::config_dirs(), checked(&name)?, at)?;
-    Ok(STANDARD.encode(piece))
+    Ok(Response::new(piece))
 }
 
 /// Away from the list: the copy goes. The file it came from is not touched.

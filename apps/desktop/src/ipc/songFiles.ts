@@ -95,9 +95,9 @@ async function loadSong(name: string, wanted: () => boolean): Promise<Blob | nul
   const pieces: Uint8Array<ArrayBuffer>[] = [];
   for (let at = 0; ; ) {
     if (!wanted()) return null;
-    const piece = atob(await invoke<string>('load_song', { name, at }));
+    const piece = new Uint8Array(await invoke<ArrayBuffer>('load_song', { name, at }));
     if (piece.length === 0) return new Blob(pieces, { type: MIME[name.split('.').pop() ?? ''] });
-    pieces.push(Uint8Array.from(piece, (c) => c.charCodeAt(0)));
+    pieces.push(piece);
     at += piece.length;
     await pause(5);
   }
