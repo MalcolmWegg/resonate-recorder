@@ -10,12 +10,17 @@ use crate::tc_clock::{date_time_strings_at, local_utc_offset_secs, parse_frame_r
 /// Folder/file layout the desktop recorder actually writes (recorded in `project.json`).
 pub const DESKTOP_PATH_TEMPLATE: &str = "{ROLL}/{SCENE}_T{TAKE}.WAV";
 
+/// The name of a take's file, without a number behind it and without the ending.
+pub fn take_stem(scene: &str, wild_track: bool, take: u32) -> String {
+    let scene = sanitize_component(scene);
+    let suffix = if wild_track { "_WILD" } else { "" };
+    format!("{scene}{suffix}_T{take:02}")
+}
+
 /// The take's file name, numbered on if `taken` says that a drive already has it. Both copies
 /// get the same name: it is also written inside the file, so they can be compared byte by byte.
 pub fn take_file_name(params: &RecordStartParams, taken: impl Fn(&str) -> bool) -> String {
-    let scene = sanitize_component(&params.scene);
-    let suffix = if params.wild_track { "_WILD" } else { "" };
-    let stem = format!("{scene}{suffix}_T{:02}", params.take);
+    let stem = take_stem(&params.scene, params.wild_track, params.take);
     std::iter::once(format!("{stem}.WAV"))
         .chain((1u32..).map(|n| format!("{stem}_{n:02}.WAV")))
         .find(|name| !taken(&name.to_uppercase()))

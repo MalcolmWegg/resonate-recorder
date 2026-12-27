@@ -9,7 +9,7 @@ use std::time::Duration;
 use rr_storage::hash_file_readback;
 
 use crate::engine_bridge::DesktopEngine;
-use crate::take_move::to_its_roll;
+use crate::take_move::to_its_place;
 use crate::take_ops_bridge::{same_words, tags_are_behind, write_take_files};
 use crate::types::TakeDto;
 
@@ -168,12 +168,15 @@ fn file_work(shared: &Arc<Mutex<DesktopEngine>>, take_id: &str, edited: bool) ->
         false => Ok(false),
     };
     let moved = match quiet && tagged.is_ok() {
-        true => to_its_roll(shared, &mut take, &folders),
+        true => to_its_place(shared, &mut take, &folders),
         false => Ok(false),
     };
+    let mut tagged = tagged;
     if moved == Ok(true) {
         primary = take.file_path.clone()?;
         backup.clone_from(&take.backup_path);
+        // Their name is also inside.
+        tagged = write_take_files(&take);
     }
     let copy_there = backup.as_deref().is_none_or(|b| Path::new(b).is_file());
     let all_written = quiet && copy_there && tagged.is_ok() && moved.is_ok();
@@ -191,11 +194,11 @@ fn file_work(shared: &Arc<Mutex<DesktopEngine>>, take_id: &str, edited: bool) ->
     } else if let Err(e) = tagged {
         res.error = Some(format!("notes and flags are not in the file ({e})"));
     } else if let Err(e) = moved {
-        let why = format!(
-            "the files are not in the folder of roll {} ({e})",
-            take.roll
+        let place = format!(
+            "the folder and name of roll {} scene {}",
+            take.roll, take.scene
         );
-        res.error = Some(why);
+        res.error = Some(format!("the files do not have {place} ({e})"));
     }
     let main_done = main.is_some_and(|d| d.is_closed() && d.error().is_none());
     let mut g = shared.lock().ok()?;

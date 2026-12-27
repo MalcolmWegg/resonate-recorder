@@ -1,5 +1,5 @@
-//! The files of a take lie in the folder of its roll. When the operator gives the take another
-//! roll they go with it, on both drives, or stay where they are on both.
+//! The files of a take lie in the folder of its roll and are called after its scene and take.
+//! When the operator changes these the files follow, on both drives, or stay as they are on both.
 //!
 //! The take log says first from where to where they go. When the power fails in between, the
 //! next start finds each copy at one of the two places and finishes the move.
@@ -56,13 +56,28 @@ fn root_of<'a>(file: &Path, roots: &'a [PathBuf]) -> Option<&'a PathBuf> {
     roots.iter().find(|r| *r == folder)
 }
 
-/// A name nobody has in any of the folders: both copies keep the same one.
-fn free_name(file: &Path, folders: &[PathBuf]) -> Option<String> {
-    let stem = file.file_stem()?.to_string_lossy();
-    let ext = file.extension().unwrap_or_default().to_string_lossy();
+/// Windows and Mac find `14a_T01.WAV` also as `14A_T01.WAV`.
+fn same_file(a: &Path, b: &Path) -> bool {
+    matches!((a.canonicalize(), b.canonicalize()), (Ok(a), Ok(b)) if a == b)
+}
+
+/// True if the file has the name `stem`, perhaps with a number behind it.
+fn is_called(file: &Path, stem: &str) -> bool {
+    let name = file.file_stem().unwrap_or_default().to_string_lossy();
+    name.strip_prefix(stem).is_some_and(|behind| {
+        let number = behind.strip_prefix('_').unwrap_or("-");
+        behind.is_empty() || number.bytes().all(|b| b.is_ascii_digit())
+    })
+}
+
+/// A name nobody has in any of the folders: both copies get the same one. `files` are the two.
+fn free_name(stem: &str, files: &[&Path], folders: &[PathBuf]) -> Option<String> {
+    let ext = files.first()?.extension().unwrap_or_default();
+    let ext = ext.to_string_lossy();
+    let another = |p: &Path| p.exists() && !files.iter().any(|f| same_file(f, p));
     let taken = |name: &str| {
         let mut all = folders.iter().map(|f| f.join(name));
-        all.any(|p| p.exists() || sidecar_path(&p).exists())
+        all.any(|p| another(&p) || (!p.exists() && sidecar_path(&p).exists()))
     };
     let more = (1..10_000).map(|n| format!("{stem}_{n:02}.{ext}"));
     std::iter::once(format!("{stem}.{ext}"))
@@ -80,7 +95,9 @@ fn plan(take: &TakeDto, roots: &[PathBuf]) -> Result<Option<Plan>, String> {
     };
     let begun = take.moving.as_ref().filter(|m| under(root, &m.to) == main);
     let folder = sanitize_component(&take.roll);
-    if begun.is_none() && main.parent() == Some(root.join(&folder).as_path()) {
+    let in_place = main.parent() == Some(root.join(&folder).as_path())
+        && (take.new_name.as_deref()).is_none_or(|stem| is_called(main, stem));
+    if begun.is_none() && in_place {
         return Ok(None);
     }
     let backup = take.backup_path.as_deref().map(Path::new);
@@ -98,7 +115,10 @@ fn plan(take: &TakeDto, roots: &[PathBuf]) -> Result<Option<Plan>, String> {
             let folders: Vec<PathBuf> = (std::iter::once(root).chain(other.map(|o| o.1)))
                 .map(|r| r.join(&folder))
                 .collect();
-            let name = free_name(main, &folders).ok_or("no free name in the new folder")?;
+            let files: Vec<&Path> = std::iter::once(main).chain(backup).collect();
+            let own = main.file_stem().unwrap_or_default().to_string_lossy();
+            let stem = take.new_name.as_deref().unwrap_or(&own);
+            let name = free_name(stem, &files, &folders).ok_or("no free name in the folder")?;
             let from = main.strip_prefix(root).unwrap_or(main);
             let from: Vec<_> = from.iter().map(|c| c.to_string_lossy()).collect();
             Moving {
@@ -111,9 +131,9 @@ fn plan(take: &TakeDto, roots: &[PathBuf]) -> Result<Option<Plan>, String> {
     let backup = other.map(|(b, r)| (b.to_path_buf(), under(r, &moving.to)));
     let there = |(from, to): &(PathBuf, PathBuf)| from == to;
     if there(&main) && backup.as_ref().is_none_or(there) {
-        return match main.0.parent() == Some(root.join(&folder).as_path()) {
+        return match in_place {
             true => Ok(None),
-            // It was given another roll again in the meantime.
+            // It was edited again in the meantime.
             false => plan(&without_move(take), roots),
         };
     }
@@ -138,7 +158,7 @@ fn go((from, to): &(PathBuf, PathBuf)) -> Result<(), String> {
     if let Some(dir) = to.parent() {
         fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     }
-    if to.exists() {
+    if to.exists() && !same_file(from, to) {
         return Err(format!("{} is there already", to.display()));
     }
     fs::rename(from, to).map_err(|e| format!("{}: {e}", from.display()))
@@ -185,9 +205,9 @@ fn both_rolls_changed(shared: &Arc<Mutex<DesktopEngine>>, left: &Path, roll: &st
     g.bump_state_rev();
 }
 
-/// Bring the files of the take to the folder of its roll. `Ok(true)` = they have moved, and
-/// `take` knows it.
-pub fn to_its_roll(
+/// Bring the files of the take to the folder of its roll and give them its name. `Ok(true)` =
+/// they have moved, and `take` knows it.
+pub fn to_its_place(
     shared: &Arc<Mutex<DesktopEngine>>,
     take: &mut TakeDto,
     roots: &[PathBuf],
@@ -206,6 +226,8 @@ pub fn to_its_roll(
                 t.filename = text(p.main.1.file_name().unwrap_or_default().as_ref());
                 t.file_path = Some(text(&p.main.1));
                 t.backup_path = p.backup.as_ref().map(|b| text(&b.1));
+                // Unless it was edited again in the meantime.
+                t.new_name = (t.new_name.take()).filter(|stem| !is_called(&p.main.1, stem));
             }
         };
         note(shared, take, after);
@@ -217,8 +239,13 @@ pub fn to_its_roll(
         moved = true;
     }
     if take.moving.is_some() {
-        note(shared, take, |t| t.moving = None);
-        take.moving = None;
+        let there = take.file_path.clone().unwrap_or_default();
+        let after = |t: &mut TakeDto| {
+            t.moving = None;
+            t.new_name = (t.new_name.take()).filter(|stem| !is_called(Path::new(&there), stem));
+        };
+        note(shared, take, after);
+        after(take);
     }
     Ok(moved)
 }

@@ -245,6 +245,7 @@ impl RescueFile {
             backup_path: None,
             edit_owed: false,
             moving: None,
+            new_name: None,
         })
     }
 }

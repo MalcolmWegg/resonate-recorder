@@ -100,5 +100,6 @@ pub fn test_take() -> TakeDto {
         backup_path: None,
         edit_owed: false,
         moving: None,
+        new_name: None,
     }
 }

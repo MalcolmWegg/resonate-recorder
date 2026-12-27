@@ -653,6 +653,7 @@ impl DesktopEngine {
             backup_path,
             edit_owed: false,
             moving: None,
+            new_name: None,
         }
     }
 

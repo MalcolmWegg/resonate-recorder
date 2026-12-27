@@ -43,8 +43,8 @@ export function StrictNdaKey() {
       </button>
       <span className="text-[10px] text-text-secondary">
         {now?.on
-          ? `Track names, patch, cue points, pen marks and name templates are kept in ${now.folder}, with a copy on the backup drive if there is one, and not on this computer. Here stay: folders, interface, timecode mode, speech models.`
-          : 'Sides and transcripts are always kept with the recordings. ON also moves track names, patch, cue points, pen marks and name templates from this computer to the recording drive.'}
+          ? `Track names, patch, cue points, pen marks, name templates, songs and sample pads are kept in ${now.folder}, with a copy on the backup drive if there is one, and not on this computer. Here stay: folders, interface, timecode mode, speech models.`
+          : 'Sides and transcripts are always kept with the recordings. ON also moves track names, patch, cue points, pen marks, name templates, songs and sample pads from this computer to the recording drive.'}
       </span>
       {now?.on && now.restartDue && (
         <span className="text-[11px] text-status-warn">

@@ -23,7 +23,8 @@ fn drives(tag: &str) -> Drives {
     }
     let mut e = DesktopEngine::with_folders(roots[0].to_str(), roots[1].to_str());
     let mut t = crate::seed::test_take();
-    t.roll = "D001".into();
+    (t.roll, t.scene) = ("D001".into(), "1".into());
+    (t.take, t.wild_track) = (1, false);
     t.filename = "1_T01.WAV".into();
     t.file_path = Some(roots[0].join("D001/1_T01.WAV").display().to_string());
     t.backup_path = Some(roots[1].join("D001/1_T01.WAV").display().to_string());
@@ -51,8 +52,19 @@ impl Drives {
         persist_take_and_manifest(&t, &g.state, &self.roots[0]);
     }
 
+    /// As in the take list.
+    fn edit(&self, scene: &str, take: u32, wild: bool) {
+        let mut g = self.shared.lock().expect("lock");
+        let id = g.state.takes[0].id.clone();
+        let req =
+            serde_json::json!({ "takeId": id, "scene": scene, "take": take, "wildTrack": wild });
+        let req = serde_json::from_value(req).expect("request");
+        let t = crate::take_ops_bridge::edit_take(&mut g.state, req).expect("edit");
+        persist_take_and_manifest(&t, &g.state, &self.roots[0]);
+    }
+
     fn run(&self) -> Result<bool, String> {
-        to_its_roll(&self.shared, &mut self.take(), &self.roots)
+        to_its_place(&self.shared, &mut self.take(), &self.roots)
     }
 
     /// The app starts again and reads the log.
@@ -170,4 +182,94 @@ fn half_a_move_waits_for_the_backup_drive() {
     assert_eq!(d.run(), Ok(true));
     d.assert_at("D003/1_T01.WAV", "D002/1_T01.WAV");
     assert_eq!(d.sound(1, "D001/1_T01.WAV"), None);
+}
+
+/// Scene, take and wild track are in the name, a number behind it keeps two takes apart, and an
+/// edit of anything else leaves the name alone.
+#[test]
+fn an_edited_take_gets_the_name_on_both_drives() {
+    let mut d = drives("name");
+    d.edit("1", 1, false);
+    assert_eq!((d.take().new_name, d.run()), (None, Ok(false)));
+    fs::write(d.roots[1].join("D001/15_T03.WAV"), "another").expect("file");
+    let words = sidecar_path(&d.roots[0].join("D001/1_T01.WAV"));
+    fs::write(&words, "words").expect("words");
+    d.edit("15", 3, false);
+    // The app is closed before the files were touched.
+    d.restart();
+    assert_eq!(d.run(), Ok(true));
+    d.assert_at("D001/15_T03_01.WAV", "D001/1_T01.WAV");
+    assert_eq!(d.sound(1, "D001/15_T03.WAV").as_deref(), Some("another"));
+    assert!(sidecar_path(&d.roots[0].join("D001/15_T03_01.WAV")).is_file() && !words.exists());
+    assert_eq!((d.take().new_name, d.run()), (None, Ok(false)));
+    d.edit("16/2", 3, true);
+    d.give_roll("D002");
+    assert_eq!(d.run(), Ok(true));
+    d.assert_at("D002/16_2_WILD_T03.WAV", "D001/15_T03_01.WAV");
+    // Changed and changed back: nothing to do.
+    d.edit("9", 3, true);
+    d.edit("16/2", 3, true);
+    assert_eq!(d.run(), Ok(false));
+    d.edit("16/2a", 3, true);
+    assert_eq!(d.run(), Ok(true));
+    d.edit("16/2A", 3, true);
+    assert_eq!(d.run(), Ok(true));
+    d.assert_at("D002/16_2A_WILD_T03.WAV", "D002/16_2_WILD_T03.WAV");
+    d.restart();
+    d.assert_at("D002/16_2A_WILD_T03.WAV", "D002/16_2_WILD_T03.WAV");
+}
+
+/// What a rescue put behind the name stays. A file that was never called after its take keeps
+/// its name.
+#[test]
+fn other_names_stay() {
+    for (file, after) in [
+        ("1_T01_RESCUE.WAV", "2_T01_RESCUE.WAV"),
+        ("1_T01_02.WAV", "2_T01.WAV"),
+        ("1_T011.WAV", "1_T011.WAV"),
+        ("ZOOM0007.WAV", "ZOOM0007.WAV"),
+    ] {
+        let d = drives(&format!("other{}", file.len()));
+        {
+            let mut g = d.shared.lock().expect("lock");
+            let t = &mut g.state.takes[0];
+            t.filename = file.into();
+            for (r, path) in d.roots.iter().zip([&mut t.file_path, &mut t.backup_path]) {
+                let to = r.join("D001").join(file);
+                fs::rename(r.join("D001/1_T01.WAV"), &to).expect("rename");
+                *path = Some(to.display().to_string());
+            }
+        }
+        d.edit("2", 1, false);
+        assert_eq!(d.run(), Ok(file != after), "{file}");
+        d.assert_at(&format!("D001/{after}"), "D001/1_T01.WAV");
+    }
+}
+
+/// The power fails after no file, one file or both files have the new name.
+#[test]
+fn a_power_cut_in_the_middle_of_a_rename_is_put_right() {
+    for (files, again) in [(0, false), (1, false), (2, false), (1, true), (2, true)] {
+        let mut d = drives(&format!("ncut{files}{again}"));
+        d.edit("2", 1, false);
+        let take = d.take();
+        let p = plan(&take, &d.roots).expect("plan").expect("a rename");
+        note(&d.shared, &take, |t| t.moving = Some(p.moving.clone()));
+        let backup = p.backup.clone().expect("backup");
+        for step in [&p.main, &backup].into_iter().take(files) {
+            go(step).expect("rename");
+        }
+        d.restart();
+        if again {
+            d.edit("3", 1, false);
+        }
+        d.run().expect("finished");
+        let (now, old) = if again { ("3", "2") } else { ("2", "1") };
+        d.assert_at(
+            &format!("D001/{now}_T01.WAV"),
+            &format!("D001/{old}_T01.WAV"),
+        );
+        d.assert_at(&format!("D001/{now}_T01.WAV"), "D001/1_T01.WAV");
+        assert_eq!(d.take().new_name, None);
+    }
 }

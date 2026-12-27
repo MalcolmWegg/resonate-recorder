@@ -8,6 +8,7 @@ use std::process::Command;
 use rr_bwf::{read_metadata, resolve_collision, retag_file, IxmlMetadata, RetagUpdate};
 use serde::Deserialize;
 
+use crate::recorder_meta::take_stem;
 use crate::transcribe_queue::sidecar_path;
 use crate::types::{FullStateDto, TakeDto, UiTransportState};
 
@@ -65,6 +66,8 @@ pub fn edit_take(state: &mut FullStateDto, req: RetagTakeReq) -> Result<TakeDto,
         .iter_mut()
         .find(|t| t.id == req.take_id)
         .ok_or_else(|| format!("take {} not found", req.take_id))?;
+    let stem = |t: &TakeDto| take_stem(&t.scene, t.wild_track, t.take);
+    let was = stem(take);
 
     if let Some(scene) = req.scene {
         take.scene = scene;
@@ -96,8 +99,26 @@ pub fn edit_take(state: &mut FullStateDto, req: RetagTakeReq) -> Result<TakeDto,
     if let Some(names) = req.track_names {
         take.track_names = names;
     }
+    let is = stem(take);
+    if is != was {
+        take.new_name = renamed(take, &was, &is);
+    }
     take.edit_owed = true;
     Ok(take.clone())
+}
+
+/// What the files will be called when the take is no longer `was` but `is`. What a rescue put
+/// behind the name stays. `None` = the file never had the name of its take, and keeps its own.
+fn renamed(take: &TakeDto, was: &str, is: &str) -> Option<String> {
+    let file = Path::new(&take.filename).file_stem()?.to_string_lossy();
+    let now = take.new_name.clone().unwrap_or(file.into_owned());
+    let behind = now.strip_prefix(was)?;
+    let number = |s: &str| s.starts_with('_') && s[1..].bytes().all(|b| b.is_ascii_digit());
+    match behind {
+        s if s.is_empty() || number(s) => Some(is.to_owned()),
+        s if s.starts_with('_') => Some(format!("{is}{s}")),
+        _ => None,
+    }
 }
 
 /// True if nothing was edited between the two.
@@ -166,6 +187,16 @@ pub fn tags_are_behind(take: &TakeDto) -> bool {
 
 /// Rewrite one file's iXML/BEXT from the take list, if anything differs. `twin_of` = the file
 /// ID it must have: a swapped backup drive may hold another recording under the same name.
+/// The file says inside what it is called. A long text is cut off in the middle.
+fn has_old_name(description: &str, path: &Path) -> bool {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let inside = |line: &str| {
+        line.strip_prefix("sFILENAME=")
+            .map(|n| !name.starts_with(n))
+    };
+    description.lines().find_map(inside).unwrap_or(false)
+}
+
 fn write_take_tags(
     path: &Path,
     take: &TakeDto,
@@ -177,13 +208,16 @@ fn write_take_tags(
     if twin_of.is_some_and(|other| other != uid) {
         return Err("it is another recording of the same name and was left alone".into());
     }
-    let Some(ixml) = wanted_tags(&old, take) else {
-        return Ok((false, uid));
+    let bext = existing.bext.unwrap_or_default();
+    let ixml = match wanted_tags(&old, take) {
+        Some(tags) => tags,
+        None if has_old_name(&bext.description, path) => old,
+        None => return Ok((false, uid)),
     };
     retag_file(
         path,
         RetagUpdate {
-            bext: existing.bext.unwrap_or_default(),
+            bext,
             ixml,
             cues: None,
             sync_sound_devices_description: true,

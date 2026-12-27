@@ -193,6 +193,7 @@ fn report_builds_cleanly_from_sqlite_take_records() {
         track_names: vec!["BOOM".into()],
         edit_owed: true,
         moving: String::new(),
+        new_name: String::new(),
     };
     let prod = ProductionInfo {
         production_name: "SQLite Project".into(),

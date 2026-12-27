@@ -219,6 +219,7 @@ fn row(take: &TakeDto, state: &FullStateDto, primary_dir: &Path) -> TakeRecord {
         moving: (take.moving.as_ref())
             .and_then(|m| serde_json::to_string(m).ok())
             .unwrap_or_default(),
+        new_name: take.new_name.clone().unwrap_or_default(),
     }
 }
 
@@ -291,6 +292,7 @@ fn take_record_to_dto(r: TakeRecord, primary_dir: &Path) -> TakeDto {
         backup_path: None,
         edit_owed: r.edit_owed,
         moving,
+        new_name: (!r.new_name.is_empty()).then_some(r.new_name),
     }
 }
 

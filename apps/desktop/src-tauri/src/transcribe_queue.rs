@@ -584,6 +584,7 @@ mod tests {
             backup_path: None,
             edit_owed: false,
             moving: None,
+            new_name: None,
         };
         let got = load_saved(&[take]);
         let _ = std::fs::remove_dir_all(&dir);

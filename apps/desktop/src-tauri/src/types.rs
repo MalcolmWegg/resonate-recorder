@@ -75,12 +75,15 @@ pub struct TakeDto {
     pub mirror_verified: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub backup_path: Option<String>,
-    /// Edited in the take list, and a file does not say so yet (or lies in the old roll).
+    /// Edited in the take list, and a file does not say so yet (or has the old name or roll).
     #[serde(default)]
     pub edit_owed: bool,
     /// Its files are on their way to the folder of another roll.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub moving: Option<crate::take_move::Moving>,
+    /// What its files will be called after an edit, without the ending.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub new_name: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

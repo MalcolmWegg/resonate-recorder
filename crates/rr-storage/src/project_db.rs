@@ -94,6 +94,8 @@ pub struct TakeRecord {
     pub edit_owed: bool,
     /// Where its files are going, in the words of the app. Empty = nowhere.
     pub moving: String,
+    /// What its files will be called, without the ending. Empty = their name stays.
+    pub new_name: String,
 }
 
 /// Append-only audit event written to `audit.jsonl`.
@@ -157,6 +159,7 @@ impl ProjectTakeDb {
             ("track_names", "TEXT NOT NULL DEFAULT ''"),
             ("edit_owed", "INTEGER NOT NULL DEFAULT 0"),
             ("moving", "TEXT NOT NULL DEFAULT ''"),
+            ("new_name", "TEXT NOT NULL DEFAULT ''"),
         ] {
             let has = "SELECT COUNT(*) FROM pragma_table_info('takes') WHERE name = ?1";
             if conn.query_row(has, [name], |r| r.get::<_, i64>(0))? == 0 {
@@ -185,8 +188,8 @@ impl ProjectTakeDb {
                 file_uid, roll, scene, take, tc_start, tc_end, duration_frames,
                 sample_rate, channels, circled, wild_track, false_take, notes,
                 relative_path, sha256_hex, verified_mirror, mirror_failed, track_names, edit_owed,
-                moving
-            ) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20)
+                moving, new_name
+            ) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21)
             ON CONFLICT(file_uid) DO UPDATE SET
                 roll=excluded.roll, scene=excluded.scene, take=excluded.take,
                 tc_start=excluded.tc_start, tc_end=excluded.tc_end,
@@ -196,7 +199,8 @@ impl ProjectTakeDb {
                 notes=excluded.notes, relative_path=excluded.relative_path,
                 sha256_hex=excluded.sha256_hex, verified_mirror=excluded.verified_mirror,
                 mirror_failed=excluded.mirror_failed, track_names=excluded.track_names,
-                edit_owed=excluded.edit_owed, moving=excluded.moving",
+                edit_owed=excluded.edit_owed, moving=excluded.moving,
+                new_name=excluded.new_name",
             params![
                 rec.file_uid,
                 rec.roll,
@@ -218,6 +222,7 @@ impl ProjectTakeDb {
                 serde_json::to_string(&rec.track_names)?,
                 i32::from(rec.edit_owed),
                 rec.moving,
+                rec.new_name,
             ],
         )?;
         Ok(())
@@ -239,7 +244,7 @@ impl ProjectTakeDb {
                 "SELECT file_uid, roll, scene, take, tc_start, tc_end, duration_frames,
                         sample_rate, channels, circled, wild_track, false_take, notes,
                         relative_path, sha256_hex, verified_mirror, mirror_failed,
-                        track_names, edit_owed, moving
+                        track_names, edit_owed, moving, new_name
                  FROM takes
                  WHERE roll = ?1 AND (scene LIKE ?2 OR take LIKE ?2 OR notes LIKE ?2 OR relative_path LIKE ?2)
                  ORDER BY rowid ASC",
@@ -253,7 +258,7 @@ impl ProjectTakeDb {
                 "SELECT file_uid, roll, scene, take, tc_start, tc_end, duration_frames,
                         sample_rate, channels, circled, wild_track, false_take, notes,
                         relative_path, sha256_hex, verified_mirror, mirror_failed,
-                        track_names, edit_owed, moving
+                        track_names, edit_owed, moving, new_name
                  FROM takes
                  WHERE scene LIKE ?1 OR take LIKE ?1 OR notes LIKE ?1 OR roll LIKE ?1 OR relative_path LIKE ?1
                  ORDER BY rowid ASC",
@@ -308,6 +313,7 @@ fn map_take_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<TakeRecord> {
         track_names: serde_json::from_str(&row.get::<_, String>(17)?).unwrap_or_default(),
         edit_owed: row.get::<_, i32>(18)? != 0,
         moving: row.get(19)?,
+        new_name: row.get(20)?,
     })
 }
 

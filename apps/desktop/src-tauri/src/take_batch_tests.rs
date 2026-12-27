@@ -175,8 +175,12 @@ fn files_get_it_also_when_the_app_was_closed_too_early() {
         assert_eq!(t.track_names[0], "PLANT");
         for (path, root) in [(t.file_path, &main), (t.backup_path, &backup)] {
             let path = path.expect("path");
-            assert_eq!(Path::new(&path).parent(), Some(root.join("X9").as_path()));
-            let x = read_metadata(&path).expect("wav").ixml.expect("ixml");
+            let name = format!("77_T{:02}.WAV", t.take);
+            assert_eq!(Path::new(&path), root.join("X9").join(&name));
+            let meta = read_metadata(&path).expect("wav");
+            let inside = meta.bext.expect("bext").description;
+            assert!(inside.contains(&format!("sFILENAME={name}")), "{inside}");
+            let x = meta.ixml.expect("ixml");
             assert_eq!((x.scene.as_str(), x.tape.as_str()), ("77", "X9"));
             assert_eq!(x.tracks[0].name, "PLANT");
         }

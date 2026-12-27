@@ -147,6 +147,7 @@ it('plays a song it could not keep, and says so', async () => {
 });
 
 it('sends a big song in pieces, and none of them while a take rolls', async () => {
+  rec.parts.clear();
   useTransportStore.setState({ transport: 'recording' });
   await addCueFiles([file('long.wav', 1_000_000)]);
   await new Promise((r) => setTimeout(r, 700));

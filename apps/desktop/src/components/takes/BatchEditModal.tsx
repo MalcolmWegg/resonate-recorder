@@ -146,8 +146,7 @@ export function BatchEditModal({ takes, onCancel, onDone }: Props) {
         )}
         {form.roll.trim() && (
           <div className="text-text-secondary">
-            The files move into the folder of roll {form.roll.trim()} on both drives. They keep their
-            names.
+            The files move into the folder of roll {form.roll.trim()} on both drives.
           </div>
         )}
         {twice && (

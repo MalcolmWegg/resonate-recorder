@@ -43,6 +43,7 @@ fn portable_project_db_wal_search_q55_and_mirror_swap() {
         track_names: vec!["BOOM".into()],
         edit_owed: true,
         moving: String::new(),
+        new_name: String::new(),
     })
     .unwrap();
     db.upsert_take(&TakeRecord {
@@ -66,6 +67,7 @@ fn portable_project_db_wal_search_q55_and_mirror_swap() {
         track_names: vec!["BOOM".into()],
         edit_owed: true,
         moving: String::new(),
+        new_name: String::new(),
     })
     .unwrap();
 
