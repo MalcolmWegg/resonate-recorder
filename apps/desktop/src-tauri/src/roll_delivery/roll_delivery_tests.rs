@@ -37,8 +37,9 @@ fn take(shared: &Shared) {
     until(shared, |e| e.state.takes[0].sha256.is_some());
 }
 
+/// Half a minute: a busy hard disk needs up to a second for each file.
 fn until(shared: &Shared, done: impl Fn(&DesktopEngine) -> bool) {
-    for _ in 0..500 {
+    for _ in 0..3000 {
         if done(&shared.lock().expect("lock")) {
             return;
         }
