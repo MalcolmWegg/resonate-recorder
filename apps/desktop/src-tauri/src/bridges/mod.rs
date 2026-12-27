@@ -1,7 +1,9 @@
-//! Cart bridges: OSC, a MIDI controller or Mackie surface, and footswitches on a serial port.
+//! Cart bridges: OSC, a MIDI controller or Mackie surface, footswitches on a serial port, radio
+//! mic receivers, and the names on the console.
 //! All off until the operator turns them on. One thread of its own runs them; the sound knows
 //! nothing of it, and what they ask for goes the same way as the buttons of the companion page.
 
+pub mod console;
 mod midi_port;
 mod osc;
 pub mod radio;
@@ -84,6 +86,7 @@ pub struct BridgeSettings {
     pub midi: MidiSettings,
     pub serial: SerialSettings,
     pub radio: radio::RadioSettings,
+    pub console: console::ConsoleSettings,
 }
 
 /// How one bridge is doing.
@@ -107,6 +110,9 @@ pub struct BridgeStatus {
     pub radio: Vec<radio::ReceiverStatus>,
     #[serde(skip)]
     pub radio_tracks: Vec<radio::TrackRadio>,
+    pub console: console::ConsoleStatus,
+    #[serde(skip)]
+    pub console_colors: Vec<console::TrackColor>,
     /// The key that waits for a button to be taught.
     pub learning: Option<RemoteKey>,
 }
@@ -127,6 +133,7 @@ pub struct BridgesDto {
 enum Order {
     Settings(Box<BridgeSettings>),
     Learn(Option<RemoteKey>),
+    ConsoleNames,
     End(Sender<()>),
 }
 
@@ -187,6 +194,20 @@ pub fn get_bridges(bridges: State<'_, SharedBridges>) -> BridgesDto {
 pub fn get_radio(bridges: State<'_, SharedBridges>) -> Vec<radio::TrackRadio> {
     let status = bridges.0.status.lock();
     status.map(|s| s.radio_tracks.clone()).unwrap_or_default()
+}
+
+/// The colours tracks have on the console. Changes come as `console-colors`.
+#[tauri::command(async)]
+pub fn get_console_colors(bridges: State<'_, SharedBridges>) -> Vec<console::TrackColor> {
+    let status = bridges.0.status.lock();
+    status.map(|s| s.console_colors.clone()).unwrap_or_default()
+}
+
+/// Give all tracks the names on the console, also those with a typed one.
+#[tauri::command(async)]
+pub fn take_console_names(bridges: State<'_, SharedBridges>) -> BridgesDto {
+    let _ = bridges.0.orders.send(Order::ConsoleNames);
+    bridges.0.view()
 }
 
 /// The taught buttons are the recorder's: the page shows them and can only take one away

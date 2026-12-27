@@ -25,7 +25,8 @@ export function RadioPanel({ state, change }: Props) {
     <Panel title="RADIO MIC RECEIVERS" on={on} onChange={(next) => change({ on: next })}>
       <div className="text-text-secondary">
         Battery, signal and mute of the transmitters on the track rows. Works with Shure Axient Digital,
-        ULX-D and SLX-D, and Sennheiser EW-DX with firmware up to 3.
+        ULX-D and SLX-D, and Sennheiser EW-DX. From firmware 4 on, set its 3rd party access to
+        LEGACY in Sennheiser Control Cockpit.
       </div>
       {receivers.map((r, i) => {
         const status = state.status.radio[i];

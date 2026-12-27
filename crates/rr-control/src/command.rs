@@ -15,7 +15,6 @@ pub enum ControlSource {
     Osc,
     Midi,
     MackieControl,
-    MixingStation,
     GpioSerial,
     FootPedal,
     Hotkey,
@@ -86,13 +85,6 @@ pub enum ControlAction {
     ClearSolos,
     ResetDriver,
     NewRoll,
-    /// Q61: Mixing Station console preamp/phantom/mute control.
-    ConsolePreamp {
-        channel: u16,
-        gain_db: Option<f32>,
-        phantom_48v: Option<bool>,
-        mute: Option<bool>,
-    },
 }
 
 impl ControlAction {

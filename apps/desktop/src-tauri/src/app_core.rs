@@ -221,6 +221,8 @@ pub fn commands<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send +
         crate::companion_bridge::set_companion_enabled,
         crate::bridges::get_bridges,
         crate::bridges::get_radio,
+        crate::bridges::get_console_colors,
+        crate::bridges::take_console_names,
         crate::bridges::set_bridges,
         crate::bridges::learn_midi_key,
         crate::bridges::forget_midi_key,

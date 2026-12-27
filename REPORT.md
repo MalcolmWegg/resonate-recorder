@@ -67,7 +67,7 @@
     - `web_companion` (self-contained matte-obsidian dark-mode HTML5 LAN Web Companion with Read-Only Monitor & PIN-Unlocked Mixer Mode),
     - `http_api` + `http_routes` (multithreaded HTTP/1.1 REST API `/api/status`, `/api/record`, `/api/stop`, `/api/circle`, `/api/false-take`, `/api/wild-track`, `/api/slate`, `/api/private-line`, `/api/metadata`, `/api/auth/login` + `/ws` real-time push & command stream),
     - `osc` (pure-Rust OSC 1.0 codec + `#bundle` support + `127.0.0.1`-default UDP `/resonate/*` server + live status/meter broadcaster),
-    - `mixing_station` (not connected to the app: its addresses were never checked against Mixing Station, see Q-20261225-05),
+    - `mixing_station` (replaced 2026-12-27, see "Asked for by Malcolm"),
     - `radio` (Shure Axient Digital / ULX-D / SLX-D over TCP 2202 and Sennheiser EW-DX over UDP 45, from the makers' own documents; battery below 15 %, lost signal),
     - `midi` (MIDI 1.0 codec, MMC SysEx, Q45 bidirectional Mackie Control Universal motorized faders / REC-Solo-Mute LEDs / 7-seg TC / LCD scribble strip SysEx, live `rr-timecode::MtcParser` passthrough, serializable MIDI Learn),
     - `gpio_serial` (Q43 debounced CTS/DSR/DCD/RI contact closures + momentary PTT + ASCII RS-232 commands & tally output),
@@ -404,6 +404,8 @@ Found by a search through the code (after 0.1.5, fixed in 0.2.0, never released 
 **Asked for by Malcolm**
 - 0.2.0: **RESTART DRIVER** (Settings, AUDIO ENGINE, or `Ctrl+Shift+D`; twice while recording), for a driver that sounds broken in a way the app cannot hear for certain, such as swapped channels. The take goes on with a short silence. The rest of `docs/RELIABILITY_AND_DPC.md` 6 works by itself, see 112 to 116.
 - 0.2.0: **REMOTE CONTROL** in Settings: OSC, MIDI keys with LEARN, MMC, Mackie Control, footswitches on a serial port, and radio mics (Shure, Sennheiser EW-DX) at the meters with alarms. All off as delivered (`docs/CART_QUICK_START.md` 5).
+- After 0.2.0, fixed: a switch in REMOTE CONTROL pressed twice quickly on a busy computer could end up the wrong way, because the page showed for a moment what was before the first press.
+- After 0.2.0: **Track names and colours from the console** through Mixing Station, read only. The OSC addresses that were in `rr-control` for it had been made up and are gone; the new ones are those Mixing Station 3.3.1 uses for a dLive and an Avantis in its offline mode. In the real app on Linux against the real Mixing Station 25/25, also with Mixing Station killed in a take. Not tried with a real console, nor on Windows.
 - 0.2.0: **STRICT NDA MODE works.** Track names, patch, cue points, pen marks and name templates go to the recording drive, with a copy on the backup, and off this computer; from the next start the windows keep nothing either. Each drive brings its own show. If the drive is away, the app says so and never writes over what is on it. Folder names, interface, timecode mode and speech models stay on the computer (`docs/CART_QUICK_START.md`).
 - 0.2.0: **SLATE on a track of its own** (I/O Patch, OUTPUTS, `RECORD SLATE ON`; off as delivered). It has the voice while SLATE is open and silence otherwise. PRIVATE LINE cannot get onto it.
 - 0.2.0: **several takes changed at once** in the take list: SELECT (or Ctrl + click), then EDIT n TAKES for scene, roll, notes, flags and track names. All of them change or none. With a new roll the files go to its folder on both drives.

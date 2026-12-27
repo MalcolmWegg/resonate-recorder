@@ -10,6 +10,7 @@ use rr_control::{
     ControlAction, ControlStatus, MackieSurface, MidiMessage, MidiRouter, StripState, SurfaceState,
 };
 
+use super::console::Console;
 use super::osc::Osc;
 use super::radio::Radio;
 use super::{midi_port, serial, BridgeSettings, BridgeStatus, Health, Order};
@@ -33,6 +34,7 @@ pub(super) struct Worker {
     settings: BridgeSettings,
     osc: Osc,
     radio: Radio,
+    console: Console,
     midi: Midi,
     serial: Option<serial::Watched>,
     /// Where faders were moved to since the last beat.
@@ -67,6 +69,7 @@ impl Worker {
             settings: BridgeSettings::default(),
             osc: Osc::default(),
             radio: Radio::default(),
+            console: Console::default(),
             midi: Midi {
                 router: MidiRouter::default(),
                 surface: MackieSurface::default(),
@@ -96,13 +99,14 @@ impl Worker {
         );
         loop {
             let s = &self.settings;
-            let any = s.osc.on || s.midi.on || s.serial.on || s.radio.on;
+            let any = s.osc.on || s.midi.on || s.serial.on || s.radio.on || s.console.on;
             // Nothing to do while all is off.
             let beat = if any { beats.clone() } else { never() };
             select! {
                 recv(inbox) -> order => match order {
                     Ok(Order::Settings(settings)) => self.set_up(*settings),
                     Ok(Order::Learn(key)) => self.midi.router.learn(key),
+                    Ok(Order::ConsoleNames) => self.console.take_all(&self.engine),
                     Ok(Order::End(done)) => {
                         self.close_midi();
                         self.osc.server = None;
@@ -167,6 +171,9 @@ impl Worker {
         }
         if first || old.radio != new.radio {
             self.radio.set_up(&new.radio);
+        }
+        if first || old.console != new.console {
+            self.console.set_up(&new.console);
         }
         self.look();
     }
@@ -331,6 +338,12 @@ impl Worker {
             if let Ok(mut s) = self.status.lock() {
                 s.radio = self.radio.status();
                 s.radio_tracks = self.radio.tracks().to_vec();
+            }
+        }
+        if self.console.look(&self.engine) {
+            if let Ok(mut s) = self.status.lock() {
+                s.console = self.console.status();
+                s.console_colors = self.console.colors().to_vec();
             }
         }
         self.show_on_surface();

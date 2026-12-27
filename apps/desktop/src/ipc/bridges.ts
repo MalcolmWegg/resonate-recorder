@@ -58,7 +58,19 @@ export interface TrackRadio extends RadioChannel {
   track: number;
   batteryLow: boolean;
 }
+export interface ConsoleSettings {
+  on: boolean;
+  /** Of Mixing Station: `address` or `address:port`. */
+  address: string;
+  /** The console channel at input 1. */
+  first: number;
+}
+export interface ConsoleColor {
+  track: number;
+  color: string;
+}
 export interface BridgeSettings {
+  console: ConsoleSettings;
   radio: { on: boolean; receivers: ReceiverSettings[] };
   osc: OscSettings;
   midi: MidiSettings;
@@ -76,6 +88,7 @@ export interface Bridges {
     midi: Health;
     serial: Health;
     radio: Array<{ health: Health; channels: Record<string, RadioChannel> }>;
+    console: { health: Health; model: string | null; inputs: number; named: number };
     learning: RemoteKey | null;
   };
   midiInputs: string[];
@@ -86,6 +99,8 @@ export interface Bridges {
 
 export const cmdGetBridges = () => invokeBridge<Bridges>('get_bridges');
 export const cmdGetRadio = () => invokeBridge<TrackRadio[]>('get_radio');
+export const cmdGetConsoleColors = () => invokeBridge<ConsoleColor[]>('get_console_colors');
+export const cmdTakeConsoleNames = () => invokeBridge<Bridges>('take_console_names');
 export const cmdSetBridges = (settings: BridgeSettings) =>
   invokeBridge<Bridges>('set_bridges', { settings });
 export const cmdLearnMidiKey = (key: RemoteKey | null) =>

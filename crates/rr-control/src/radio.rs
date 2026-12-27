@@ -25,7 +25,7 @@ pub enum RadioMaker {
     /// Axient Digital, ULX-D and SLX-D: they tell which they are by what they send.
     #[default]
     Shure,
-    /// EW-DX EM with firmware up to 3.
+    /// EW-DX EM. From firmware 4 on only with its third-party access set to `Legacy`.
     Sennheiser,
 }
 

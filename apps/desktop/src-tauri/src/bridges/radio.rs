@@ -330,7 +330,10 @@ fn ew_dx(to: SocketAddr, stop: &AtomicBool, told: &dyn Fn(&RadioChannels)) -> Re
             Err(e) => return Err(format!("the receiver is gone: {e}")),
         }
         if last.elapsed() > SILENT {
-            return Err(format!("no EW-DX receiver answers at {to}"));
+            return Err(format!(
+                "no EW-DX receiver answers at {to}. From firmware 4 on, set its 3rd party \
+                 access to Legacy in Sennheiser Control Cockpit"
+            ));
         }
     }
     Ok(())

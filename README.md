@@ -47,7 +47,7 @@
 - Faders, pan, low cut, phase and gain for every track, with a Dugan-style automixer for the lavs.
 - Two IFB sends, plus solo and PFL to headphones.
 - **SLATE** goes to the mix, and to a track of its own if you want it. **PRIVATE LINE** goes to the boom op only and never gets into a recording.
-- Battery, signal and mute from Shure Axient Digital, ULX-D and SLX-D and Sennheiser EW-DX (up to firmware 3), right beside the meters.
+- Battery, signal and mute from Shure Axient Digital, ULX-D and SLX-D and Sennheiser EW-DX (from firmware 4 with its access set to `Legacy`), right beside the meters.
 
 ## Hand over the roll
 
@@ -72,6 +72,7 @@
 
 - **SUN** switches to high contrast for exteriors.
 - Control it from a Stream Deck, OSC, MIDI, Mackie Control or a footswitch.
+- Track names and colours from your console, through the desktop version of Mixing Station (tried with an offline dLive and Avantis).
 - The Windows installers have ASIO built in. If the driver crashes in the middle of a take, the app restarts it, the take goes on, and the gap is filled and reported.
 - On Windows, **FIND WHAT STUTTERS** names the driver that is holding your computer up.
 - **STRICT NDA MODE** keeps track names, patch and script notes on the recording drive and off the computer.
@@ -99,7 +100,6 @@ These are not in the app yet:
 - Cloud upload
 - Timecode over MIDI and Bluetooth
 - Radio mic status from Sound Devices A20, Wisycom, Lectrosonics and Sennheiser Spectera
-- Mixing Station
 
 ---
 

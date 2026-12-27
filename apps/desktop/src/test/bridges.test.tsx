@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { BridgesCard } from '../components/settings/BridgesCard';
 import type { Bridges, BridgeSettings } from '../ipc/bridges';
+import { invokeBridge } from '../ipc/daemonClient';
 
 const quiet = { connected: false, problem: null, heard: null };
 let recorder: Bridges;
@@ -29,9 +30,10 @@ describe('cart bridges', () => {
         osc: { on: false, network: false, port: 9000, sendTo: '' },
         midi: { on: false, input: 'X-Touch', output: null, mackie: false, keys: [] },
         radio: { on: false, receivers: [] },
+        console: { on: false, address: '127.0.0.1', first: 1 },
         serial: { on: false, port: null, baud: 115200, pins: [{ pin: 'cts', key: 'record' }] },
       },
-      status: { osc: quiet, midi: quiet, serial: quiet, radio: [], learning: null },
+      status: { osc: quiet, midi: quiet, serial: quiet, radio: [], learning: null, console: { health: quiet, model: null, inputs: 0, named: 0 } },
       midiInputs: ['nanoKONTROL2'],
       midiOutputs: [],
       serialPorts: ['COM3'],
@@ -93,6 +95,25 @@ describe('cart bridges', () => {
     expect(screen.getByRole('button', { name: 'Teach REC' }).textContent).toBe('NOTE 60 · CH 1');
     fireEvent.click(screen.getByRole('button', { name: 'Forget REC' }));
     expect(calls[1]).toEqual(['forget_midi_key', { key: 'record' }]);
+  });
+
+  it('does not fall back to what was, while an order is on its way', async () => {
+    render(<BridgesCard />);
+    await settle();
+    let answer: (b: Bridges) => void = () => undefined;
+    vi.mocked(invokeBridge).mockImplementationOnce(() => new Promise((done) => { answer = done as typeof answer; }));
+    const osc = () => screen.getByRole('switch', { name: 'OSC' }).getAttribute('aria-checked');
+    fireEvent.click(screen.getByRole('switch', { name: 'OSC' }));
+    await settle();
+    await settle();
+    expect(osc()).toBe('true');
+    recorder = { ...recorder, settings: { ...recorder.settings, osc: { ...recorder.settings.osc, on: true } } };
+    await act(async () => answer(recorder));
+    await settle();
+    expect(osc()).toBe('true');
+    recorder = { ...recorder, settings: { ...recorder.settings, osc: { ...recorder.settings.osc, on: false } } };
+    await settle();
+    expect(osc()).toBe('false');
   });
 
   it('gives a pin another job', async () => {

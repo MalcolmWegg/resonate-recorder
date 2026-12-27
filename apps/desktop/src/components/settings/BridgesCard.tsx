@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { cmdGetBridges, cmdSetBridges, type Bridges, type BridgeSettings } from '../../ipc/bridges';
+import { cmdGetBridges, cmdSetBridges, cmdTakeConsoleNames, type Bridges, type BridgeSettings } from '../../ipc/bridges';
+import { ConsolePanel } from './ConsolePanel';
 import { MidiPanel } from './MidiPanel';
 import { OscPanel } from './OscPanel';
 import { RadioPanel } from './RadioPanel';
@@ -7,15 +8,21 @@ import { SerialPanel } from './SerialPanel';
 
 const LOOK_MS = 1000;
 
-/** OSC, a MIDI controller and footswitches. */
+/** Radio mics, the console, a MIDI controller, OSC and footswitches. */
 export function BridgesCard() {
   const [state, setState] = useState<Bridges | null>(null);
   const [error, setError] = useState<string | null>(null);
   /** Counts the orders: an answer from before the last one shows what is no longer so. */
   const turn = useRef(0);
+  /** Orders without an answer yet. What is read meanwhile may be from before them. */
+  const waiting = useRef(0);
 
   const ask = useCallback((what: () => Promise<Bridges | null>, isOrder = true) => {
-    if (isOrder) turn.current += 1;
+    if (!isOrder && waiting.current > 0) return Promise.resolve();
+    if (isOrder) {
+      turn.current += 1;
+      waiting.current += 1;
+    }
     const mine = turn.current;
     return what()
       .then((s) => {
@@ -23,7 +30,10 @@ export function BridgesCard() {
         setState(s);
         if (isOrder) setError(null);
       })
-      .catch((e) => setError(String(e)));
+      .catch((e) => setError(String(e)))
+      .finally(() => {
+        if (isOrder) waiting.current -= 1;
+      });
   }, []);
 
   useEffect(() => {
@@ -42,6 +52,11 @@ export function BridgesCard() {
     <>
       {error && <div role="alert" className="text-status-rec font-mono text-xs">{error}</div>}
       <RadioPanel state={state} change={(radio) => change({ radio: { ...state.settings.radio, ...radio } })} />
+      <ConsolePanel
+        state={state}
+        change={(part) => change({ console: { ...state.settings.console, ...part } })}
+        takeNames={() => void ask(cmdTakeConsoleNames)}
+      />
       <MidiPanel state={state} change={(midi) => change({ midi: { ...state.settings.midi, ...midi } })} ask={ask} />
       <OscPanel state={state} change={(osc) => change({ osc: { ...state.settings.osc, ...osc } })} />
       <SerialPanel state={state} change={(serial) => change({ serial: { ...state.settings.serial, ...serial } })} />
