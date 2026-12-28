@@ -5,11 +5,12 @@
 //!   anchor (absolute capture frame <-> timecode) used for BEXT `TimeReference`.
 
 use std::collections::VecDeque;
-use std::sync::Mutex;
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
 use rr_timecode::{FrameRate, LtcDecoder, Timecode, UserBits};
 
+use crate::audio_io::side_job::SideJob;
 use crate::block_clock::BlockClock;
 use crate::tc_engine::TapPos;
 
@@ -81,6 +82,11 @@ struct LiveDspInner {
     ltc_decoder: Option<LtcDecoder>,
     /// Absolute capture frame at which the current decoder instance started counting samples.
     decoder_base_abs: u64,
+    /// Absolute capture frame the decoder has to be given next.
+    decoder_next_abs: u64,
+    ltc_job: SideJob,
+    #[cfg(test)]
+    ltc_breaks: bool,
     /// Absolute capture frames pushed so far (since `configure_stream`).
     abs_frames: u64,
     last_ltc: Option<LtcAnchor>,
@@ -95,14 +101,80 @@ struct LiveDspInner {
 }
 
 impl LiveDspInner {
-    fn rebuild_decoder(&mut self) {
+    /// A new decoder, for sound from the absolute frame `from` on.
+    fn rebuild_decoder(&mut self, from: u64) {
         self.ltc_decoder = LtcDecoder::new(self.sample_rate, self.ltc_rate).ok();
-        self.decoder_base_abs = self.abs_frames;
+        (self.decoder_base_abs, self.decoder_next_abs) = (from, from);
         self.last_ltc = None;
         self.last_ltc_at = None;
         self.prev_ltc = None;
         self.ltc_run = FrameRun::default();
         self.ltc_seen = None;
+    }
+
+    fn decode_ltc(&mut self, used: &[f32], ch: usize, ltc_ch: usize, from: u64) {
+        if self.decoder_next_abs != from {
+            // It has missed sound, so it could not say where in the sound a frame lies.
+            self.rebuild_decoder(from);
+        }
+        let next = from + (used.len() / ch) as u64;
+        // Until this block is done the decoder counts as behind, so a fault in it starts a new one.
+        self.decoder_next_abs = u64::MAX;
+        #[cfg(test)]
+        assert!(!self.ltc_breaks, "LTC fault on purpose");
+        let base = self.decoder_base_abs;
+        let rate = self.ltc_rate;
+        let hz = f64::from(self.sample_rate);
+        let Some(dec) = self.ltc_decoder.as_mut() else {
+            self.decoder_next_abs = next;
+            return;
+        };
+        let mut found: Option<LtcAnchor> = None;
+        let mut prev = self.prev_ltc;
+        let (mut run, mut seen) = (self.ltc_run, self.ltc_seen);
+        for frame in used.chunks_exact(ch) {
+            if let Some(f) = dec.process_sample(frame[ltc_ch]) {
+                let tc = f.frame.tc;
+                if prev.and_then(|p| p.next_frame(rate).ok()) == Some(tc) {
+                    found = Some(LtcAnchor {
+                        tc,
+                        rate,
+                        abs_frame: base.saturating_add(f.frame_start_sample),
+                        user_bits: f.frame.user_bits,
+                    });
+                }
+                prev = Some(tc);
+
+                let end = f.frame_end_sample;
+                let step = end.saturating_sub(run.last) as f64 * f.measured_fps / hz;
+                if run.last > 0 && (step - 1.0).abs() < 0.01 {
+                    run.last = end;
+                    run.frames += 1;
+                } else {
+                    run = FrameRun {
+                        first: end,
+                        last: end,
+                        frames: 0,
+                    };
+                }
+                if run.frames >= LTC_RATE_FRAMES {
+                    let secs = (run.last - run.first) as f64 / hz;
+                    seen = Some(LtcRate {
+                        fps: f64::from(run.frames) / secs,
+                        drop_frame: f.frame.drop_frame,
+                    });
+                    run.first = end;
+                    run.frames = 0;
+                }
+            }
+        }
+        self.decoder_next_abs = next;
+        self.prev_ltc = prev;
+        (self.ltc_run, self.ltc_seen) = (run, seen);
+        if let Some(a) = found {
+            self.last_ltc = Some(a);
+            self.last_ltc_at = Some(Instant::now());
+        }
     }
 }
 
@@ -130,6 +202,10 @@ impl LiveDspTap {
                 ltc_rate: FrameRate::Fps23_976,
                 ltc_decoder: LtcDecoder::new(48_000, FrameRate::Fps23_976).ok(),
                 decoder_base_abs: 0,
+                decoder_next_abs: 0,
+                ltc_job: SideJob::default(),
+                #[cfg(test)]
+                ltc_breaks: false,
                 abs_frames: 0,
                 last_ltc: None,
                 last_ltc_at: None,
@@ -144,49 +220,61 @@ impl LiveDspTap {
 
     /// Reset ring & LTC decoder when opening a new audio stream.
     pub fn configure_stream(&self, channels: usize, sample_rate: u32) {
-        if let Ok(mut g) = self.inner.lock() {
-            g.channels = channels.max(1);
-            g.sample_rate = sample_rate.max(8_000);
-            g.ring_cap = ring_capacity(g.sample_rate, g.channels);
-            g.ring = VecDeque::with_capacity(g.ring_cap);
-            g.abs_frames = 0;
-            g.generation = g.generation.wrapping_add(1);
-            g.clock = BlockClock::default();
-            g.rebuild_decoder();
-        }
+        let mut g = self.open();
+        g.channels = channels.max(1);
+        g.sample_rate = sample_rate.max(8_000);
+        g.ring_cap = ring_capacity(g.sample_rate, g.channels);
+        g.ring = VecDeque::with_capacity(g.ring_cap);
+        g.abs_frames = 0;
+        g.generation = g.generation.wrapping_add(1);
+        g.clock = BlockClock::default();
+        g.ltc_job = SideJob::default();
+        g.rebuild_decoder(0);
     }
 
     /// Select which hardware input channel carries LTC (`None` disables decoding).
     pub fn set_ltc_channel(&self, channel: Option<usize>) {
-        if let Ok(mut g) = self.inner.lock() {
-            if g.ltc_channel_index != channel {
-                g.ltc_channel_index = channel;
-                g.rebuild_decoder();
-            }
+        let mut g = self.open();
+        if g.ltc_channel_index != channel {
+            g.ltc_channel_index = channel;
+            let from = g.abs_frames;
+            g.ltc_job = SideJob::default();
+            g.rebuild_decoder(from);
         }
     }
 
     /// Set the project frame rate used to interpret incoming LTC.
     pub fn set_frame_rate(&self, rate: FrameRate) {
-        if let Ok(mut g) = self.inner.lock() {
-            if g.ltc_rate != rate {
-                g.ltc_rate = rate;
-                g.rebuild_decoder();
-            }
+        let mut g = self.open();
+        if g.ltc_rate != rate {
+            g.ltc_rate = rate;
+            let from = g.abs_frames;
+            g.ltc_job = SideJob::default();
+            g.rebuild_decoder(from);
         }
     }
 
+    /// A fault elsewhere while this was locked must not stop the timecode and the pre-roll: every
+    /// change below leaves the ring and its count fit for use.
+    fn open(&self) -> MutexGuard<'_, LiveDspInner> {
+        self.inner.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     /// Feed one contiguous, frame-aligned interleaved block (capture worker thread only).
-    pub fn push_block(&self, interleaved: &[f32]) {
-        let Ok(mut g) = self.inner.lock() else {
-            return;
-        };
+    /// Returns the absolute frame it begins at, and whether reading the LTC works.
+    pub fn push_block(&self, interleaved: &[f32]) -> (u64, bool) {
+        let mut guard = self.open();
+        let g = &mut *guard;
         let ch = g.channels.max(1);
         let frames = interleaved.len() / ch;
+        let block_start_abs = g.abs_frames;
         if frames == 0 {
-            return;
+            return (block_start_abs, !g.ltc_job.is_failing());
         }
         let used = &interleaved[..frames * ch];
+
+        // Counted before anything else: timecode and pre-roll hang on it.
+        g.abs_frames = block_start_abs + frames as u64;
 
         // 1. Rolling Pre-Roll / Time-Machine RAM ring (bulk trim, capacity pre-reserved).
         let cap = g.ring_cap;
@@ -201,64 +289,20 @@ impl LiveDspTap {
             }
             g.ring.extend(used.iter().copied());
         }
-
-        // 2. LTC decode on the configured channel with absolute-frame anchoring.
-        let block_start_abs = g.abs_frames;
-        if let Some(ltc_ch) = g.ltc_channel_index.filter(|&c| c < ch) {
-            let base = g.decoder_base_abs;
-            let rate = g.ltc_rate;
-            let mut found: Option<LtcAnchor> = None;
-            let mut prev = g.prev_ltc;
-            let (mut run, mut seen) = (g.ltc_run, g.ltc_seen);
-            let hz = f64::from(g.sample_rate);
-            if let Some(ref mut dec) = g.ltc_decoder {
-                for frame in used.chunks_exact(ch) {
-                    if let Some(f) = dec.process_sample(frame[ltc_ch]) {
-                        let tc = f.frame.tc;
-                        if prev.and_then(|p| p.next_frame(rate).ok()) == Some(tc) {
-                            found = Some(LtcAnchor {
-                                tc,
-                                rate,
-                                abs_frame: base.saturating_add(f.frame_start_sample),
-                                user_bits: f.frame.user_bits,
-                            });
-                        }
-                        prev = Some(tc);
-
-                        let end = f.frame_end_sample;
-                        let step = end.saturating_sub(run.last) as f64 * f.measured_fps / hz;
-                        if run.last > 0 && (step - 1.0).abs() < 0.01 {
-                            run.last = end;
-                            run.frames += 1;
-                        } else {
-                            run = FrameRun {
-                                first: end,
-                                last: end,
-                                frames: 0,
-                            };
-                        }
-                        if run.frames >= LTC_RATE_FRAMES {
-                            let secs = (run.last - run.first) as f64 / hz;
-                            seen = Some(LtcRate {
-                                fps: f64::from(run.frames) / secs,
-                                drop_frame: f.frame.drop_frame,
-                            });
-                            run.first = end;
-                            run.frames = 0;
-                        }
-                    }
-                }
-            }
-            g.prev_ltc = prev;
-            (g.ltc_run, g.ltc_seen) = (run, seen);
-            if let Some(a) = found {
-                g.last_ltc = Some(a);
-                g.last_ltc_at = Some(Instant::now());
-            }
-        }
-        g.abs_frames = block_start_abs + frames as u64;
         let secs = frames as f64 / f64::from(g.sample_rate);
         g.clock.push(secs, Instant::now());
+
+        // 2. LTC decode on the configured channel with absolute-frame anchoring. A fault in it
+        // stays in it: the decoder starts afresh, and without LTC the timecode counts on.
+        if let Some(ltc_ch) = g.ltc_channel_index.filter(|&c| c < ch) {
+            let mut job = std::mem::take(&mut g.ltc_job);
+            let rate = g.sample_rate;
+            job.run(frames as u64, rate, || {
+                g.decode_ltc(used, ch, ltc_ch, block_start_abs)
+            });
+            g.ltc_job = job;
+        }
+        (block_start_abs, !g.ltc_job.is_failing())
     }
 
     /// Snapshot the last `secs` of interleaved audio from the rolling ring (frame-aligned).
@@ -280,9 +324,7 @@ impl LiveDspTap {
     }
 
     fn tail(&self, frames: impl Fn(u32) -> u64) -> (Vec<f32>, usize, u32, u64) {
-        let Ok(g) = self.inner.lock() else {
-            return (Vec::new(), 2, 48_000, 0);
-        };
+        let g = self.open();
         let ch = g.channels.max(1);
         let want = usize::try_from(frames(g.sample_rate)).unwrap_or(usize::MAX);
         let want = want.saturating_mul(ch);
@@ -297,9 +339,7 @@ impl LiveDspTap {
     /// count, sample rate and the absolute frame just past the data. Copies only new audio;
     /// after a stream restart (counter went back) it returns nothing and the new position.
     pub fn snapshot_since(&self, since_abs: u64, max_frames: usize) -> (Vec<f32>, usize, u32, u64) {
-        let Ok(g) = self.inner.lock() else {
-            return (Vec::new(), 1, 48_000, since_abs);
-        };
+        let g = self.open();
         let ch = g.channels.max(1);
         let fresh = g
             .abs_frames
@@ -317,12 +357,12 @@ impl LiveDspTap {
 
     /// Absolute capture frames pushed so far.
     pub fn abs_frames(&self) -> u64 {
-        self.inner.lock().map(|g| g.abs_frames).unwrap_or(0)
+        self.open().abs_frames
     }
 
     /// Capture position and when it was reached (`None` until the first block arrives).
     pub fn position(&self) -> Option<TapPos> {
-        let g = self.inner.lock().ok()?;
+        let g = self.open();
         Some(TapPos {
             live: true,
             generation: g.generation,
@@ -334,15 +374,7 @@ impl LiveDspTap {
 
     /// Current LTC lock state and last anchor.
     pub fn ltc_snapshot(&self) -> LiveLtcSnapshot {
-        let Ok(g) = self.inner.lock() else {
-            return LiveLtcSnapshot {
-                anchor: None,
-                rate: None,
-                locked: false,
-                channel_index: None,
-                buffered_secs: 0,
-            };
-        };
+        let g = self.open();
         let fresh = g
             .last_ltc_at
             .map(|t| t.elapsed().as_millis() < LTC_FRESH_MS)
@@ -357,6 +389,23 @@ impl LiveDspTap {
             channel_index: g.ltc_channel_index,
             buffered_secs: (g.ring.len() / per_sec) as u32,
         }
+    }
+}
+
+#[cfg(test)]
+impl LiveDspTap {
+    /// The LTC decoder has a fault with every block, or no more.
+    pub fn break_ltc(&self, broken: bool) {
+        self.open().ltc_breaks = broken;
+    }
+
+    /// Something had a fault while it held the lock.
+    pub fn poison(&self) {
+        let fault = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _held = self.open();
+            panic!("on purpose");
+        }));
+        assert!(fault.is_err() && self.inner.is_poisoned());
     }
 }
 
@@ -440,5 +489,37 @@ mod tests {
         assert_eq!(buf.len(), 3 * 8_000 * MAX_RING_SECS);
         assert_eq!(buf.len() % 3, 0);
         assert_eq!(tap.abs_frames(), 70 * 8_000);
+    }
+
+    /// The decoder has faults for a while, and the lock is poisoned: the count and the pre-roll
+    /// miss nothing, and the LTC after it is placed exactly where it lies.
+    #[test]
+    fn a_fault_in_the_ltc_moves_neither_the_count_nor_the_timecode() {
+        let tap = LiveDspTap::new(Some(0));
+        tap.configure_stream(1, 48_000);
+        tap.set_frame_rate(FrameRate::Fps25);
+        let mut synth = LtcSynth::new(48_000, FrameRate::Fps25).expect("synth");
+        let mut tc = Timecode::new(1, 0, 0, 0);
+        let mut works = Vec::new();
+        let mut last = Vec::new();
+        for n in 0..500u64 {
+            if n == 75 {
+                tap.poison();
+            }
+            tap.break_ltc((75..125).contains(&n)); // two seconds
+            last = synth.render_frame(tc, 0.8).expect("render");
+            for part in last.chunks(441) {
+                works.push(tap.push_block(part).1);
+            }
+            tc = tc.next_frame(FrameRate::Fps25).expect("next");
+            assert_eq!(tap.abs_frames(), (n + 1) * 1920);
+        }
+        assert!(works.contains(&false) && works.ends_with(&[true]));
+        let snap = tap.ltc_snapshot();
+        let a = snap.anchor.expect("it reads again");
+        let number = u64::from(a.tc.seconds) * 25 + u64::from(a.tc.frames);
+        assert!(snap.locked && number >= 498, "{a:?}");
+        assert!(a.abs_frame.abs_diff(number * 1920) <= 64, "{a:?}");
+        assert_eq!(tap.snapshot_last(1920), (last, 500 * 1920));
     }
 }

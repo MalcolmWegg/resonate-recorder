@@ -6,7 +6,8 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{self, SyncSender};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -23,6 +24,99 @@ use crate::types::FullStateDto;
 
 const MIN_FREE_GB_SAFETY_FLOOR: f64 = 20.0;
 const SEGMENT_SECS: u64 = 300; // 5-minute rolling safety segments
+
+/// How much sound may wait in memory for a slow drive. A hard disk that wakes up or a card that
+/// tidies itself up needs a few seconds, 20 is well past that. The tape is worth less memory than
+/// a take, which gets 60.
+const MAX_WAIT_SECS: u64 = 20;
+/// … and the same limit in samples (256 MB, like the pre-roll), for very many channels: enough for
+/// the full 20 s of 64 channels at 48 kHz, and 5 s of them at 192 kHz.
+const MAX_WAIT_SAMPLES: u64 = 64 * 1024 * 1024;
+/// Seconds on the tape without a new hole until the operator is no longer told of the last one.
+const WELL_AFTER_SECS: u64 = 10;
+/// Files with the name of a new segment that may be there already.
+const NAMES_TO_TRY: u32 = 100;
+
+/// Sound on its way to the tape, seen from both ends.
+#[derive(Default)]
+struct TapeQueue {
+    /// Samples waiting for the drive.
+    waiting: AtomicU64,
+    /// Frames that never got to the tape. 0 again once it has gone well for a while.
+    lost: AtomicU64,
+}
+
+/// Where the capture worker leaves sound for the tape. Never waits.
+pub struct TapeSink {
+    tx: Sender<ArChunk>,
+    queue: Arc<TapeQueue>,
+    limit: u64,
+}
+
+impl TapeSink {
+    /// `false` = the drive is too far behind, or the tape has ended.
+    pub fn send(&self, chunk: ArChunk) -> bool {
+        let n = chunk.samples.len() as u64;
+        if self.queue.waiting.load(Ordering::Acquire) + n > self.limit {
+            return false;
+        }
+        self.queue.waiting.fetch_add(n, Ordering::AcqRel);
+        self.tx.send(chunk).is_ok()
+    }
+
+    /// Sound that did not get to the tape: the operator is told.
+    pub fn lost(&self, frames: u64) {
+        self.queue.lost.fetch_add(frames, Ordering::AcqRel);
+    }
+
+    #[cfg(test)]
+    pub fn into_memory(limit: u64) -> (Self, mpsc::Receiver<ArChunk>) {
+        let (tx, rx) = mpsc::channel();
+        let queue = Arc::default();
+        (Self { tx, queue, limit }, rx)
+    }
+}
+
+/// Knows when the tape goes well again after a hole.
+struct Recovery {
+    /// With no more samples than this waiting the drive keeps up.
+    kept_up: u64,
+    lost: u64,
+    good: u64,
+}
+
+impl Recovery {
+    /// `frames` more are on the tape. Only time in which the drive keeps up counts.
+    fn wrote(&mut self, frames: u64, rate: u32, queue: &TapeQueue) {
+        let lost = queue.lost.load(Ordering::Acquire);
+        if lost == 0 {
+            return;
+        }
+        if lost != self.lost || queue.waiting.load(Ordering::Acquire) > self.kept_up {
+            (self.lost, self.good) = (lost, 0);
+            return;
+        }
+        self.good += frames;
+        if self.good >= WELL_AFTER_SECS * u64::from(rate) {
+            // Unless more got lost this very moment.
+            let _ = (queue.lost).compare_exchange(lost, 0, Ordering::AcqRel, Ordering::Acquire);
+        }
+    }
+}
+
+/// A tape that ends by a fault must not look as if it ran.
+struct ToldIfItDies(Arc<Mutex<Option<String>>>);
+
+impl Drop for ToldIfItDies {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            say(
+                &self.0,
+                Some("the tape stopped by a fault in the recorder. Switch it off and on".into()),
+            );
+        }
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -73,6 +167,8 @@ pub struct AlwaysRecordEngine {
     status_message: Arc<Mutex<String>>,
     /// Why nothing reaches the drive although the tape is on.
     fault: Arc<Mutex<Option<String>>>,
+    queue: Arc<TapeQueue>,
+    sample_rate: u32,
     /// (track, input) of every channel on the tape, as it was started.
     layout: Vec<(usize, Option<usize>)>,
     min_free_gb: f64,
@@ -98,6 +194,8 @@ impl AlwaysRecordEngine {
             paused_low_space: Arc::new(Mutex::new(false)),
             status_message: Arc::new(Mutex::new("Always-Record OFF".into())),
             fault: Arc::default(),
+            queue: Arc::default(),
+            sample_rate: 48_000,
             layout: Vec::new(),
             min_free_gb: MIN_FREE_GB_SAFETY_FLOOR,
         }
@@ -107,13 +205,11 @@ impl AlwaysRecordEngine {
         if let Some(tx) = self.stop_tx.take() {
             let _ = tx.send(());
         }
+        // The old tape may still write what waits for it. It has no say in the next one.
         self.fault = Arc::default();
-        if let Ok(mut m) = self.status_message.lock() {
-            *m = "Always-Record OFF".into();
-        }
-        if let Ok(mut p) = self.paused_low_space.lock() {
-            *p = false;
-        }
+        self.queue = Arc::default();
+        self.status_message = Arc::new(Mutex::new("Always-Record OFF".into()));
+        self.paused_low_space = Arc::default();
     }
 
     /// Resolve which 0-based track indices should be captured based on the user's mode.
@@ -161,7 +257,14 @@ impl AlwaysRecordEngine {
         if self.paused_low_space.lock().is_ok_and(|p| *p) {
             return self.status_message.lock().ok().map(|m| m.clone());
         }
-        self.fault.lock().ok().and_then(|f| f.clone())
+        let fault = self.fault.lock().ok().and_then(|f| f.clone());
+        fault.or_else(|| {
+            let lost = self.queue.lost.load(Ordering::Acquire);
+            let secs = lost as f64 / f64::from(self.sample_rate);
+            (lost > 0).then(|| {
+                format!("not all of it reached the drive in time, {secs:.1} s of sound are missing")
+            })
+        })
     }
 
     /// Start background rolling BWF writer if enabled and target_dir is set; returns non-blocking sink.
@@ -172,7 +275,7 @@ impl AlwaysRecordEngine {
         source_channels: usize,
         sample_rate: u32,
         tr_anchor: (u64, u64),
-    ) -> Result<Option<SyncSender<ArChunk>>, String> {
+    ) -> Result<Option<TapeSink>, String> {
         self.stop();
         let mut clean = cfg;
         clean.max_gb = clean.max_gb.clamp(1.0, 2000.0);
@@ -217,7 +320,14 @@ impl AlwaysRecordEngine {
                 as u64
         };
 
-        let (audio_tx, audio_rx) = mpsc::sync_channel::<ArChunk>(128);
+        self.sample_rate = sr;
+        let (tx, audio_rx) = mpsc::channel::<ArChunk>();
+        let sink = TapeSink {
+            tx,
+            queue: Arc::clone(&self.queue),
+            limit: (MAX_WAIT_SECS * u64::from(sr) * src_ch as u64).min(MAX_WAIT_SAMPLES),
+        };
+        let queue = Arc::clone(&self.queue);
         let (stop_tx, stop_rx) = mpsc::channel::<()>();
         let paused_flag = Arc::clone(&self.paused_low_space);
         let status_msg = Arc::clone(&self.status_message);
@@ -233,8 +343,9 @@ impl AlwaysRecordEngine {
             m.clone_from(&armed);
         }
         // The engine is locked here, and a drive that hangs must not hold up REC and STOP.
-        std::thread::spawn(move || {
+        let started = crate::fast_thread::spawn("rr-tape", move || {
             crate::fast_thread::for_disk();
+            let _told = ToldIfItDies(Arc::clone(&fault));
             if let Err(e) = fs::create_dir_all(&ar_dir) {
                 say(&fault, Some(format!("create _AlwaysRecord dir: {e}")));
             }
@@ -259,6 +370,12 @@ impl AlwaysRecordEngine {
             let mut expected_abs: Option<u64> = None;
             let mut failing = false;
             let mut stopping = false;
+            // One second of sound.
+            let mut recovery = Recovery {
+                kept_up: u64::from(sr) * src_ch as u64,
+                lost: 0,
+                good: 0,
+            };
 
             loop {
                 // Whatever is still queued belongs to this segment: write it before letting go.
@@ -275,6 +392,10 @@ impl AlwaysRecordEngine {
                         abs_frame,
                         samples: chunk,
                     }) => {
+                        #[cfg(test)]
+                        assert!(chunk[..] != [f32::MAX], "tape: fault on purpose");
+                        let n = chunk.len() as u64;
+                        queue.waiting.fetch_sub(n, Ordering::AcqRel);
                         // A gap (dropped block or low-space pause) closes the segment so the
                         // next one starts with a correct TimeReference.
                         if expected_abs.is_some_and(|e| e != abs_frame) {
@@ -340,6 +461,7 @@ impl AlwaysRecordEngine {
                             } else {
                                 let added = (out_buf.len() / selected_ch.len().max(1)) as u64;
                                 seg_frames += added;
+                                recovery.wrote(added, sr, &queue);
                                 expected_abs = Some(abs_frame + added);
                                 if std::mem::take(&mut failing) {
                                     say(&fault, None);
@@ -361,9 +483,13 @@ impl AlwaysRecordEngine {
                 let _ = done.finalize();
             }
         });
+        if let Err(e) = started {
+            say(&self.fault, Some(e.clone()));
+            return Err(e);
+        }
 
         self.stop_tx = Some(stop_tx);
-        Ok(Some(audio_tx))
+        Ok(Some(sink))
     }
 
     /// Everything but what is in the folder: see [`AlwaysRecordStatusDto::measured`].
@@ -417,7 +543,6 @@ fn open_next_segment(
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
-    let path = rr_bwf::resolve_collision(&ar_dir.join(format!("AR_{ts}.WAV")));
     let fmt = WavFormat::new(tracks.len().max(1) as u16, sample_rate, SampleFormat::Pcm24)
         .map_err(|e| format!("wav fmt: {e}"))?;
     let ixml = IxmlMetadata {
@@ -430,7 +555,19 @@ fn open_next_segment(
     let mut cfg = WriterConfig::new(fmt, bext_from(0.0, time_reference), ixml);
     // Refresh the on-disk frame count every second so a rescue sees the newest audio.
     cfg.flush_interval_secs = 1;
-    BwfWriter::create(&path, cfg).map_err(|e| format!("create AR segment: {e}"))
+    // The tape before this one may still be writing, in the same second.
+    cfg.never_overwrite = true;
+    let mut n = 0;
+    loop {
+        let name = match n {
+            0 => format!("AR_{ts}.WAV"),
+            n => format!("AR_{ts}_{n:02}.WAV"),
+        };
+        match BwfWriter::create(ar_dir.join(name), cfg.clone()) {
+            Err(e) if e.is_name_taken() && n < NAMES_TO_TRY => n += 1,
+            r => return r.map_err(|e| format!("create AR segment: {e}")),
+        }
+    }
 }
 
 pub fn list_ar_segments_sorted(ar_dir: &Path) -> Vec<(PathBuf, u64)> {
@@ -510,11 +647,11 @@ mod tests {
             .expect("sink");
         let block = |abs_frame: u64| ArChunk {
             abs_frame,
-            samples: [0.25_f32, -0.5].repeat(4_800),
+            samples: Arc::new([0.25_f32, -0.5].repeat(4_800)),
         };
-        tx.send(block(1_000)).expect("send");
-        tx.send(block(5_800)).expect("send"); // contiguous
-        tx.send(block(20_000)).expect("send"); // gap -> new segment
+        assert!(tx.send(block(1_000)));
+        assert!(tx.send(block(5_800))); // contiguous
+        assert!(tx.send(block(20_000))); // gap -> new segment
         drop(tx);
 
         let ar_dir = dir.join("_AlwaysRecord");

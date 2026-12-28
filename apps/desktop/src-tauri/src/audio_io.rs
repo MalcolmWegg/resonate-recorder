@@ -41,6 +41,7 @@ pub(crate) mod keep_alive;
 mod open_gate;
 mod out_stream;
 pub(crate) mod pro_audio;
+pub(crate) mod side_job;
 
 pub use capture::open_capture;
 pub use devices::{
@@ -50,13 +51,14 @@ pub use devices::{
 pub use open_gate::open_timeout;
 pub use out_stream::{open_out_stream, Stream};
 
+use crate::always_record_bridge::TapeSink;
 use crate::drive_writer::TakeFeed;
 use crate::live_dsp_bridge::{LiveDspTap, LiveLtcSnapshot, LtcAnchor};
 use crate::talkback::{SlateGate, TalkbackInput};
 
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
-use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
-use std::sync::{Arc, Mutex};
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use cpal::traits::{DeviceTrait, StreamTrait};
@@ -68,16 +70,23 @@ const JITTER_WINDOW: usize = 128;
 /// Frames per chunk when handing the pre-roll buffer to the disk writer.
 const PREROLL_CHUNK_FRAMES: usize = 4096;
 
-/// Shared non-blocking sink slot (Always-Record safety tape).
 /// One block of interleaved capture audio for Always-Record, tagged with the absolute capture
 /// frame of its first sample so the writer can detect gaps and keep BEXT TimeReference exact.
 pub struct ArChunk {
     pub abs_frame: u64,
-    pub samples: Vec<f32>,
+    /// Shared with the take, not copied.
+    pub samples: Arc<Vec<f32>>,
 }
 
-pub type RecordSinkSlot = Arc<Mutex<Option<SyncSender<ArChunk>>>>;
+/// Shared non-blocking sink slot (Always-Record safety tape).
+pub type RecordSinkSlot = Arc<Mutex<Option<TapeSink>>>;
 pub type BusMonitorSlot = Arc<Mutex<Option<crossbeam_channel::Sender<(Vec<f32>, usize, u32)>>>>;
+
+/// These slots only hold a value that is put in whole, so a fault elsewhere while one was locked
+/// leaves nothing half done. Refusing it from then on would cut off headphones and tape for good.
+fn open_slot<T>(slot: &Mutex<T>) -> MutexGuard<'_, T> {
+    slot.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 /// Lock-free per-channel live peak accumulator with 1-pole DC blocker written by the `cpal`
 /// audio callback and read+cleared at 60fps by the UI meter emitter.
@@ -296,6 +305,8 @@ pub struct CaptureHealth {
     /// Frames in the most recent driver callback (actual buffer size).
     pub last_buffer_frames: AtomicU32,
     pub timing: CallbackTiming,
+    /// Jobs beside the take that had a fault: what the operator misses.
+    side_fault: Mutex<Option<String>>,
 }
 
 impl CaptureHealth {
@@ -310,7 +321,17 @@ impl CaptureHealth {
         if let Ok(mut g) = self.stream_error.lock() {
             *g = None;
         }
+        self.tell_side_fault(None);
         self.timing.reset();
+    }
+
+    /// What does not work beside the take, for as long as it lasts. The take itself goes on.
+    pub fn side_fault(&self) -> Option<String> {
+        open_slot(&self.side_fault).clone()
+    }
+
+    fn tell_side_fault(&self, what: Option<String>) {
+        *open_slot(&self.side_fault) = what;
     }
 
     fn clear_stream_error(&self) {
@@ -462,15 +483,11 @@ impl LiveAudioSession {
         &self,
         tx: Option<crossbeam_channel::Sender<(Vec<f32>, usize, u32)>>,
     ) {
-        if let Ok(mut guard) = self.bus_monitor_tx.lock() {
-            *guard = tx;
-        }
+        *open_slot(&self.bus_monitor_tx) = tx;
     }
 
-    pub fn set_always_rec_sink(&self, sink: Option<SyncSender<ArChunk>>) {
-        if let Ok(mut guard) = self.always_rec_sink.lock() {
-            *guard = sink;
-        }
+    pub fn set_always_rec_sink(&self, sink: Option<TapeSink>) {
+        *open_slot(&self.always_rec_sink) = sink;
     }
 
     /// Attach the disk writer: the worker first hands over `preroll_frames` of buffered audio,

@@ -3,9 +3,12 @@
 //! sink, Always-Record and the bus monitor. Only the bus monitor gets the talkback mic.
 
 use super::device_gap::DeviceGap;
-use super::keep_alive::{keep_alive, start_stream};
+use super::keep_alive::{keep_alive, start_stream, ToldIfItDies};
 use super::open_gate::{open_timeout, opening};
+use super::side_job::SideJob;
 use super::*;
+use crate::fast_thread;
+use std::panic::{catch_unwind, AssertUnwindSafe};
 
 /// Longer holes than this are not filled: the computer was asleep, or the input long gone.
 const MAX_FILL_SECS: u64 = 600;
@@ -177,7 +180,8 @@ pub fn open_capture(req: OpenRequest) -> Result<OpenedStream, String> {
     #[cfg(all(windows, feature = "asio"))]
     super::asio::prepare(&target_id);
 
-    std::thread::spawn(move || {
+    fast_thread::spawn("rr-capture", move || {
+        let _told = ToldIfItDies(Arc::clone(&health));
         let need = Need {
             rate: Some(desired_sample_rate),
             both: both_ways,
@@ -240,43 +244,39 @@ pub fn open_capture(req: OpenRequest) -> Result<OpenedStream, String> {
         let worker_dsp = Arc::clone(&live_dsp);
         let worker_health = Arc::clone(&health);
         let worker = opener.in_time(|| {
-            let worker = std::thread::spawn(move || {
-                crate::fast_thread::for_disk();
-                run_capture_worker(
-                    consumer,
-                    hole_rx,
-                    ch,
-                    sr,
-                    worker_dsp,
-                    WorkerSinks {
-                        take: None,
-                        ar_sink,
-                        bus_slot,
-                        health: worker_health,
-                        talkback,
-                        slate_gate: SlateGate::default(),
-                        behind: Duration::ZERO,
-                        filled: Filled::default(),
-                    },
-                    cmd_rx,
-                )
+            let sinks = WorkerSinks::new(ar_sink, bus_slot, worker_health, talkback);
+            let worker = Worker::new(consumer, hole_rx, (ch, sr), worker_dsp, sinks);
+            let started = fast_thread::spawn("rr-sound", move || {
+                fast_thread::for_disk();
+                run_capture_worker(worker, cmd_rx)
             });
-            in_use.store(true, Ordering::Release);
-            opener.answer(Ok((ch, sr, warning)));
-            worker
+            match started {
+                Ok(worker) => {
+                    in_use.store(true, Ordering::Release);
+                    opener.answer(Ok((ch, sr, warning)));
+                    Some(worker)
+                }
+                Err(e) => {
+                    opener.answer(Err(e));
+                    None
+                }
+            }
         });
-        // Too late: close it again.
-        let Some(worker) = worker else { return };
+        // Too late, or nobody to take the sound: close it again.
+        let Some(worker) = worker.flatten() else {
+            return;
+        };
         keep_alive(
             (stream, dev),
             (&target_id, need),
             (ch, sr),
             &health,
             (back_tx, back_rx),
+            &worker,
             &stop_rx,
         );
         let _ = worker.join();
-    });
+    })?;
 
     let (channels, sample_rate, warning) = waiting.wait(
         open_timeout(&input_id),
@@ -310,6 +310,47 @@ fn drain_ring(cons: &mut rtrb::Consumer<f32>, ch: usize, block: &mut Vec<f32>) -
     block.len() / ch
 }
 
+/// The jobs that hang on the worker beside the take, each with its own faults.
+#[derive(Default)]
+struct SideJobs {
+    talkback: SideJob,
+    tape: SideJob,
+    phones: SideJob,
+    ltc_fails: bool,
+    /// The worker itself had a fault, and with it went a piece of sound.
+    worker_fault: bool,
+    /// What the operator was told last.
+    told: [bool; 5],
+}
+
+impl SideJobs {
+    /// Tell what does not work now, if that has changed.
+    fn tell(&mut self, health: &CaptureHealth) {
+        let now = [
+            self.worker_fault,
+            self.talkback.is_failing(),
+            self.tape.is_failing(),
+            self.phones.is_failing(),
+            self.ltc_fails,
+        ];
+        if now == self.told {
+            return;
+        }
+        self.told = now;
+        let missing = [
+            "some sound was lost by a fault in the recorder itself",
+            "SLATE is not recorded",
+            "Always-Record gets no sound",
+            "headphones and outputs get no live sound",
+            "the LTC input is not read",
+        ];
+        let what: Vec<&str> = (now.iter().zip(missing))
+            .filter_map(|(on, what)| on.then_some(what))
+            .collect();
+        health.tell_side_fault((!what.is_empty()).then(|| what.join(", ")));
+    }
+}
+
 struct WorkerSinks {
     take: Option<TakeFeed>,
     ar_sink: RecordSinkSlot,
@@ -320,6 +361,64 @@ struct WorkerSinks {
     /// How long ago the first sample of what is being processed came in.
     behind: Duration,
     filled: Filled,
+    /// Silence is being put in for sound that is counted as lost already.
+    filling: bool,
+    jobs: SideJobs,
+    #[cfg(test)]
+    breaks: Arc<Faults>,
+}
+
+impl WorkerSinks {
+    fn new(
+        ar_sink: RecordSinkSlot,
+        bus_slot: BusMonitorSlot,
+        health: Arc<CaptureHealth>,
+        talkback: Arc<TalkbackInput>,
+    ) -> Self {
+        Self {
+            take: None,
+            ar_sink,
+            bus_slot,
+            health,
+            talkback,
+            slate_gate: SlateGate::default(),
+            behind: Duration::ZERO,
+            filled: Filled::default(),
+            filling: false,
+            jobs: SideJobs::default(),
+            #[cfg(test)]
+            breaks: Arc::default(),
+        }
+    }
+}
+
+/// Where tests put their faults, and see how often the worker has looked for work.
+#[cfg(test)]
+#[derive(Default)]
+struct Faults {
+    step: Mutex<&'static str>,
+    turns: AtomicU64,
+}
+
+#[cfg(test)]
+impl Faults {
+    fn at(&self, name: &str) {
+        let broken = *open_slot(&self.step);
+        assert!(broken != name, "{name}: fault on purpose");
+    }
+}
+
+/// The block without the talkback mic, whatever state the talkback is in.
+fn without_mic(block: &[f32], ch: usize, mic: Option<usize>) -> Vec<f32> {
+    let mut kept = block.to_vec();
+    if let Some(mic) = mic.filter(|m| *m < ch) {
+        for frame in kept.chunks_mut(ch) {
+            if let Some(s) = frame.get_mut(mic) {
+                *s = 0.0;
+            }
+        }
+    }
+    kept
 }
 
 /// Where silence stands in for lost sound: a take that begins with sound from before REC has to
@@ -352,130 +451,262 @@ impl WorkerSinks {
         }
         let block = vec![0.0; ch * 4096];
         let mut left = samples as usize - samples as usize % ch;
-        let bus = std::mem::take(&mut self.bus_slot);
-        // This sound is counted as lost already, also if the drives have no room for its silence.
-        let health = std::mem::take(&mut self.health);
+        self.filling = true;
         while left > 0 {
             let n = left.min(block.len());
             self.process(live_dsp, &block[..n], ch, sr);
             left -= n;
         }
-        self.bus_slot = bus;
-        self.health = health;
+        self.filling = false;
         self.filled
             .note(live_dsp.abs_frames(), samples / ch.max(1) as u64);
     }
 
+    /// The take comes first. Everything else has its faults to itself ([`SideJob`]).
     fn process(&mut self, live_dsp: &LiveDspTap, block: &[f32], ch: usize, sr: u32) {
         if block.is_empty() {
             return;
         }
-        if let Ok(g) = self.bus_slot.lock() {
-            if let Some(tx) = g.as_ref() {
-                if !tx.is_full() {
-                    let _ = tx.try_send((block.to_vec(), ch, sr));
+        let frames = (block.len() / ch) as u64;
+        #[cfg(test)]
+        let breaks = Arc::clone(&self.breaks);
+        // PRIVATE LINE must never be recorded (Q62): in all that is kept the talkback mic is
+        // silence. Only SLATE gets through, if a track is chosen for it. If that decision
+        // fails, nothing of the mic gets through.
+        let kept = self.jobs.talkback.run(frames, sr, || {
+            #[cfg(test)]
+            breaks.at("talkback");
+            (self.talkback)
+                .kept(block, ch, sr, self.behind, &mut self.slate_gate)
+                .into_owned()
+        });
+        let kept = Arc::new(kept.unwrap_or_else(|| {
+            self.slate_gate = SlateGate::default();
+            without_mic(block, ch, self.talkback.get())
+        }));
+        self.feed_take(&kept, ch);
+
+        let (start_abs, ltc_works) = live_dsp.push_block(&kept);
+        self.jobs.ltc_fails = !ltc_works;
+
+        let real = !self.filling;
+        let taped = self.jobs.tape.run(frames, sr, || {
+            let sink = open_slot(&self.ar_sink);
+            #[cfg(test)]
+            breaks.at("tape");
+            if let Some(tape) = sink.as_ref() {
+                // Never waits. What does not fit is told, and the writer sees the gap via
+                // `abs_frame` and starts a new segment with the correct TimeReference.
+                let fits = tape.send(ArChunk {
+                    abs_frame: start_abs,
+                    samples: Arc::clone(&kept),
+                });
+                if !fits && real {
+                    tape.lost(frames);
                 }
             }
+        });
+        if taped.is_none() && real {
+            if let Some(tape) = open_slot(&self.ar_sink).as_ref() {
+                tape.lost(frames);
+            }
         }
-        // PRIVATE LINE must never be recorded (Q62): from here on the talkback mic is silence.
-        // Only SLATE gets through, if a track is chosen for it.
-        let block = &*(self.talkback).kept(block, ch, sr, self.behind, &mut self.slate_gate);
-        let start_abs = live_dsp.abs_frames();
-        live_dsp.push_block(block);
-        if let Some(take) = self.take.as_mut() {
-            // Never waits for a drive, so a bad one cannot hold up timecode or headphones.
-            let fed = take.push(block.to_vec());
+        if real {
+            self.jobs.phones.run(frames, sr, || {
+                let slot = open_slot(&self.bus_slot);
+                #[cfg(test)]
+                breaks.at("phones");
+                if let Some(tx) = slot.as_ref().filter(|tx| !tx.is_full()) {
+                    let _ = tx.try_send((block.to_vec(), ch, sr));
+                }
+            });
+        }
+        self.jobs.tell(&self.health);
+    }
+
+    /// Never waits for a drive, so a bad one cannot hold up timecode or headphones.
+    fn feed_take(&mut self, kept: &Arc<Vec<f32>>, ch: usize) {
+        let Some(take) = self.take.as_mut() else {
+            return;
+        };
+        let fed = take.push(Arc::clone(kept));
+        if !self.filling {
             self.health
                 .dropped_samples
                 .fetch_add(fed.lost * ch as u64, Ordering::Relaxed);
-            if !fed.recording {
-                self.take = None;
-            }
         }
-        if let Ok(g) = self.ar_sink.lock() {
-            if let Some(tx) = g.as_ref() {
-                // Non-blocking: a full queue drops this block; the writer sees the gap via
-                // `abs_frame` and starts a new segment with the correct TimeReference.
-                let _ = tx.try_send(ArChunk {
-                    abs_frame: start_abs,
-                    samples: block.to_vec(),
-                });
-            }
+        if !fed.recording {
+            self.take = None;
         }
     }
 }
 
-fn run_capture_worker(
-    mut cons: rtrb::Consumer<f32>,
-    mut holes: rtrb::Consumer<Hole>,
+/// The thread between the driver's callback and everything that uses the sound.
+struct Worker {
+    cons: rtrb::Consumer<f32>,
+    holes: rtrb::Consumer<Hole>,
     ch: usize,
     sample_rate: u32,
     live_dsp: Arc<LiveDspTap>,
-    mut sinks: WorkerSinks,
-    cmd_rx: Receiver<WorkerCmd>,
-) {
-    let mut block: Vec<f32> = Vec::with_capacity(ch * 8192);
-    let mut done = 0u64;
-    let mut pump = |cons: &mut rtrb::Consumer<f32>, sinks: &mut WorkerSinks| {
-        let moved = drain_ring(cons, ch, &mut block);
-        let mut rest = &block[..];
-        sinks.behind = Duration::from_secs_f64((rest.len() / ch) as f64 / f64::from(sample_rate));
-        while let Some(h) = holes
-            .peek()
-            .ok()
-            .copied()
-            .filter(|h| h.at <= done + rest.len() as u64)
-        {
-            let (before, after) = rest.split_at((h.at - done) as usize);
-            sinks.process(&live_dsp, before, ch, sample_rate);
-            sinks.fill(&live_dsp, h.samples, ch, sample_rate);
-            done = h.at;
-            rest = after;
-            let _ = holes.pop();
+    sinks: WorkerSinks,
+    block: Vec<f32>,
+    /// Samples of `block` that are dealt with.
+    at: usize,
+    /// Samples dealt with since the stream began.
+    done: u64,
+    /// Where `live_dsp` stands when what is being worked on is done.
+    due_abs: u64,
+}
+
+impl Worker {
+    fn new(
+        cons: rtrb::Consumer<f32>,
+        holes: rtrb::Consumer<Hole>,
+        (ch, sample_rate): (usize, u32),
+        live_dsp: Arc<LiveDspTap>,
+        sinks: WorkerSinks,
+    ) -> Self {
+        Self {
+            cons,
+            holes,
+            ch,
+            sample_rate,
+            live_dsp,
+            sinks,
+            block: Vec::with_capacity(ch * 8192),
+            at: 0,
+            done: 0,
+            due_abs: 0,
         }
-        sinks.process(&live_dsp, rest, ch, sample_rate);
-        done += rest.len() as u64;
+    }
+
+    /// Hand on everything that has come in. Returns the frames of it.
+    fn pump(&mut self) -> usize {
+        let (ch, rate) = (self.ch, self.sample_rate);
+        if self.at >= self.block.len() {
+            drain_ring(&mut self.cons, ch, &mut self.block);
+            self.at = 0;
+        }
+        let moved = (self.block.len() - self.at) / ch;
+        self.sinks.behind = Duration::from_secs_f64(moved as f64 / f64::from(rate));
+        loop {
+            let rest = self.block.len() - self.at;
+            let end = self.done + rest as u64;
+            let hole = self.holes.peek().ok().copied().filter(|h| h.at <= end);
+            let n = hole.map_or(rest, |h| h.at.saturating_sub(self.done) as usize);
+            let part = self.at..self.at + n;
+            // Counted first: whatever goes wrong with a part, it is not tried again.
+            self.at += n;
+            self.done += n as u64;
+            self.due_abs = self.live_dsp.abs_frames() + (n / ch) as u64;
+            #[cfg(test)]
+            if n > 0 {
+                self.sinks.breaks.at("worker");
+            }
+            self.sinks
+                .process(&self.live_dsp, &self.block[part], ch, rate);
+            let Some(hole) = hole else { break };
+            let _ = self.holes.pop();
+            self.due_abs = self.live_dsp.abs_frames() + hole.samples / ch as u64;
+            self.sinks.fill(&self.live_dsp, hole.samples, ch, rate);
+        }
         moved
-    };
-    loop {
-        let moved = pump(&mut cons, &mut sinks);
+    }
+
+    /// One look at what has come in and what is asked for. `false` = the stream is over.
+    fn turn(&mut self, cmd_rx: &Receiver<WorkerCmd>) -> bool {
+        #[cfg(test)]
+        self.sinks.breaks.turns.fetch_add(1, Ordering::AcqRel);
+        let moved = self.pump();
         while let Ok(cmd) = cmd_rx.try_recv() {
             match cmd {
                 WorkerCmd::AttachRecord {
-                    mut feed,
-                    preroll_frames: wanted,
+                    feed,
+                    preroll_frames,
                     reply,
                 } => {
-                    let (pre, now_abs) = live_dsp.snapshot_last(wanted);
-                    let preroll_frames = (pre.len() / ch) as u64;
-                    let start_abs_frame = now_abs.saturating_sub(preroll_frames);
-                    for chunk in pre.chunks(ch * PREROLL_CHUNK_FRAMES) {
-                        feed.push(chunk.to_vec());
-                    }
-                    sinks.take = Some(feed);
-                    let _ = reply.send(RecordAttachInfo {
-                        preroll_frames,
-                        start_abs_frame,
-                        lost_frames: sinks.filled.since(start_abs_frame),
-                        now_abs_frame: now_abs,
-                        sample_rate,
-                        ltc_anchor: live_dsp.ltc_snapshot().anchor,
-                    });
+                    let _ = reply.send(self.attach(feed, preroll_frames));
                 }
                 WorkerCmd::DetachRecord { reply } => {
                     // Flush everything already captured into the take before detaching.
-                    pump(&mut cons, &mut sinks);
-                    sinks.take = None;
+                    self.pump();
+                    self.sinks.take = None;
                     let _ = reply.send(());
                 }
             }
         }
         if moved == 0 {
-            if cons.is_abandoned() && cons.slots() < ch {
-                break;
+            if self.cons.is_abandoned() && self.cons.slots() < self.ch {
+                return false;
             }
             std::thread::sleep(Duration::from_millis(2));
         }
+        true
+    }
+
+    fn attach(&mut self, mut feed: TakeFeed, wanted: u64) -> RecordAttachInfo {
+        let ch = self.ch;
+        let (pre, now_abs) = self.live_dsp.snapshot_last(wanted);
+        let preroll_frames = (pre.len() / ch) as u64;
+        let start_abs_frame = now_abs.saturating_sub(preroll_frames);
+        for chunk in pre.chunks(ch * PREROLL_CHUNK_FRAMES) {
+            feed.push(chunk.to_vec());
+        }
+        self.sinks.take = Some(feed);
+        self.sinks.jobs.worker_fault = false;
+        RecordAttachInfo {
+            preroll_frames,
+            start_abs_frame,
+            lost_frames: self.sinks.filled.since(start_abs_frame),
+            now_abs_frame: now_abs,
+            sample_rate: self.sample_rate,
+            ltc_anchor: self.live_dsp.ltc_snapshot().anchor,
+        }
+    }
+
+    /// Something nobody thought of went wrong. The part that was being worked on becomes silence
+    /// where it did not arrive, so that what follows still stands at its time.
+    fn after_fault(&mut self) {
+        let sinks = &mut self.sinks;
+        let real = !std::mem::take(&mut sinks.filling);
+        let missing = self.due_abs.saturating_sub(self.live_dsp.abs_frames());
+        self.due_abs = 0;
+        let quiet = vec![0.0; self.ch * 4096];
+        let mut left = missing as usize;
+        if real {
+            let samples = missing * self.ch as u64;
+            sinks
+                .health
+                .dropped_samples
+                .fetch_add(samples, Ordering::Relaxed);
+        }
+        while left > 0 {
+            let n = left.min(4096);
+            let part = Arc::new(quiet[..n * self.ch].to_vec());
+            // Without the count, which is done above.
+            sinks.filling = true;
+            sinks.feed_take(&part, self.ch);
+            sinks.filling = false;
+            self.live_dsp.push_block(&part);
+            left -= n;
+        }
+        sinks.filled.note(self.live_dsp.abs_frames(), missing);
+        sinks.jobs.worker_fault = true;
+        sinks.jobs.tell(&sinks.health);
+    }
+}
+
+fn run_capture_worker(mut worker: Worker, cmd_rx: Receiver<WorkerCmd>) {
+    loop {
+        // The thread must outlive any fault: without it there is no take, no timecode, nothing.
+        // A part that failed is never tried again.
+        let run = || while worker.turn(&cmd_rx) {};
+        if catch_unwind(AssertUnwindSafe(run)).is_ok() {
+            break;
+        }
+        worker.after_fault();
+        // Whatever it is, it must not keep a processor busy.
+        std::thread::sleep(Duration::from_millis(2));
     }
 }
 
@@ -495,16 +726,12 @@ mod tests {
     ) {
         worker_with(
             ch,
-            WorkerSinks {
-                take: None,
-                ar_sink: Arc::default(),
-                bus_slot: Arc::default(),
-                health: Arc::default(),
-                talkback: Arc::default(),
-                slate_gate: SlateGate::default(),
-                behind: Duration::ZERO,
-                filled: Filled::default(),
-            },
+            WorkerSinks::new(
+                Arc::default(),
+                Arc::default(),
+                Arc::default(),
+                Arc::default(),
+            ),
         )
     }
 
@@ -526,7 +753,7 @@ mod tests {
         let (cmd_tx, cmd_rx) = mpsc::channel();
         let d = Arc::clone(&dsp);
         let h = std::thread::spawn(move || {
-            run_capture_worker(cons, holes, ch, 48_000, d, sinks, cmd_rx)
+            run_capture_worker(Worker::new(cons, holes, (ch, 48_000), d, sinks), cmd_rx)
         });
         (prod, hole_tx, cmd_tx, dsp, h)
     }
@@ -685,7 +912,7 @@ mod tests {
     /// silence in the take, its pre-roll, Always-Record and the rehearsal buffer.
     #[test]
     fn the_talkback_mic_reaches_the_output_mixer_and_no_recording() {
-        let (ar_tx, ar_rx) = mpsc::sync_channel(64);
+        let (ar_tx, ar_rx) = TapeSink::into_memory(1 << 20);
         let (bus_tx, bus_rx) = crossbeam_channel::bounded(64);
         let talkback = Arc::new(TalkbackInput::default());
         talkback.set(Some(2));
@@ -694,16 +921,12 @@ mod tests {
         talkback.open(false, true);
         let (mut prod, _holes, cmd_tx, dsp, h) = worker_with(
             4,
-            WorkerSinks {
-                take: None,
-                ar_sink: Arc::new(Mutex::new(Some(ar_tx))),
-                bus_slot: Arc::new(Mutex::new(Some(bus_tx))),
-                health: Arc::default(),
+            WorkerSinks::new(
+                Arc::new(Mutex::new(Some(ar_tx))),
+                Arc::new(Mutex::new(Some(bus_tx))),
+                Arc::default(),
                 talkback,
-                slate_gate: SlateGate::default(),
-                behind: Duration::ZERO,
-                filled: Filled::default(),
-            },
+            ),
         );
         let frame = [0.1_f32, 0.2, 0.9, 0.4];
         let mut push = |frames: usize| {
@@ -731,7 +954,7 @@ mod tests {
             .expect("detach");
         reply_rx.recv().expect("detached");
 
-        let always: Vec<f32> = ar_rx.try_iter().flat_map(|c| c.samples).collect();
+        let always: Vec<f32> = ar_rx.try_iter().flat_map(|c| c.samples.to_vec()).collect();
         let (rehearsal, _, _) = dsp.snapshot_last_secs(60);
         for (what, kept) in [
             ("take with pre-roll", take.samples(4)),
@@ -795,3 +1018,7 @@ mod tests {
         let _ = h.join();
     }
 }
+
+#[cfg(test)]
+#[path = "capture_fault_tests.rs"]
+mod fault_tests;
