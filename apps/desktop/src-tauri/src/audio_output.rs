@@ -9,7 +9,7 @@
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError, Sender, TryRecvError};
-use std::sync::{Arc, Mutex, TryLockError};
+use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
 use std::time::{Duration, Instant};
 
 use tauri::State;
@@ -25,12 +25,17 @@ use crate::bus_matrix::{
 };
 use crate::commands::SharedEngine;
 use crate::engine_bridge::DesktopEngine;
+use crate::play_mix::PlayMix;
+use crate::play_out::PlayTo;
 
 /// Live input blocks for the bus mixer: `(interleaved samples, channels, sample rate)`.
 pub type LiveBusRx = crossbeam_channel::Receiver<(Vec<f32>, usize, u32)>;
 
 pub struct LiveAudioOutput {
     pub mixer: Arc<Mutex<OutputBusMixer>>,
+    /// Takes and songs that are played together with the buses.
+    pub(crate) play: Arc<Mutex<PlayMix>>,
+    pub(crate) play_to: PlayTo,
     live_rx: Option<LiveBusRx>,
     stop_tx: Option<Sender<()>>,
     /// Counts openings and closings, so a slow opening cannot undo a newer choice.
@@ -50,6 +55,7 @@ struct Pulse {
 /// Render state owned by the output callback.
 struct RtRender {
     mixer: Arc<Mutex<OutputBusMixer>>,
+    play: Arc<Mutex<PlayMix>>,
     rx: Option<LiveBusRx>,
     channels: usize,
     sample_rate: u32,
@@ -57,10 +63,7 @@ struct RtRender {
 
 /// Meters, settings and the timecode clock each hold the mixer for a few microseconds. Wait
 /// for them: a silent block instead would tear a hole in LTC OUT and click in the headphones.
-fn wait_for_mixer(
-    mixer: &Mutex<OutputBusMixer>,
-    patience: Duration,
-) -> Option<std::sync::MutexGuard<'_, OutputBusMixer>> {
+fn wait_for<T>(mixer: &Mutex<T>, patience: Duration) -> Option<MutexGuard<'_, T>> {
     let started = Instant::now();
     for tries in 0_u32.. {
         match mixer.try_lock() {
@@ -80,7 +83,7 @@ fn wait_for_mixer(
 impl RtRender {
     fn render_f32(&mut self, dst: &mut [f32], latency: Duration) {
         let block = dst.len() as f64 / (self.channels * self.sample_rate.max(1) as usize) as f64;
-        if let Some(mut g) = wait_for_mixer(&self.mixer, Duration::from_secs_f64(block / 2.0)) {
+        if let Some(mut g) = wait_for(&self.mixer, Duration::from_secs_f64(block / 2.0)) {
             if let Some(ref rx) = self.rx {
                 for (chunk, in_ch, in_sr) in rx.try_iter() {
                     g.push_live_input_at(&chunk, in_ch, in_sr);
@@ -90,6 +93,9 @@ impl RtRender {
             g.render_live_block(dst, self.channels, self.sample_rate);
         } else {
             dst.fill(0.0);
+        }
+        if let Some(mut p) = wait_for(&self.play, Duration::from_secs_f64(block / 8.0)) {
+            p.add_to(dst, self.channels, self.sample_rate);
         }
     }
 }
@@ -124,7 +130,7 @@ fn open_output(
     wanted: Option<&str>,
     known: Option<OpenDevice>,
     session_rate: u32,
-    mixer: &Arc<Mutex<OutputBusMixer>>,
+    (mixer, play): (&Arc<Mutex<OutputBusMixer>>, &Arc<Mutex<PlayMix>>),
     rx: &Option<LiveBusRx>,
     pulse: &Arc<Pulse>,
 ) -> Result<Opened, String> {
@@ -148,6 +154,7 @@ fn open_output(
     }
     let mut rt = RtRender {
         mixer: Arc::clone(mixer),
+        play: Arc::clone(play),
         rx: rx.clone(),
         channels,
         sample_rate,
@@ -196,6 +203,7 @@ struct OutputJob {
     wanted: Option<String>,
     session_rate: u32,
     mixer: Arc<Mutex<OutputBusMixer>>,
+    play: Arc<Mutex<PlayMix>>,
     rx: Option<LiveBusRx>,
     turn: u64,
 }
@@ -207,6 +215,7 @@ impl OutputJob {
             wanted,
             session_rate,
             mixer,
+            play,
             rx,
             ..
         } = self;
@@ -216,14 +225,16 @@ impl OutputJob {
         let limit = open_timeout(wanted.as_deref().unwrap_or_default());
         std::thread::spawn(move || {
             let pulse = Arc::new(Pulse::default());
-            let first =
-                match open_output(wanted.as_deref(), None, session_rate, &mixer, &rx, &pulse) {
-                    Ok(o) => o,
-                    Err(e) => {
-                        let _ = ready_tx.send(Err(e));
-                        return;
-                    }
-                };
+            let into = (&mixer, &play);
+            let wanted = wanted.as_deref();
+            let first = match open_output(wanted, None, session_rate, into, &rx, &pulse) {
+                Ok(o) => o,
+                Err(e) => {
+                    let _ = ready_tx.send(Err(e));
+                    return;
+                }
+            };
+            let mut shape = (first.channels, first.sample_rate);
             let name = first.name.clone();
             if ready_tx
                 .send(Ok((name.clone(), first.channels, first.sample_rate)))
@@ -251,10 +262,16 @@ impl OutputJob {
                     .filter(|d| look == Look::Stopped && !d.is_asio())
                     .map_or_else(|| known.find(), Ok);
                 let again = again.and_then(|d| {
-                    open_output(Some(&known.id), Some(d), session_rate, &mixer, &rx, &pulse)
+                    open_output(Some(&known.id), Some(d), session_rate, into, &rx, &pulse)
                 });
                 let msg = match again {
                     Ok(o) => {
+                        if shape != (o.channels, o.sample_rate) {
+                            shape = (o.channels, o.sample_rate);
+                            if let Ok(mut p) = play.lock() {
+                                p.end_streams();
+                            }
+                        }
                         let ltc_only = mixer.lock().is_ok_and(|g| g.state.ltc_only);
                         let msg = live_message(ltc_only, &o.name, o.channels, o.sample_rate);
                         open = Some(o);
@@ -302,6 +319,8 @@ impl LiveAudioOutput {
     pub fn new(track_count: usize) -> Self {
         Self {
             mixer: Arc::new(Mutex::new(OutputBusMixer::new(track_count))),
+            play: Arc::default(),
+            play_to: PlayTo::default(),
             live_rx: None,
             stop_tx: None,
             turn: 0,
@@ -334,6 +353,9 @@ impl LiveAudioOutput {
             let _ = tx.send(());
         }
         self.turn += 1;
+        if let Ok(mut p) = self.play.lock() {
+            p.clear();
+        }
         self.with_state(|g| {
             g.state.enabled = false;
             g.state.ltc_only = false;
@@ -376,6 +398,7 @@ impl LiveAudioOutput {
             wanted: device_id.map(|id| id.strip_prefix("out:").unwrap_or(id).to_owned()),
             session_rate,
             mixer: Arc::clone(&self.mixer),
+            play: Arc::clone(&self.play),
             rx: self.live_rx.clone(),
             turn: self.turn,
         }
@@ -608,6 +631,7 @@ mod tests {
         }
         let mut rt = RtRender {
             mixer: Arc::clone(&mixer),
+            play: Arc::default(),
             rx: None,
             channels: 8,
             sample_rate: 48_000,

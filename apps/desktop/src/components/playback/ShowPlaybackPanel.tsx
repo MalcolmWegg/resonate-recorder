@@ -10,6 +10,7 @@ import { CueMarkerBar } from './CueMarkerBar';
 import { forgetSong } from '../../ipc/songFiles';
 import { RemoveButton } from './RemoveButton';
 import { SamplePadGrid } from './SamplePadGrid';
+import { WhereItPlays } from './WhereItPlays';
 import { SongStateText } from './SongStateText';
 
 /** Screen 3: Show/Cue Playback (real decoded cues, tempo, Thumper/Click, pads, A-B loop). */
@@ -159,7 +160,7 @@ export function ShowPlaybackPanel() {
             className={`hw-key min-h-[42px] px-2.5 text-[11px] font-mono ${
               countInEarwig ? 'border-status-ok text-status-ok' : 'text-text-muted'
             }`}
-            title="Clicks on the computer's default output, together with the cue. It does not go to an IFB"
+            title="Clicks with the cue. Where it is heard: Settings, Audio Engine, PLAYBACK OUTPUTS"
           >
             CLICK 1
           </button>
@@ -278,12 +279,7 @@ export function ShowPlaybackPanel() {
 
         <div className="flex flex-col gap-2">
           <SamplePadGrid />
-          <div className="bg-bg-panel border border-border-hard p-2 flex flex-wrap items-center justify-between gap-2 font-mono text-[10px] text-text-secondary">
-            <span className="font-bold text-status-warn uppercase">
-              CUE, PADS, CLICK AND THUMPER ALL PLAY ON THE COMPUTER&apos;S DEFAULT OUTPUT
-            </span>
-            <span>NOT ON HW OUT, IFB OR LTC OUT</span>
-          </div>
+          <WhereItPlays />
         </div>
       </div>
     </section>

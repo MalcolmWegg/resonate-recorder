@@ -3,9 +3,23 @@
  * (Q16/Q101 50 Hz accented Beat-1 Thumper, Earwig Click, and Q100/Q103 Sample Pads).
  */
 
+import { beatOnCart, forgetOnCart, give, playOnCart, playsOnCart, stopOnCart } from './cartSound';
+import { songsOnCart } from '../stores/playToStore';
+
 let sharedCtx: AudioContext | null = null;
 const padObjectUrls = new Map<number, string>();
 const padAudioEls = new Map<number, HTMLAudioElement>();
+const padFiles = new Map<number, Blob>();
+
+const padName = (padId: number) => `pad-${padId}`;
+
+function handOverPad(padId: number, file: Blob): Promise<number> {
+  return give(padName(padId), file, async () => {
+    const ctx = getAudioContext();
+    if (!ctx) throw new Error('this window cannot unpack it');
+    return ctx.decodeAudioData(await file.arrayBuffer());
+  });
+}
 
 export function getAudioContext(): AudioContext | null {
   if (typeof window === 'undefined') return null;
@@ -24,6 +38,7 @@ export function getAudioContext(): AudioContext | null {
 
 /** Fire a 50 Hz (configurable 30-70 Hz) sine burst; Beat 1 is accented. */
 export function playThumperPulse(hz: number, isBeatOne: boolean): void {
+  if (songsOnCart()) return beatOnCart(hz, isBeatOne);
   try {
     const ctx = getAudioContext();
     if (!ctx) return;
@@ -47,6 +62,7 @@ export function playThumperPulse(hz: number, isBeatOne: boolean): void {
 
 /** Fire a crisp Earwig/PA metronome click; Beat 1 is higher-pitched. */
 export function playClickPulse(isBeatOne: boolean): void {
+  if (songsOnCart()) return beatOnCart(null, isBeatOne);
   try {
     const ctx = getAudioContext();
     if (!ctx) return;
@@ -73,6 +89,8 @@ export function registerSamplePadFile(padId: number, file: Blob): void {
   if (prev) URL.revokeObjectURL(prev);
   const url = URL.createObjectURL(file);
   padObjectUrls.set(padId, url);
+  padFiles.set(padId, file);
+  if (songsOnCart()) void handOverPad(padId, file).catch(() => undefined);
 }
 
 /** The pad is empty again. */
@@ -82,6 +100,8 @@ export function forgetSamplePad(padId: number): void {
   const url = padObjectUrls.get(padId);
   if (url) URL.revokeObjectURL(url);
   padObjectUrls.delete(padId);
+  padFiles.delete(padId);
+  forgetOnCart(padName(padId));
 }
 
 /** True when a real audio file has been loaded onto this pad. */
@@ -94,6 +114,17 @@ export function padHasAudio(padId: number): boolean {
  * sound (no placeholder beep). `onEnded` fires when a one-shot finishes on its own.
  */
 export function triggerSamplePadAudio(padId: number, loop: boolean, onEnded?: () => void): boolean {
+  if (playsOnCart(padName(padId))) {
+    stopOnCart(padName(padId));
+    return false;
+  }
+  const file = padFiles.get(padId);
+  if (songsOnCart() && file) {
+    const all = loop ? { a: 0, b: Infinity } : null;
+    const secs = handOverPad(padId, file);
+    playOnCart(padName(padId), secs, { loop: all, onEnded });
+    return true;
+  }
   try {
     const existing = padAudioEls.get(padId);
     if (existing && !existing.paused) {
@@ -116,6 +147,7 @@ export function triggerSamplePadAudio(padId: number, loop: boolean, onEnded?: ()
 
 /** Stop every pad (PANIC / STOP ALL). */
 export function stopAllSamplePads(): void {
+  for (const padId of padFiles.keys()) stopOnCart(padName(padId));
   for (const audio of padAudioEls.values()) {
     audio.pause();
     audio.currentTime = 0;

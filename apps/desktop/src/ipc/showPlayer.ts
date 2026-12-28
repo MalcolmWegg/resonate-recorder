@@ -3,7 +3,9 @@
  * tempo, and plays them through Web Audio with varispeed and A-B looping. Nothing here is
  * synthesized — a cue without decoded audio cannot play and has no waveform.
  */
+import { forgetOnCart, give, placeOnCart, playOnCart, stopOnCart } from './cartSound';
 import { getAudioContext } from './playbackAudioEngine';
+import { songsOnCart } from '../stores/playToStore';
 
 export const PEAK_BINS = 160;
 const BPM_MIN = 60;
@@ -31,6 +33,16 @@ interface Voice {
   loop: { a: number; b: number } | null;
 }
 let voice: Voice | null = null;
+/** The cue that plays on the cart's outputs. */
+let onCart: string | null = null;
+
+const nameOf = (cueId: string) => `cue-${encodeURIComponent(cueId)}`;
+const handOver = (cueId: string, buf: AudioBuffer) => give(nameOf(cueId), buf, () => buf);
+
+/** Songs go to the cart's outputs from now on: have them ready there before PLAY is pressed. */
+export function handOverCues(): void {
+  if (songsOnCart()) buffers.forEach((b, id) => void handOver(id, b).catch(() => undefined));
+}
 
 export function computePeaks(buf: AudioBuffer, bins = PEAK_BINS): number[] {
   const len = buf.length;
@@ -113,6 +125,7 @@ export async function loadCueFile(cueId: string, file: Blob): Promise<DecodedCue
   buffers.set(cueId, buf);
   const bpm = estimateTempo(mixToMono(buf), buf.sampleRate);
   detected.set(cueId, bpm);
+  if (songsOnCart()) void handOver(cueId, buf).catch(() => undefined);
   return { durationSec: buf.duration, peaks: computePeaks(buf), bpm };
 }
 
@@ -142,15 +155,17 @@ export function makeRoom(maxBytes: number, inUse: string[], canReload: (cueId: s
   let total = [...buffers.values()].reduce((sum, b) => sum + bytesOf(b), 0);
   for (const [id, b] of [...buffers]) {
     if (total <= maxBytes) return;
-    if (inUse.includes(id) || voice?.cueId === id || !canReload(id)) continue;
+    if (inUse.includes(id) || voice?.cueId === id || onCart === id || !canReload(id)) continue;
     buffers.delete(id);
+    forgetOnCart(nameOf(id));
     total -= bytesOf(b);
   }
 }
 
 export function forgetCue(cueId: string): void {
-  if (voice?.cueId === cueId) stopCue();
+  if (voice?.cueId === cueId || onCart === cueId) stopCue();
   buffers.delete(cueId);
+  forgetOnCart(nameOf(cueId));
   detected.delete(cueId);
 }
 
@@ -161,14 +176,20 @@ export function playCue(
   loop: { a: number; b: number } | null,
 ): boolean {
   stopCue();
-  const ctx = getAudioContext();
   const buf = buffers.get(cueId);
-  if (!ctx || !buf) return false;
+  if (!buf) return false;
+  const rate = Math.max(0.25, Math.min(2, ratePct / 100));
+  const validLoop = loop && loop.b > loop.a ? loop : null;
+  if (songsOnCart()) {
+    onCart = cueId;
+    playOnCart(nameOf(cueId), handOver(cueId, buf), { from: fromSec, rate, loop: validLoop });
+    return true;
+  }
+  const ctx = getAudioContext();
+  if (!ctx) return false;
   const source = ctx.createBufferSource();
   source.buffer = buf;
-  const rate = Math.max(0.25, Math.min(2, ratePct / 100));
   source.playbackRate.value = rate;
-  const validLoop = loop && loop.b > loop.a ? loop : null;
   if (validLoop) {
     source.loop = true;
     source.loopStart = validLoop.a;
@@ -187,6 +208,8 @@ export function playCue(
 }
 
 export function stopCue(): void {
+  if (onCart !== null) stopOnCart(nameOf(onCart));
+  onCart = null;
   const v = voice;
   voice = null;
   if (!v) return;
@@ -200,6 +223,7 @@ export function stopCue(): void {
 
 /** Live playhead position in cue seconds, or null when nothing is playing. */
 export function cuePositionSec(): number | null {
+  if (onCart !== null) return placeOnCart(nameOf(onCart));
   const ctx = getAudioContext();
   if (!voice || !ctx) return null;
   const pos = voice.startPosSec + (ctx.currentTime - voice.startCtxTime) * voice.rate;

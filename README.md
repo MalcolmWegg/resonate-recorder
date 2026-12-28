@@ -64,7 +64,7 @@
 
 - Play songs with nine cue points, A-B loop, varispeed and automatic tempo. Songs and sample pads are there again after a restart.
 - 50 Hz thumper, click and eight sample pads.
-- Playback comes out of the computer's default output. It can't be sent to the cart's own outputs yet.
+- Takes and songs can go out of the cart's own outputs into your console: the mix on two outputs, or each mic on its own.
 
 ## Fits your cart
 

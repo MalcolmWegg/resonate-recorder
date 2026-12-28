@@ -53,6 +53,7 @@ impl Core {
                 g.restore_cart(cart);
             }
             g.restore_tc(settings.tc.clone());
+            g.audio_out.play_to = settings.play_to.clone();
             // Starts as soon as the interface is open (`reconfigure_always_record`).
             if let Some(tape) = &settings.always_record {
                 g.always_record.config = tape.clone();
@@ -87,6 +88,7 @@ impl Core {
             .manage(live_follow::LiveFollowState::default())
             .manage(SharedCompanionInfo(Arc::clone(&self.companion)))
             .manage(SharedBridges(self.bridges.clone()))
+            .manage(crate::play_out::Sounds::default())
     }
 
     /// Start the sound and everything that watches, once `screen` is there to be told.
@@ -283,6 +285,15 @@ pub fn commands<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send +
         crate::songs::keep_song,
         crate::songs::load_song,
         crate::songs::forget_song,
+        crate::play_out::get_play_to,
+        crate::play_out::set_play_to,
+        crate::play_out::load_sound,
+        crate::play_out::forget_sound,
+        crate::play_out::forget_all_sounds,
+        crate::play_out::play_sound,
+        crate::play_out::stop_sound,
+        crate::play_out::playing_sounds,
+        crate::play_out::play_beat,
     ]
 }
 

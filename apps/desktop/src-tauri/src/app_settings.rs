@@ -47,6 +47,8 @@ pub struct AppSettings {
     pub strict_nda: bool,
     /// OSC, MIDI controller, footswitches (`bridges`). All off until turned on.
     pub bridges: crate::bridges::BridgeSettings,
+    /// Where takes, songs, click and thumper are played.
+    pub play_to: crate::play_out::PlayTo,
 }
 
 fn read(path: &Path) -> Option<AppSettings> {
@@ -214,6 +216,11 @@ mod tests {
             separate_recorder: true,
             strict_nda: true,
             bridges: crate::bridges::BridgeSettings::default(),
+            play_to: crate::play_out::PlayTo {
+                songs: true,
+                songs_pair: 9,
+                ..Default::default()
+            },
         };
         assert!(save_to(&path, &s).is_ok());
         assert_eq!(load_from(&path), s);

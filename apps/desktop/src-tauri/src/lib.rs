@@ -34,6 +34,8 @@ pub mod monitor_bus;
 pub mod monitor_commands;
 pub mod output_resume;
 pub mod persistence_bridge;
+mod play_mix;
+pub mod play_out;
 pub mod playback_bridge;
 mod power_watch;
 pub mod recorder_bridge;

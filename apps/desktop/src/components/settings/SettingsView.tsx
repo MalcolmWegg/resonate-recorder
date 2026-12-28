@@ -3,6 +3,7 @@ import type { UiScale } from '../../ipc/types';
 import { useLayoutStore } from '../../stores/layoutStore';
 import { useRuntimeStore } from '../../stores/runtimeStore';
 import { AudioEngineTab } from './AudioEngineTab';
+import { PlaybackOutputsCard } from './PlaybackOutputsCard';
 import { BridgesCard } from './BridgesCard';
 import { CompanionControlCard } from './CompanionControlCard';
 import { AlwaysRecordCard } from './AlwaysRecordCard';
@@ -59,7 +60,12 @@ export function SettingsView() {
       </aside>
 
       <div className="p-3 overflow-y-auto flex flex-col gap-3">
-        {tab === 'audio' && <AudioEngineTab />}
+        {tab === 'audio' && (
+          <>
+            <AudioEngineTab />
+            <PlaybackOutputsCard />
+          </>
+        )}
 
         {tab === 'drives' && (<div className="flex flex-col gap-3"><StorageTab /><AlwaysRecordCard /></div>)}
 

@@ -9,8 +9,10 @@ import { useDiagnosticsStore } from '../stores/diagnosticsStore';
 import { useTransportStore } from '../stores/transportStore';
 import { reportBackendError } from './backendSync';
 import { isTauriRuntime } from './daemonClient';
+import { startAfresh } from './cartSound';
+import { usePlayToStore } from '../stores/playToStore';
 import { registerSamplePadFile } from './playbackAudioEngine';
-import { cueHasAudio, forgetCue, loadCueFile, makeRoom } from './showPlayer';
+import { cueHasAudio, forgetCue, handOverCues, loadCueFile, makeRoom } from './showPlayer';
 import type { ShowCueItem } from './types';
 
 const LIST = 'resonate.songs.v1';
@@ -203,6 +205,8 @@ async function restore(): Promise<void> {
 /** Main window: bring the songs back, and keep the list as it changes. */
 export function startSongs(): () => void {
   if (!isTauriRuntime() || !isMain()) return () => undefined;
+  void startAfresh();
+  void usePlayToStore.getState().look().then(handOverCues);
   if (useDiagnosticsStore.getState().showCues.length === 0) void restore();
   let last = JSON.stringify(list());
   return useDiagnosticsStore.subscribe((s, prev) => {

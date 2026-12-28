@@ -1,6 +1,8 @@
 //! Real `cpal` audio output playback for recorded BWF `.WAV` takes and 1 kHz reference tone.
 
 use std::collections::VecDeque;
+use std::fs::File;
+use std::io::BufReader;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
@@ -10,7 +12,11 @@ use std::time::Duration;
 use crate::audio_io::{
     find_device, open_out_stream, open_timeout, Need, OpenDevice, Stream, NONE_DEVICE_ID,
 };
+use crate::bus_matrix_types::OutputMatrixStateDto;
 use crate::engine_bridge::DesktopEngine;
+use crate::play_mix::PlayMix;
+use crate::play_out::{ways_of_take, PlayTo, TakeWays, TakesTo};
+use crate::types::TrackDto;
 use cpal::traits::HostTrait;
 use rr_bwf::{BwfReader, TrackFunction};
 use serde::{Deserialize, Serialize};
@@ -18,6 +24,10 @@ use serde::{Deserialize, Serialize};
 const TONE_FREQ_HZ: f64 = 1000.0;
 const TONE_AMPLITUDE: f32 = 0.1; // -20 dBFS
 const READ_BLOCK_FRAMES: usize = 2048;
+/// Its name among what plays on the cart's outputs.
+const TAKE: &str = "take";
+/// By then a take that was stopped is silent.
+const FADED: Duration = Duration::from_millis(100);
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -137,9 +147,133 @@ pub fn play_take(
     solo_track: Option<usize>,
 ) -> Result<PlaybackStatusDto, String> {
     let lock = || shared.lock().map_err(|_| "engine lock poisoned".to_owned());
-    let (turn, output) = lock()?.prepare_playback()?;
-    let take = start_take(file_path, offset_secs, &output, solo_track)?;
+    let (turn, output, cart) = {
+        let mut g = lock()?;
+        let (turn, output) = g.prepare_playback()?;
+        let cart = CartOutputs {
+            out: g.audio_out.snapshot(),
+            to: g.audio_out.play_to.clone(),
+            tracks: g.state.tracks.clone(),
+            mix: Arc::clone(&g.audio_out.play),
+        };
+        (turn, output, cart)
+    };
+    let take = match cart.start_take(file_path, offset_secs, solo_track)? {
+        Some(take) => take,
+        None => start_take(file_path, offset_secs, &output, solo_track)?,
+    };
     Ok(lock()?.playback.install(turn, take))
+}
+
+/// The outputs of the cart as they are when PLAY is pressed.
+struct CartOutputs {
+    out: OutputMatrixStateDto,
+    to: PlayTo,
+    tracks: Vec<TrackDto>,
+    mix: Arc<Mutex<PlayMix>>,
+}
+
+impl CartOutputs {
+    /// Play the take together with the buses of HW OUT. `None` = it goes to the headphones.
+    fn start_take(
+        &self,
+        file_path: &str,
+        offset_secs: f64,
+        solo: Option<usize>,
+    ) -> Result<Option<StartedTake>, String> {
+        if self.to.takes == TakesTo::Headphones {
+            return Ok(None);
+        }
+        let mut reader = open_take(file_path)?;
+        let meta = reader.metadata();
+        let file = (usize::from(meta.format.channels), meta.ixml.as_ref());
+        let Some(ways) = ways_of_take(&self.to, &self.out, &self.tracks, file, solo)? else {
+            return Ok(None);
+        };
+        let duration_secs = meta.duration_secs();
+        let offset_secs = offset_secs.clamp(0.0, duration_secs.max(0.0));
+        let src_sr = meta.format.sample_rate.max(8_000);
+        let src_ch = usize::from(meta.format.channels);
+        let out_ch = usize::from(self.out.output_channels);
+        let out_sr = self.out.sample_rate.max(8_000);
+        reader
+            .seek_frame((offset_secs * f64::from(src_sr)) as u64)
+            .map_err(|e| format!("this take cannot be played from here: {e}"))?;
+        let label = ways.label.clone();
+        let (pcm_tx, pcm_rx) = mpsc::sync_channel::<Vec<f32>>(16);
+        std::thread::spawn(move || {
+            crate::fast_thread::for_disk();
+            let mut raw = Vec::<f32>::new();
+            loop {
+                raw.clear();
+                match reader.read_frames_f32(READ_BLOCK_FRAMES, &mut raw) {
+                    Ok(n) if n > 0 => {}
+                    _ => break,
+                }
+                let spread = spread(&raw, src_ch, &ways, out_ch);
+                // Nobody listens any more after STOP.
+                if pcm_tx
+                    .send(resample(spread, out_ch, src_sr, out_sr))
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        });
+        let (stop_tx, stop_rx) = mpsc::channel::<()>();
+        let ended = Arc::new(AtomicBool::new(false));
+        let mix = Arc::clone(&self.mix);
+        let lost = || "playback has stopped".to_owned();
+        mix.lock()
+            .map_err(|_| lost())?
+            .stream(TAKE, pcm_rx, Arc::clone(&ended));
+        std::thread::spawn(move || {
+            play_until_stopped(&stop_rx, &ended);
+            if ended.load(Ordering::Relaxed) {
+                return;
+            }
+            if let Ok(mut m) = mix.lock() {
+                m.stop_stream(&ended);
+            }
+            // Or the file would stay open, and its drive could not be ejected.
+            std::thread::sleep(FADED);
+            if let Ok(mut m) = mix.lock() {
+                m.drop_stream(&ended);
+            }
+        });
+        Ok(Some(StartedTake {
+            status: PlaybackStatusDto {
+                playing: true,
+                file_path: Some(file_path.to_owned()),
+                offset_secs,
+                duration_secs,
+                message: format!("Playing on {label}"),
+            },
+            stop_tx,
+        }))
+    }
+}
+
+fn open_take(file_path: &str) -> Result<BwfReader<BufReader<File>>, String> {
+    let path = Path::new(file_path);
+    if !path.exists() {
+        return Err(format!("Take WAV file not found on disk: {file_path}"));
+    }
+    BwfReader::open(path).map_err(|e| format!("Failed to open WAV: {e}"))
+}
+
+/// The channels of a take on the outputs they go to.
+fn spread(src: &[f32], src_ch: usize, take: &TakeWays, out_ch: usize) -> Vec<f32> {
+    let mut out = vec![0.0; src.len() / src_ch.max(1) * out_ch];
+    let frames = src.chunks_exact(src_ch.max(1));
+    for (from, to) in frames.zip(out.chunks_exact_mut(out_ch.max(1))) {
+        for (channel, output) in &take.ways {
+            if let (Some(s), Some(o)) = (from.get(*channel), to.get_mut(*output)) {
+                *o += s * take.gain;
+            }
+        }
+    }
+    out
 }
 
 /// Stream and play a real recorded BWF `.WAV` file from `offset_secs` through `cpal`.
@@ -149,14 +283,8 @@ fn start_take(
     output_device_id: &str,
     solo_track: Option<usize>,
 ) -> Result<StartedTake, String> {
-    let path = Path::new(file_path);
-    if !path.exists() {
-        return Err(format!("Take WAV file not found on disk: {file_path}"));
-    }
-    let probe = BwfReader::open(path).map_err(|e| format!("Failed to open WAV: {e}"))?;
-    let duration_secs = probe.metadata().duration_secs();
+    let duration_secs = open_take(file_path)?.metadata().duration_secs();
     let clamped_offset = offset_secs.clamp(0.0, duration_secs.max(0.0));
-    drop(probe);
 
     let (path_owned, target_dev) = (file_path.to_owned(), output_device_id.to_owned());
     let (ready_tx, ready_rx) = mpsc::channel::<Result<String, String>>();
@@ -404,6 +532,12 @@ fn mix_and_resample(
         mixed.resize(at + out_ch, 0.0);
         to_phones(&mut mixed[at..], l.clamp(-1.0, 1.0), r.clamp(-1.0, 1.0));
     }
+    resample(mixed, out_ch, src_sr, out_sr)
+}
+
+/// Frames for `out_ch` outputs, from the rate of the take to that of the outputs.
+fn resample(mixed: Vec<f32>, out_ch: usize, src_sr: u32, out_sr: u32) -> Vec<f32> {
+    let in_frames = mixed.len() / out_ch.max(1);
     if src_sr == out_sr || in_frames < 2 {
         return mixed;
     }
@@ -484,6 +618,105 @@ mod tests {
         let (tx, rx) = mpsc::channel();
         assert!(p.install(turn, started(tx)).playing);
         assert_eq!(rx.try_recv(), Err(mpsc::TryRecvError::Empty));
+    }
+
+    /// A take of one second at 24 kHz: 0.25 on the first channel, 0.5 on the second.
+    fn a_file(name: &str) -> std::path::PathBuf {
+        use rr_bwf::{BwfWriter, SampleFormat, TrackInfo, WavFormat, WriterConfig};
+        let path = std::env::temp_dir().join(format!("{name}-{}.wav", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let format = WavFormat::new(2, 24_000, SampleFormat::Pcm24).expect("format");
+        let track = |n: u16| TrackInfo {
+            channel_index: n,
+            interleave_index: n,
+            name: format!("Mic {n}"),
+            function: TrackFunction::Iso,
+        };
+        let ixml = rr_bwf::IxmlMetadata {
+            tracks: vec![track(1), track(2)],
+            ..Default::default()
+        };
+        let cfg = WriterConfig::new(format, rr_bwf::BextChunk::default(), ixml);
+        let mut w = BwfWriter::create(&path, cfg).expect("create");
+        w.write_interleaved_f32(&[0.25, 0.5].repeat(24_000))
+            .expect("write");
+        w.finalize().expect("finish");
+        path
+    }
+
+    #[test]
+    fn a_take_goes_out_with_each_track_on_its_own_output_until_stop() {
+        let shared = Mutex::new(DesktopEngine::with_folders(None, None));
+        let mix = {
+            let mut g = shared.lock().expect("engine");
+            g.audio_out.play_to = PlayTo {
+                takes: TakesTo::Tracks,
+                first_track: 9,
+                ..PlayTo::default()
+            };
+            for (at, input) in [(0, 0), (1, 2)] {
+                g.state.tracks[at].role = "ISO".into();
+                g.state.tracks[at].input_source = Some(input);
+            }
+            Arc::clone(&g.audio_out.play)
+        };
+        let path = a_file("rr-to-console");
+        let file = path.to_string_lossy();
+        let why = play_take(&shared, &file, 0.0, None).expect_err("HW OUT is off");
+        assert!(why.contains("HW OUT is off"), "{why}");
+        {
+            let g = shared.lock().expect("engine");
+            let mut m = g.audio_out.mixer.lock().expect("mixer");
+            m.state.enabled = true;
+            (m.state.output_channels, m.state.sample_rate) = (12, 48_000);
+        }
+        let status = play_take(&shared, &file, 0.5, None).expect("plays");
+        assert_eq!(
+            status.message,
+            "Playing on 2 tracks, each on its own output"
+        );
+        let block = || {
+            std::thread::sleep(Duration::from_millis(5));
+            let mut out = vec![0.0_f32; 12 * 480];
+            mix.lock().expect("mix").add_to(&mut out, 12, 48_000);
+            out
+        };
+        let (mut heard, mut last) = (0, vec![]);
+        for _ in 0..100 {
+            let out = block();
+            let n = out.chunks(12).filter(|f| f[8] > 0.2).count();
+            if n == 480 {
+                last = out[12 * 479..].to_vec();
+            }
+            heard += n;
+        }
+        assert!(
+            (23_500..24_100).contains(&heard),
+            "half a second at 48 kHz: {heard}"
+        );
+        assert!((last[8] - 0.25).abs() < 1e-3 && (last[10] - 0.5).abs() < 1e-3);
+        let rest: f32 = last
+            .iter()
+            .enumerate()
+            .filter(|(n, _)| ![8, 10].contains(n))
+            .map(|(_, s)| s)
+            .sum();
+        assert!(rest.abs() < 1e-9, "nothing on the others");
+
+        play_take(&shared, &file, 0.0, None).expect("again");
+        assert!(block().iter().any(|s| *s > 0.1));
+        shared.lock().expect("engine").stop_playback();
+        std::thread::sleep(Duration::from_millis(150));
+        block();
+        assert!(block().iter().all(|s| *s == 0.0), "silent after STOP");
+        #[cfg(target_os = "linux")]
+        {
+            std::thread::sleep(Duration::from_millis(300));
+            let open = std::fs::read_dir("/proc/self/fd").expect("fd");
+            let open = open.filter_map(|f| std::fs::read_link(f.ok()?.path()).ok());
+            assert_eq!(open.filter(|f| *f == path).count(), 0, "the file is open");
+        }
+        let _ = std::fs::remove_file(path);
     }
 
     #[test]
