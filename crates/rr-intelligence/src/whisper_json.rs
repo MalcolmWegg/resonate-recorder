@@ -7,7 +7,6 @@
 use serde::Deserialize;
 
 use crate::transcript::{TranscriptSegment, TranscriptWord};
-use crate::whisper::offset_timecode_approx;
 
 #[derive(Deserialize)]
 struct FullJson {
@@ -143,6 +142,30 @@ pub fn parse_whisper_full_json(json: &str, base_timecode: &str) -> Vec<Transcrip
         cur.flush(base_timecode, &mut out);
     }
     out
+}
+
+/// Add whole seconds to a `HH:MM:SS:FF` base timecode string (24-hour wrap safe).
+fn offset_timecode_approx(base_tc: &str, offset_sec: f64) -> String {
+    let parts: Vec<&str> = base_tc.split([':', ';']).collect();
+    if parts.len() != 4 {
+        return base_tc.to_owned();
+    }
+    let Ok(h) = parts[0].parse::<u64>() else {
+        return base_tc.to_owned();
+    };
+    let Ok(m) = parts[1].parse::<u64>() else {
+        return base_tc.to_owned();
+    };
+    let Ok(s) = parts[2].parse::<u64>() else {
+        return base_tc.to_owned();
+    };
+    let ff = parts[3];
+    let add = offset_sec.max(0.0).floor() as u64;
+    let total = (h * 3600 + m * 60 + s + add) % 86_400;
+    let nh = total / 3600;
+    let nm = (total % 3600) / 60;
+    let ns = total % 60;
+    format!("{nh:02}:{nm:02}:{ns:02}:{ff}")
 }
 
 #[cfg(test)]

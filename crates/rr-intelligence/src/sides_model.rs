@@ -1,7 +1,5 @@
-//! Data model for Production Sides, Final Draft `.fdx`, Call Sheets, Dual Dialogue (Q51),
-//! Pinned Script Sound Cues (Q52), and Line-to-Take playback links (`SIDES_INTEGRATION.md`).
-
-use std::collections::HashMap;
+//! Data model for Production Sides, Final Draft `.fdx`, Call Sheets, Dual Dialogue (Q51)
+//! and Line-to-Take playback links (`SIDES_INTEGRATION.md`).
 
 use serde::{Deserialize, Serialize};
 
@@ -189,30 +187,6 @@ pub fn normalize_scene_key(raw: &str) -> String {
         stripped.to_owned()
     }
 }
-
-/// Q52: Pinned colored Sound / Boom Cue attached to a specific script element.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PinnedScriptCue {
-    pub id: String,
-    pub scene_number: String,
-    pub element_id: String,
-    pub text: String,
-    /// Hex color string (e.g., `"#FFB000"` or `"#00E5FF"`).
-    pub color: String,
-    pub author: String,
-}
-
-/// Track color & channel binding for a character in the Sides panel.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct TrackBinding {
-    pub track_index: usize,
-    pub channel_number: u16,
-    pub track_name: String,
-    pub color_hex: String,
-}
-
-/// Map from normalized uppercase Character name -> assigned Lav/Boom track.
-pub type CharacterTrackMap = HashMap<String, TrackBinding>;
 
 /// Single cast member extracted from a daily Call Sheet.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

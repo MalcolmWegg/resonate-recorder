@@ -1,11 +1,6 @@
-use std::fs;
-use std::path::PathBuf;
-
 use rr_intelligence::{
-    auto_match_character_tracks, link_transcript_to_sides, load_pinned_cues_nda,
-    parse_callsheet_csv, parse_fdx, parse_sides_bytes, parse_sides_text, save_pinned_cues_nda,
-    suggest_lav_tracks, AutoFollowEngine, PinnedScriptCue, RevisionColor, ScriptElement,
-    TakeTranscript, TrackBinding, TranscriptSegment,
+    parse_callsheet_csv, parse_fdx, parse_sides_bytes, parse_sides_text, suggest_lav_tracks,
+    RevisionColor, ScriptElement,
 };
 
 fn build_synthetic_two_up_pdf() -> Vec<u8> {
@@ -32,9 +27,9 @@ ET
 }
 
 #[test]
-fn two_up_pdf_watermark_stripping_revisions_and_auto_follow() {
+fn two_up_pdf_watermark_stripping_and_revisions() {
     let pdf = build_synthetic_two_up_pdf();
-    let mut doc = parse_sides_bytes("Day12_Sides.pdf", &pdf).unwrap();
+    let doc = parse_sides_bytes("Day12_Sides.pdf", &pdf).unwrap();
 
     assert!(doc.two_up_detected, "2-up half-page PDF must be detected");
     assert!(doc.raw_pdf_available);
@@ -55,106 +50,10 @@ fn two_up_pdf_watermark_stripping_revisions_and_auto_follow() {
         ScriptElement::Dialogue { block, .. } => assert!(block.revised),
         _ => panic!("expected dialogue"),
     }
-
-    // Bind characters to tracks.
-    let tracks = vec![
-        TrackBinding {
-            track_index: 4,
-            channel_number: 5,
-            track_name: "LAV ALEX".into(),
-            color_hex: "#00C853".into(),
-        },
-        TrackBinding {
-            track_index: 5,
-            channel_number: 6,
-            track_name: "LAV SARAH".into(),
-            color_hex: "#00E5FF".into(),
-        },
-        TrackBinding {
-            track_index: 6,
-            channel_number: 7,
-            track_name: "LAV MARCUS".into(),
-            color_hex: "#FFB000".into(),
-        },
-    ];
-    let bindings = auto_match_character_tracks(&doc, &tracks);
-    assert_eq!(bindings.get("ALEX").unwrap().channel_number, 5);
-    assert_eq!(bindings.get("SARAH").unwrap().channel_number, 6);
-
-    // Live Auto-Follow: jump to Scene 42A -> Alex speaks -> NEXT pulses CH 06 SARAH.
-    let mut engine = AutoFollowEngine::new(true);
-    engine.jump_to_scene("42A", &doc, &bindings);
-    let st = engine.feed_live_phrase("keep the generator quiet until we clear", &doc, &bindings);
-    assert_eq!(st.active_tracks, vec![4]);
-    let next = st.next_speaker.as_ref().expect("next speaker hint");
-    assert_eq!(next.track_indices, vec![5]);
-    assert!(next.label.contains("CH 06 SARAH"));
-
-    // Manual scroll pauses auto-follow; DPC > 1ms pauses auto-follow.
-    engine.pause_from_manual_scroll();
-    let paused = engine.feed_live_phrase("moving to the north catwalk", &doc, &bindings);
-    assert_eq!(
-        paused.active_tracks,
-        vec![4],
-        "must not advance while manually paused"
-    );
-
-    engine.resume_auto_follow();
-    engine.update_dpc_latency_us(1_400);
-    let dpc_paused = engine.feed_live_phrase("moving to the north catwalk", &doc, &bindings);
-    assert!(dpc_paused.dpc_paused);
-    assert_eq!(
-        dpc_paused.active_tracks,
-        vec![4],
-        "must not advance while DPC > 1ms"
-    );
-
-    engine.update_dpc_latency_us(180);
-    let resumed = engine.feed_live_phrase("moving to the north catwalk", &doc, &bindings);
-    assert_eq!(resumed.active_tracks, vec![5]);
-
-    // Post-record Line-to-Take linking.
-    let tr = TakeTranscript::from_segments(
-        "take-42a-03",
-        "S001",
-        "42A",
-        3,
-        PathBuf::from("42A_T03.WAV"),
-        "base.en",
-        "en",
-        vec![
-            TranscriptSegment {
-                start_sec: 2.5,
-                end_sec: 5.0,
-                timecode: "01:24:11:00".into(),
-                text: "Keep the generator quiet until we clear the dock.".into(),
-                confidence: 0.95,
-                words: vec![],
-            },
-            TranscriptSegment {
-                start_sec: 6.0,
-                end_sec: 8.5,
-                timecode: "01:24:14:12".into(),
-                text: "Copy that moving to the north catwalk now.".into(),
-                confidence: 0.94,
-                words: vec![],
-            },
-        ],
-    );
-    let linked = link_transcript_to_sides(&mut doc, &tr);
-    assert_eq!(linked, 2);
-    let sc42a_after = doc.find_scene("42A").unwrap();
-    if let ScriptElement::Dialogue { block, .. } = &sc42a_after.elements[0] {
-        assert_eq!(block.take_links.len(), 1);
-        assert_eq!(block.take_links[0].take_label, "T03");
-        assert_eq!(block.take_links[0].timecode, "01:24:11:00");
-    } else {
-        panic!("expected dialogue element 0");
-    }
 }
 
 #[test]
-fn fdx_dual_dialogue_callsheet_and_q52_pinned_cues() {
+fn fdx_dual_dialogue_and_callsheet() {
     let fdx = r#"<?xml version="1.0" encoding="UTF-8"?>
 <FinalDraft DocumentType="Script" Version="4">
   <Revisions><Revision Name="Pink" Color="Pink"/></Revisions>
@@ -178,35 +77,6 @@ fn fdx_dual_dialogue_callsheet_and_q52_pinned_cues() {
         sc.elements[1],
         ScriptElement::DualDialogue { revised: true, .. }
     ));
-
-    // Verify Q51 Dual Dialogue highlights BOTH tracks simultaneously in Auto-Follow.
-    let tracks = vec![
-        TrackBinding {
-            track_index: 4,
-            channel_number: 5,
-            track_name: "LAV ALEX".into(),
-            color_hex: "#00C853".into(),
-        },
-        TrackBinding {
-            track_index: 5,
-            channel_number: 6,
-            track_name: "LAV SARAH".into(),
-            color_hex: "#00E5FF".into(),
-        },
-    ];
-    let bindings = auto_match_character_tracks(&doc, &tracks);
-    let mut engine = AutoFollowEngine::new(true);
-    engine.jump_to_scene("19C", &doc, &bindings);
-    let next = engine.state.next_speaker.as_ref().unwrap();
-    assert!(next.is_dual_dialogue);
-    assert_eq!(next.track_indices, vec![4, 5]);
-
-    let st = engine.feed_live_phrase("cut the main breaker now", &doc, &bindings);
-    assert_eq!(
-        st.active_tracks,
-        vec![4, 5],
-        "Dual dialogue must pulse BOTH tracks"
-    );
 
     // Plain-text dual dialogue syntax check as well.
     let txt_doc = parse_sides_text(
@@ -237,21 +107,4 @@ Cast #,Character,Actor,Call Time
     assert_eq!(suggestions[0].channel_number, 5);
     assert_eq!(suggestions[0].suggested_track_name, "LAV ALEX");
     assert_eq!(suggestions[1].suggested_track_name, "LAV SARAH");
-
-    // Q52 Pinned Script Sound Cues persisted strictly inside project folder (Q54 NDA).
-    let proj = std::env::temp_dir().join(format!("rr_cues_{}", uuid::Uuid::new_v4().simple()));
-    fs::create_dir_all(&proj).unwrap();
-    let cues = vec![PinnedScriptCue {
-        id: "cue-01".into(),
-        scene_number: "19C".into(),
-        element_id: sc.elements[1].id().to_owned(),
-        text: "Cue Boom 2 — door slam headroom".into(),
-        color: "#FFB000".into(),
-        author: "Mixer".into(),
-    }];
-    let path = save_pinned_cues_nda(&proj, &cues).unwrap();
-    assert!(path.starts_with(proj.join(".resonate")));
-    let loaded = load_pinned_cues_nda(&proj).unwrap();
-    assert_eq!(loaded, cues);
-    let _ = fs::remove_dir_all(&proj);
 }
