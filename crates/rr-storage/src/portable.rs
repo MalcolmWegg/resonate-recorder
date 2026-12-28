@@ -1,19 +1,12 @@
-//! Portable USB runtime layout (`portable.flag`), Installed OS paths, Q54 Strict Studio NDA
-//! zero-AppData mode, and Q59 `resonate-profile.json` atomic export/import.
+//! Portable USB runtime layout (`portable.flag`), Installed OS paths, and the Q54 Strict
+//! Studio NDA zero-AppData mode.
 
-use std::fs;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::error::{Result, StorageError};
-
 /// Presence of this marker file next to the executable activates zero-install Portable mode.
 pub const PORTABLE_FLAG_FILENAME: &str = "portable.flag";
-/// Portable cart profile filename (Q59).
-pub const PROFILE_FILENAME: &str = "resonate-profile.json";
-/// Helper documentation written into portable bundles.
-pub const PORTABLE_README_FILENAME: &str = "README-PORTABLE.txt";
 
 /// Active storage location policy for application config, cache, and offline Whisper models.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -38,7 +31,7 @@ impl RuntimeMode {
     }
 }
 
-/// Resolved directories used by the desktop shell and daemon at runtime.
+/// Resolved directories the app uses while it runs.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AppDataPaths {
     pub mode: RuntimeMode,
@@ -49,22 +42,6 @@ pub struct AppDataPaths {
     pub profiles_dir: PathBuf,
     pub portable_flag_path: PathBuf,
     pub uses_appdata: bool,
-}
-
-impl AppDataPaths {
-    /// Create all runtime directories needed by this layout.
-    pub fn ensure_dirs(&self) -> Result<()> {
-        for dir in [
-            &self.root_dir,
-            &self.config_dir,
-            &self.cache_dir,
-            &self.models_dir,
-            &self.profiles_dir,
-        ] {
-            fs::create_dir_all(dir)?;
-        }
-        Ok(())
-    }
 }
 
 /// Resolve runtime paths honoring Q54 Strict NDA > `portable.flag` > standard OS AppData.
@@ -98,72 +75,6 @@ pub fn resolve_current_exe_paths(project_dir: Option<&Path>, strict_nda: bool) -
         .and_then(|p| p.parent().map(Path::to_path_buf))
         .unwrap_or_else(|| PathBuf::from("."));
     resolve_runtime_paths(&exe_dir, project_dir, strict_nda)
-}
-
-/// Initialize a zero-install portable bundle folder containing `portable.flag`,
-/// `README-PORTABLE.txt`, and portable data subdirectories.
-pub fn init_portable_bundle_dir(bundle_root: &Path, version: &str) -> Result<AppDataPaths> {
-    fs::create_dir_all(bundle_root)?;
-    let flag_path = bundle_root.join(PORTABLE_FLAG_FILENAME);
-    fs::write(
-        &flag_path,
-        format!(
-            "Resonate Recorder Portable Mode Marker (v{version})\n\
-             Keep this file beside ResonateRecorder.exe to store all settings, cache,\n\
-             profiles, and offline Whisper models inside ./resonate-data/ (zero AppData writes).\n"
-        ),
-    )?;
-
-    let readme_path = bundle_root.join(PORTABLE_README_FILENAME);
-    fs::write(
-        &readme_path,
-        format!(
-            "Resonate Recorder v{version} — Portable Windows Cart Edition\n\
-             ===========================================================\n\n\
-             1. Keep portable.flag beside ResonateRecorder.exe.\n\
-             2. All settings, profiles, cache, and downloaded Whisper models stay inside\n\
-                ./resonate-data/ — nothing is written to Windows AppData or the Registry.\n\
-             3. Project audio, project.json, SQLite Take Log, and audit.jsonl remain on your\n\
-                Primary / Backup shoot drives for 5-second spare-laptop swaps.\n\
-             4. Verify archive integrity with SHA256SUMS.txt before deploying to a set cart.\n"
-        ),
-    )?;
-
-    let paths = resolve_runtime_paths(bundle_root, None, false);
-    paths.ensure_dirs()?;
-    Ok(paths)
-}
-
-/// Validate that `raw_json` is a JSON object and atomically write it to `path` (Q59).
-pub fn save_profile_json(path: &Path, raw_json: &str) -> Result<()> {
-    let value: serde_json::Value = serde_json::from_str(raw_json)?;
-    if !value.is_object() {
-        return Err(StorageError::InvalidConfig(
-            "resonate-profile.json must be a JSON object".to_owned(),
-        ));
-    }
-    if let Some(parent) = path.parent() {
-        if !parent.as_os_str().is_empty() {
-            fs::create_dir_all(parent)?;
-        }
-    }
-    let pretty = serde_json::to_string_pretty(&value)?;
-    let tmp = path.with_extension("json.tmp");
-    fs::write(&tmp, pretty.as_bytes())?;
-    fs::rename(&tmp, path)?;
-    Ok(())
-}
-
-/// Load and validate a `resonate-profile.json` file (Q59).
-pub fn load_profile_json(path: &Path) -> Result<String> {
-    let raw = fs::read_to_string(path)?;
-    let value: serde_json::Value = serde_json::from_str(&raw)?;
-    if !value.is_object() {
-        return Err(StorageError::InvalidConfig(
-            "resonate-profile.json must contain a JSON object".to_owned(),
-        ));
-    }
-    Ok(raw)
 }
 
 fn build_paths(

@@ -1,13 +1,8 @@
-//! Integration tests for ToD clock drift compensation, Q7 FreeRunFallback,
-//! MTC Quarter-Frame & Full-Frame SysEx, BLE timecode provider, Auto-Roll + live LTC,
-//! and LTC vs. sample-clock DriftMonitor.
+//! The time of day clock, and Auto-Roll on real LTC.
 
 use rr_timecode::{
-    encode_ble_timecode_payload, encode_full_frame_sysex, encode_quarter_frames,
-    parse_ble_timecode_payload, AutoRollAction, AutoRollConfig, AutoRollMachine, AutoRollState,
-    BleDeviceKind, BleTimecodeDevice, BleTimecodeEvent, BleTimecodeProvider, DriftMonitor,
-    DriftSeverity, FrameRate, FreeRunFallback, LtcDecoder, LtcSynth, MockBleTimecodeProvider,
-    MtcParser, Timecode, TimecodeFrame, TimecodeSource, TodClock, TodConfig, UserBits,
+    AutoRollAction, AutoRollConfig, AutoRollMachine, AutoRollState, FrameRate, LtcDecoder,
+    LtcSynth, Timecode, TimecodeFrame, TimecodeSource, TodClock, TodConfig, UserBits,
 };
 
 #[test]
@@ -47,117 +42,6 @@ fn tod_clock_monotonicity_lpf_and_ppm_clamp() {
         final_err.abs() < 0.002,
         "ToD clock failed to converge within 2ms: err={final_err}"
     );
-}
-
-#[test]
-fn free_run_fallback_advances_across_midnight_per_q7() {
-    let rate = FrameRate::Fps23_976;
-    let ub = UserBits::from_shoot_date(12, 13, 26).unwrap();
-    let mut fb =
-        FreeRunFallback::jam(Timecode::new(23, 59, 59, 22), 10_000, rate, 48_000, ub).unwrap();
-    fb.activate();
-    assert!(fb.is_active());
-
-    // Advance by 4 frames @ 2002 samples/frame = 8008 samples -> 00:00:00:02
-    let f = fb.frame_at_sample(10_000 + 4 * 2002).unwrap();
-    assert_eq!(f.tc, Timecode::new(0, 0, 0, 2));
-    assert_eq!(f.source, TimecodeSource::FreeRunFallback);
-    assert_eq!(f.user_bits, ub);
-
-    // Re-jam restores normal lock.
-    fb.re_jam(Timecode::new(0, 0, 0, 5), 20_000, ub).unwrap();
-    assert!(!fb.is_active());
-}
-
-#[test]
-fn mtc_quarter_frame_and_full_frame_sysex_roundtrip_and_rejection() {
-    // Quarter-frame round-trip across all 4 MTC rates (including hours >= 16!)
-    let cases = [
-        (
-            FrameRate::Fps23_976,
-            Some(FrameRate::Fps23_976),
-            Timecode::new(23, 59, 58, 21),
-        ),
-        (FrameRate::Fps25, None, Timecode::new(18, 42, 11, 24)),
-        (FrameRate::Fps29_97Df, None, Timecode::new(16, 10, 0, 1)),
-        (FrameRate::Fps30, None, Timecode::new(22, 5, 59, 29)),
-    ];
-
-    for (rate, hint, tc) in cases {
-        let mut parser = MtcParser::new(hint);
-        let qfs = encode_quarter_frames(tc, rate).unwrap();
-        let mut emitted = None;
-        for msg in &qfs {
-            // Feed byte-by-byte with interleaved MIDI clock 0xF8.
-            assert!(parser.push_byte(0xF8).unwrap().is_none());
-            assert!(parser.push_byte(msg[0]).unwrap().is_none());
-            if let Some(frame) = parser.push_byte(msg[1]).unwrap() {
-                emitted = Some(frame);
-            }
-        }
-        let frame = emitted.expect("8 quarter-frames must emit TimecodeFrame");
-        assert_eq!(frame.tc, tc);
-        assert_eq!(frame.rate, rate);
-        assert_eq!(frame.source, TimecodeSource::Mtc);
-
-        // Full-frame SysEx roundtrip also resets partial quarter-frame assembly.
-        let sysex = encode_full_frame_sysex(tc, rate, 0x7F).unwrap();
-        assert!(parser.parse_message(&qfs[0]).unwrap().is_none());
-        let ff = parser.parse_message(&sysex).unwrap().unwrap();
-        assert_eq!(ff.tc, tc);
-        assert_eq!(ff.rate, rate);
-    }
-
-    // Out-of-order & duplicate quarter-frame rejection.
-    let mut parser = MtcParser::new(None);
-    let qfs = encode_quarter_frames(Timecode::new(1, 2, 3, 4), FrameRate::Fps24).unwrap();
-    assert!(parser.parse_message(&qfs[0]).unwrap().is_none());
-    assert!(parser.parse_message(&qfs[0]).is_err()); // duplicate piece 0 rejected (but resyncs to expecting 1)
-    assert!(parser.parse_message(&qfs[3]).is_err()); // out-of-order piece 3 rejected
-    assert_eq!(parser.rejected_pieces(), 2);
-}
-
-#[test]
-fn ble_provider_tentacle_and_lockit_roundtrip() {
-    let mut ble = MockBleTimecodeProvider::new();
-    ble.add_device(BleTimecodeDevice {
-        id: "tentacle-01".to_owned(),
-        name: "Tentacle Sync E #1".to_owned(),
-        kind: BleDeviceKind::TentacleSync,
-        rssi_dbm: -52,
-        battery_percent: Some(92),
-        connected: false,
-    });
-    assert_eq!(ble.scan().unwrap().len(), 1);
-    ble.connect("tentacle-01").unwrap();
-    assert_eq!(ble.connected_device().unwrap().id, "tentacle-01");
-
-    let frame = TimecodeFrame {
-        tc: Timecode::new(14, 30, 0, 12),
-        rate: FrameRate::Fps23_976,
-        user_bits: UserBits::from_shoot_date(12, 13, 26).unwrap(),
-        source: TimecodeSource::Ble,
-        sample_position: None,
-        color_frame: false,
-        clock_sync: true,
-    };
-    let raw = encode_ble_timecode_payload(&frame, Some(88)).unwrap();
-    let (parsed, batt) = parse_ble_timecode_payload(&raw).unwrap();
-    assert_eq!(parsed.tc, frame.tc);
-    assert_eq!(parsed.user_bits, frame.user_bits);
-    assert_eq!(batt, Some(88));
-
-    ble.push_raw_packet(&raw).unwrap();
-    let events = ble.poll_events();
-    assert!(events
-        .iter()
-        .any(|e| matches!(e, BleTimecodeEvent::TimecodeUpdate(f) if f.tc == frame.tc)));
-    assert!(events
-        .iter()
-        .any(|e| matches!(e, BleTimecodeEvent::BatteryUpdate { percent: 88, .. })));
-
-    ble.disconnect().unwrap();
-    assert!(ble.connected_device().is_none());
 }
 
 #[test]
@@ -299,40 +183,6 @@ fn auto_roll_noise_rejection_freeze_and_manual_override_q7() {
 }
 
 #[test]
-fn drift_monitor_thresholds_midnight_and_sound_report_format() {
-    let rate = FrameRate::Fps23_976;
-    let start = Timecode::new(23, 59, 50, 0);
-    let mut mon = DriftMonitor::new(start, rate, 48_000, true).unwrap();
-
-    // 20 seconds later across midnight (480 exact frames @ 2002 samples/frame = 960,960 samples):
-    // 0.00 frames drift -> Normal.
-    let m0 = mon.observe(480 * 2002, Timecode::new(0, 0, 10, 0)).unwrap();
-    assert_eq!(m0.severity, DriftSeverity::Normal);
-    assert!(m0.drift_frames.abs() < 1e-6);
-
-    // Shift sample count slightly so actual LTC leads expected by +0.30 frames -> Warning.
-    let m1 = mon
-        .observe(480 * 2002 - 601, Timecode::new(0, 0, 10, 0))
-        .unwrap();
-    assert_eq!(m1.severity, DriftSeverity::Warning);
-
-    // +0.60 frames -> Critical + Sound Report string contains expected diagnostic fields.
-    let m2 = mon
-        .observe(480 * 2002 - 1201, Timecode::new(0, 0, 10, 0))
-        .unwrap();
-    assert_eq!(m2.severity, DriftSeverity::Critical);
-    let report = m2.format_sound_report_entry(rate);
-    assert!(report.contains("TC DRIFT WARNING"));
-    assert!(report.contains("Expected LTC:"));
-    assert!(report.contains("Actual LTC:"));
-    assert!(report.contains("48000.0 Hz nominal"));
-
-    // +2.0 frames -> AutoSplitRequired.
-    let m3 = mon.observe(480 * 2002, Timecode::new(0, 0, 10, 2)).unwrap();
-    assert_eq!(m3.severity, DriftSeverity::AutoSplitRequired);
-}
-
-#[test]
 fn auto_roll_frozen_timecode_triggers_hold_off_and_stop() {
     let rate = FrameRate::Fps24;
     let mut ar = AutoRollMachine::new(AutoRollConfig::default());
@@ -365,23 +215,4 @@ fn auto_roll_frozen_timecode_triggers_hold_off_and_stop() {
     let stop = ar.poll(t_freeze + 2_000);
     assert!(matches!(stop, Some(AutoRollAction::StopRecording { .. })));
     assert_eq!(ar.state(), AutoRollState::Stopped);
-}
-
-#[test]
-fn drift_monitor_12h_zero_float_drift_at_23_976_and_29_97_df() {
-    // 12 hours at 23.976 @ 48 kHz = 1,036,800 frames = 2,075,673,600 exact samples.
-    let mut m23 = DriftMonitor::new(Timecode::ZERO, FrameRate::Fps23_976, 48_000, false).unwrap();
-    let mut tc = Timecode::ZERO;
-    let mut total_samples = 0u64;
-    // Step 12 times by 1 hour each (86,400 frames/hour = 172,972,800 samples/hour)
-    for _ in 0..12 {
-        tc = tc
-            .wrapping_add_frames(86_400, FrameRate::Fps23_976)
-            .unwrap();
-        total_samples += 86_400 * 2002;
-        let obs = m23.observe(total_samples, tc).unwrap();
-        assert_eq!(obs.severity, DriftSeverity::Normal);
-        assert!(obs.drift_frames.abs() < 1e-9, "drift={}", obs.drift_frames);
-    }
-    assert_eq!(tc, Timecode::new(12, 0, 0, 0));
 }

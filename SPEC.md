@@ -7,6 +7,13 @@
 
 ---
 
+> **This is the specification the work started from, not a description of the app.** Built another way: sound devices, pre-roll,
+> meters, headphones and writing to two drives are in `apps/desktop/src-tauri`, not in `rr-core` and `rr-storage`. Not in the app:
+> the virtual test signals, timecode over MIDI, strict and lenient mirroring, and a hotkey layer in `rr-control`. For what the app does today see
+> `README.md`, `docs/RELIABILITY_AND_DPC.md` and `docs/AUDIO_PIPELINE.md`.
+
+---
+
 ## 1. Product Vision
 
 Resonate Recorder is an open-source (MIT-licensed), Windows-native production sound cart recorder. It is the Windows equivalent of Boom Recorder / Metacorder, built cleanly from day one with **zero proprietary runtime dependencies**.
@@ -117,9 +124,7 @@ resonate-recorder/
 
 **Test Commands:**
 ```bash
-cargo test -p rr-core --features virtual-backend
-cargo test -p rr-core --features virtual-backend --test pre_roll_integrity
-cargo test -p rr-core --features virtual-backend --test metering_accuracy
+cargo test -p rr-core
 ```
 
 ---
@@ -237,10 +242,6 @@ cargo test -p rr-bwf --test in_place_retag
 **Test Commands:**
 ```bash
 cargo test -p rr-timecode
-cargo test -p rr-timecode --test ltc_decode_accuracy
-cargo test -p rr-timecode --test ltc_all_framerates
-cargo test -p rr-timecode --test auto_roll_trigger
-cargo test -p rr-timecode --test mtc_quarter_frame
 ```
 
 ---
@@ -285,10 +286,6 @@ cargo test -p rr-timecode --test mtc_quarter_frame
 **Test Commands:**
 ```bash
 cargo test -p rr-storage
-cargo test -p rr-storage --test mirroring_integrity
-cargo test -p rr-storage --test filename_templates
-cargo test -p rr-storage --test drive_health_monitoring
-cargo test -p rr-storage --test crash_safety
 ```
 
 ---
@@ -515,7 +512,6 @@ Each milestone is designed to be implementable and verifiable by autonomous over
 ```bash
 cargo build --workspace
 cargo test --workspace
-cargo test -p rr-core --test virtual_signal_sine
 ```
 
 ---

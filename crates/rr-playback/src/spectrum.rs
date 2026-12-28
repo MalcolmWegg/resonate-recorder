@@ -1,5 +1,5 @@
 //! Real-Time Pure-Rust FFT Spectrum Analyzer & Waterfall Spectrogram
-//! (`docs/PLAYBACK_AND_TOOLKIT.md` §4.3, `docs/BUILD_PLAN.md` Milestone 4.5).
+//! (`docs/PLAYBACK_AND_TOOLKIT.md`).
 //!
 //! Uses precomputed Hann window, bit-reversal permutation, and radix-2 twiddle tables so
 //! `analyze_window()` performs **zero heap allocations**.

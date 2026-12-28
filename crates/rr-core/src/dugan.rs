@@ -8,8 +8,8 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering};
 
 use serde::{Deserialize, Serialize};
 
-use crate::bitset::MAX_TRACKS;
 use crate::error::{CoreError, Result};
+use crate::MAX_TRACKS;
 
 /// Minimum and maximum per-channel Dugan weight/priority trim in dB (Q46).
 pub const MIN_WEIGHT_DB: f32 = -12.0;

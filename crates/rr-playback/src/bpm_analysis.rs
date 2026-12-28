@@ -1,11 +1,16 @@
-//! Offline Auto-BPM tempo/downbeat phase detection and automatic song-structure marker
-//! suggestions (`docs/PLAYBACK_AND_TOOLKIT.md` §5). Never runs on the RT audio thread.
+//! Offline Auto-BPM tempo and downbeat phase detection
+//! (`docs/PLAYBACK_AND_TOOLKIT.md`). Never runs on the RT audio thread.
 
 use serde::{Deserialize, Serialize};
 
-use crate::bpm::{BeatGrid, DEFAULT_BPM, MAX_BPM, MIN_BPM};
 use crate::error::{PlaybackError, Result};
-use crate::markers::CueMarker;
+
+/// Minimum allowed tempo (BPM).
+pub const MIN_BPM: f64 = 40.0;
+/// Maximum allowed tempo (BPM).
+pub const MAX_BPM: f64 = 240.0;
+/// The tempo in an answer that found none (BPM).
+pub const DEFAULT_BPM: f64 = 120.0;
 
 /// Result of offline Auto-BPM & downbeat phase analysis.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -116,74 +121,6 @@ pub fn detect_bpm(interleaved: &[f32], channels: usize, sample_rate: u32) -> Res
         downbeat_offset_secs: (best_phase as f64) / hop_rate,
         confidence: (best_raw_corr.clamp(0.0, 1.0)) as f32,
     })
-}
-
-/// Automatically suggest song-structure markers (`Intro`, `Verse`, `Chorus`, `Bridge`, etc.)
-/// snapped to [`BeatGrid`] bar boundaries based on bar-level RMS energy shifts.
-pub fn detect_song_sections(
-    interleaved: &[f32],
-    channels: usize,
-    grid: &BeatGrid,
-) -> Vec<CueMarker> {
-    if channels == 0 || interleaved.is_empty() {
-        return Vec::new();
-    }
-    let total_frames = interleaved.len() / channels;
-    let bar_frames = grid.frames_per_bar().max(1.0);
-    let offset = grid.downbeat_offset_frames();
-    let num_bars = (((total_frames as f64 - offset).max(0.0)) / bar_frames).floor() as usize;
-    if num_bars == 0 {
-        return Vec::new();
-    }
-
-    let mut bar_rms = Vec::with_capacity(num_bars);
-    for b in 0..num_bars {
-        let f0 = (offset + (b as f64) * bar_frames).round() as usize;
-        let f1 = ((offset + ((b + 1) as f64) * bar_frames).round() as usize).min(total_frames);
-        bar_rms.push(mono_rms_slice(interleaved, channels, f0, f1));
-    }
-
-    let mut markers = vec![CueMarker {
-        id: "auto-sec-1".to_string(),
-        name: "Intro".to_string(),
-        frame: grid.frame_for_bar_beat(1, 1),
-        color: "#38BDF8".to_string(),
-        hotkey: None,
-        auto_detected: true,
-    }];
-
-    let mean_rms = bar_rms.iter().sum::<f64>() / (bar_rms.len() as f64);
-    let labels = ["Verse", "Chorus", "Bridge", "Chorus 2", "Outro"];
-    let mut label_idx = 0usize;
-    let mut last_section_bar = 0usize;
-
-    for b in 2..num_bars {
-        if b - last_section_bar < 2 {
-            continue;
-        }
-        let prev = bar_rms[b - 1].max(1e-6);
-        let curr = bar_rms[b];
-        let rel_change = (curr - prev).abs() / prev.max(mean_rms * 0.25);
-        if rel_change >= 0.45 {
-            let name = if label_idx < labels.len() {
-                labels[label_idx].to_string()
-            } else {
-                format!("Section {}", label_idx + 2)
-            };
-            label_idx += 1;
-            last_section_bar = b;
-            markers.push(CueMarker {
-                id: format!("auto-sec-{}", markers.len() + 1),
-                name,
-                frame: grid.frame_for_bar_beat((b + 1) as u32, 1),
-                color: "#F59E0B".to_string(),
-                hotkey: None,
-                auto_detected: true,
-            });
-        }
-    }
-
-    markers
 }
 
 fn mono_rms_slice(

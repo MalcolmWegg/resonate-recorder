@@ -1,8 +1,6 @@
 //! Avid Log Exchange (ALE) exporter for Avid Media Composer (`SPEC.md` §2.2.5, MIXER_JUDGMENT §5).
 
 use std::fmt::Write as _;
-use std::fs;
-use std::path::Path;
 
 use rr_timecode::FrameRate;
 
@@ -98,16 +96,6 @@ pub fn render_avid_ale(data: &RollReportData) -> Result<String> {
     }
 
     Ok(out)
-}
-
-/// Write an Avid ALE file to `output_path`.
-pub fn write_avid_ale(data: &RollReportData, output_path: &Path) -> Result<usize> {
-    let ale = render_avid_ale(data)?;
-    if let Some(parent) = output_path.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    fs::write(output_path, ale.as_bytes())?;
-    Ok(ale.len())
 }
 
 fn ale_fps_header(fps: FrameRate) -> &'static str {

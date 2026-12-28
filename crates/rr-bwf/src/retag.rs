@@ -1,8 +1,8 @@
-//! Atomic in-place BWF/iXML metadata re-tagging and False Take workflow.
+//! Atomic in-place BWF/iXML metadata re-tagging.
 
-use std::fs::{self, OpenOptions};
+use std::fs::OpenOptions;
 use std::io::{Seek, SeekFrom, Write};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use crate::atomic_io::atomic_rewrite_payload;
 use crate::bext::BextChunk;
@@ -15,7 +15,7 @@ use crate::ixml::IxmlMetadata;
 use crate::reader::read_metadata;
 use crate::rf64::{DS64_MIN_DISK_SPAN, RF64_THRESHOLD_BYTES};
 use crate::riff::padded_len;
-use crate::sanitize::{extended_windows_path, resolve_collision};
+use crate::sanitize::extended_windows_path;
 
 /// Outcome of an atomic metadata re-tag operation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -132,67 +132,4 @@ pub fn retag_file(path: impl AsRef<Path>, mut update: RetagUpdate) -> Result<Ret
         "retag-tmp",
     )?;
     Ok(RetagMode::AtomicRewrite)
-}
-
-/// Mark an existing take as a False Take (`docs/BWF_IXML_SPEC.md` §5.1):
-/// 1. Tags `FALSE_TAKE=TRUE` in iXML (and `sFALSE=TRUE` in `bext.Description`),
-/// 2. Appends a `FALSE_TAKE` `CodingHistory` line in-place,
-/// 3. Moves the file into `{roll_dir}/FalseTakes/{stem}_FALSE.WAV` (collision-safe).
-pub fn mark_false_take(
-    path: impl AsRef<Path>,
-    recorder_id: &str,
-    date: &str,
-    time: &str,
-    counter: u16,
-    timezone: &str,
-) -> Result<PathBuf> {
-    let orig = path.as_ref();
-    let existing = read_metadata(orig)?;
-    let mut ixml = existing.ixml.unwrap_or_default();
-    let mut bext = existing.bext.unwrap_or_default();
-
-    ixml.false_take = true;
-    let hist_line = BextChunk::format_coding_history_line(
-        existing.format.sample_format,
-        existing.format.sample_rate,
-        existing.format.channels,
-        recorder_id,
-        date,
-        time,
-        counter,
-        timezone,
-        Some("FALSE_TAKE"),
-    );
-    bext.append_coding_history(&hist_line);
-
-    retag_file(
-        orig,
-        RetagUpdate {
-            bext,
-            ixml,
-            cues: None,
-            sync_sound_devices_description: true,
-        },
-    )?;
-
-    let parent = orig.parent().unwrap_or_else(|| Path::new("."));
-    let false_dir = parent.join("FalseTakes");
-    fs::create_dir_all(&false_dir)?;
-
-    let stem = orig
-        .file_stem()
-        .map(|s| s.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "TAKE".to_owned());
-    let ext = orig
-        .extension()
-        .map(|e| e.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "WAV".to_owned());
-    let dest_stem = if stem.ends_with("_FALSE") {
-        stem
-    } else {
-        format!("{stem}_FALSE")
-    };
-    let dest = resolve_collision(&false_dir.join(format!("{dest_stem}.{ext}")));
-    fs::rename(orig, &dest)?;
-    Ok(dest)
 }

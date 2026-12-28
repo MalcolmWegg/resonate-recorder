@@ -1,4 +1,4 @@
-//! Catch-Up Sync (`docs/RELIABILITY_AND_DPC.md` §4.5 & §5.2): bring a drive that was away up to
+//! Catch-Up Sync (`docs/RELIABILITY_AND_DPC.md`): bring a drive that was away up to
 //! date. A copy is read back from its drive before it counts, and nothing is ever overwritten:
 //! what was in its place is kept in a folder beside it.
 
@@ -7,15 +7,11 @@ use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
 use rr_bwf::{extended_windows_path, resolve_collision};
-use serde::{Deserialize, Serialize};
 
 use crate::checksum::{hash_file_while, FileChecksums, StreamHasher};
 use crate::error::{Result, StorageError};
 use crate::health::query_disk_space;
-use crate::mhl::{MhlEntry, RollManifest};
 
-/// Folders whose files are not part of the delivery.
-pub const SET_ASIDE: [&str; 3] = ["_DeletedTakes", "_AlwaysRecord", REPLACED];
 /// Where a file goes that a good copy took the place of.
 pub const REPLACED: &str = "_Replaced";
 /// Left free on the drive that is copied to.
@@ -23,16 +19,6 @@ const SPARE_BYTES: u64 = 256 * 1024 * 1024;
 /// Written out in steps, so that a take that begins meanwhile never finds the drive busy with
 /// gigabytes that were only in memory.
 const SYNC_EVERY: u64 = 32 * 1024 * 1024;
-
-/// Summary of a Catch-Up Sync pass from Primary -> Backup.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct CatchUpReport {
-    pub files_scanned: usize,
-    pub files_copied: usize,
-    pub files_already_verified: usize,
-    pub bytes_copied: u64,
-    pub copied_paths: Vec<PathBuf>,
-}
 
 /// What [`copy_checked`] did.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -164,80 +150,6 @@ fn write_copy(
     Ok(sums)
 }
 
-/// Synchronize all media/metadata files from `primary_root` to `backup_root`, verifying every
-/// file byte-for-byte with SHA-256 and writing updated Roll `.mhl` + `.sha256` manifests.
-pub fn run_catchup_sync(
-    primary_root: &Path,
-    backup_root: &Path,
-    roll_name: Option<&str>,
-) -> Result<CatchUpReport> {
-    let mut files = Vec::new();
-    collect_files_recursive(primary_root, primary_root, &mut files)?;
-    files.sort();
-
-    let mut report = CatchUpReport {
-        files_scanned: 0,
-        files_copied: 0,
-        files_already_verified: 0,
-        bytes_copied: 0,
-        copied_paths: Vec::new(),
-    };
-    let mut manifest = roll_name.map(RollManifest::begin);
-
-    for rel in &files {
-        // Skip temporary staging files and old manifests (regenerated cleanly below)
-        let ext = rel.extension().and_then(|e| e.to_str()).unwrap_or("");
-        let is = |list: &[&str]| list.iter().any(|x| ext.eq_ignore_ascii_case(x));
-        if is(&["tmp", "rr-copy-tmp", "mhl", "sha256"]) {
-            continue;
-        }
-        let (src, dst) = (primary_root.join(rel), backup_root.join(rel));
-        let done = copy_checked(&src, &dst, backup_root, None, &mut || true)?;
-        report.files_scanned += 1;
-        match &done {
-            Copied::New(cs) => {
-                report.files_copied += 1;
-                report.bytes_copied = report.bytes_copied.saturating_add(cs.file_size_bytes);
-                report.copied_paths.push(rel.clone());
-            }
-            Copied::WasThere(_) => report.files_already_verified += 1,
-        }
-        if let Some(m) = manifest.as_mut().filter(|_| is(&["wav", "rf64"])) {
-            m.upsert(MhlEntry::of_file(
-                rel.to_string_lossy(),
-                &src,
-                done.checksums(),
-            ));
-        }
-    }
-
-    if let Some(m) = manifest {
-        m.write_to_dir(primary_root)?;
-        m.write_to_dir(backup_root)?;
-    }
-    Ok(report)
-}
-
-fn collect_files_recursive(root: &Path, current: &Path, out: &mut Vec<PathBuf>) -> Result<()> {
-    if !current.exists() {
-        return Ok(());
-    }
-    for entry in fs::read_dir(current)? {
-        let entry = entry?;
-        let path = entry.path();
-        let meta = entry.metadata()?;
-        let aside = SET_ASIDE.iter().any(|a| entry.file_name() == *a);
-        if meta.is_dir() && !aside {
-            collect_files_recursive(root, &path, out)?;
-        } else if meta.is_file() {
-            if let Ok(rel) = path.strip_prefix(root) {
-                out.push(rel.to_path_buf());
-            }
-        }
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 mod catchup_tests {
     use crate::checksum::hash_file_readback;
@@ -304,7 +216,8 @@ mod catchup_tests {
         let (base, a, b) = drives("gone");
         fs::write(a.join("t.wav"), b"x").unwrap();
         fs::remove_dir_all(&b).unwrap();
-        assert!(run_catchup_sync(&a, &b, None).is_err());
+        let (src, dst) = (a.join("t.wav"), b.join("t.wav"));
+        assert!(copy_checked(&src, &dst, &b, None, &mut || true).is_err());
         assert!(!b.exists());
         let _ = fs::remove_dir_all(&base);
     }

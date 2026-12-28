@@ -11,7 +11,7 @@ Before opening a pull request, read:
 
 ## 1. Non-Negotiable Engineering Guardrails
 
-1. **Zero-Alloc / Zero-Lock Audio Callback (`rr-core`):** The real-time audio thread MUST NEVER allocate (`Vec::push`, `String`, `Box`, `format!`), acquire a `Mutex`/`RwLock`, or perform file/network I/O. Use `rtrb` ring buffers and atomics only.
+1. **Zero-Alloc / Zero-Lock Audio Callback:** The real-time audio thread MUST NEVER allocate (`Vec::push`, `String`, `Box`, `format!`), acquire a `Mutex`/`RwLock`, or perform file/network I/O. Use `rtrb` ring buffers and atomics only.
 2. **Zero-Panic Production Code:** No `.unwrap()`, `.expect()`, `panic!()`, `todo!()`, or `unimplemented!()` in production `crates/*/src/**/*.rs` (enforced automatically by `./scripts/check-quality.sh`). Return typed `Result`s and degrade gracefully.
 3. **Strict File-Size Modularity (`./scripts/check-modularity.sh`):**
    - Rust source files (`crates/**/*.rs`, excluding `tests/`): target `<= 300` lines, hard ceiling **`450` lines** (`lib.rs <= 80` lines).
@@ -45,20 +45,16 @@ Run all checks locally before pushing:
 
 ```bash
 # 1. Full 6-stage Rust gate (modularity, zero-panic, fmt, clippy -D warnings,
-#    debug + release cargo test across all 9 crates, Windows x64 cross-compile)
+#    debug + release cargo test of all crates, Windows x64 cross-compile)
 ./scripts/check-quality.sh
 
-# 2. Optional ASIO feature gate check
-cargo check -p rr-core --features asio
-cargo check -p rr-core --features asio --target x86_64-pc-windows-gnu
-
-# 3. Desktop frontend tests & production build
+# 2. Desktop frontend tests & production build
 cd apps/desktop && npm ci && npm test && npm run build
 
-# 4. Tauri v2 desktop backend clippy & tests
+# 3. Tauri v2 desktop backend clippy & tests
 cd apps/desktop/src-tauri && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
 
-# 5. Portable bundle layout dry-run
+# 4. Portable bundle layout dry-run
 ./scripts/package-portable-dryrun.sh
 ```
 

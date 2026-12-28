@@ -359,7 +359,6 @@ Every `rr-bwf` integration test suite MUST validate generated files against exte
 
 ---
 
-## 7. Windows Filename Sanitization, Extended Paths & Audit Trail
+## 7. Windows Filename Sanitization & Extended Paths
 - **Strict Sanitizer:** Automatically replace Windows-illegal characters (`: / \ ? * " < > |`) and reserved names (`CON`, `PRN`, `AUX`, `NUL`, `COM1..9`, `LPT1..9`) with `_` before file creation so odd Scene/Project text can never block a live roll.
 - **Extended Paths:** Prefix absolute Windows paths with `\\?\` when approaching `MAX_PATH` (`260` chars).
-- **Immutable Audit Log (`audit.jsonl`):** Append-only JSONL log inside both Primary & Backup project folders recording every Roll, Stop, False Take, Metadata Re-Tag, Driver Reset, and Drive Disconnect with ISO-8601 UTC + Timecode.

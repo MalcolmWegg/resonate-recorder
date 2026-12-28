@@ -4,10 +4,9 @@ use std::path::PathBuf;
 use std::thread;
 
 use rr_storage::{
-    download_whisper_model, init_portable_bundle_dir, install_model_from_reader,
-    list_whisper_models, load_profile_json, remove_whisper_model, resolve_runtime_paths,
-    save_profile_json, verify_installed_model, RuntimeMode, StorageError, PORTABLE_FLAG_FILENAME,
-    PORTABLE_README_FILENAME,
+    download_whisper_model, install_model_from_reader, list_whisper_models, remove_whisper_model,
+    resolve_runtime_paths, verify_installed_model, RuntimeMode, StorageError,
+    PORTABLE_FLAG_FILENAME,
 };
 use sha2::{Digest, Sha256};
 
@@ -38,14 +37,13 @@ fn portable_flag_and_strict_nda_path_resolution() {
     assert_eq!(installed.mode, RuntimeMode::Installed);
     assert!(installed.uses_appdata);
 
-    // 2. Portable bundle init creates portable.flag + README-PORTABLE.txt + subdirs
-    let portable = init_portable_bundle_dir(&exe_dir, "0.1.0").expect("init portable");
+    // 2. portable.flag beside the program keeps everything there
+    std::fs::write(exe_dir.join(PORTABLE_FLAG_FILENAME), "").expect("flag");
+    let portable = resolve_runtime_paths(&exe_dir, Some(&proj_dir), false);
     assert_eq!(portable.mode, RuntimeMode::Portable);
     assert!(!portable.uses_appdata);
-    assert!(exe_dir.join(PORTABLE_FLAG_FILENAME).is_file());
-    assert!(exe_dir.join(PORTABLE_README_FILENAME).is_file());
-    assert!(portable.models_dir.is_dir());
-    assert!(portable.profiles_dir.is_dir());
+    assert!(portable.models_dir.starts_with(&exe_dir));
+    assert!(portable.profiles_dir.starts_with(&exe_dir));
 
     // 3. Q54 Strict Studio NDA overrides Portable/Installed into project folder only
     let nda = resolve_runtime_paths(&exe_dir, Some(&proj_dir), true);
@@ -55,22 +53,6 @@ fn portable_flag_and_strict_nda_path_resolution() {
 
     let _ = std::fs::remove_dir_all(&exe_dir);
     let _ = std::fs::remove_dir_all(&proj_dir);
-}
-
-#[test]
-fn profile_json_roundtrip_and_validation() {
-    let dir = temp_dir("profile_json");
-    let path = dir.join("resonate-profile.json");
-
-    let raw = r#"{"schema":"resonate-profile/v1","uiScale":115,"theme":"sun"}"#;
-    save_profile_json(&path, raw).expect("save valid profile");
-    let loaded = load_profile_json(&path).expect("load profile");
-    assert!(loaded.contains("\"uiScale\": 115"));
-
-    let bad = save_profile_json(&path, "[1, 2, 3]");
-    assert!(matches!(bad, Err(StorageError::InvalidConfig(_))));
-
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]

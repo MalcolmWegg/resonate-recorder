@@ -26,9 +26,7 @@ pub use bext::{
     format_sound_devices_description, parse_sound_devices_description, BextChunk, BEXT_FIXED_SIZE,
     BWF_VERSION_2, DEFAULT_ORIGINATOR,
 };
-pub use crash_recovery::{
-    needs_recovery, recover_file, scan_and_recover_dir, RecoveryOptions, RecoveryReport,
-};
+pub use crash_recovery::{needs_recovery, recover_file, RecoveryOptions, RecoveryReport};
 pub use cue::{CueChunk, CuePoint, PRE_ROLL_MARKER_LABEL};
 pub use error::{BwfError, Result};
 pub use header::{compute_in_place_junk, DEFAULT_JUNK_SIZE, MIN_RIFF_JUNK_SIZE};
@@ -38,19 +36,14 @@ pub use ixml::{
 };
 pub use mono_writer::MonoBwfWriter;
 pub use reader::{hash_data_chunk, read_metadata, BwfMetadata, BwfReader};
-pub use retag::{mark_false_take, retag_file, RetagMode, RetagUpdate};
+pub use retag::{retag_file, RetagMode, RetagUpdate};
 pub use rf64::{Ds64Chunk, Ds64TableEntry, RF64_SENTINEL, RF64_THRESHOLD_BYTES};
 pub use riff::{channel_mask_for_count, WavFormat, MAX_CHANNELS};
 pub use samples::{decode_to_f32_into, encode_f32_into, SampleFormat};
 pub use sanitize::{
-    build_take_path, extended_windows_path, format_extended_windows_path_str, format_roll,
-    format_take, is_windows_reserved, resolve_collision, sanitize_component, TakePathParams,
+    build_take_path, extended_windows_path, format_extended_windows_path_str, is_windows_reserved,
+    resolve_collision, sanitize_component, TakePathParams,
 };
 pub use writer::{BwfWriter, WriterConfig};
 /// Alias for the polyphonic streaming BWF/RF64 WAV writer.
 pub type PolyBwfWriter = BwfWriter;
-
-/// Return the canonical crate identifier.
-pub fn crate_name() -> &'static str {
-    "rr-bwf"
-}

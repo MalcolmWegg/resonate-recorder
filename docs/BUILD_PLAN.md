@@ -2,31 +2,37 @@
 
 This is the single ordered execution map unifying `SPEC.md`, `DESIGN_PHILOSOPHY.md`, `DECISIONS_Q1_Q30.md`, `DECISIONS_Q31_Q60.md` (incl. Q61–Q63), and all technical docs in `docs/`.
 
+> **This is the plan, not a description of the app.** Some of it was built another way, and some is not in the app: timecode over
+> MIDI or Bluetooth, a second ASIO device, a third full copy, cloud upload, formatting SD cards, splitting long takes, a recorder
+> service of its own, the Mix Guardian, snapshots with Recall Safe, and placing files by timecode. What the app does today is in the
+> `README.md`, `CART_QUICK_START.md` and `RELIABILITY_AND_DPC.md`.
+
+The files each crate has today are listed in `ARCHITECTURE_MODULARITY.md`.
+
 ---
 
 ## Execution Order & Dependencies
 
 ### Milestone 1 — `rr-bwf` (Foundation: Crash-Safe Audio Files & Metadata)
-- **Submodules:** `error.rs`, `riff.rs`, `rf64.rs`, `bext.rs`, `ixml.rs`, `cue.rs`, `writer.rs`, `reader.rs`, `retag.rs`, `crash_recovery.rs`, `sanitize.rs`.
 - **Key Contracts:** Poly + Mono BWF/RF64 (16/24/32f), dual `iXML 2.10` + `bext.Description` `sTRK` tags, WAV `cue ` pre-roll marker, 5s/1s header flush, bit-identical SHA-256 in-place re-tag, Windows filename sanitizer + `\\?\` paths, `S001` / `T01` defaults, `mediainfo` + `ffprobe` CI proof.
 
 ### Milestone 2 — `rr-timecode` (Sync, LTC & Auto-Roll)
-- **Submodules:** `types.rs`, `framerate.rs`, `ltc_synth.rs`, `ltc_decode.rs`, `tod.rs`, `mtc.rs`, `ble.rs`, `auto_roll.rs`, `drift.rs`.
 - **Key Contracts:** All 6 framerates (`23.976` default), exact integer `1000/1001` pull-down math, midnight rollover (`23:59:59 -> 00:00:00`), free-run fallback on mid-take LTC loss, `±0.5` frame drift watchdog, Auto-Roll + 5s pre-roll, BLE trait (Tentacle/LockitBT).
 
-### Milestone 3 — `rr-core`, `rr-storage`, `rr-diagnostics` & `rr-daemon` (The Crashproof Engine)
-- **`rr-core`:** `bitset.rs` (512ch), `backend.rs`, `virtual_backend.rs`, `wasapi.rs`, `asio.rs` (MIT-clean COM + `rr-asio-worker` shared-memory Dual-ASIO), `ring_buffer.rs` (`rtrb` 3–10s), `metering.rs` (60fps, `-20 dBFS`, expanded broadcast scale), `monitor_matrix.rs` (3-mode DVS HP, exclusive solo, stereo link, separate `SLATE` vs hard-blocked `PL`), `dugan.rs`, `mix_dsp.rs` (`Ø`, 80Hz HPF, 0–20ms delay, `-1.0 dBFS` limiter), `patchbay.rs`, `asrc.rs`, `tone_gen.rs`.
-- **`rr-storage`:** `mirror.rs` (Primary + Backup + 3rd full mirror), `writer_thread.rs` (64–256MB queues), `sd_card.rs` (Live/Post-Take, read-back SHA-256, 2MB insert probe, Safe exFAT 128KB formatter, Safe Eject, card spanning), `volume_guid.rs`, `checksum.rs` (XXH64/SHA-256), `mhl.rs`, `catchup.rs`, `cloud_rclone.rs`, `project_db.rs` (portable `project.json` + SQLite WAL + `audit.jsonl`), `snapshots.rs`, `conform.rs`.
-- **`rr-diagnostics`:** `jitter.rs` (QPC), `set_mode.rs` (Core-0/MMCSS/`timeBeginPeriod`), `preflight.rs`, `etw_dpc.rs`, `wedge_reset.rs` (hard-wedge auto-reset + 2-in-30s circuit breaker), `power_ups.rs`.
-- **`rr-daemon`:** Out-of-process Named Pipe / Unix Socket IPC, `STATE_FULL`/`STATE_DELTA`, Watchdog, UI crash survival.
-- **Chaos Proof:** All 4 mandatory CT 111 chaos tests (`docs/RELIABILITY_AND_DPC.md` §5).
+### Milestone 3 — `rr-core`, `rr-storage` & `rr-diagnostics` (The Crashproof Engine)
+- **`rr-core`:** Dugan automixer, mix filters (`Ø`, 80Hz HPF, 0–20ms delay, `-1.0 dBFS` limiter), calibration tone. Sound devices (WASAPI, ASIO), pre-roll, meters (60fps, `-20 dBFS`), headphones (exclusive solo, separate `SLATE` vs hard-blocked `PL`) and the patchbay are in the desktop app.
+- **`rr-storage`:** checksums (XXH64/SHA-256) and `.mhl` lists, copies that are read back, take list (`project.json` + SQLite WAL), mono files, speech models. Writing to two drives and Safe Eject are in the desktop app.
+- **`rr-diagnostics`:** sound priority and no sleep, pre-flight check, which driver blocks the computer, power supply, updates. Watching the sound callback and restarting a driver are in the desktop app.
+- **Window crash survival:** in the desktop app (`docs/RELIABILITY_AND_DPC.md` §1).
+- **Tests with faults in them:** `docs/RELIABILITY_AND_DPC.md` §5.
 
 ### Milestone 4 — `rr-reports` & `rr-control` (Delivery & Cart Ecosystem)
-- **`rr-reports`:** Landscape PDF Sound Report (with strikethrough False Takes & logo), CSV, Avid ALE, `.RPP` export, 1-Click DIT Wrap Pack.
+- **`rr-reports`:** Landscape PDF Sound Report (with strikethrough False Takes & logo), CSV, Avid ALE, `.RPP` export. The wrap pack is in the desktop app.
 - **`rr-control`:** names and colours from Mixing Station, wireless RF receivers (Shure and Sennheiser EW-DX built; Sound Devices A20, Wisycom, Lectrosonics wait for the makers' protocol documents), MIDI MMC + bidirectional Mackie Control, GPIO/Serial, 3-pedal USB default, `127.0.0.1`-default HTTP/WS + PIN/QR LAN Web Companion.
 
-### Milestone 4.5 — `rr-playback` (Show Playback, Thumper, BPM & Toolkit)
-- **Submodules:** `take_player.rs` (hard-yields on REC), `show_engine.rs` (simultaneous Play+REC, Multi-Bus PA/Earwig/LTC/Video Village/Thumper), `thumper.rs` (`50 Hz` accented Beat-1 pulse), `bpm.rs` (Auto-BPM + Tap + Grid), `markers.rs`, `varispeed.rs`, `sample_pad.rs`, `playlist.rs`, `spectrum.rs` (FFT + Waterfall Spectrogram), `clip_finder.rs`.
+### Milestone 4.5 — Show Playback, Thumper, BPM & Toolkit
+- **`rr-playback`:** automatic tempo and the spectrum analyser.
+- **Desktop app:** take playback, songs while recording, cue points, A-B loop, varispeed, thumper and click, sample pads.
 
 ### Milestone 5 — `apps/desktop` (Tauri v2 + React Precision Instrument UI)
 - Follow `docs/DESIGN_PHILOSOPHY.md`, `docs/UI_WIREFRAMES.md`, `docs/ARCHITECTURE_MODULARITY.md`, and `docs/ui-references/screen1..4`.

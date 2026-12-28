@@ -1,4 +1,4 @@
-# ASIO Build & Driver Architecture Guide (`rr-core`)
+# ASIO Build & Driver Architecture Guide
 
 The published Windows installers contain ASIO. Everything else, and a plain `cargo build`, does without it and needs no Steinberg files.
 
@@ -43,16 +43,9 @@ npx @tauri-apps/cli@2 build --bundles nsis --features asio
 
 ---
 
-## 3. Dual-ASIO Worker (`rr-asio-worker`) & Dante Virtual Soundcard (DVS)
+## 3. One ASIO Device at a Time
 
-Windows COM limits a single process to loading one active ASIO driver at a time. To support real production carts running **64ch Dante Virtual Soundcard (DVS) ASIO + 32ch USB Mixing Console ASIO simultaneously**:
-
-- The primary ASIO interface runs in `rr-daemon` and establishes the master sample clock.
-- Each secondary ASIO driver runs in an isolated subprocess communicating planar `f32` audio over a lock-free Windows named shared-memory ring (`AsioSharedRingHeader`, magic `"RRASIO01"`, fixed 56-byte wire header in `crates/rr-core/src/asio.rs`) with software ASRC (`rr-core::asrc`) when external word clock is absent.
-- **3-Mode DVS Headphone Monitoring:**
-  1. Dedicated WASAPI headphone out (laptop jack / USB DAC) while capturing ASIO.
-  2. Bidirectional DVS ASIO Output Ch 1–2 straight to console Cue return / Dante headphone amp (~2–4 ms, single clock domain).
-  3. Built-in software Headphone Monitor Matrix with Exclusive/Additive Solo, PFL, `-1.0 dBFS` Mix safety limiter (Q47), and hard-blocked `PL` IFB routing (Q62).
+The app records from one interface. Two ASIO devices at once, for example Dante Virtual Soundcard and a USB console, are planned but not in the app. Headphones and the other outputs can be on another device than the input, also on a plain Windows (WASAPI) one.
 
 ---
 
@@ -60,7 +53,7 @@ Windows COM limits a single process to loading one active ASIO driver at a time.
 
 | Interface / Scenario | Sample Rate | Recommended Buffer | Notes |
 | :--- | :--- | :--- | :--- |
-| Dante Virtual Soundcard (64ch) | 48 kHz | 512 samples (10.6 ms) | Lock DVS + Console to single PTPv1/v2 Grandmaster; watch `SAMPLE RATE MISMATCH` banner (Q10). |
-| RME Babyface / Digiface / Fireface | 48 kHz / 96 kHz | 128–256 samples | Enable Set Mode (`timeBeginPeriod(1)` + MMCSS + Core-0 avoidance). |
+| Dante Virtual Soundcard (64ch) | 48 kHz | 512 samples (10.6 ms) | Lock DVS + Console to single PTPv1/v2 Grandmaster; watch the `WRONG SAMPLE RATE` banner. |
+| RME Babyface / Digiface / Fireface | 48 kHz / 96 kHz | 128–256 samples | Watch the DPC pill in the top bar. |
 | Sound Devices Scorpio / 8-Series USB | 48 kHz | 256–512 samples | Use dedicated USB root controller; disable USB Selective Suspend. |
-| High-DPC Rental Laptop (`p99 > 1 ms`) | 48 kHz | 512–1024 samples | Follow `rr-diagnostics` ASIO Buffer Advisor and ETW DPC offender remediation hints. |
+| High-DPC Rental Laptop (`p99 > 1 ms`) | 48 kHz | 512–1024 samples | Follow the buffer advice of the pre-flight check, and FIND WHAT STUTTERS. |

@@ -64,6 +64,7 @@ Every recorded Poly/Mono BWF file MUST be 100% compatible with:
   - One **Primary Master Device** (ASIO or WASAPI) sets the master sample clock.
   - Secondary capture device(s) (WASAPI, or additional ASIO via isolated capture worker) patch into the same track pool.
   - Hardware-clocked devices (Wordclock/AES/Dante) align directly; unsynced devices use transparent **ASRC drift compensation** (e.g., `rubato`) with a live UI indicator (`CLOCK LOCKED` vs `ASRC ±ppm`).
+  - *Desktop app today: one input device at a time. Outputs may be another device.*
 - **Reference Tone Generator:** Built-in `1 kHz @ -20 dBFS` sine calibration tone, routable to armed Mix/ISO tracks and headphone monitor for head-of-roll camera/post alignment.
 
 ---

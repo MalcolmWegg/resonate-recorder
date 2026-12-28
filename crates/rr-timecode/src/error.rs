@@ -5,7 +5,7 @@ use std::fmt;
 /// Result alias for `rr-timecode` operations.
 pub type Result<T> = std::result::Result<T, TimecodeError>;
 
-/// Errors produced by timecode math, LTC/MTC codecs, clocks, and BLE adapters.
+/// Errors produced by timecode math, the LTC codec and clocks.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TimecodeError {
     /// Timecode component (hours, minutes, seconds, or frames) is out of range for the rate.
@@ -33,12 +33,8 @@ pub enum TimecodeError {
     InvalidLtcFrame(&'static str),
     /// Output audio buffer was too small for rendered LTC samples.
     BufferTooSmall { required: usize, available: usize },
-    /// Invalid MIDI Timecode (MTC) message or out-of-order quarter-frame sequence.
-    InvalidMtc(&'static str),
     /// Invalid user-bits encoding or date components.
     InvalidUserBits(&'static str),
-    /// Bluetooth LE timecode transport error.
-    BleError(String),
 }
 
 impl fmt::Display for TimecodeError {
@@ -75,9 +71,7 @@ impl fmt::Display for TimecodeError {
                 f,
                 "output buffer too small: need {required} samples, got {available}"
             ),
-            Self::InvalidMtc(msg) => write!(f, "invalid MTC data: {msg}"),
             Self::InvalidUserBits(msg) => write!(f, "invalid user bits: {msg}"),
-            Self::BleError(msg) => write!(f, "BLE timecode error: {msg}"),
         }
     }
 }

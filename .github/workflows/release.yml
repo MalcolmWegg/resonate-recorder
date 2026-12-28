@@ -134,7 +134,6 @@ jobs:
         run: |
           version=$(node -p "require('./apps/desktop/src-tauri/tauri.conf.json').version")
           built='apps/desktop/src-tauri/target/${{ matrix.target }}/release'
-          cargo build --release -p rr-daemon
           pwsh -File scripts/package-windows-portable.ps1 -Version "$version" \
             -DesktopExe "$built/resonate-desktop.exe" -BundleDir "$built/bundle"
           # The release page puts dots where a file name has spaces.

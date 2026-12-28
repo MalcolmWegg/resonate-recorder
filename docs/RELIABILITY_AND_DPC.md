@@ -2,126 +2,57 @@
 
 **Document:** `docs/RELIABILITY_AND_DPC.md`
 **Product:** Resonate Recorder (Rust + Tauri v2, Windows production sound cart recorder)
-**License:** MIT
-**Status:** Locked-in mission-critical reliability mechanisms
+**Scope:** What the desktop app (`apps/desktop/src-tauri`) does today. What it does not do yet stands in section 8.
 
 ---
 
-## 1. Process Isolation Architecture
+## 1. What Can Crash Without Ending the Take
 
-### 1.1 Overview
-
-> **Status, 2026-12-25.** `rr-daemon` as described below (1.1 to 1.4) is a library with tests that has
-> never opened a real interface; the app does not use it. What the app has instead:
->
-> - The page (WebView2, WebKit) has a process of its own. When it dies, the recording goes on and the
->   page comes back by itself. ASIO drivers have one each (`ASIO_BUILD_GUIDE.md` 2a).
-> - **RECORDER AND WINDOW APART** (Settings, SYSTEM & MODELS; on by default, on macOS off; a change counts from the next start on;
->   `RR_TWO_PROGRAMS=1` or `0` in the environment wins). The program that is started is the recorder:
->   sound, files, timecode, companion, settings, high priority. It starts itself once more with
->   `--window` for the windows, at normal priority, and talks to it through that program's standard
->   input and output (`src-tauri/src/two_programs/`). No network, no name another program could open.
->   - Window crashed or ended: a new one opens, at once for the first three times in a minute.
->   - Window hangs: ended and replaced when it has not read for 20 s. It gets 90 s to open.
->   - Recorder crashed or ended: the window starts it again, at most five times in a row. The take is
->     repaired. If one was rolling, a new take of the same scene starts by itself as soon as the
->     interface is open, with a note that says how much is missing (Q-20261225-01). A take begun by
->     AUTO-ROLL only goes on if the camera's timecode still runs. STOP before that ends it, and after
->     more than 3 crashes in a row, or 2 minutes without an interface, nothing rolls by itself.
->   - The recorder never waits for the window: messages queue, and of the meters only the newest is kept.
->   - Not covered: a fault in the live-follow library or in a WASAPI driver still ends the recorder.
-> - When the whole app is killed, the take is repaired at the next start.
-
-Resonate Recorder is split into two OS processes:
-
-| Process | Role | Failure Domain |
-|---|---|---|
-| `rr-daemon` | Out-of-process Rust Audio Engine Daemon | Audio capture, disk writing, timecode, checksums |
-| `apps/desktop` | Tauri v2 UI shell (WebView2) | Rendering, user interaction, meters, transport |
-
-The daemon is the **single source of truth** for all recording state. The UI is a **dumb terminal** that renders daemon state and sends commands. If the UI crashes, freezes, or is killed, the daemon continues rolling uninterrupted.
-
-### 1.2 IPC Transport
-
-| Platform | Transport | Path |
-|---|---|---|
-| Windows | Named Pipe (duplex, message-mode) | `\\.\pipe\rr-daemon-{session_id}` |
-| Linux | Unix Domain Socket (SOCK_SEQPACKET) | `/run/user/{uid}/rr-daemon-{session_id}.sock` |
-
-**Protocol:** Length-prefixed JSON frames (4-byte LE length header + UTF-8 JSON payload). All messages are idempotent where possible; every request carries a monotonically increasing `seq_id` for correlation.
-
-**Message classes:**
-- `HELLO` / `WELCOME` — handshake with protocol version negotiation
-- `STATE_FULL` — complete daemon state snapshot (transport, armed, rolling, file paths, TC, meters, alerts, drive status)
-- `STATE_DELTA` — incremental state patch (JSON Merge Patch, RFC 7396)
-- `CMD_*` — UI → daemon commands (arm, record, stop, split, mark, etc.)
-- `ACK` / `NACK` — command acknowledgment with error detail
-- `ALERT` — high-priority asynchronous alert (dropout, disk full, TC drift, DPC spike)
-- `PING` / `PONG` — 500 ms heartbeat both directions
-
-### 1.3 UI Crash / Freeze Survival
-
-- The daemon **never** depends on the UI for any recording-critical operation.
-- If the UI process dies, the daemon detects pipe closure and continues rolling.
-- On UI restart, the UI reconnects and sends `HELLO`. The daemon responds with `STATE_FULL`, and the UI rebuilds its entire view from that snapshot — meters, transport state, file paths, alert history, drive status, timecode, and take metadata.
-- If the UI freezes (no `PONG` for 3 s), the daemon marks the UI as `degraded` and continues. When the UI recovers, it receives a `STATE_FULL` on next successful heartbeat.
-- The daemon maintains a **ring buffer of the last 10,000 state deltas** (bounded, ~8 MB) so a briefly disconnected UI can fast-forward without a full resync if the pipe was only interrupted, not the process.
-
-### 1.4 Daemon Watchdog
-
-- The daemon spawns an internal **watchdog thread** pinned to a dedicated core (default Core 1, configurable).
-- Watchdog checks every 250 ms:
-  - Audio callback last-fire timestamp (must be < 2× buffer period + 5 ms)
-  - Disk write queue depth (must be < high-water mark)
-  - IPC heartbeat from UI (informational only — never triggers daemon action)
-  - Memory usage (RSS must be < configured ceiling, default 4 GB)
-- If the audio callback stalls > 500 ms, the watchdog:
-  1. Logs a `CRITICAL_AUDIO_STALL` event with stack trace of the RT thread
-  2. Attempts a **graceful engine restart** (finalize current file, re-open device, resume into `_PART2`)
-  3. If restart fails, the daemon exits with code `0xRR01` and the UI shows a recovery prompt
-- The watchdog itself is watched by the OS-level service manager (Windows Service / systemd) which restarts the daemon on unexpected exit.
+- The page (WebView2, WebKit) has a process of its own. When it dies, the recording goes on and the
+  page comes back by itself. ASIO drivers have one each (`ASIO_BUILD_GUIDE.md` 2a).
+- **RECORDER AND WINDOW APART** (Settings, SYSTEM & MODELS; off by default, from the next start on;
+  `RR_TWO_PROGRAMS=1` or `0` in the environment wins). The program that is started is the recorder:
+  sound, files, timecode, companion, settings, high priority. It starts itself once more with
+  `--window` for the windows, at normal priority, and talks to it through that program's standard
+  input and output (`src-tauri/src/two_programs/`). No network, no name another program could open.
+  - Window crashed or ended: a new one opens, at once for the first three times in a minute.
+  - Window hangs: ended and replaced when it has not read for 20 s. It gets 90 s to open.
+  - Recorder crashed or ended: the window starts it again, at most five times in a row. The take is
+    repaired. If one was rolling, a new take of the same scene starts by itself as soon as the
+    interface is open, with a note that says how much is missing (Q-20261225-01). A take begun by
+    AUTO-ROLL only goes on if the camera's timecode still runs. STOP before that ends it, and after
+    more than 3 crashes in a row, or 2 minutes without an interface, nothing rolls by itself.
+  - The recorder never waits for the window: messages queue, and of the meters only the newest is kept.
+  - Not covered: a fault in the live-follow library or in a WASAPI driver still ends the recorder.
+- When the whole app is killed, the take is repaired at the next start.
 
 ---
 
 ## 2. Windows DPC / ISR Latency Watchdog & Mitigation
 
-### 2.1 Always-On Zero-Admin RT Callback Jitter Monitor
+### 2.1 How Late the Sound Comes
 
-Implemented in `rr-diagnostics` as a lock-free ring buffer inside the audio callback.
+`CallbackTiming` in `src-tauri/src/audio_io.rs`. Every time the sound callback runs, it measures how far it is off the time it was due (block length divided by sample rate). It uses atomics only, so it cannot hold the callback up. The app keeps the last 128 values and the highest one, and needs no extra rights.
 
-**Mechanism:**
+The pill in the top bar shows the 99th percentile. The input has to be open.
 
-- On every audio callback invocation, read `QueryPerformanceCounter()` (QPC).
-- Compute delta from previous callback timestamp.
-- Expected delta = `buffer_size_frames / sample_rate` (e.g., 512 / 48000 = 10.6667 ms).
-- Jitter = `|actual_delta - expected_delta|`.
-- Push jitter sample into a **lock-free SPSC ring buffer** (capacity 65,536 samples).
-- A non-RT telemetry thread drains the ring every 100 ms and computes:
-  - Live peak jitter (rolling 10 s window)
-  - p99 jitter (rolling 60 s window)
-  - p99.9 jitter (rolling 60 s window)
-  - Count of jitter samples > 1 ms, > 5 ms, > 10 ms
-- Telemetry is exposed via IPC as `STATE_DELTA` patches at 10 Hz.
-
-**UI Alert Badge:**
-
-- Green: p99 < 1 ms
-- Yellow (`DPC/JITTER` badge): p99 ≥ 1 ms or any single sample > 5 ms
-- Red (`DPC CRITICAL` badge): any single sample > 10 ms or p99 > 5 ms
-
-All thresholds are user-configurable. Zero admin rights required — this is pure userspace timing.
-
-### 2.2 Active DPC Reduction
-
-Applied automatically at daemon startup and re-verified every 30 s:
-
-| Mechanism | API | Detail |
+| Colour | 99th percentile | Highest |
 |---|---|---|
-| RT thread core pinning | `SetThreadAffinityMask` | Pin audio callback thread to a core **other than Core 0** (default: highest-numbered physical core). Core 0 is avoided because legacy ACPI, NIC, and timer DPCs are typically affinitized there. |
-| MMCSS Pro Audio | `AvSetMmThreadCharacteristicsW(L"Pro Audio", &taskIndex)` | Elevates RT thread to MMCSS Pro Audio class with priority 1 (highest within class). Also sets `AvSetMmThreadPriority` to `AVRT_PRIORITY_CRITICAL`. |
-| Prevent sleep / display off | `SetThreadExecutionState(ES_CONTINUOUS \| ES_SYSTEM_REQUIRED \| ES_DISPLAY_REQUIRED)` | Called on daemon start; cleared on clean shutdown. Prevents S3/S4 sleep and monitor-off during recording. |
-| Timer resolution | `timeBeginPeriod(1)` | Requests 1 ms timer resolution for the process. Called at daemon start, `timeEndPeriod(1)` at shutdown. |
-| WebView2 GPU throttle (optional) | Tauri config + runtime flag | Disables WebView2 hardware acceleration and caps UI at 30 fps during recording. Reduces GPU DPC pressure from `nvlddmkm.sys` / `igdkmd64.sys`. Toggleable in Settings → Performance. |
+| Green | below 0.5 ms | below 1 ms |
+| Amber | from 0.5 ms | from 1 ms |
+| Red | from 1 ms | from 2 ms |
+
+### 2.2 Active DPC Reduction (Windows)
+
+`rr-diagnostics/src/set_mode.rs` holds the Windows calls. The app uses them in two places:
+
+| What | Call | Where |
+|---|---|---|
+| Priority for sound | `AvSetMmThreadCharacteristicsW("Pro Audio")` | In every WASAPI callback, from its first block on (`audio_io/pro_audio.rs`). ASIO drivers look after their own thread. |
+| No sleep, screen stays on | `SetThreadExecutionState` | From start to end of the app (`keep_awake.rs`). It cannot stop someone who closes the lid. |
+| Finer timer | `timeBeginPeriod(1)` | The same. |
+
+The app does not pin threads to a processor core and does not throttle the page.
 
 **Linux and Mac:** Sound callbacks run in real time (`SCHED_RR`, level 15) and the threads that
 write to the drives at nice -11. The app takes the right directly if the user has it (group
@@ -133,18 +64,18 @@ for the class "user interactive". The Mac part has only been compiled, not teste
 
 ### 2.3 Pre-Flight Cart Health Check
 
-Runs automatically when the user clicks **Arm** (and manually via Diagnostics → Pre-Flight Check). Each check is non-blocking and produces PASS / WARN / FAIL.
+Runs when you press its key under REPORTS & DPC. Each check gives PASS, WARN, FAIL, or UNKNOWN when it could not be measured on this computer.
 
-| Check | Method | Threshold |
+| Check | How | Result |
 |---|---|---|
-| Power Plan | Read `powercfg /getactivescheme` | WARN if not High Performance or Ultimate Performance |
-| USB Selective Suspend | Read registry `HKLM\SYSTEM\CurrentControlSet\Control\Power\PowerSettings\2a737441-1930-4402-8d77-b2bebba308a3\48e6b7a6-50f5-4782-a5d4-53bb8f07e226` | WARN if enabled on any USB audio device |
-| PCIe ASPM | Read `HKLM\SYSTEM\CurrentControlSet\Control\Power\PowerSettings\501a4d13-42af-4429-9fd1-a8218c268e20\ee12f906-d277-404b-b6da-e5fa1a576df5` | WARN if ASPM enabled on audio/Dante NIC |
-| Defender Exclusions | `Get-MpPreference` via PowerShell | FAIL if Primary or Backup record paths are not excluded from real-time scanning |
-| Wi-Fi / BT Active | `Get-NetAdapter` + Bluetooth LE enumeration | WARN if any Wi-Fi or BT adapter is connected/active during record |
-| FAT32 4 GB Limit | `GetVolumeInformationW` on record paths | FAIL if any record path is FAT32 (4 GB file limit) |
-| Sequential Write Benchmark | 1 GB sequential write test (direct I/O, no cache) to each record drive | WARN if sustained write < 30 MB/s per active channel count (e.g., 64ch × 24-bit × 48 kHz = 9.2 MB/s; warn if < 3× headroom) |
-| ASIO Buffer Advisor | Query ASIO driver for current buffer size | Recommend buffer ≥ 512 samples at 48 kHz if jitter p99 > 1 ms; recommend ≥ 1024 if p99 > 3 ms |
+| Power plan | `powercfg`; CPU governor on Linux | WARN if not High or Ultimate Performance |
+| USB selective suspend | `powercfg`; `usbcore.autosuspend` on Linux | WARN if on |
+| PCIe ASPM | `powercfg`; `pcie_aspm` policy on Linux | WARN if on |
+| Defender exclusions | Windows shows this list to administrators only | Always UNKNOWN; check it by hand |
+| Wi-Fi / Bluetooth | The system's adapters | WARN if one is active |
+| FAT32 | File system of the recording folders | FAIL if FAT32 (4 GB limit) |
+| Write speed | 16 MB test file on each drive, deleted afterwards | WARN below three times what the armed tracks need, and never less than 30 MB/s |
+| Buffer | Buffer size of the open interface, and 2.1 | Advises 512 samples from 1 ms on, 1024 from 3 ms on |
 
 ### 2.4 FIND WHAT STUTTERS: Which Driver Blocks the Computer
 
@@ -172,134 +103,29 @@ Get-Content $d\result.json
 
 ---
 
-## 3. Audio Interface Dropout Recovery & Clock Drift
+## 3. Audio Interface Dropouts & Clocks
 
-### 3.1 Auto-Reconnect Loop
+### 3.1 The Interface Stops or Is Unplugged
 
-**Trigger:** ASIO/Dante/USB device disconnect, driver error, or callback stall > 500 ms.
+`audio_io/keep_alive.rs`, `comeback.rs`, `device_gap.rs`.
 
-**Sequence:**
+- No sound for 0.8 s, or 0.2 s after the system reported an error: the input is opened again, and again about every second until it works.
+- The take stays **one file**. The hole is filled with silence of the same length, up to ten minutes, so everything after it stays in sync. The alert and the notes of the take say how much is missing.
+- An interface that comes back on another USB socket gets a new name from Windows ("Line (UR22)" becomes "Line (2- UR22)"). It is taken for the same one only if nothing else could be meant.
+- ASIO drivers: section 6.
 
-1. **Detect** — RT callback receives error code or stops firing (watchdog timeout).
-2. **Finalize cleanly** — The current WAV/RF64 file is finalized immediately:
-   - Flush all buffered samples from the write-behind queue
-   - Write final RF64 header with correct `ds64` sample count
-   - Write XXH64/SHA-256 checksums
-   - Log `DEVICE_DROPOUT` event with exact sample position and wall-clock timestamp
-3. **Alert** — Send `ALERT` to UI: "AUDIO DEVICE DROPOUT — take finalized at 01:23:45:12, attempting reconnect…" (red banner, audible alarm if enabled).
-4. **Reconnect loop** — Every 2 s, attempt to re-open the device with the same parameters (sample rate, buffer size, channel count). Exponential backoff capped at 10 s. Maximum retry duration: user-configurable (default: infinite — cart keeps trying until user cancels).
-5. **On reconnect** — Immediately start a new file: `{take_name}_PART2.wav` (incrementing `_PART3`, `_PART4`, … for repeated dropouts).
-   - The new file's **TimeReference** field (BWF `bext` chunk) is set to the exact sample count of the original take at dropout, so the concatenated files form a continuous timeline.
-   - The new file's start timecode is the LTC timecode at the moment of reconnect.
-6. **Sound Report entry** — Logs:
-   - Dropout timestamp (wall clock + timecode + sample position)
-   - Dropout duration in samples and milliseconds
-   - Exact sample count lost (gap between finalize and reconnect)
-   - Device error code / driver message
-7. **Never crash** — All device errors are caught. The daemon remains alive and responsive throughout.
+### 3.2 The Sound on the Tracks Is Never Resampled
 
-### 3.2 Bit-Pure Sample Clock — No Resampling, Ever
+- Recorded tracks are written at the rate of the interface, as the driver delivers them.
+- Only what you **hear** is adjusted: input and output can be two devices with clocks of their own, and the headphone path follows the difference by at most 0.15 % (`live_bridge.rs`).
 
-- Resonate Recorder **never** resamples, varispeeds, or sample-rate-converts audio.
-- The audio device's hardware clock is the **only** clock source for samples.
-- If the device reconnects at a different sample rate, the daemon **refuses** to record and alerts the user (no silent SRC).
-- All files are written at the device's native rate with the exact sample count received from the driver.
+### 3.3 Timecode Against the Sound Card
 
-### 3.3 LTC vs Sample-Clock Drift Monitor
-
-**Mechanism:**
-
-- A dedicated LTC reader thread decodes SMPTE 12M LTC from the selected input channel (or dedicated LTC input).
-- Every 1 second, the daemon compares:
-  - **Expected LTC position** = LTC at take start + (samples recorded / sample rate)
-  - **Actual LTC position** = decoded LTC frames
-- Drift = `actual - expected`, measured in frames.
-
-**Alert thresholds:**
-
-| Drift | Action |
-|---|---|
-| < ±0.25 frames | Normal |
-| ≥ ±0.25 frames | Yellow `TC DRIFT` badge |
-| ≥ ±0.5 frames | Red `TC DRIFT CRITICAL` alert + Sound Report entry |
-| ≥ ±2.0 frames | Automatic take split with new TimeReference (configurable) |
-
-**Sound Report entry:**
-
-```
-TC DRIFT WARNING at 00:14:32:08 (take TC 01:00:00:00):
-  Expected LTC: 01:14:32:08
-  Actual LTC:   01:14:32:09
-  Drift: +1 frame over 872.0 seconds (0.00115 fps)
-  Sample clock: 48000.0 Hz nominal, measured 48000.055 Hz
-```
-
-This catches the classic "Dante clock vs. recorder clock" mismatch before it becomes a sync disaster in post.
+One clock feeds the display, the files and LTC OUT, and counts recorded samples (`TIMECODE_AND_ROLL.md` §7). `block_clock.rs` works out when each block really happened: late or bunched blocks do not move the timecode, and a lasting shift of more than 10 ms does. The app does not warn yet when incoming LTC and the sound card slowly run apart.
 
 ---
 
-## 4. Crash Safety, Auto-Split, Slow-Drive Stall Absorption & DIT Checksums
-
-### 4.1 Single Continuous RF64 with Header Flush
-
-- **Format:** RF64 (RIFF64) — supports > 4 GB files natively.
-- **Header flush:** The RF64 header (including `ds64` chunk with running sample count) is flushed to disk every **5 seconds** (default, configurable 1–60 s).
-- On power loss, the file is recoverable up to the last header flush + whatever data blocks were physically written.
-- The `ds64` chunk contains a `table` entry that is updated on each flush, so even a mid-write power loss leaves a parseable file.
-
-### 4.2 Sample-Accurate Auto-Split
-
-- **Modes:** Off (single file) / 2 GB / 4 GB / 30 min / 60 min / custom size.
-- **Mechanism:** The split decision is made **inside the audio callback** at the exact sample boundary. The callback:
-  1. Writes the final sample of the current file
-  2. Flushes the write-behind queue for that file
-  3. Finalizes the RF64 header
-  4. Opens the next file (`_PART2`, `_PART3`, …) with TimeReference set to the cumulative sample count
-  5. Continues writing the next sample — **zero samples lost**
-- Split is seamless; no audio gap, no click, no missing samples.
-
-### 4.3 Startup Crash-Recovery Scanner
-
-- On daemon startup, scans all configured record paths for files with the Resonate Recorder extension (`.wav`, `.rf64`) that have an **unfinalized marker** (a magic value in the `ds64` chunk or a sidecar `.rr-partial` file).
-- For each unfinalized file:
-  1. Parses the last flushed header to determine the valid sample count
-  2. Truncates the file to the valid data length
-  3. Rewrites the RF64 header with correct sizes
-  4. Computes and writes checksums
-  5. Renames file to `{name}_RECOVERED.wav`
-- The UI shows a **1-click recovery dialog**: "Found 3 unfinalized takes from previous session. [Recover All] [Ignore]"
-- Recovery is non-destructive — original partial data is preserved as `{name}.rr-partial` until the user confirms.
-
-### 4.4 Per-Drive RAM Write-Behind Queue
-
-- Each record drive has its own **write-behind queue** in RAM:
-  - Default size: **128 MB** per drive (configurable 64–256 MB)
-  - At 64ch × 24-bit × 48 kHz = 9.2 MB/s, 128 MB = **~14 seconds** of buffering
-- **Purpose:** Absorb SD card / exFAT wear-leveling stalls, USB mass storage hiccups, and slow-drive latency spikes (3–5 s stalls are fully absorbed).
-- **Queue-depth alarm:** If the queue exceeds 75% capacity, a yellow `DRIVE QUEUE HIGH` alert fires. At 95%, a red `DRIVE STALL IMMINENT` alert fires and the UI shows the drive as critical.
-- If the queue overflows (drive stalled longer than buffer capacity), the daemon:
-  1. Finalizes the current file immediately
-  2. Logs `DRIVE_OVERFLOW` with exact sample count lost
-  3. Continues recording to the **backup drive only** (if available)
-  4. Alerts the user with a red banner
-
-### 4.5 On-the-Fly Checksumming & DIT Manifests
-
-- **During recording:** XXH64 (fast, non-cryptographic) is computed incrementally on every audio block written to each drive. SHA-256 is computed in parallel on a low-priority thread (catches up during idle I/O).
-- **After take stop:** The daemon verifies **Primary == Backup byte-for-byte** by comparing XXH64 and SHA-256 digests. Result shown in UI: `✓ Primary == Backup (SHA-256 verified)` or `✗ MISMATCH — see Sound Report`.
-- **Per-Roll manifests:**
-  - `{roll_name}.mhl` — Media Hash List (XML format, compatible with Silverstack / ShotPut Pro)
-  - `{roll_name}.sha256` — Plain SHA-256 manifest (one line per file: `<hash>  <filename>`)
-  - Both written to the root of each record drive after every take stop.
-- **Catch-Up Sync:** If the backup drive disconnects mid-take and reconnects later, the UI offers **1-click Catch-Up Sync**:
-  1. Compares file lists on Primary and Backup
-  2. Copies missing files from Primary to Backup
-  3. Verifies checksums after copy
-  4. Reports "Backup synchronized — N files copied, all checksums verified"
-
-### 4.6 What the Desktop App Does Today
-
-Sections 4.1 to 4.5 are the design. The desktop app (`apps/desktop/src-tauri`) works like this:
+## 4. Drives, Crash Safety & Checksums
 
 - **Drives** (`drive_writer.rs`, `recorder_bridge.rs`): every drive has its own thread and its own queue in
   memory: 60 s of sound, at most 512 MB. Sound, timecode and headphones never wait for a drive. After 3 s of
@@ -321,105 +147,64 @@ Sections 4.1 to 4.5 are the design. The desktop app (`apps/desktop/src-tauri`) w
   source, so it does not send wrong timecode in between. If the device is missing it tries again every 3 s
   and says so.
 - **SLATE and PRIVATE LINE** always start closed.
+- **The file while it grows** (`rr-bwf`): a file that passes 4 GB becomes RF64 while it is written. The header is
+  brought up to date every second.
+- **After STOP** (`take_verify.rs`) both copies are read back and compared (SHA-256), and the take list shows the
+  result.
 - **Delivery** (`roll_delivery/`): NEW ROLL writes reports, `{roll}.mhl` and `{roll}.sha256` into the roll's
   folder on every drive. A take that is not what was recorded gets no list. A drive that was away gets the
   takes it missed, read back, by itself; whatever was in their place goes to `_Replaced`. All of it runs on one
   thread between takes and stops within 50 ms when a take begins.
-- **Not in the app yet:** auto-split (4.2) and checksums while recording (4.5).
 
 ---
 
-## 5. Mandatory Automated Chaos & Fault-Injection CI Suite (CT 111)
+## 5. Tests With Faults in Them
 
-All tests run in CI on every PR and nightly on `main`. Hardware-in-the-loop tests run on a dedicated test rig with a virtual audio device (VB-Audio Matrix or custom loopback driver) and a USB relay for power-cycling test drives.
+These run with `cargo test`, in the workspace and in `apps/desktop/src-tauri`:
 
-### 5.1 CT-111-A: 64-Channel Stress & Flat-RSS Memory-Leak Test
+- **Files** (`crates/rr-bwf/tests`): a file cut off in the middle of a frame is repaired; files cut at every length and with damaged chunks never crash the reader; what is written is checked with `mediainfo` and `ffprobe`.
+- **Drives** (`drive_writer_tests.rs`, `recorder_bridge_tests.rs`, `take_journal_tests.rs`): slow, hung and missing drives, and takes that were cut off.
+- **Sound** (`audio_io/*_tests.rs`, `bus_matrix_tests.rs`, `ltc_out_tests.rs`): lost blocks, drivers out of step, and devices with clocks that differ.
+- **Timecode** (`crates/rr-timecode/tests`): noise, dropouts, wrong speed and wrong polarity in real LTC sound.
 
-- **Duration:** 60 seconds accelerated headless stress in CT 111 CI on every commit (plus 24-hour soak mode for nightly/pre-release runs)
-- **Channels:** 64 ch × 24-bit × 48 kHz (9.2 MB/s per drive)
-- **Drives:** Primary NVMe + Backup SATA SSD
-- **Assertions:**
-  - Zero dropped samples (verified by sample-count continuity across all files)
-  - Zero unfinalized files
-  - RSS memory growth < 5 MB over 24 h (flat-RSS requirement)
-  - All checksums verified
-  - No DPC jitter p99 > 1 ms sustained
-- **Failure:** Any assertion failure blocks merge.
-
-### 5.2 CT-111-B: Mid-Take Backup Disconnect & ENOSPC Fault Injection
-
-- **Scenario 1 — Backup disconnect:**
-  1. Start 64-ch recording to Primary + Backup
-  2. At T+60 s, physically disconnect Backup drive (USB relay)
-  3. Verify: recording continues on Primary, yellow alert fires, no sample loss
-  4. At T+120 s, reconnect Backup drive
-  5. Verify: Catch-Up Sync offered, files copied, checksums match
-- **Scenario 2 — Disk full (ENOSPC):**
-  1. Fill Backup drive to 99% capacity
-  2. Start recording
-  3. Verify: Backup drive fills, red alert fires, recording continues on Primary only
-  4. Verify: no crash, no corrupted files, Sound Report logs exact sample position of Backup failure
-- **Assertions:** Zero sample loss on Primary, zero crashes, all manifests correct.
-
-### 5.3 CT-111-C: Hard Power-Loss Truncation & Recovery
-
-- **Procedure:**
-  1. Start 64-ch recording
-  2. At T+30 s, **hard power-off** the entire test machine (no clean shutdown)
-  3. Power on, launch Resonate Recorder
-  4. Verify: Crash-Recovery Scanner finds the unfinalized take
-  5. Click "Recover All"
-  6. Verify recovered file with `mediainfo` and `ffprobe`:
-     - File is valid RF64/WAV
-     - Sample count matches expected (≥ last header flush position)
-     - Audio decodes cleanly with zero PCM corruption.
-
-### 5.4 CT-111-D: RT Callback Jitter / DPC Spike Injection Test
-
-- **Procedure:**
-  1. Run 64-ch Virtual Test Signal recording with simulated callback jitter spikes (`2 ms`, `5 ms`, `10 ms` artificial delays injected on the virtual backend callback).
-  2. Verify:
-     - Lock-free `rtrb` ring buffer absorbs spikes without sample loss or writer crash.
-     - `rr-diagnostics` jitter monitor records accurate peak & p99 latency in `µs`/`ms`.
-     - `DPC / JITTER` alert fires immediately when spike exceeds `> 40%` of buffer period or `> 1.5 ms`.
-     - Alert is logged to the Sound Report and pushed to UI over IPC.
+Killing the app, pulling drives and long takes are tested by hand on the real app in virtual machines. The results are in `REPORT.md`.
 
 ---
 
-## 6. Safe Wedged-Driver Detection & Sub-Second Auto-Reset
-> **Status, 2026-12-25.** What the app does (`src-tauri/src/audio_io/`), which differs from the plan below:
->
-> - **Lost blocks** (`asio_count.rs`). The driver's own sample count says at once how many are missing. Silence goes
->   in exactly there. No restart. A driver that does not count is measured by the clock, which takes 2 s.
-> - **Out of step** (`asio_tear.rs`). The driver goes on, but hands over the half of its buffers that is being filled.
->   Every block then has a break at its edge. A pause, a lost block, or `kAsioResyncRequest` / `kAsioOverload` only
->   makes the app listen more closely: it restarts the driver when the break is in every block for half a second after
->   such a sign, or for two seconds without one. Hiss, silence and a steady tone do not show it; any other channel does.
-> - **Another sample rate** (`asio_pace.rs`). Blocks come at another pace than the driver says, for 2 s: restart once,
->   then the warning WRONG SAMPLE RATE. If the driver itself says that its rate has changed, it is restarted at once and
->   set back.
-> - **Crash, or no block for 0.6 s**: restart (`ASIO_BUILD_GUIDE.md` 2a).
-> - The take stays one file. The hole is filled with silence, timecode goes on, and the reason is in its notes.
-> - **RESTART DRIVER**: Settings, AUDIO ENGINE, or `Ctrl+Shift+D`, twice while recording.
-> - Not noticed by itself: channels that have changed places.
+## 6. ASIO Drivers That Go Wrong
 
-To recover from Windows DPC hangovers (wedged/garbled/channel-shifted ASIO drivers) **without ever causing false resets on clean takes**:
+Code: `src-tauri/src/audio_io/`.
 
-- **Strict Hard-Wedge Triggers ONLY (Zero False Positives):**
-  1. Official ASIO `kAsioResetRequest` or `kAsioResyncRequest` callback from the driver.
-  2. Hard RT callback stall (`> 250 ms` with zero callbacks arriving from the driver).
-  3. Stuck **non-zero** DMA buffer (`>= 4` consecutive callbacks with bit-identical non-zero payload — strictly ignores all-zero/silent buffers!).
-  - *Single or occasional XRUNs/DPC spikes MUST NEVER trigger a driver reset* — only log the dropout TC, flash the DPC badge, and offer a between-takes ASIO buffer-size recommendation.
-- **1-Tap Manual `RESET DRIVER` Override:** Always available via UI/hotkey if the mixer's ears detect garbled audio.
-- **Atomic Reset & `_PART2` Resume (~300–600 ms):**
-  1. Flush and cleanly finalize the current BWF file (`fsync`) so zero prior clean audio is lost.
-  2. Tear down and re-init the ASIO/WASAPI driver cleanly (`Stop -> DisposeBuffers -> Re-Init -> Start`).
-  3. Resume seamlessly into `_PART2.WAV` stamped with exact new `TimeReference`, log the gap in the Sound Report, and show an amber `DRIVER AUTO-RESET — RESUMED` banner.
-- **Anti-Loop Circuit Breaker:** Maximum **2 auto-resets within 30 seconds**. If the interface remains dead/unplugged, halt reset retries, preserve finalized files, and fall back to a low-overhead 2-second reconnect probe with a crimson `AUDIO INTERFACE LOST` alert.
+- **Lost blocks** (`asio_count.rs`). The driver's own sample count says at once how many are missing. Silence goes
+  in exactly there. No restart. A driver that does not count is measured by the clock, which takes 2 s.
+- **Out of step** (`asio_tear.rs`). The driver goes on, but hands over the half of its buffers that is being filled.
+  Every block then has a break at its edge. A pause, a lost block, or `kAsioResyncRequest` / `kAsioOverload` only
+  makes the app listen more closely: it restarts the driver when the break is in every block for half a second after
+  such a sign, or for two seconds without one. Hiss, silence and a steady tone do not show it; any other channel does.
+- **Another sample rate** (`asio_pace.rs`). Blocks come at another pace than the driver says, for 2 s: restart once,
+  then the warning WRONG SAMPLE RATE. If the driver itself says that its rate has changed, it is restarted at once and
+  set back.
+- **Crash, or no block for 0.6 s**: restart (`ASIO_BUILD_GUIDE.md` 2a).
+- The take stays one file. The hole is filled with silence, timecode goes on, and the reason is in its notes.
+- **RESTART DRIVER**: Settings, AUDIO ENGINE, or `Ctrl+Shift+D`, twice while recording.
+- Not noticed by itself: channels that have changed places.
 
 ---
 
 ## 7. Set Wi-Fi Security (LAN Companion & Control APIs)
-- Bind HTTP/WebSocket/OSC servers strictly to `127.0.0.1` by default (explicit opt-in toggle to bind LAN interface).
-- Require a rotating **6-digit PIN / QR session token** for Mixer Mode (transport/metadata edits); Read-Only Monitor & Boom Op Sides view can be enabled separately.
-- Zero filesystem-traversal or arbitrary file-deletion endpoints over HTTP/WS/OSC.
+- The companion page is off until you switch it on (Settings). It is then open to the cart's network, behind a **6-digit PIN / QR code**. OSC answers this computer only, until you open it to the network.
+- On the page, REC, STOP and slate changes always need the PIN. Viewing the sides and pinning cues can be allowed without it, as a separate setting.
+- The page and the control interfaces have no call that reads other files or deletes one.
+
+---
+
+## 8. Not in the App
+
+Planned earlier and tried as separate code, but never connected to the app. The code was removed in December 2026; it is in the git history before that.
+
+- A recorder service of its own (`rr-daemon`) with named pipes. Section 1 does that job.
+- Splitting long takes into `_PART2` files. Takes stay one file.
+- Checksums while recording. They are made after STOP.
+- A warning when LTC and the sound card run apart.
+- Two ASIO devices at once.
+- A full third copy, upload to the cloud, formatting SD cards.

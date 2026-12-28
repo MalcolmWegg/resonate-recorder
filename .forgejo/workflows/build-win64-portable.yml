@@ -39,9 +39,8 @@ jobs:
           npm ci
           npm run build
 
-      - name: Cross-Compile Windows x64 Binaries (rr-daemon + ResonateRecorder)
+      - name: Cross-Compile Windows x64 ResonateRecorder
         run: |
-          cargo build --release --target x86_64-pc-windows-gnu -p rr-daemon
           cargo build --release --target x86_64-pc-windows-gnu --manifest-path apps/desktop/src-tauri/Cargo.toml --features custom-protocol
 
       - name: Bundle Portable ZIP & SHA256SUMS
@@ -52,7 +51,6 @@ jobs:
           rm -rf dist-portable
           mkdir -p "$STAGE/ResonateRecorder" "$OUT"
           cp "${CARGO_TARGET_DIR}/x86_64-pc-windows-gnu/release/resonate-desktop.exe" "$STAGE/ResonateRecorder/ResonateRecorder.exe"
-          cp "${CARGO_TARGET_DIR}/x86_64-pc-windows-gnu/release/rr-daemon.exe" "$STAGE/ResonateRecorder/rr-daemon.exe"
           cp LICENSE "$STAGE/ResonateRecorder/LICENSE.txt"
           printf "portable=true\n" > "$STAGE/ResonateRecorder/portable.flag"
           printf "Resonate Recorder Portable Windows x64 (%s)\nUnzip anywhere and double-click ResonateRecorder.exe.\n" "$VER" > "$STAGE/ResonateRecorder/README-PORTABLE.txt"

@@ -34,7 +34,7 @@
     "copyright": "Copyright (c) 2026 Resonate Productions (GNU AGPLv3 / Commercial Dual-License)",
     "category": "Music",
     "shortDescription": "Open-source Windows, macOS & Linux production sound cart recorder",
-    "longDescription": "Crash-safe multi-track BWF/RF64 production sound cart recorder with SMPTE LTC timecode, dual/triple-drive mirroring, DPC watchdog, and offline Whisper transcription.",
+    "longDescription": "Crash-safe multi-track BWF/RF64 production sound cart recorder with SMPTE LTC timecode, two drives at once, a check for drivers that make sound stutter, and offline Whisper transcription.",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",

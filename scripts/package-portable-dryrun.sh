@@ -12,8 +12,7 @@ mkdir -p "$STAGE/resonate-data/config" \
          "$STAGE/resonate-data/models/whisper" \
          "$STAGE/resonate-data/profiles"
 
-# Validate Windows daemon cross-compile artifact path (or lightweight placeholder in dry-run)
-printf 'portable-dryrun-daemon\n' > "$STAGE/rr-daemon.exe"
+# A placeholder stands in for the program in this dry run.
 printf 'portable-dryrun-desktop\n' > "$STAGE/ResonateRecorder.exe"
 cp LICENSE "$STAGE/LICENSE.txt"
 
@@ -46,7 +45,7 @@ import sys, zipfile
 
 with zipfile.ZipFile(sys.argv[1]) as zf:
     names = set(zf.namelist())
-    required = ("portable.flag", "README-PORTABLE.txt", "ResonateRecorder.exe", "rr-daemon.exe", "LICENSE.txt")
+    required = ("portable.flag", "README-PORTABLE.txt", "ResonateRecorder.exe", "LICENSE.txt")
     for req in required:
         if not any(n.endswith("/" + req) for n in names):
             raise SystemExit(f"PORTABLE DRY-RUN FAIL: missing {req}")

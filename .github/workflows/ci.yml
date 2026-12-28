@@ -40,11 +40,6 @@ jobs:
       - name: Run full 6-stage quality gate
         run: ./scripts/check-quality.sh
 
-      - name: Verify rr-core optional ASIO feature gate (Linux + Windows target)
-        run: |
-          cargo check -p rr-core --features asio
-          cargo check -p rr-core --features asio --target x86_64-pc-windows-gnu
-
       - name: Build & test desktop React frontend
         working-directory: apps/desktop
         run: |
@@ -89,10 +84,6 @@ jobs:
         run: |
           cargo clippy --workspace --all-targets -- -D warnings
           cargo test --workspace --no-fail-fast
-          cargo check -p rr-core --features asio
-
-      - name: Build rr-daemon release binary
-        run: cargo build --release -p rr-daemon
 
       - name: Install & test desktop React frontend
         working-directory: apps/desktop

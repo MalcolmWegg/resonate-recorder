@@ -172,22 +172,6 @@ pub fn recover_file(path: impl AsRef<Path>, options: &RecoveryOptions) -> Result
     })
 }
 
-/// Scan a directory (non-recursively) for `.resonate-tmp` or unfinalized WAV files and recover them.
-pub fn scan_and_recover_dir(
-    dir: impl AsRef<Path>,
-    options: &RecoveryOptions,
-) -> Result<Vec<RecoveryReport>> {
-    let mut reports = Vec::new();
-    for entry in fs::read_dir(dir)? {
-        let entry = entry?;
-        let path = entry.path();
-        if path.is_file() && is_candidate_file(&path) && needs_recovery(&path).unwrap_or(false) {
-            reports.push(recover_file(&path, options)?);
-        }
-    }
-    Ok(reports)
-}
-
 fn metadata_has_mismatch(meta: &BwfMetadata) -> bool {
     let align = meta.format.block_align() as u64;
     if align == 0 {
@@ -216,14 +200,6 @@ fn is_resonate_tmp(path: &Path) -> bool {
     path.file_name()
         .and_then(|n| n.to_str())
         .is_some_and(|s| s.ends_with(".resonate-tmp"))
-}
-
-fn is_candidate_file(path: &Path) -> bool {
-    is_resonate_tmp(path)
-        || path
-            .extension()
-            .and_then(|e| e.to_str())
-            .is_some_and(|e| e.eq_ignore_ascii_case("wav") || e.eq_ignore_ascii_case("rf64"))
 }
 
 fn finalize_recovered_name(orig: &Path, append_recovered: bool) -> Result<PathBuf> {

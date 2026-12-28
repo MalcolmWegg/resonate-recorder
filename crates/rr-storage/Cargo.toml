@@ -7,7 +7,6 @@ repository.workspace = true
 
 [dependencies]
 bzip2 = "0.6"
-crossbeam-channel = "0.5"
 quick-xml = "0.37"
 rr-bwf = { path = "../rr-bwf" }
 rusqlite = { version = "0.32", features = ["bundled"] }

@@ -172,19 +172,6 @@ pub fn check_for_update(config: &UpdateConfig) -> UpdateCheckResult {
         })
 }
 
-/// Run `check_for_update` on a detached background thread so startup never blocks.
-pub fn spawn_silent_update_check<F>(config: UpdateConfig, on_done: F)
-where
-    F: FnOnce(UpdateCheckResult) + Send + 'static,
-{
-    let _ = std::thread::Builder::new()
-        .name("rr-update-check".to_owned())
-        .spawn(move || {
-            let result = check_for_update(&config);
-            on_done(result);
-        });
-}
-
 fn str_field(v: &serde_json::Value, keys: &[&str]) -> String {
     keys.iter()
         .find_map(|k| v.get(*k).and_then(|x| x.as_str()))

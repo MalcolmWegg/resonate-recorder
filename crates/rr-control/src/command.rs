@@ -1,8 +1,7 @@
-//! Unified external control actions, events, live status snapshot, and `rr-daemon` command bridge.
+//! Unified external control actions, events and live status snapshot.
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use rr_daemon::DaemonCommand;
 use serde::{Deserialize, Serialize};
 
 /// Source subsystem that originated a control command.
@@ -85,32 +84,6 @@ pub enum ControlAction {
     ClearSolos,
     ResetDriver,
     NewRoll,
-}
-
-impl ControlAction {
-    /// Convert actions that map directly onto `rr-daemon` IPC commands.
-    pub fn to_daemon_command(&self) -> Option<DaemonCommand> {
-        match self {
-            Self::Record => Some(DaemonCommand::Record),
-            Self::Stop => Some(DaemonCommand::Stop),
-            Self::MarkFalseTake => Some(DaemonCommand::MarkFalseTake),
-            Self::MarkCue { label } => Some(DaemonCommand::MarkCue {
-                label: label.clone(),
-            }),
-            Self::SetTrackArm { track, armed } => Some(DaemonCommand::ArmTrack {
-                track_index: *track,
-                armed: *armed,
-            }),
-            Self::UpdateMetadata(patch) => Some(DaemonCommand::SetSlate {
-                scene: patch.scene.clone(),
-                take: patch.take,
-                roll: patch.roll.clone(),
-                notes: patch.notes.clone(),
-            }),
-            Self::ResetDriver => Some(DaemonCommand::ResetDriver),
-            _ => None,
-        }
-    }
 }
 
 /// Timestamped control event placed on the non-RT command queue.

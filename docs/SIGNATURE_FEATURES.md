@@ -2,6 +2,9 @@
 
 All 5 signature features run strictly **off the real-time audio thread** (background worker threads / async network pollers) so capture reliability is never compromised.
 
+> **This is the plan, not a description of the app.** Not in the app today: the Mix Guardian (2). `SAVE LAST` (3) works from memory
+> and from Always-Record, not from a scratch file of its own. A radio mic status exists for Shure and Sennheiser EW-DX (5).
+
 1. **Offline Take Intelligence (`whisper.cpp` background worker):**
    - Automatically transcribes completed takes' Mix track offline (using the optional pre-downloaded Whisper model).
    - Full-text search in Take Browser: type any spoken word/phrase to jump straight to the exact Take and Timecode.

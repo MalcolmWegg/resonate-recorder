@@ -8,7 +8,6 @@ members = [
     "crates/rr-reports",
     "crates/rr-control",
     "crates/rr-diagnostics",
-    "crates/rr-daemon",
     "crates/rr-playback",
     "crates/rr-intelligence",
 ]

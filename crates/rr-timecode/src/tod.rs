@@ -1,11 +1,10 @@
 //! Time-of-Day (ToD) monotonic free-run clock with smooth drift compensation
-//! and mid-take LTC loss seamless free-run fallback (`DECISIONS_Q1_Q30.md` Q6–Q7).
+//! (`DECISIONS_Q1_Q30.md` Q6).
 
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
-use crate::error::{Result, TimecodeError};
 use crate::framerate::FrameRate;
 use crate::types::{Timecode, TimecodeFrame, TimecodeSource, UserBits};
 
@@ -159,89 +158,6 @@ impl TodClock {
             color_frame: false,
             clock_sync: true,
         }
-    }
-}
-
-/// Seamless internal free-run fallback jammed from the last valid LTC frame (Q7).
-///
-/// When external LTC drops mid-take, recording continues uninterrupted while this
-/// fallback advances frame-accurately from the audio hardware sample counter.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub struct FreeRunFallback {
-    jam_tc: Timecode,
-    jam_sample: u64,
-    rate: FrameRate,
-    sample_rate: u32,
-    user_bits: UserBits,
-    active: bool,
-}
-
-impl FreeRunFallback {
-    /// Jam the fallback generator from the latest valid LTC frame and audio sample index.
-    pub fn jam(
-        tc: Timecode,
-        sample_position: u64,
-        rate: FrameRate,
-        sample_rate: u32,
-        user_bits: UserBits,
-    ) -> Result<Self> {
-        if sample_rate == 0 {
-            return Err(TimecodeError::InvalidSampleRate(sample_rate));
-        }
-        tc.validate(rate)?;
-        Ok(Self {
-            jam_tc: tc,
-            jam_sample: sample_position,
-            rate,
-            sample_rate,
-            user_bits,
-            active: false,
-        })
-    }
-
-    /// Mark free-run fallback active (`LTC LOST — FREE-RUN` amber badge state).
-    pub fn activate(&mut self) {
-        self.active = true;
-    }
-
-    /// Mark external LTC recovered and re-jam to the fresh frame.
-    pub fn re_jam(
-        &mut self,
-        tc: Timecode,
-        sample_position: u64,
-        user_bits: UserBits,
-    ) -> Result<()> {
-        tc.validate(self.rate)?;
-        self.jam_tc = tc;
-        self.jam_sample = sample_position;
-        self.user_bits = user_bits;
-        self.active = false;
-        Ok(())
-    }
-
-    /// True while running on internal free-run fallback after LTC loss.
-    pub const fn is_active(&self) -> bool {
-        self.active
-    }
-
-    /// Synthesize the current free-run [`TimecodeFrame`] at hardware `current_sample`.
-    pub fn frame_at_sample(&self, current_sample: u64) -> Result<TimecodeFrame> {
-        let elapsed_samples = current_sample.saturating_sub(self.jam_sample);
-        let delta_frames = self
-            .rate
-            .frame_count_for_samples(elapsed_samples, self.sample_rate)?;
-        let tc = self
-            .jam_tc
-            .wrapping_add_frames(delta_frames as i64, self.rate)?;
-        Ok(TimecodeFrame {
-            tc,
-            rate: self.rate,
-            user_bits: self.user_bits,
-            source: TimecodeSource::FreeRunFallback,
-            sample_position: Some(current_sample),
-            color_frame: false,
-            clock_sync: false,
-        })
     }
 }
 

@@ -4,8 +4,6 @@
 //! post-production teams can open a full Roll review session in 1 click.
 
 use std::fmt::Write as _;
-use std::fs;
-use std::path::Path;
 
 use rr_timecode::FrameRate;
 
@@ -102,16 +100,6 @@ pub fn render_reaper_rpp(data: &RollReportData) -> Result<String> {
     out.push_str("  >\n");
     out.push_str(">\n");
     Ok(out)
-}
-
-/// Write a REAPER `.RPP` project file to `output_path`.
-pub fn write_reaper_rpp(data: &RollReportData, output_path: &Path) -> Result<usize> {
-    let rpp = render_reaper_rpp(data)?;
-    if let Some(parent) = output_path.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    fs::write(output_path, rpp.as_bytes())?;
-    Ok(rpp.len())
 }
 
 fn write_rpp_item(out: &mut String, take: &ReportTakeEntry) {

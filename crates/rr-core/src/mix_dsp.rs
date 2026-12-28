@@ -9,9 +9,9 @@ use std::f64::consts::PI;
 
 use serde::{Deserialize, Serialize};
 
-use crate::bitset::MAX_TRACKS;
 use crate::error::{CoreError, Result};
 use crate::tone_gen::dbfs_to_linear;
+use crate::MAX_TRACKS;
 
 /// Default HPF cutoff frequency (`80 Hz` 2nd-order Butterworth).
 pub const DEFAULT_HPF_HZ: f64 = 80.0;
