@@ -2,8 +2,9 @@
 //! interface, so it only starts when the operator turns it on (persisted in `app_settings`).
 
 use std::net::{IpAddr, UdpSocket};
+use std::ops::ControlFlow;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use crossbeam_channel::{unbounded, Receiver};
@@ -14,8 +15,10 @@ use serde::Serialize;
 use tauri::State;
 
 use crate::commands::SharedEngine;
+use crate::companion_sides::SidesRelay;
 use crate::control_playback_bridge::build_control_status;
 use crate::engine_bridge::DesktopEngine;
+use crate::stay_alive::{keep_doing, lock};
 
 pub const COMPANION_PORT: u16 = 8787;
 /// How often the phones are told the state.
@@ -60,6 +63,11 @@ pub fn lan_ipv4() -> Option<IpAddr> {
     (!ip.is_unspecified() && !ip.is_loopback()).then_some(ip)
 }
 
+/// Also after a fault: it must still be possible to turn the server off.
+fn whole(rt: &Mutex<CompanionRuntime>) -> MutexGuard<'_, CompanionRuntime> {
+    rt.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 /// Start the server (no-op if already running). Returns the live connection info.
 pub fn start_companion(
     engine: Arc<Mutex<DesktopEngine>>,
@@ -74,9 +82,7 @@ fn start_with_pin(
     pin: Option<String>,
 ) -> Result<CompanionServerInfoDto, String> {
     let view_without_pin = crate::app_settings::load().companion_view_without_pin;
-    let mut guard = rt
-        .lock()
-        .map_err(|_| "companion lock poisoned".to_owned())?;
+    let mut guard = whole(rt);
     if guard.info.running {
         return Ok(guard.info.clone());
     }
@@ -113,21 +119,31 @@ fn start_with_pin(
     let sides = guard.sides_slot();
     drop(guard);
 
-    let worker = std::thread::spawn(move || {
-        let mut relay = crate::companion_sides::SidesRelay::default();
-        while !stop.load(Ordering::SeqCst) {
-            send_status(&engine, |status| {
-                let _ = server.update_status(status);
-            });
-            let desktop = sides.lock().ok().and_then(|s| s.clone());
-            crate::companion_sides::relay_step(&mut relay, desktop, &server);
-            act_until(Instant::now() + TELL_EVERY, &rx, &engine);
+    let (mut server, mut relay) = (Some(server), SidesRelay::default());
+    let worker = keep_doing("companion", engine, move |engine| {
+        if stop.load(Ordering::SeqCst) {
+            if let Some(server) = server.take() {
+                server.shutdown();
+            }
         }
-        server.shutdown();
+        let Some(server) = &server else {
+            return ControlFlow::Break(());
+        };
+        send_status(engine, |status| {
+            let _ = server.update_status(status);
+        });
+        let desktop = sides.lock().ok().and_then(|s| s.clone());
+        crate::companion_sides::relay_step(&mut relay, desktop, server);
+        act_until(Instant::now() + TELL_EVERY, &rx, engine);
+        ControlFlow::Continue(())
     });
-    if let Ok(mut g) = rt.lock() {
-        g.worker = Some(worker);
+    let mut g = whole(rt);
+    if worker.is_none() {
+        g.info = CompanionServerInfoDto::default();
+        g.stop = None;
+        return Err("LAN Companion could not start: the computer has no thread left".to_owned());
     }
+    g.worker = worker;
     Ok(info)
 }
 
@@ -141,22 +157,19 @@ fn act_until(end: Instant, rx: &Receiver<ControlEvent>, engine: &Arc<Mutex<Deskt
 /// Hand the present state to `send`. The engine is free again while it is sent: a phone that
 /// does not read must never hold up the recorder or the window.
 fn send_status(engine: &Mutex<DesktopEngine>, send: impl FnOnce(ControlStatus)) {
-    let status = engine.lock().map(|g| build_control_status(&g));
-    if let Ok(status) = status {
-        send(status);
-    }
+    let status = build_control_status(&lock(engine));
+    send(status);
 }
 
 /// Stop the server and wait until its port is closed (so it can be reopened at once).
 pub fn stop_companion(rt: &Arc<Mutex<CompanionRuntime>>) {
-    let worker = if let Ok(mut g) = rt.lock() {
+    let worker = {
+        let mut g = whole(rt);
         if let Some(stop) = g.stop.take() {
             stop.store(true, Ordering::SeqCst);
         }
         g.info = CompanionServerInfoDto::default();
         g.worker.take()
-    } else {
-        None
     };
     if let Some(w) = worker {
         let _ = w.join();
@@ -174,11 +187,7 @@ fn idle_info() -> CompanionServerInfoDto {
 pub fn get_companion_info(
     info: State<'_, SharedCompanionInfo>,
 ) -> Result<CompanionServerInfoDto, String> {
-    let live = info
-        .0
-        .lock()
-        .map(|g| g.info.clone())
-        .map_err(|_| "companion info lock poisoned".to_owned())?;
+    let live = whole(&info.0).info.clone();
     Ok(if live.running { live } else { idle_info() })
 }
 
@@ -209,11 +218,10 @@ pub fn set_companion_view_without_pin(
     enabled: bool,
 ) -> Result<CompanionServerInfoDto, String> {
     crate::app_settings::update(|s| s.companion_view_without_pin = enabled)?;
-    let (running, pin) = info
-        .0
-        .lock()
-        .map(|g| (g.info.running, g.info.pin.clone()))
-        .map_err(|_| "companion lock poisoned".to_owned())?;
+    let (running, pin) = {
+        let g = whole(&info.0);
+        (g.info.running, g.info.pin.clone())
+    };
     if !running {
         return Ok(idle_info());
     }

@@ -23,6 +23,7 @@ use tauri::State;
 use crate::app_settings;
 use crate::commands::SharedEngine;
 use crate::engine_bridge::DesktopEngine;
+use crate::stay_alive::{caught, lock};
 
 /// Closing must not wait longer for a controller that does not answer.
 const LAST_WORDS: Duration = Duration::from_secs(1);
@@ -137,6 +138,9 @@ enum Order {
     Learn(Option<RemoteKey>),
     ConsoleNames,
     End(Sender<()>),
+    /// Something in the worker fails.
+    #[cfg(test)]
+    Fail,
 }
 
 /// The running bridges.
@@ -254,10 +258,16 @@ fn change(bridges: &Bridges, f: impl FnOnce(&mut BridgeSettings)) -> Result<Brid
     saved.map(|()| bridges.view())
 }
 
+/// Nobody knows what a device sends. If that is too much for the app, only the connection to
+/// that device starts again.
+fn or_failed(f: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
+    caught(f).unwrap_or_else(|| Err("the connection failed inside the app".to_owned()))
+}
+
 impl SharedEngine {
     /// Do what a remote control asks for, and all that a stopped take needs.
     pub(crate) fn act(engine: &Arc<Mutex<DesktopEngine>>, action: rr_control::ControlAction) {
-        let done = engine.lock().ok().and_then(|mut g| {
+        let done = Some(lock(engine)).and_then(|mut g| {
             let id = crate::control_playback_bridge::dispatch_control_action(&mut g, action)?;
             let job = crate::transcribe_queue::TranscribeJob::for_newest(&g.state);
             Some((id, job))

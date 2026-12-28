@@ -193,10 +193,7 @@ pub fn save_live_time_machine(
     engine: State<'_, SharedEngine>,
     duration_secs: Option<u32>,
 ) -> Result<LiveTimeMachineResultDto, String> {
-    let mut guard = engine
-        .0
-        .lock()
-        .map_err(|_| "engine lock poisoned".to_owned())?;
+    let mut guard = crate::stay_alive::lock(&engine.0);
     let want_secs = duration_secs.unwrap_or(30).clamp(2, 60);
     // Sound and position under one lock, or the TimeReference is a block off.
     let (live_buf, ch, sr, end_abs) = guard.audio.live_dsp.snapshot_tail(want_secs);

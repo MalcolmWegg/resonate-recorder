@@ -1,7 +1,6 @@
 //! The recorder's side: it does what the page asks for, without having a window itself, and
 //! sees to it that there always is one.
 
-use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -17,9 +16,11 @@ use super::outbox::Outbox;
 use super::wire::{self, Frame, Head};
 use super::{AGAIN_ENV, WINDOW_FLAG};
 use crate::app_core::{self, Core};
+use crate::error_log::{note, note_error};
 use crate::roll_again::Rolls;
 use crate::screen::{self, Screen};
 use crate::single_instance::OnlyCopy;
+use crate::stay_alive::{self, caught, lock};
 use crate::web_guard::{self, Pace};
 
 /// Where the page is, for the check that a command comes from the app's own page.
@@ -147,16 +148,42 @@ impl Engine {
             invoke_key: INVOKE_KEY.to_owned(),
         };
         let page: tauri::Webview<MockRuntime> = self.page.as_ref().clone();
-        let to = Arc::clone(out);
+        let owed = Owed {
+            to: Some(Arc::clone(out)),
+            id,
+            cmd: call.cmd,
+        };
         // A command that fails badly must not take the recording with it.
-        let done = catch_unwind(AssertUnwindSafe(|| {
+        let _ = caught(|| {
             page.on_message(
                 request,
-                Box::new(move |_, _, response, _, _| to.push(answer(id, response))),
+                Box::new(move |_, _, response, _, _| owed.answer(response)),
             );
-        }));
-        if done.is_err() {
-            refuse(format!("{} failed", call.cmd));
+        });
+    }
+}
+
+/// The answer to a command. If it fails badly nobody gives one, not even an error, and the key
+/// on the page would wait for ever. So this does when it is thrown away.
+struct Owed {
+    to: Option<Arc<Outbox>>,
+    id: u64,
+    cmd: String,
+}
+
+impl Owed {
+    fn answer(mut self, response: InvokeResponse) {
+        if let Some(to) = self.to.take() {
+            to.push(answer(self.id, response));
+        }
+    }
+}
+
+impl Drop for Owed {
+    fn drop(&mut self) {
+        if let Some(to) = self.to.take() {
+            let why = stay_alive::failed(&self.cmd);
+            to.push(answer(self.id, InvokeResponse::Err(why.into())));
         }
     }
 }
@@ -209,15 +236,15 @@ pub fn run(core: Core, only_copy: OnlyCopy) {
     let engine = match Engine::new(&core) {
         Ok(e) => e,
         Err(e) => {
-            eprintln!("resonate-desktop: not as two programs: {e}");
+            note_error("not as two programs", e);
             return crate::run_as_one(core, only_copy);
         }
     };
     RUNNING.store(true, Ordering::Release);
     let link = Arc::new(Link::default());
     screen::install(There(Arc::clone(&link)));
-    if let (Some(crash), Ok(mut g)) = (super::after_crash(), core.engine.lock()) {
-        g.back_after_crash(crash);
+    if let Some(crash) = super::after_crash() {
+        lock(&core.engine).back_after_crash(crash);
     }
     core.begin(only_copy);
     Recorder { core, engine, link }.keep_windows_open();
@@ -229,8 +256,10 @@ impl Recorder {
         let mut failed = 0;
         let mut again = false;
         loop {
-            let shown = self.show(again).unwrap_or_else(|e| {
-                eprintln!("resonate-desktop: the window did not start: {e}");
+            let shown = caught(|| self.show(again));
+            let shown = shown.unwrap_or_else(|| Err(std::io::Error::other("a fault inside")));
+            let shown = shown.unwrap_or_else(|e| {
+                note_error("the window did not start", e);
                 Shown {
                     opened: false,
                     done: false,
@@ -243,7 +272,7 @@ impl Recorder {
             failed = if shown.opened { 0 } else { failed + 1 };
             again |= shown.opened;
             if failed >= GIVE_UP && !self.is_recording() {
-                eprintln!("resonate-desktop: no window can be opened");
+                note("no window can be opened");
                 break;
             }
             std::thread::sleep(pace.wait(Instant::now()));
@@ -252,7 +281,7 @@ impl Recorder {
     }
 
     fn is_recording(&self) -> bool {
-        self.core.engine.lock().is_ok_and(|g| g.is_recording())
+        lock(&self.core.engine).is_recording()
     }
 
     /// Open the windows and serve them until they are gone. `again`: they were there before.
@@ -278,7 +307,7 @@ impl Recorder {
                     }
                     Ok(None) => break,
                     Err(e) => {
-                        eprintln!("resonate-desktop: message from the window: {e}");
+                        note_error("message from the window", e);
                         break;
                     }
                 }
@@ -344,7 +373,7 @@ impl Life {
         while let Ok(None) = child.try_wait() {
             let now = Instant::now();
             if self.hangs(started, &mut left, now) || out.is_stuck(now) {
-                eprintln!("resonate-desktop: the window hangs, it is ended");
+                note("the window hangs, it is ended");
                 let _ = child.kill();
                 let _ = child.wait();
                 return;
@@ -396,6 +425,36 @@ mod tests {
         life.gone.store(true, Ordering::Release);
         assert!(!hangs(&life, 10_000), "it may take a moment to leave");
         assert!(hangs(&life, 10_010));
+    }
+
+    #[test]
+    fn a_command_that_ends_without_an_answer_is_refused() {
+        let out = Arc::new(Outbox::default());
+        let owed = Owed {
+            to: Some(Arc::clone(&out)),
+            id: 9,
+            cmd: "set_bridges".into(),
+        };
+        // This is what is left of a command that runs beside the window's thread and fails.
+        let task = tauri::async_runtime::spawn(async move {
+            let _owed = owed;
+            std::panic::resume_unwind(Box::new("a fault"));
+        });
+        assert!(tauri::async_runtime::block_on(task).is_err());
+        out.close();
+        let mut pipe = Vec::new();
+        out.pour(&mut pipe);
+        let Ok(Some(f)) = wire::read(&mut &pipe[..]) else {
+            panic!("the key on the page waits for ever")
+        };
+        assert!(matches!(
+            f.head,
+            Head::Answer {
+                id: 9,
+                ok: false,
+                ..
+            }
+        ));
     }
 
     #[test]

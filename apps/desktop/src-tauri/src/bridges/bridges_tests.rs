@@ -81,6 +81,37 @@ fn osc_works_both_ways_and_says_when_its_port_is_taken() {
 }
 
 #[test]
+fn a_fault_costs_one_key_and_not_all_remote_controls() {
+    let engine = Arc::new(Mutex::new(DesktopEngine::new()));
+    let mut settings = BridgeSettings::default();
+    settings.osc.on = true;
+    settings.osc.port = free_port();
+    let bridges = super::super::Bridges::start(Arc::clone(&engine), settings.clone());
+    let health = || bridges.status.lock().expect("status").osc.clone();
+    wait("open", || health().connected);
+    assert!(bridges.orders.send(Order::Fail).is_ok());
+    wait("told on the screen", || {
+        !engine.lock().expect("engine").state.banners.is_empty()
+    });
+    // Somebody else fails with the engine in his hands, and a key comes right then.
+    let other = Arc::clone(&engine);
+    let failed = std::thread::spawn(move || {
+        let _held = other.lock();
+        std::panic::resume_unwind(Box::new("a fault"));
+    });
+    assert!(failed.join().is_err() && engine.is_poisoned());
+    let to = SocketAddr::from(([127, 0, 0, 1], settings.osc.port));
+    let scene = rr_control::OscMessage::new("/resonate/scene", vec![OscArg::String("5".into())]);
+    let hand = OscClient::new(to).expect("client");
+    assert!(hand.send_message(&scene).is_ok());
+    wait("the scene", || lock(&engine).state.scene == "5");
+    bridges.end();
+
+    // The connection to a device starts again by itself, and says why.
+    assert!(super::super::or_failed(|| panic!("nonsense came in")).is_err());
+}
+
+#[test]
 fn a_wrong_address_is_told_and_a_right_one_is_found() {
     assert_eq!(target("  "), Ok(None));
     assert!(target("192.168.1.20").is_err());

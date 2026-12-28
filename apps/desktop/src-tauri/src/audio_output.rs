@@ -170,7 +170,7 @@ fn open_output(
         move |err| {
             // A broken stream repeats its error thousands of times a second.
             if !broken.failed.swap(true, Ordering::Relaxed) {
-                eprintln!("resonate-desktop audio output stream error: {err}");
+                crate::error_log::note_error("audio output stream", err);
             }
         },
     )?;
@@ -287,7 +287,7 @@ impl OutputJob {
                 if stop_rx.try_recv() != Err(TryRecvError::Empty) {
                     break; // switched off meanwhile: leave its status alone
                 }
-                eprintln!("resonate-desktop audio output stopped: {msg}");
+                crate::error_log::note_error("audio output stopped", &msg);
                 if let Ok(mut g) = mixer.lock() {
                     if let Some(o) = &open {
                         // It may come back with another rate or fewer channels.
@@ -325,6 +325,17 @@ impl LiveAudioOutput {
             stop_tx: None,
             turn: 0,
             ltc_waiting: false,
+        }
+    }
+
+    /// Something failed while it held the outputs. The sound goes on, but until this is done
+    /// no key for the outputs would work any more.
+    pub(crate) fn unlock_again(&self) {
+        if self.mixer.is_poisoned() {
+            self.mixer.clear_poison();
+        }
+        if self.play.is_poisoned() {
+            self.play.clear_poison();
         }
     }
 
@@ -482,10 +493,7 @@ pub async fn list_output_devices() -> Result<Vec<AudioDeviceDto>, String> {
 pub fn get_output_matrix_state(
     engine: State<'_, SharedEngine>,
 ) -> Result<OutputMatrixStateDto, String> {
-    let eng = engine
-        .0
-        .lock()
-        .map_err(|_| "engine lock poisoned".to_owned())?;
+    let eng = crate::stay_alive::lock(&engine.0);
     Ok(eng.audio_out.snapshot())
 }
 
@@ -515,10 +523,7 @@ pub fn set_bus_output_route(
     bus_index: usize,
     physical_channel: u16,
 ) -> Result<OutputMatrixStateDto, String> {
-    let eng = engine
-        .0
-        .lock()
-        .map_err(|_| "engine lock poisoned".to_owned())?;
+    let eng = crate::stay_alive::lock(&engine.0);
     if let Ok(mut g) = eng.audio_out.mixer.lock() {
         g.set_bus_route(bus_index, physical_channel);
     }
@@ -530,10 +535,7 @@ pub fn set_output_bus_options(
     engine: State<'_, SharedEngine>,
     patch: OutputBusOptionsPatchDto,
 ) -> Result<OutputMatrixStateDto, String> {
-    let mut eng = engine
-        .0
-        .lock()
-        .map_err(|_| "engine lock poisoned".to_owned())?;
+    let mut eng = crate::stay_alive::lock(&engine.0);
     if let Ok(mut g) = eng.audio_out.mixer.lock() {
         g.apply_options(&patch);
     }
@@ -548,10 +550,7 @@ pub fn set_track_mix_send(
     engine: State<'_, SharedEngine>,
     patch: TrackMixSendPatchDto,
 ) -> Result<OutputMatrixStateDto, String> {
-    let mut eng = engine
-        .0
-        .lock()
-        .map_err(|_| "engine lock poisoned".to_owned())?;
+    let mut eng = crate::stay_alive::lock(&engine.0);
     eng.set_mix_send(&patch)?;
     Ok(eng.audio_out.snapshot())
 }

@@ -64,7 +64,7 @@ pub fn watch(settings: SerialSettings, to: Sender<ControlAction>) -> Result<Watc
             let mut pins = GpioController::new(settings.pins.clone());
             let ended = open(&name, settings.baud).and_then(|mut port| {
                 tell(&|h| (h.connected, h.problem) = (true, None));
-                follow(port.as_mut(), &mut pins, &to, &stop, &tally, &tell)
+                super::or_failed(|| follow(port.as_mut(), &mut pins, &to, &stop, &tally, &tell))
             });
             // Nobody holds a switch any more.
             pins.let_go().into_iter().for_each(|a| drop(to.send(a)));

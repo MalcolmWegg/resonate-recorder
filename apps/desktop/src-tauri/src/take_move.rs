@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::engine_bridge::DesktopEngine;
 use crate::persistence_bridge::{finish_saving, persist_take_and_manifest, save_error};
+use crate::stay_alive::lock;
 use crate::transcribe_queue::sidecar_path;
 use crate::types::TakeDto;
 
@@ -184,7 +185,7 @@ fn carry_out(plan: &Plan) -> Result<(), String> {
 
 /// Change the take in the list and the log, if its files are still those of `take`.
 fn note(shared: &Arc<Mutex<DesktopEngine>>, take: &TakeDto, change: impl Fn(&mut TakeDto)) {
-    let Ok(mut g) = shared.lock() else { return };
+    let mut g = lock(shared);
     let same = |t: &&mut TakeDto| t.id == take.id && t.file_path == take.file_path;
     if let Some(t) = g.state.takes.iter_mut().find(same) {
         change(t);
@@ -197,7 +198,7 @@ fn note(shared: &Arc<Mutex<DesktopEngine>>, take: &TakeDto, change: impl Fn(&mut
 fn both_rolls_changed(shared: &Arc<Mutex<DesktopEngine>>, left: &Path, roll: &str) {
     let folder = left.parent().and_then(Path::file_name);
     let folder = folder.unwrap_or_default().to_string_lossy().into_owned();
-    let Ok(mut g) = shared.lock() else { return };
+    let mut g = lock(shared);
     let same = |t: &&TakeDto| sanitize_component(&t.roll) == folder;
     let old = g.state.takes.iter().find(same).map(|t| t.roll.clone());
     g.roll_changed(&old.unwrap_or(folder));

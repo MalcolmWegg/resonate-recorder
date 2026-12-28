@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use super::Health;
 use crate::engine_bridge::DesktopEngine;
 use crate::screen;
+use crate::stay_alive::lock;
 
 /// A transmitter's battery is low, or one is not heard any more.
 pub const BANNER: &str = "RADIO";
@@ -136,13 +137,12 @@ impl Radio {
         wrong.extend(self.alerts.of(&self.shown, strips));
         let text = (!wrong.is_empty()).then(|| wrong.join(" · "));
         if text != self.told {
-            if let Ok(mut g) = engine.lock() {
-                match &text {
-                    Some(t) => g.push_banner("WARNING", BANNER, &format!("RADIO MICS: {t}")),
-                    None => g.clear_banner(BANNER),
-                }
-                self.told = text;
+            let mut g = lock(engine);
+            match &text {
+                Some(t) => g.push_banner("WARNING", BANNER, &format!("RADIO MICS: {t}")),
+                None => g.clear_banner(BANNER),
             }
+            self.told = text;
         }
         true
     }
@@ -214,9 +214,11 @@ fn listen(settings: ReceiverSettings) -> Listening {
                 }
             };
             let to = address(&settings);
-            let ended = to.and_then(|to| match settings.maker {
-                RadioMaker::Shure => shure(to, &stop, &told),
-                RadioMaker::Sennheiser => ew_dx(to, &stop, &told),
+            let ended = to.and_then(|to| {
+                super::or_failed(|| match settings.maker {
+                    RadioMaker::Shure => shure(to, &stop, &told),
+                    RadioMaker::Sennheiser => ew_dx(to, &stop, &told),
+                })
             });
             if let (Err(e), Ok(mut s)) = (ended, status.lock()) {
                 s.health.connected = false;

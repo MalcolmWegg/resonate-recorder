@@ -145,7 +145,7 @@ mod linux {
                     let ok = limit(WARN_US, Some(END_US))
                         && ask_realtime_kit("MakeThreadRealtime", thread, LEVEL as u32);
                     if !ok {
-                        eprintln!("resonate-desktop: the system gives sound no priority");
+                        crate::error_log::note("the system gives sound no priority");
                     }
                 };
                 let _ = std::thread::Builder::new()

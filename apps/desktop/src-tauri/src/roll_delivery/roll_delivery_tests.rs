@@ -341,3 +341,18 @@ fn a_wrap_pack_is_whole_and_never_overwrites_an_older_one() {
     assert!(gone.is_err() && !base.join("gone").exists());
     let _ = fs::remove_dir_all(&base);
 }
+
+#[test]
+fn a_fault_during_the_work_on_a_roll_does_not_end_it_for_good() {
+    let known = Mutex::new(Known::default());
+    let failed = std::thread::scope(|s| {
+        let job = s.spawn(|| {
+            let _held = known.lock();
+            std::panic::resume_unwind(Box::new("a fault"));
+        });
+        job.join().is_err()
+    });
+    assert!(failed && known.is_poisoned());
+    drop(whole(&known));
+    assert!(!known.is_poisoned());
+}

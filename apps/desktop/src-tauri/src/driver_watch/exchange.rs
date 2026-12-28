@@ -102,7 +102,7 @@ impl Exchange {
 
     pub fn ask_to_stop(&self) {
         if let Err(e) = File::create(self.folder.join(STOP)) {
-            eprintln!("resonate-desktop: the measurement goes on to its end: {e}");
+            crate::error_log::note_error("the measurement goes on to its end", e);
         }
     }
 
@@ -145,7 +145,7 @@ impl Exchange {
         let Self { folder, _held } = self;
         drop(_held);
         if let Err(e) = std::fs::remove_dir_all(&folder) {
-            eprintln!("resonate-desktop: {} stays: {e}", folder.display());
+            crate::error_log::note_error("the folder of the measurement stays", e);
         }
     }
 }

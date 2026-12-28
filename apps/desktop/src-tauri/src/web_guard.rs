@@ -9,6 +9,8 @@ use std::time::{Duration, Instant};
 use tauri::{AppHandle, Builder, Manager, Webview, WebviewWindowBuilder, Wry};
 
 use crate::engine_bridge::DesktopEngine;
+use crate::error_log::{note, note_error};
+use crate::stay_alive::{lock, start};
 
 pub const BANNER_WINDOW_BACK: &str = "WINDOW_BACK";
 use crate::screen::MAIN;
@@ -114,14 +116,16 @@ fn watch(_: &Webview) {}
 
 fn bring_back(webview: &Webview, gone: Gone) {
     let label = webview.label().to_owned();
-    eprintln!("resonate-desktop: the content of window '{label}' has died ({gone:?})");
+    note(&format!(
+        "the content of window '{label}' has died ({gone:?})"
+    ));
     let app = webview.app_handle().clone();
     let webview = webview.clone();
     let wait = PACE
         .lock()
         .map_or(Duration::from_secs(1), |mut p| p.wait(Instant::now()));
     // Never on the window's own thread: it has to come back out of the event first.
-    std::thread::spawn(move || {
+    start("window-back", move || {
         std::thread::sleep(wait);
         let done = match gone {
             Gone::Page => webview.reload(),
@@ -137,7 +141,7 @@ fn bring_back(webview: &Webview, gone: Gone) {
                 .map_or(Ok(()), |w| w.destroy()),
         };
         if let Err(e) = done {
-            eprintln!("resonate-desktop: window '{label}' did not come back: {e}");
+            note_error(&format!("window '{label}' did not come back"), e);
         }
         if label == MAIN {
             if let Some(back) = BACK.get() {
@@ -181,7 +185,7 @@ fn build_again(app: &AppHandle) -> tauri::Result<()> {
 
 /// Tell the operator that the window was gone, and that the take was not.
 pub fn say_so(engine: &Mutex<DesktopEngine>) {
-    let Ok(mut g) = engine.lock() else { return };
+    let mut g = lock(engine);
     let text = if g.is_recording() {
         "THE WINDOW HAD TO START AGAIN. The take was not touched, it goes on"
     } else {

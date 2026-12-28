@@ -18,6 +18,7 @@ use tauri::State;
 
 use crate::commands::SharedEngine;
 use crate::engine_bridge::DesktopEngine;
+use crate::stay_alive::{caught, lock, start, Rounds};
 use crate::tc_clock::{parse_frame_rate, samples_to_tc_str, tc_day_samples, tc_str_to_samples};
 use crate::types::{FullStateDto, TakeDto, UiTransportState};
 
@@ -131,9 +132,7 @@ pub fn enqueue(job: TranscribeJob, engine: Arc<Mutex<DesktopEngine>>) {
     let q = QUEUE.get_or_init(|| {
         let q = Arc::new(Queue::default());
         let worker_q = Arc::clone(&q);
-        let _ = std::thread::Builder::new()
-            .name("rr-whisper-queue".into())
-            .spawn(move || worker(&worker_q, &engine));
+        start("rr-whisper-queue", move || worker(&worker_q, &engine));
         q
     });
     let mut jobs = q.jobs.lock().unwrap_or_else(PoisonError::into_inner);
@@ -260,10 +259,7 @@ fn whisper(models_dir: &Path) -> Option<(PathBuf, WhisperModelStatus)> {
 }
 
 fn rolling(engine: &Mutex<DesktopEngine>) -> bool {
-    engine
-        .lock()
-        .map(|g| !matches!(g.state.transport, UiTransportState::Idle))
-        .unwrap_or(false)
+    !matches!(lock(engine).state.transport, UiTransportState::Idle)
 }
 
 /// Where the take is now. Its files move when it is given another roll.
@@ -271,7 +267,7 @@ fn find_again(job: &mut TranscribeJob, engine: &Mutex<DesktopEngine>) {
     if job.wav.is_file() {
         return;
     }
-    let Ok(g) = engine.lock() else { return };
+    let g = lock(engine);
     let take = g.state.takes.iter().find(|t| t.id == job.take_id);
     if let Some(file) = take.and_then(|t| t.file_path.as_deref()) {
         job.wav = PathBuf::from(file);
@@ -279,51 +275,59 @@ fn find_again(job: &mut TranscribeJob, engine: &Mutex<DesktopEngine>) {
 }
 
 fn worker(q: &Queue, engine: &Mutex<DesktopEngine>) {
+    let mut rounds = Rounds::default();
     loop {
-        let mut job = {
-            let mut jobs = q.jobs.lock().unwrap_or_else(PoisonError::into_inner);
-            loop {
-                if let Some(j) = jobs.pop_front() {
-                    break j;
-                }
-                jobs = q.ready.wait(jobs).unwrap_or_else(PoisonError::into_inner);
+        rounds.run(engine, || next_job(q, engine));
+        std::thread::sleep(rounds.rest());
+    }
+}
+
+fn next_job(q: &Queue, engine: &Mutex<DesktopEngine>) {
+    let mut job = {
+        let mut jobs = q.jobs.lock().unwrap_or_else(PoisonError::into_inner);
+        loop {
+            if let Some(j) = jobs.pop_front() {
+                break j;
             }
-        };
-        while rolling(engine) {
-            std::thread::sleep(POLL);
+            jobs = q.ready.wait(jobs).unwrap_or_else(PoisonError::into_inner);
         }
-        find_again(&mut job, engine);
-        if sidecar_path(&job.wav).exists() {
-            continue; // queued twice
+    };
+    while rolling(engine) {
+        std::thread::sleep(POLL);
+    }
+    find_again(&mut job, engine);
+    if sidecar_path(&job.wav).exists() {
+        return; // queued twice
+    }
+    let tell = |state: &str, message: String| {
+        crate::screen::tell(
+            "transcript-status",
+            &TranscriptStatusEvent {
+                take_id: job.take_id.clone(),
+                state: state.into(),
+                message,
+            },
+        );
+    };
+    tell("working", String::new());
+    // The screen is told also when it fails badly, or the take would stay at "working".
+    let failed = || Outcome::Failed("it failed inside the app".into());
+    match caught(|| transcribe(&job, engine)).unwrap_or_else(failed) {
+        Outcome::Interrupted => {
+            q.jobs
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push_front(job);
         }
-        let tell = |state: &str, message: String| {
-            crate::screen::tell(
-                "transcript-status",
-                &TranscriptStatusEvent {
-                    take_id: job.take_id.clone(),
-                    state: state.into(),
-                    message,
-                },
-            );
-        };
-        tell("working", String::new());
-        match transcribe(&job, engine) {
-            Outcome::Interrupted => {
-                q.jobs
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .push_front(job);
+        Outcome::Done(Some(ev)) => {
+            if let Ok(json) = serde_json::to_string(&ev) {
+                find_again(&mut job, engine);
+                let _ = std::fs::write(sidecar_path(&job.wav), json);
             }
-            Outcome::Done(Some(ev)) => {
-                if let Ok(json) = serde_json::to_string(&ev) {
-                    find_again(&mut job, engine);
-                    let _ = std::fs::write(sidecar_path(&job.wav), json);
-                }
-                crate::screen::tell("transcript-ready", &ev);
-            }
-            Outcome::Done(None) => tell("none", String::new()),
-            Outcome::Failed(e) => tell("failed", e),
+            crate::screen::tell("transcript-ready", &ev);
         }
+        Outcome::Done(None) => tell("none", String::new()),
+        Outcome::Failed(e) => tell("failed", e),
     }
 }
 
@@ -407,9 +411,7 @@ fn with_whisper(
         .filter(char::is_ascii_alphanumeric)
         .collect();
     // Beside the recordings and not in the computer's temp folder: it is what was said.
-    let Some(main) = engine.lock().ok().map(|g| g.recorder_primary_dir()) else {
-        return Outcome::Failed("the recorder does not answer".into());
-    };
+    let main = lock(engine).recorder_primary_dir();
     let dir = Path::new(&main).join(".resonate").join("cache");
     if let Err(e) = std::fs::create_dir_all(&dir) {
         return Outcome::Failed(format!("{}: {e}", dir.display()));

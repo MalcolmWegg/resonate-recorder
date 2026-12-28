@@ -34,6 +34,12 @@ Designed around the **30-Second First Roll** rule: launch on a fresh Windows car
 5. **Cut:** Double-tap **`Space`**, or press **`F9`** or **`Ctrl+Space`** once, to stop. Take auto-increments immediately (`T01 → T02`, Q3).
 6. **False Take:** Press **`Ctrl+F`** or Left Foot Pedal to mark the last take false: in the file itself on every drive, and struck through on Sound Reports (Q21). The Take counter goes back by 1. The file stays where it is; it is not moved to a `FalseTakes/` folder.
 
+### If something went wrong
+
+The app keeps a small file on this computer that says when and where something failed inside it: `error-log.txt`, in `%LOCALAPPDATA%\ResonateRecorder\config\`, or in `resonate-data\config\` beside the program in the portable edition. When it is full (1 MB) it becomes `error-log-older.txt` and a new one begins, so there are never more than two. Please send both with a report of a fault; the app itself never sends anything.
+
+Names of shows, scenes, takes and files, and notes, are left out. The name of a sound device can be in it. In STRICT NDA MODE it only says when and where in the program it failed, and what was in it is deleted when you turn the mode on.
+
 ---
 
 ## 3. Essential On-Set Shortcuts & Foot Pedal Defaults

@@ -56,7 +56,7 @@ impl KeepAwake {
             .stderr(Stdio::null());
         match cmd.spawn() {
             Ok(child) => self.helper = Some(child),
-            Err(e) => eprintln!("resonate-desktop: the computer may fall asleep: {e}"),
+            Err(e) => crate::error_log::note_error("the computer may fall asleep", e),
         }
     }
 

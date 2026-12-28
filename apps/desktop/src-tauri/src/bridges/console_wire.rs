@@ -196,7 +196,8 @@ pub(super) fn listen(order: Order) -> Listening {
     let (stop, status) = (Arc::clone(&here.stop), Arc::clone(&here.status));
     let run = move || {
         while !stop.load(Ordering::SeqCst) {
-            let ended = find(&order.address).and_then(|to| follow(to, &order, &stop, &status));
+            let ended = find(&order.address)
+                .and_then(|to| super::or_failed(|| follow(to, &order, &stop, &status)));
             if let (Err(e), Ok(mut s)) = (ended, status.lock()) {
                 *s = ConsoleStatus::default();
                 s.health.problem = Some(e);

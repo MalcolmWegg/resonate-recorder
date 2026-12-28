@@ -5,11 +5,13 @@
 //! steps aside as soon as a take rolls.
 
 use std::collections::{BTreeMap, HashSet};
+use std::ops::ControlFlow;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use crate::engine_bridge::DesktopEngine;
+use crate::stay_alive::{caught, keep_doing, lock};
 use crate::take_verify::file_turn;
 use crate::types::{BannerDto, TakeDto};
 
@@ -87,21 +89,26 @@ impl DesktopEngine {
 }
 
 pub fn watch(shared: Arc<Mutex<DesktopEngine>>) {
-    std::thread::spawn(move || loop {
+    keep_doing("roll-delivery", shared, |shared| {
         std::thread::sleep(LOOK_EVERY);
-        let Ok(known) = shared.lock().map(|g| Arc::clone(&g.owed.known)) else {
-            return;
-        };
-        if let Ok(mut known) = known.lock() {
-            work(&shared, &mut known);
-        };
+        let known = Arc::clone(&lock(shared).owed.known);
+        work(shared, &mut whole(&known));
+        ControlFlow::Continue(())
     });
 }
 
+/// After a fault nothing counts as known any more: every file is read again.
+fn whole(known: &Mutex<Known>) -> MutexGuard<'_, Known> {
+    known.lock().unwrap_or_else(|poisoned| {
+        known.clear_poison();
+        let mut known = poisoned.into_inner();
+        *known = Known::default();
+        known
+    })
+}
+
 fn say(shared: &Arc<Mutex<DesktopEngine>>, now: Option<String>) {
-    if let Ok(mut g) = shared.lock() {
-        g.owed.now = now;
-    }
+    lock(shared).owed.now = now;
 }
 
 /// One look at what is owed. Everything that can be done now is done.
@@ -113,19 +120,26 @@ fn work(shared: &Arc<Mutex<DesktopEngine>>, known: &mut Known) {
 fn do_what_is_owed(shared: &Arc<Mutex<DesktopEngine>>, known: &mut Known) {
     copy_what_was_missed(shared, known);
     while let Some((roll, asked)) = next_roll(shared) {
-        if close_roll(shared, known, &roll, asked).is_none() {
+        let Some(done) = caught(|| close_roll(shared, known, &roll, asked)) else {
+            // Not again and again, but not without a word.
+            let text = format!("ROLL {roll}: its lists failed inside the app");
+            let mut g = lock(shared);
+            g.push_banner("WARNING", BANNER_ROLL, &text);
+            g.bump_state_rev();
+            continue;
+        };
+        if done.is_none() {
             // A take began. The rest of it later.
-            if let Ok(mut g) = shared.lock() {
-                let again = g.owed.rolls.entry(roll).or_insert(false);
-                *again |= asked;
-            }
+            let mut g = lock(shared);
+            let again = g.owed.rolls.entry(roll).or_insert(false);
+            *again |= asked;
             return;
         }
     }
 }
 
 fn next_roll(shared: &Arc<Mutex<DesktopEngine>>) -> Option<(String, bool)> {
-    let mut g = shared.lock().ok()?;
+    let mut g = lock(shared);
     if g.is_busy() {
         return None;
     }
@@ -140,13 +154,13 @@ fn no_take_rolls(shared: &Arc<Mutex<DesktopEngine>>) -> impl FnMut() -> bool + '
             return true;
         }
         asked = Some(Instant::now());
-        shared.lock().is_ok_and(|g| !g.is_recording())
+        !lock(shared).is_recording()
     }
 }
 
 /// Takes the backup drive (or the main one) missed while it was away.
 fn copy_what_was_missed(shared: &Arc<Mutex<DesktopEngine>>, known: &mut Known) {
-    let Ok(mut g) = shared.lock() else { return };
+    let mut g = lock(shared);
     if g.is_busy() {
         return;
     }
@@ -180,14 +194,12 @@ fn copy_what_was_missed(shared: &Arc<Mutex<DesktopEngine>>, known: &mut Known) {
             Ok(false) => {}
             Err(Failed::Stopped) => break,
             Err(Failed::Because(why)) => {
-                if let Ok(mut g) = shared.lock() {
-                    g.owed.gave_up.insert(take.id.clone());
-                }
+                lock(shared).owed.gave_up.insert(take.id.clone());
                 failed.push(format!("{}: {why}", take.filename));
             }
         }
     }
-    let Ok(mut g) = shared.lock() else { return };
+    let mut g = lock(shared);
     let takes = |n: usize| format!("{n} take{}", if n == 1 { "" } else { "s" });
     if !failed.is_empty() {
         let (n, why) = (takes(failed.len()), failed.join("; "));
@@ -203,7 +215,19 @@ fn copy_what_was_missed(shared: &Arc<Mutex<DesktopEngine>>, known: &mut Known) {
 }
 
 /// Bring one take to the drive that lacks it, and write that down. `Ok(false)` = nothing to do.
+/// One that fails badly does not keep the others from being copied.
 fn copy_take(
+    shared: &Arc<Mutex<DesktopEngine>>,
+    known: &mut Known,
+    take_id: &str,
+    there: &[PathBuf],
+    asked: bool,
+) -> Result<bool, Failed> {
+    caught(|| copy_now(shared, known, take_id, there, asked))
+        .unwrap_or_else(|| Err(Failed::Because("it failed inside the app".to_owned())))
+}
+
+fn copy_now(
     shared: &Arc<Mutex<DesktopEngine>>,
     known: &mut Known,
     take_id: &str,
@@ -213,7 +237,7 @@ fn copy_take(
     let _turn = file_turn();
     let find = |g: &DesktopEngine| g.state.takes.iter().find(|t| t.id == take_id).cloned();
     // As it is now: an edit may have come first.
-    let Some(take) = shared.lock().ok().and_then(|g| find(&g)) else {
+    let Some(take) = find(&lock(shared)) else {
         return Ok(false);
     };
     let Some(job) = copies::job_for(&take, there) else {
@@ -221,9 +245,7 @@ fn copy_take(
     };
     say(shared, Some(format!("Copying {}", take.filename)));
     let copied = job.run(asked, known, &mut no_take_rolls(shared))?;
-    let Ok(mut g) = shared.lock() else {
-        return Ok(false);
-    };
+    let mut g = lock(shared);
     let main_dir = PathBuf::from(g.recorder_primary_dir());
     let same = |t: &&mut TakeDto| t.id == take.id && t.file_path == take.file_path;
     let Some(t) = g.state.takes.iter_mut().find(same) else {
@@ -244,7 +266,7 @@ fn close_roll(
     roll: &str,
     asked: bool,
 ) -> Option<Vec<String>> {
-    let mut g = shared.lock().ok()?;
+    let mut g = lock(shared);
     let there = g.folders_there();
     let ids: Vec<String> = (g.state.takes.iter())
         .filter(|t| t.roll == roll && t.mirror_verified != Some(true))
@@ -263,7 +285,7 @@ fn close_roll(
         }
     }
     let turn = file_turn();
-    let mut g = shared.lock().ok()?;
+    let mut g = lock(shared);
     // What has changed up to here gets into the lists. Whatever changes from now on asks again.
     g.owed.rolls.remove(roll);
     let state = g.state.clone();
@@ -273,7 +295,7 @@ fn close_roll(
     let result = lists::write(&state, roll, &there, known, &tell, &mut go_on)?;
     drop(turn);
     problems.extend(result.problems);
-    let mut g = shared.lock().ok()?;
+    let mut g = lock(shared);
     let trouble = format!("ROLL {roll}: ");
     if !problems.is_empty() {
         let text = format!("{trouble}{}", problems.join(". "));

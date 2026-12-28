@@ -183,10 +183,7 @@ pub fn set_talk(
     key: TalkKey,
     active: bool,
 ) -> Result<OutputMatrixStateDto, String> {
-    let mut g = engine
-        .0
-        .lock()
-        .map_err(|_| "engine lock poisoned".to_owned())?;
+    let mut g = crate::stay_alive::lock(&engine.0);
     g.set_talk(key, active)?;
     Ok(g.audio_out.snapshot())
 }
@@ -197,10 +194,7 @@ pub fn set_talkback_input(
     engine: State<'_, SharedEngine>,
     input: i64,
 ) -> Result<OutputMatrixStateDto, String> {
-    let mut g = engine
-        .0
-        .lock()
-        .map_err(|_| "engine lock poisoned".to_owned())?;
+    let mut g = crate::stay_alive::lock(&engine.0);
     g.set_talkback_input(input_route::from_wire(input))?;
     Ok(g.audio_out.snapshot())
 }
@@ -208,10 +202,7 @@ pub fn set_talkback_input(
 /// `index` of the track that records SLATE, -1 = none.
 #[tauri::command]
 pub fn set_slate_track(engine: State<'_, SharedEngine>, index: i64) -> Result<(), String> {
-    let mut g = engine
-        .0
-        .lock()
-        .map_err(|_| "engine lock poisoned".to_owned())?;
+    let mut g = crate::stay_alive::lock(&engine.0);
     g.set_slate_track(input_route::from_wire(index))
 }
 

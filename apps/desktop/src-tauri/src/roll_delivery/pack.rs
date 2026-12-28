@@ -16,6 +16,7 @@ use super::lists::{files_of, list_path};
 use super::{close_roll, no_take_rolls, say, Known};
 use crate::commands::SharedEngine;
 use crate::engine_bridge::DesktopEngine;
+use crate::stay_alive::lock;
 
 const WAIT: Duration = Duration::from_millis(200);
 const MONO: &str = "MonoISOs";
@@ -57,13 +58,12 @@ pub fn wrap_pack(
     parent: &Path,
     mono: bool,
 ) -> Result<String, String> {
-    const LOCKED: &str = "the recorder state cannot be read";
     if !parent.is_dir() {
         return Err(format!("{} is not there", parent.display()));
     }
     CANCELLED.store(false, Ordering::Relaxed);
-    let known = shared.lock().map_err(|_| LOCKED)?.owed.known.clone();
-    let mut known: MutexGuard<'_, Known> = known.lock().map_err(|_| LOCKED)?;
+    let known = lock(shared).owed.known.clone();
+    let mut known: MutexGuard<'_, Known> = super::whole(&known);
     let problems = loop {
         if !go_on(shared)() {
             return Err("cancelled".into());
@@ -75,7 +75,7 @@ pub fn wrap_pack(
     if !problems.is_empty() {
         return Err(problems.join(". "));
     }
-    let there = shared.lock().map_err(|_| LOCKED)?.folders_there();
+    let there = lock(shared).folders_there();
     let list = there.iter().map(|f| list_path(f, roll));
     let list = list.into_iter().find(|p| p.is_file());
     let from = list.as_deref().and_then(Path::parent);

@@ -313,9 +313,7 @@ pub fn set_auto_roll(
     enabled: bool,
 ) -> Result<FullStateDto, String> {
     let shared: &Arc<Mutex<DesktopEngine>> = &engine.0;
-    let mut g = shared
-        .lock()
-        .map_err(|_| "engine state lock poisoned".to_owned())?;
+    let mut g = crate::stay_alive::lock(shared);
     g.set_auto_roll(enabled);
     Ok(g.state.clone())
 }

@@ -10,8 +10,7 @@ use super::{close_roll, say};
 use crate::commands::SharedEngine;
 use crate::drive_space::BANNER_DRIVE_GONE;
 use crate::engine_bridge::{DesktopEngine, BANNER_BACKUP_FAIL};
-
-const LOCKED: &str = "the recorder state cannot be read";
+use crate::stay_alive::lock;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -73,10 +72,10 @@ fn safe_eject(
     backup: bool,
     anyway: bool,
 ) -> Result<EjectDto, String> {
-    let known = shared.lock().map_err(|_| LOCKED)?.owed.known.clone();
-    let mut known = known.lock().map_err(|_| LOCKED)?;
+    let known = lock(shared).owed.known.clone();
+    let mut known = super::whole(&known);
     let (folder, rolls) = {
-        let mut g = shared.lock().map_err(|_| LOCKED)?;
+        let mut g = lock(shared);
         let folders = g.recorder.folders();
         let folder = folders.get(usize::from(backup));
         let folder = folder.ok_or("there is no such drive")?.clone();
@@ -91,7 +90,7 @@ fn safe_eject(
     let mut left = rolls.into_iter();
     while let Some((roll, asked)) = left.next() {
         let Some(result) = close_roll(shared, &mut known, &roll, asked) else {
-            let mut g = shared.lock().map_err(|_| LOCKED)?;
+            let mut g = lock(shared);
             g.owed
                 .rolls
                 .extend(std::iter::once((roll, asked)).chain(left));
@@ -105,10 +104,10 @@ fn safe_eject(
             text: problems.join(". "),
         });
     }
-    shared.lock().map_err(|_| LOCKED)?.may_eject(&folder)?;
+    lock(shared).may_eject(&folder)?;
     say(shared, Some("Letting go of the drive".into()));
     super::platform::eject(&folder)?;
-    let mut g = shared.lock().map_err(|_| LOCKED)?;
+    let mut g = lock(shared);
     g.owed.ejected.push((folder.clone(), false));
     let rooms = g.recorder.rooms().into_iter();
     let rooms = rooms.map(|(f, room)| (f.clone(), room.filter(|_| f != folder)));

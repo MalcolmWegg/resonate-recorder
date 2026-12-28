@@ -1,12 +1,14 @@
 //! The power supply of the computer: on the screen all the time, an alarm when it goes, and the
 //! take closed in good order when an empty battery puts the computer to sleep.
 
+use std::ops::ControlFlow;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use rr_diagnostics::{query_power_status, PowerSource, PowerStatus};
 
 use crate::engine_bridge::DesktopEngine;
+use crate::stay_alive::{keep_doing, lock};
 use crate::types::PowerDto;
 
 /// The power supply has gone, or the battery is running out.
@@ -25,12 +27,11 @@ const EMPTY: u8 = 15;
 pub fn watch(shared: Arc<Mutex<DesktopEngine>>) {
     #[cfg(windows)]
     sleep_notice::ask_for(Arc::clone(&shared));
-    std::thread::spawn(move || loop {
+    keep_doing("power", shared, |shared| {
         let now = query_power_status();
-        let Ok(mut g) = shared.lock() else { return };
-        g.power_answered(&now);
-        drop(g);
+        lock(shared).power_answered(&now);
         std::thread::sleep(ASK_EVERY);
+        ControlFlow::Continue(())
     });
 }
 
@@ -123,17 +124,15 @@ mod sleep_notice {
                 Arc::increment_strong_count(context.cast::<Shared>());
                 Arc::from_raw(context.cast::<Shared>())
             };
-            close_take(&engine);
+            // A fault must not get back into Windows: that would end the program.
+            let _ = crate::stay_alive::caught(|| close_take(&engine));
         }
         0
     }
 
     fn close_take(engine: &Arc<Shared>) {
         let status = rr_diagnostics::query_power_status();
-        let closed = engine
-            .lock()
-            .ok()
-            .and_then(|mut g| g.going_to_sleep(&status));
+        let closed = crate::stay_alive::lock(engine).going_to_sleep(&status);
         if let Some(id) = closed {
             crate::persistence_bridge::finish_saving(Duration::from_secs(1));
             crate::take_verify::spawn_take_verification(Arc::clone(engine), id);
@@ -155,7 +154,9 @@ mod sleep_notice {
             )
         };
         if error != 0 {
-            eprintln!("resonate-desktop: Windows will not say when it goes to sleep ({error})");
+            crate::error_log::note(&format!(
+                "Windows will not say when it goes to sleep ({error})"
+            ));
         }
     }
 }

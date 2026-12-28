@@ -118,7 +118,7 @@ impl AudioPlaybackEngine {
         let (stop_tx, stop_rx) = mpsc::channel::<()>();
         let (problem_tx, problem_rx) = mpsc::channel::<String>();
         self.tone_problem = Some(problem_rx);
-        std::thread::spawn(move || {
+        crate::stay_alive::start("tone", move || {
             // A device that failed or was started again gets the tone once more.
             loop {
                 let lost = Arc::new(AtomicBool::new(false));
@@ -327,7 +327,7 @@ fn open_player(
     let lost = Arc::clone(lost);
     let failed = move |err: &str| {
         if !lost.swap(true, Ordering::Relaxed) {
-            eprintln!("resonate-desktop audio output error: {err}");
+            crate::error_log::note_error("audio output for playback", err);
         }
     };
     open_out_stream(dev, cfg, move |out, _| fill(out), failed)

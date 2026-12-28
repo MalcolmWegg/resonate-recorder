@@ -21,6 +21,7 @@ pub mod drive_space;
 pub mod drive_writer;
 pub mod driver_watch;
 pub mod engine_bridge;
+mod error_log;
 pub mod fast_thread;
 pub mod input_route;
 pub mod keep_awake;
@@ -53,6 +54,7 @@ mod show_settings;
 pub mod sides_session;
 pub mod single_instance;
 pub mod songs;
+mod stay_alive;
 mod take_batch;
 pub mod take_journal;
 mod take_move;
@@ -103,11 +105,11 @@ fn served_a_driver() -> bool {
 const WINDOW_COMMANDS: [&str; 3] = ["open_popout_window", "pick_folder", "set_window_zoom"];
 
 fn window_commands(invoke: tauri::ipc::Invoke) -> bool {
-    let handler: fn(tauri::ipc::Invoke) -> bool = tauri::generate_handler![
+    let handler = stay_alive::guarded(tauri::generate_handler![
         waveform_popout_bridge::open_popout_window,
         waveform_popout_bridge::set_window_zoom,
         commands::pick_folder,
-    ];
+    ]);
     handler(invoke)
 }
 
@@ -123,6 +125,12 @@ fn window_context() -> tauri::Context {
 /// Launch the app. A program that was started to be the window of a recorder is only that.
 pub fn run() {
     let paths = rr_storage::resolve_current_exe_paths(None, false);
+    let who = if two_programs::is_the_window() {
+        "window"
+    } else {
+        "recorder"
+    };
+    error_log::install(&paths.config_dir, who);
     if two_programs::is_the_window() {
         window_data::place_window_data(&paths);
         return two_programs::window::run();
@@ -187,6 +195,6 @@ fn run_as_one(core: app_core::Core, only_copy: single_instance::OnlyCopy) {
                 at_end.finish();
             }
         }),
-        Err(err) => eprintln!("resonate-desktop runtime error: {err}"),
+        Err(err) => error_log::note_error("the app cannot run", err),
     }
 }

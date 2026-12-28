@@ -65,7 +65,10 @@ pub fn import_sides_document(
 /// Import raw Production Sides PDF (or plain screenplay) bytes into a structured `SidesDocument`.
 #[tauri::command(async)]
 pub fn import_sides_pdf_bytes(title: String, pdf_bytes: Vec<u8>) -> Result<SidesDocument, String> {
-    parse_sides_bytes(title, &pdf_bytes).map_err(|e| e.to_string())
+    // A damaged PDF can be too much for the reader. That is no reason for an alarm.
+    crate::stay_alive::handled(|| parse_sides_bytes(title, &pdf_bytes))
+        .ok_or("this file is damaged and cannot be read")?
+        .map_err(|e| e.to_string())
 }
 
 /// Import a daily Call Sheet CSV and compute suggested Lav track names starting at CH 05.

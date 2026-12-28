@@ -13,6 +13,7 @@ use tauri::{AppHandle, Emitter, Manager, Wry};
 use super::outbox::Outbox;
 use super::wire::{self, Frame, Head};
 use super::{pipes, AGAIN_ENV};
+use crate::error_log::{self, note, note_error};
 use crate::roll_again::{now_ms, Crash, Rolls};
 use crate::{screen, web_guard, window_commands, window_context, WINDOW_COMMANDS};
 
@@ -72,7 +73,7 @@ impl Asked {
 pub fn run() {
     let (from, to) = match pipes::take() {
         Ok(both) => both,
-        Err(e) => return eprintln!("resonate-desktop: the window has no recorder: {e}"),
+        Err(e) => return note_error("the window has no recorder", e),
     };
     let out = Arc::new(Outbox::default());
     let sender = Arc::clone(&out);
@@ -115,7 +116,7 @@ pub fn run() {
                 }
             }
         }),
-        Err(err) => eprintln!("resonate-desktop runtime error: {err}"),
+        Err(err) => note_error("the window cannot run", err),
     }
 }
 
@@ -146,9 +147,10 @@ fn listen(app: &AppHandle, mut from: std::fs::File, asked: &Asked) {
         }
     };
     if !ended {
-        eprintln!("resonate-desktop: the recorder is gone");
+        note("the recorder is gone");
         start_recorder_again(started.elapsed(), rolled);
     }
+    error_log::finish(Duration::from_secs(1));
     app.exit(0);
 }
 
@@ -156,7 +158,7 @@ fn start_recorder_again(ran: Duration, rolled: Rolls) {
     let at = now_ms();
     let before = std::env::var(AGAIN_ENV).ok().and_then(|n| n.parse().ok());
     let Some((count, wait)) = next_start(before.unwrap_or(0), ran) else {
-        return eprintln!("resonate-desktop: the recorder keeps crashing, it stays closed");
+        return note("the recorder keeps crashing, it stays closed");
     };
     std::thread::sleep(wait);
     if computer_shuts_down() {
@@ -171,7 +173,7 @@ fn start_recorder_again(ran: Duration, rolled: Rolls) {
             .spawn()
     });
     if let Err(e) = started {
-        eprintln!("resonate-desktop: the recorder did not start again: {e}");
+        note_error("the recorder did not start again", e);
     }
 }
 

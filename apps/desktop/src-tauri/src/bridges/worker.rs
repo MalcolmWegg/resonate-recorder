@@ -1,6 +1,7 @@
 //! The thread that runs the bridges.
 
 use std::collections::BTreeMap;
+use std::ops::ControlFlow;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -19,6 +20,7 @@ use crate::bus_matrix_types::TrackMixSendPatchDto;
 use crate::commands::SharedEngine;
 use crate::control_playback_bridge::build_control_status;
 use crate::engine_bridge::DesktopEngine;
+use crate::stay_alive::{lock, Rounds};
 
 /// How often faders move and lights change.
 const BEAT: Duration = Duration::from_millis(50);
@@ -89,7 +91,8 @@ impl Worker {
     }
 
     pub(super) fn run(&mut self, settings: BridgeSettings) {
-        self.set_up(settings);
+        let (engine, mut rounds) = (Arc::clone(&self.engine), Rounds::default());
+        rounds.run(&engine, || self.set_up(settings));
         let beats = tick(BEAT);
         let (inbox, raw, osc, actions) = (
             self.inbox.clone(),
@@ -97,7 +100,8 @@ impl Worker {
             self.osc.heard.1.clone(),
             self.actions.1.clone(),
         );
-        loop {
+        // A key that fails, or a controller that sends nonsense, costs only itself.
+        let mut round = || {
             let s = &self.settings;
             let any = s.osc.on || s.midi.on || s.serial.on || s.radio.on || s.console.on;
             // Nothing to do while all is off.
@@ -112,9 +116,11 @@ impl Worker {
                         self.osc.server = None;
                         self.serial = None;
                         let _ = done.send(());
-                        return;
+                        return ControlFlow::Break(());
                     }
-                    Err(_) => return,
+                    #[cfg(test)]
+                    Ok(Order::Fail) => panic!("a fault"),
+                    Err(_) => return ControlFlow::Break(()),
                 },
                 recv(raw) -> raw => if let Ok(raw) = raw { self.midi_came(&raw) },
                 recv(osc) -> event => if let Ok(event) = event {
@@ -124,6 +130,10 @@ impl Worker {
                 recv(actions) -> action => if let Ok(action) = action { self.act(action) },
                 recv(beat) -> _ => self.beat(),
             }
+            ControlFlow::Continue(())
+        };
+        while rounds.run(&engine, &mut round) != Some(ControlFlow::Break(())) {
+            std::thread::sleep(rounds.rest());
         }
     }
 
@@ -296,9 +306,7 @@ impl Worker {
         if moved.is_empty() && !(self.to_redraw && due) {
             return;
         }
-        let Ok(mut g) = self.engine.lock() else {
-            return;
-        };
+        let mut g = lock(&self.engine);
         self.to_redraw |= !moved.is_empty();
         for (track, gain_db) in moved {
             // A strip without a track does nothing.
@@ -319,9 +327,7 @@ impl Worker {
         if self.looked.is_none_or(|t| t.elapsed() > LOOK_AGAIN) {
             self.look();
         }
-        let Some((status, shown)) = self.engine.lock().ok().map(|g| what_to_show(&g)) else {
-            return;
-        };
+        let (status, shown) = what_to_show(&lock(&self.engine));
         if let Some(port) = &self.serial {
             if let Ok(mut t) = port.tally.lock() {
                 *t = (

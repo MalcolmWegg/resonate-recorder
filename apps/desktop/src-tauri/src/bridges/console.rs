@@ -17,6 +17,7 @@ use super::Health;
 use crate::engine_bridge::DesktopEngine;
 use crate::screen;
 use crate::seed::build_default_tracks;
+use crate::stay_alive::lock;
 use crate::types::TrackDto;
 
 const LOOK_AGAIN: Duration = Duration::from_secs(1);
@@ -198,9 +199,7 @@ impl Console {
     /// Often: what must not wait for a second.
     pub fn follow(&mut self, engine: &Mutex<DesktopEngine>) {
         let status = self.status();
-        let Ok(mut g) = engine.lock() else {
-            return;
-        };
+        let mut g = lock(engine);
         self.show_lights(&g);
         if !Arc::ptr_eq(&self.seen, &status.channels) {
             if status.model.is_some() && status.model != self.model {
@@ -315,9 +314,7 @@ impl Console {
             // Gone for a moment or for good: the tracks keep what they have.
             return;
         }
-        let Ok(mut g) = engine.lock() else {
-            return;
-        };
+        let mut g = lock(engine);
         if g.is_recording() {
             return;
         }

@@ -4,12 +4,14 @@
 //! holds up the recorder or the screen.
 
 use std::collections::HashMap;
+use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use crate::engine_bridge::DesktopEngine;
+use crate::stay_alive::{keep_doing, lock, start};
 use crate::types::DriveDto;
 
 /// A recording drive is missing or does not answer.
@@ -39,41 +41,41 @@ pub fn room_on(folder: &Path) -> Room {
 
 /// Keep asking the recording drives how they are.
 pub fn watch(shared: Arc<Mutex<DesktopEngine>>) {
-    std::thread::spawn(move || {
-        // A question to a hung drive stays open. Never ask it a second one.
-        let mut open: HashMap<PathBuf, Receiver<Room>> = HashMap::new();
-        loop {
-            std::thread::sleep(ASK_EVERY);
-            let Ok(folders) = shared.lock().map(|g| g.recorder.folders()) else {
-                return;
-            };
-            let rooms = folders
-                .into_iter()
-                .map(|f| {
-                    let rx = open.remove(&f).unwrap_or_else(|| ask(f.clone()));
-                    let room = match rx.recv_timeout(PATIENCE) {
-                        Ok(room) => room,
-                        Err(RecvTimeoutError::Timeout) => {
-                            open.insert(f.clone(), rx);
-                            None
-                        }
-                        Err(RecvTimeoutError::Disconnected) => None,
-                    };
-                    (f, room)
-                })
-                .collect();
-            let Ok(mut g) = shared.lock() else { return };
-            g.drives_answered(rooms);
+    // A question to a hung drive stays open. Never ask it a second one.
+    let mut open: HashMap<PathBuf, Receiver<Room>> = HashMap::new();
+    keep_doing("drive-space", shared, move |shared| {
+        std::thread::sleep(ASK_EVERY);
+        let folders = lock(shared).recorder.folders();
+        let rooms: Option<Vec<_>> = folders
+            .into_iter()
+            .map(|f| {
+                let rx = open.remove(&f).or_else(|| ask(f.clone()))?;
+                let room = match rx.recv_timeout(PATIENCE) {
+                    Ok(room) => room,
+                    Err(RecvTimeoutError::Timeout) => {
+                        open.insert(f.clone(), rx);
+                        None
+                    }
+                    Err(RecvTimeoutError::Disconnected) => None,
+                };
+                Some((f, room))
+            })
+            .collect();
+        // A drive that could not even be asked is not a drive that is gone.
+        if let Some(rooms) = rooms {
+            lock(shared).drives_answered(rooms);
         }
+        ControlFlow::Continue(())
     });
 }
 
-fn ask(folder: PathBuf) -> Receiver<Room> {
+/// `None` = the computer has no thread left to ask with.
+fn ask(folder: PathBuf) -> Option<Receiver<Room>> {
     let (tx, rx) = mpsc::channel();
-    std::thread::spawn(move || {
+    start("drive-room", move || {
         let _ = tx.send(room_on(&folder));
-    });
-    rx
+    })?;
+    Some(rx)
 }
 
 /// One line of the drive list. `room` at `bytes_per_sec` gives the recording time left.

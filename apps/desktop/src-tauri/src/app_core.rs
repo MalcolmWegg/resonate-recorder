@@ -1,5 +1,6 @@
 //! Everything of the app but its windows: the engine, and what watches over it.
 
+use std::ops::ControlFlow;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -12,12 +13,12 @@ use crate::commands::SharedEngine;
 use crate::companion_bridge::{self, CompanionRuntime, SharedCompanionInfo};
 use crate::engine_bridge::DesktopEngine;
 use crate::single_instance::OnlyCopy;
+use crate::stay_alive::{self, caught, keep_doing, lock, Rounds};
 use crate::{
-    app_settings, audio_io, cart_setup, commands, drive_space, live_follow, output_resume,
-    persistence_bridge, power_watch, roll_delivery, screen, take_verify,
+    app_settings, audio_io, cart_setup, commands, drive_space, error_log, live_follow,
+    output_resume, persistence_bridge, power_watch, roll_delivery, screen, take_verify,
 };
 
-pub const BANNER_FAILED_INSIDE: &str = "FAILED_INSIDE";
 /// Time between two looks at the meters.
 const FRAME: Duration = Duration::from_millis(16);
 
@@ -35,7 +36,7 @@ impl Core {
         let power_note = config_dir.join("power-mode-before.txt");
         let speed = rr_diagnostics::full_speed(&power_note);
         if cfg!(windows) {
-            eprintln!("resonate-desktop: {speed:?}");
+            error_log::note(&format!("{speed:?}"));
         }
         let settings_problem = app_settings::problem();
         let settings = app_settings::load();
@@ -106,43 +107,28 @@ impl Core {
         power_watch::watch(engine());
         roll_delivery::watch(engine());
         let sound = engine();
-        std::thread::spawn(move || loop {
+        keep_doing("new-names", sound, move |sound| {
             std::thread::sleep(Duration::from_secs(1));
-            audio_io::comeback::follow_new_names(&sound);
+            audio_io::comeback::follow_new_names(sound);
             if only_copy.asked_to_show() {
                 screen::front();
             }
+            ControlFlow::Continue(())
         });
-        let meters = engine();
-        std::thread::spawn(move || loop {
+        let mut meters = Meters::default();
+        keep_doing("meters", engine(), move |engine| {
             std::thread::sleep(FRAME);
-            unlock_after_a_failure(&meters);
-            let Ok(mut guard) = meters.lock() else {
-                continue;
-            };
-            let before = guard.state.takes.first().map(|t| t.id.clone());
-            if guard.follow_camera() {
-                commands::after_stop(&meters, &guard, before);
-            }
-            guard.roll_again_if_owed(Instant::now());
-            screen::rolls(guard.who_rolls());
-            let frame = guard.tick_meters();
-            let behind = guard.audio.live_active && guard.always_record.is_behind(&guard.state);
-            if guard.take_tc_moved() || behind {
-                // Always-Record stamps its files from the clock it was armed with, and records
-                // the tracks and inputs it was armed with.
-                commands::reconfigure_always_record(&mut guard);
-            }
-            screen::tell("meter-frame", &frame);
+            meters.look(engine, tick);
+            ControlFlow::Continue(())
         });
     }
 
     /// May the app close? If not, the screen shows why.
     pub fn may_close(&self) -> bool {
-        let Ok(mut guard) = self.engine.lock() else {
-            return true;
-        };
-        let may = guard.check_ui_close().is_ok();
+        let mut guard = lock(&self.engine);
+        // If even the question fails, only a take is a reason to stay.
+        let may = caught(|| guard.check_ui_close().is_ok());
+        let may = may.unwrap_or_else(|| !guard.is_recording());
         if !may {
             screen::tell("state-sync", &guard.state);
         }
@@ -151,35 +137,68 @@ impl Core {
 
     /// The last thing before the program ends.
     pub fn finish(&self) {
-        self.bridges.end();
+        // A fault in one of these must not keep the others from being done.
+        let _ = caught(|| self.bridges.end());
         let engine = Arc::clone(&self.engine);
         persistence_bridge::save_later(move || cart_setup::save_now(&engine));
         persistence_bridge::finish_saving(Duration::from_secs(10));
         // In STRICT NDA mode the last changes to the cart went to the end of the queue.
         persistence_bridge::finish_saving(Duration::from_secs(10));
-        rr_diagnostics::normal_speed(&self.power_note);
+        let _ = caught(|| rr_diagnostics::normal_speed(&self.power_note));
+        error_log::finish(Duration::from_secs(1));
     }
 }
 
-/// Something failed badly while it held the engine. From then on every key, also STOP, would only
-/// get "poisoned" for an answer, while the take still rolls. So the engine is handed out again.
-fn unlock_after_a_failure(engine: &Mutex<DesktopEngine>) {
-    if !engine.is_poisoned() {
-        return;
+/// The thread that looks at everything sixty times a second.
+#[derive(Default)]
+struct Meters {
+    rounds: Rounds,
+}
+
+impl Meters {
+    /// One look. If `tick` fails, the next one waits a little; meanwhile the keys work, and what
+    /// failed elsewhere is still put right at once.
+    fn look(
+        &mut self,
+        engine: &Arc<Mutex<DesktopEngine>>,
+        tick: impl FnOnce(&Arc<Mutex<DesktopEngine>>),
+    ) {
+        stay_alive::look_after(engine);
+        if !self.rounds.rest().is_zero() {
+            return;
+        }
+        if self.rounds.run(engine, || tick(engine)).is_none() {
+            // The screen learns from the ticks that there is something new. This one is missing.
+            screen::tell("state-sync", &lock(engine).state);
+        }
     }
-    engine.clear_poison();
-    if let Ok(mut g) = engine.lock() {
-        g.push_banner(
-            "CRITICAL",
-            BANNER_FAILED_INSIDE,
-            "SOMETHING FAILED INSIDE THE APP. The last key may not have worked. A take that rolls goes on. Check it, and start the app again after the take",
-        );
-        g.bump_state_rev();
+}
+
+fn tick(engine: &Arc<Mutex<DesktopEngine>>) {
+    let mut guard = lock(engine);
+    guard.audio_out.unlock_again();
+    let before = guard.state.takes.first().map(|t| t.id.clone());
+    if guard.follow_camera() {
+        commands::after_stop(engine, &guard, before);
     }
+    guard.roll_again_if_owed(Instant::now());
+    screen::rolls(guard.who_rolls());
+    let frame = guard.tick_meters();
+    let behind = guard.audio.live_active && guard.always_record.is_behind(&guard.state);
+    if guard.take_tc_moved() || behind {
+        // Always-Record stamps its files from the clock it was armed with, and records
+        // the tracks and inputs it was armed with.
+        commands::reconfigure_always_record(&mut guard);
+    }
+    screen::tell("meter-frame", &frame);
 }
 
 /// Every command that needs no window (the others: `window_commands`).
 pub fn commands<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync + 'static {
+    stay_alive::guarded(all_commands())
+}
+
+fn all_commands<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync + 'static {
     tauri::generate_handler![
         crate::commands::get_full_state,
         crate::commands::start_record,
@@ -298,20 +317,5 @@ pub fn commands<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send +
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_keys_still_work_after_something_failed_inside() {
-        let engine = Arc::new(Mutex::new(DesktopEngine::with_folders(None, None)));
-        let other = Arc::clone(&engine);
-        let failed = std::thread::spawn(move || {
-            let _held = other.lock();
-            std::panic::resume_unwind(Box::new("a fault"));
-        });
-        assert!(failed.join().is_err() && engine.lock().is_err());
-        unlock_after_a_failure(&engine);
-        let banners = engine.lock().map(|g| g.state.banners.len());
-        assert!(banners.is_ok_and(|n| n > 0), "locked out or not told");
-    }
-}
+#[path = "app_core_tests.rs"]
+mod tests;

@@ -3,11 +3,12 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Sender};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
 use rr_storage::{ProjectManifest, ProjectTakeDb, TakeRecord};
 
+use crate::stay_alive::{caught, start};
 use crate::types::{FullStateDto, TakeDto};
 
 type Job = Box<dyn FnOnce() + Send>;
@@ -18,17 +19,50 @@ static SAVE_ERROR: Mutex<Option<String>> = Mutex::new(None);
 /// Do disk housekeeping one job after another on a thread of its own, so that a drive that
 /// hangs never holds up the recorder or the screen.
 pub fn save_later(job: impl FnOnce() + Send + 'static) {
-    static SAVER: OnceLock<Mutex<Sender<Job>>> = OnceLock::new();
+    static SAVER: OnceLock<Saver> = OnceLock::new();
     if cfg!(test) {
         return job();
     }
-    let saver = SAVER.get_or_init(|| {
+    SAVER.get_or_init(|| Saver::start(a_job_failed)).give(job);
+}
+
+/// The next save that works clears this, as it does with a drive that did not answer. The banner
+/// about something that failed inside stays.
+fn a_job_failed() {
+    let mut e = SAVE_ERROR.lock().unwrap_or_else(PoisonError::into_inner);
+    *e = Some("something failed inside the app while it was saving".to_owned());
+}
+
+struct Saver {
+    jobs: Mutex<Sender<Job>>,
+    failed: fn(),
+}
+
+impl Saver {
+    /// `failed` is told of each job that failed badly. The others are done all the same.
+    fn start(failed: fn()) -> Self {
         let (tx, jobs) = mpsc::channel::<Job>();
-        std::thread::spawn(move || jobs.into_iter().for_each(|job| job()));
-        Mutex::new(tx)
-    });
-    if let Ok(tx) = saver.lock() {
-        let _ = tx.send(Box::new(job));
+        start("saver", move || {
+            for job in jobs {
+                if caught(job).is_none() {
+                    failed();
+                }
+            }
+        });
+        let jobs = Mutex::new(tx);
+        Self { jobs, failed }
+    }
+
+    fn give(&self, job: impl FnOnce() + Send + 'static) {
+        let jobs = self.jobs.lock().unwrap_or_else(PoisonError::into_inner);
+        let sent = jobs.send(Box::new(job));
+        drop(jobs);
+        // The computer had no thread left to save with. Late is better than never.
+        if let Err(back) = sent {
+            if caught(back.0).is_none() {
+                (self.failed)();
+            }
+        }
     }
 }
 
@@ -45,7 +79,8 @@ pub fn save_error() -> Option<String> {
     if cfg!(test) {
         return None; // Shared by all tests of the process.
     }
-    SAVE_ERROR.lock().ok()?.clone()
+    let e = SAVE_ERROR.lock().unwrap_or_else(PoisonError::into_inner);
+    e.clone()
 }
 
 fn saved<T, E: std::fmt::Display>(dir: &Path, result: Result<T, E>) {
@@ -295,6 +330,10 @@ fn take_record_to_dto(r: TakeRecord, primary_dir: &Path) -> TakeDto {
         new_name: (!r.new_name.is_empty()).then_some(r.new_name),
     }
 }
+
+#[cfg(test)]
+#[path = "saver_tests.rs"]
+mod saver_tests;
 
 #[cfg(test)]
 mod tests {

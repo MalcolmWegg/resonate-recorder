@@ -9,6 +9,7 @@ use std::time::Duration;
 use rr_storage::hash_file_readback;
 
 use crate::engine_bridge::DesktopEngine;
+use crate::stay_alive::{lock, start};
 use crate::take_move::to_its_place;
 use crate::take_ops_bridge::{same_words, tags_are_behind, write_take_files};
 use crate::types::TakeDto;
@@ -78,7 +79,7 @@ pub fn verify_take_files(primary: &Path, backup: Option<&Path>) -> TakeVerificat
 /// Never touches the engine lock on the calling thread, so it is safe to call while the
 /// caller still holds that lock (e.g. from inside `stop_record`).
 pub fn spawn_take_verification(shared: Arc<Mutex<DesktopEngine>>, take_id: String) {
-    std::thread::spawn(move || {
+    start("take-check", move || {
         file_work(&shared, &take_id, false);
     });
 }
@@ -91,12 +92,13 @@ pub fn spawn_retag(shared: Arc<Mutex<DesktopEngine>>, take_id: String) {
 
 /// One after the other. What went wrong with one of them still shows after the others.
 pub fn spawn_retags(shared: Arc<Mutex<DesktopEngine>>, take_ids: Vec<String>) {
-    std::thread::spawn(move || {
+    start("take-tags", move || {
         // First the take log, then the files: after a power cut the log knows what is owed.
         crate::persistence_bridge::finish_saving(LATE_PATIENCE);
         let work = |id: &String| file_work(&shared, id, true);
         let failed: Vec<String> = take_ids.iter().filter_map(work).collect();
-        if let (Some(why), Ok(mut g)) = (failed.first(), shared.lock()) {
+        if let Some(why) = failed.first() {
+            let mut g = lock(&shared);
             let text = match failed.len() {
                 1 => format!("VERIFY FAILED: {why}"),
                 n => format!("VERIFY FAILED for {n} takes. The first: {why}"),
@@ -109,10 +111,11 @@ pub fn spawn_retags(shared: Arc<Mutex<DesktopEngine>>, take_ids: Vec<String>) {
 
 /// Edits whose files were not written yet: the app was closed, or a drive was away.
 pub fn finish_edits(shared: Arc<Mutex<DesktopEngine>>) {
-    let owed: Vec<String> = shared.lock().map_or(Vec::new(), |g| {
+    let owed: Vec<String> = {
+        let g = lock(&shared);
         let owed = g.state.takes.iter().filter(|t| t.edit_owed);
         owed.map(|t| t.id.clone()).collect()
-    });
+    };
     if !owed.is_empty() {
         spawn_retags(shared, owed);
     }
@@ -127,10 +130,10 @@ fn roots(g: &DesktopEngine) -> Vec<PathBuf> {
 
 /// Returns what went wrong.
 fn file_work(shared: &Arc<Mutex<DesktopEngine>>, take_id: &str, edited: bool) -> Option<String> {
-    while edited && shared.lock().is_ok_and(|g| g.is_recording()) {
+    while edited && lock(shared).is_recording() {
         std::thread::sleep(Duration::from_millis(250));
     }
-    let paths = shared.lock().ok().and_then(|g| {
+    let paths = Some(lock(shared)).and_then(|g| {
         let t = g.state.takes.iter().find(|t| t.id == take_id)?;
         let (p, b) = (t.file_path.clone()?, t.backup_path.clone());
         let main = g.recorder.still_writing(&[&p]).pop();
@@ -150,13 +153,13 @@ fn file_work(shared: &Arc<Mutex<DesktopEngine>>, take_id: &str, edited: bool) ->
         e => e,
     });
     let turn = file_turn();
-    let (mut take, folders) = shared.lock().ok().and_then(|g| {
+    let (mut take, folders) = Some(lock(shared)).and_then(|g| {
         let t = g.state.takes.iter().find(|t| t.id == take_id)?;
         Some((t.clone(), roots(&g)))
     })?;
     // Never into a file whose drive has not let go of it, and never while the next take
     // rolls: a note that needs more room than the header has means copying the whole file.
-    let rolling = shared.lock().is_ok_and(|g| g.is_recording());
+    let rolling = lock(shared).is_recording();
     if rolling && edited {
         // It began while this waited for its turn.
         drop(turn);
@@ -201,7 +204,7 @@ fn file_work(shared: &Arc<Mutex<DesktopEngine>>, take_id: &str, edited: bool) ->
         res.error = Some(format!("the files do not have {place} ({e})"));
     }
     let main_done = main.is_some_and(|d| d.is_closed() && d.error().is_none());
-    let mut g = shared.lock().ok()?;
+    let mut g = lock(shared);
     let pdir = PathBuf::from(g.recorder_primary_dir());
     // After a change of folder another take may have this ID.
     let same =
@@ -231,7 +234,7 @@ fn file_work(shared: &Arc<Mutex<DesktopEngine>>, take_id: &str, edited: bool) ->
 }
 
 fn edit_is_written(shared: &Arc<Mutex<DesktopEngine>>, take: &TakeDto) {
-    let Ok(mut g) = shared.lock() else { return };
+    let mut g = lock(shared);
     let same = |t: &&mut TakeDto| t.id == take.id && same_words(t, take);
     if let Some(t) = g.state.takes.iter_mut().find(same) {
         t.edit_owed = false;

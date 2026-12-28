@@ -6,6 +6,7 @@
 //!
 //! Scene, take and roll belong to the show and live in `project.json` in the recording folder.
 
+use std::ops::ControlFlow;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -17,6 +18,7 @@ use crate::commands::reopen_audio_device;
 use crate::engine_bridge::{DesktopEngine, BANNER_AUDIO_OPEN};
 use crate::monitor_commands::METER_POST;
 use crate::show_settings;
+use crate::stay_alive::{keep_doing, lock};
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -210,12 +212,10 @@ impl DesktopEngine {
 
 /// Save the cart whenever it has changed.
 pub fn keep_saved(engine: Arc<Mutex<DesktopEngine>>, mut saved: Option<CartSetup>) {
-    std::thread::spawn(move || loop {
+    keep_doing("cart-save", engine, move |engine| {
         std::thread::sleep(Duration::from_secs(1));
         let cart = |g: MutexGuard<DesktopEngine>| (g.cart_setup(), g.state.show_rev);
-        let Ok((now, rev)) = engine.lock().map(cart) else {
-            return;
-        };
+        let (now, rev) = cart(lock(engine));
         let keep = |s: &mut AppSettings| {
             // Another drive with another show may have been opened since.
             if show_settings::rev() == rev {
@@ -226,9 +226,7 @@ pub fn keep_saved(engine: Arc<Mutex<DesktopEngine>>, mut saved: Option<CartSetup
             saved = Some(now);
         }
         show_settings::try_again();
-        let Ok(mut g) = engine.lock() else {
-            return;
-        };
+        let mut g = lock(engine);
         match app_settings::save_error() {
             Some(e) => g.push_banner(
                 "WARNING",
@@ -237,14 +235,14 @@ pub fn keep_saved(engine: Arc<Mutex<DesktopEngine>>, mut saved: Option<CartSetup
             ),
             None => g.clear_banner("SETTINGS_SAVE"),
         }
+        ControlFlow::Continue(())
     });
 }
 
 /// Save what changed in the last second, before the program ends.
 pub fn save_now(engine: &Mutex<DesktopEngine>) {
-    if let Ok(cart) = engine.lock().map(|g| g.cart_setup()) {
-        let _ = app_settings::update(|s| s.cart = Some(cart));
-    }
+    let cart = lock(engine).cart_setup();
+    let _ = app_settings::update(|s| s.cart = Some(cart));
 }
 
 /// Open the interface the operator last used, and keep trying while it is missing: on a cart
@@ -258,7 +256,8 @@ pub async fn reopen_last_interface(
     loop {
         let res =
             reopen_audio_device(Arc::clone(&engine), input.clone(), output.clone(), None).await;
-        if let Ok(mut g) = engine.lock() {
+        {
+            let mut g = lock(&engine);
             if let Err(e) = &res {
                 g.push_banner(
                     "CRITICAL",
@@ -278,13 +277,11 @@ pub async fn reopen_last_interface(
             {
                 return;
             }
-            match engine
-                .lock()
-                .map(|g| (g.audio.live_active, g.audio.opening))
-            {
-                Ok((false, false)) => break,
-                Ok((false, true)) => {}
-                _ => return,
+            let now = |g: MutexGuard<DesktopEngine>| (g.audio.live_active, g.audio.opening);
+            match now(lock(&engine)) {
+                (false, false) => break,
+                (false, true) => {}
+                (true, _) => return,
             }
         }
     }

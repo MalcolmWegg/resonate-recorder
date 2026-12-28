@@ -114,6 +114,10 @@ pub fn set_strict_nda(engine: State<'_, SharedEngine>, on: bool) -> Result<Stric
         crate::songs::copy_all(from, &to)?;
     }
     show_settings::set_strict(on, cart)?;
+    if on {
+        let config = rr_storage::resolve_current_exe_paths(None, false).config_dir;
+        crate::error_log::forget(&config);
+    }
     if let Some(from) = from.filter(|_| on) {
         crate::songs::remove_all(from)?;
     }
@@ -151,9 +155,7 @@ fn change_folders(
         crate::cart_setup::save_now(engine);
         persistence_bridge::finish_saving(LAST_SAVE);
     }
-    let mut g = engine
-        .lock()
-        .map_err(|_| "engine state lock poisoned".to_owned())?;
+    let mut g = crate::stay_alive::lock(engine);
     let paths = g.set_storage_paths(primary_dir, backup_dir)?;
     for id in std::mem::take(&mut g.recovered_takes) {
         crate::take_verify::spawn_take_verification(Arc::clone(engine), id);

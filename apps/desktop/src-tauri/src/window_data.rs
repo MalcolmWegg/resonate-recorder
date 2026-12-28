@@ -56,18 +56,10 @@ fn forget(dirs: Vec<PathBuf>, patience: Duration) {
             std::thread::sleep(Duration::from_millis(250));
         }
         for dir in dirs {
-            eprintln!(
-                "resonate-desktop: STRICT NDA: cannot remove {}",
-                dir.display()
-            );
+            crate::error_log::note_error("STRICT NDA: cannot remove", dir.display());
         }
     };
-    if let Err(e) = std::thread::Builder::new()
-        .name("nda-clean".to_owned())
-        .spawn(again)
-    {
-        eprintln!("resonate-desktop: STRICT NDA clean-up: {e}");
-    }
+    crate::stay_alive::start("nda-clean", again);
 }
 
 /// Where the system keeps the windows' data. It is named after the app, next to its own folder.

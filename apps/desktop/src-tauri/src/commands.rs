@@ -17,10 +17,8 @@ pub struct SharedEngine(pub Arc<Mutex<DesktopEngine>>);
 pub(crate) fn lock_engine<'a>(
     shared: &'a State<'_, SharedEngine>,
 ) -> Result<std::sync::MutexGuard<'a, DesktopEngine>, String> {
-    shared
-        .0
-        .lock()
-        .map_err(|_| "engine state lock poisoned".to_owned())
+    // Also STOP comes through here: a fault somewhere else must not refuse it.
+    Ok(crate::stay_alive::lock(&shared.0))
 }
 
 /// Start SHA-256 / mirror verification for a take that was just finished.
@@ -234,9 +232,7 @@ pub(crate) async fn reopen_audio_device(
     sample_rate: Option<u32>,
 ) -> Result<crate::audio_io::AudioDeviceListDto, String> {
     let plan = {
-        let mut guard = shared
-            .lock()
-            .map_err(|_| "engine state lock poisoned".to_owned())?;
+        let mut guard = crate::stay_alive::lock(&shared);
         if guard.is_recording() {
             return Err("Live-Roll Lock: cannot change the audio interface while recording".into());
         }
@@ -267,9 +263,7 @@ pub(crate) async fn reopen_audio_device(
         None => None,
     };
     let (now, result) = {
-        let mut guard = shared
-            .lock()
-            .map_err(|_| "engine state lock poisoned".to_owned())?;
+        let mut guard = crate::stay_alive::lock(&shared);
         let result = match opened {
             Some(res) => guard.audio.install(res),
             None => Ok(()),
@@ -384,9 +378,7 @@ pub async fn set_audio_format(
 ) -> Result<FullStateDto, String> {
     let shared = Arc::clone(&engine.0);
     let reopen = {
-        let mut guard = shared
-            .lock()
-            .map_err(|_| "engine state lock poisoned".to_owned())?;
+        let mut guard = crate::stay_alive::lock(&shared);
         guard.set_audio_format(sample_rate, bit_depth, &fps)?;
         (guard.audio.live_active && guard.audio.active_sample_rate != sample_rate).then(|| {
             (
@@ -398,9 +390,7 @@ pub async fn set_audio_format(
     if let Some((input, output)) = reopen {
         reopen_audio_device(Arc::clone(&shared), input, output, Some(sample_rate)).await?;
     }
-    let guard = shared
-        .lock()
-        .map_err(|_| "engine state lock poisoned".to_owned())?;
+    let guard = crate::stay_alive::lock(&shared);
     Ok(guard.state.clone())
 }
 

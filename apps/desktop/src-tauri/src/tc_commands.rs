@@ -178,9 +178,9 @@ impl DesktopEngine {
         let mut tc = self.tc.settings.clone();
         tc.saved = self.tc.saved(&self.state.fps, unix_us());
         // Off the meter thread: a slow system disk must never stall the display.
-        std::thread::spawn(move || {
+        crate::stay_alive::start("tc-save", move || {
             if let Err(e) = crate::app_settings::update(|s| s.tc = tc) {
-                eprintln!("resonate-desktop: could not save timecode settings: {e}");
+                crate::error_log::note_error("could not save timecode settings", e);
             }
         });
     }
@@ -244,9 +244,7 @@ fn with_engine(
     engine: &Arc<Mutex<DesktopEngine>>,
     f: impl FnOnce(&mut DesktopEngine) -> Result<(), String>,
 ) -> Result<FullStateDto, String> {
-    let mut g = engine
-        .lock()
-        .map_err(|_| "engine state lock poisoned".to_owned())?;
+    let mut g = crate::stay_alive::lock(engine);
     f(&mut g)?;
     Ok(g.state.clone())
 }
