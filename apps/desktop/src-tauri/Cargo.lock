@@ -3090,8 +3090,6 @@ name = "rr-control"
 version = "0.2.0"
 dependencies = [
  "crossbeam-channel",
- "rr-daemon",
- "rr-timecode",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -3102,29 +3100,13 @@ dependencies = [
 name = "rr-core"
 version = "0.2.0"
 dependencies = [
- "rr-timecode",
- "rtrb",
  "serde",
-]
-
-[[package]]
-name = "rr-daemon"
-version = "0.2.0"
-dependencies = [
- "rr-bwf",
- "rr-core",
- "rr-diagnostics",
- "rr-storage",
- "rr-timecode",
- "serde",
- "serde_json",
 ]
 
 [[package]]
 name = "rr-diagnostics"
 version = "0.2.0"
 dependencies = [
- "rtrb",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -3138,7 +3120,6 @@ dependencies = [
  "pdf-extract",
  "quick-xml 0.37.5",
  "rr-bwf",
- "rr-storage",
  "serde",
  "serde_json",
  "uuid",
@@ -3148,24 +3129,15 @@ dependencies = [
 name = "rr-playback"
 version = "0.2.0"
 dependencies = [
- "rr-bwf",
- "rr-core",
- "rr-storage",
- "rr-timecode",
  "serde",
- "serde_json",
 ]
 
 [[package]]
 name = "rr-reports"
 version = "0.2.0"
 dependencies = [
- "rr-bwf",
- "rr-storage",
  "rr-timecode",
  "serde",
- "serde_json",
- "sha2 0.10.9",
 ]
 
 [[package]]
@@ -3173,7 +3145,6 @@ name = "rr-storage"
 version = "0.2.0"
 dependencies = [
  "bzip2",
- "crossbeam-channel",
  "quick-xml 0.37.5",
  "rr-bwf",
  "rusqlite",

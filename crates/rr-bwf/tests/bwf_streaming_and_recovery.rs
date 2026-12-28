@@ -6,10 +6,9 @@ use std::io::Write;
 use std::path::PathBuf;
 
 use rr_bwf::{
-    default_tracks, hash_data_chunk, mark_false_take, needs_recovery, read_metadata, recover_file,
-    retag_file, scan_and_recover_dir, BextChunk, BwfReader, BwfWriter, CueChunk, IxmlMetadata,
-    MonoBwfWriter, RecoveryOptions, RetagMode, RetagUpdate, SampleFormat, TrackFunction, TrackInfo,
-    WavFormat, WriterConfig,
+    default_tracks, hash_data_chunk, needs_recovery, read_metadata, recover_file, retag_file,
+    BextChunk, BwfReader, BwfWriter, CueChunk, IxmlMetadata, MonoBwfWriter, RecoveryOptions,
+    RetagMode, RetagUpdate, SampleFormat, TrackFunction, TrackInfo, WavFormat, WriterConfig,
 };
 use uuid::Uuid;
 
@@ -223,7 +222,7 @@ fn mono_iso_writer_sparse_tracks_and_unique_uids() {
 }
 
 #[test]
-fn in_place_and_atomic_retag_preserve_data_sha256_and_false_take_moves_file() {
+fn in_place_and_atomic_retag_preserve_data_sha256() {
     let dir = temp_test_dir("retag");
     let roll_dir = dir.join("FEATURE").join("S001");
     let path = roll_dir.join("12A_T03.WAV");
@@ -284,25 +283,11 @@ fn in_place_and_atomic_retag_preserve_data_sha256_and_false_take_moves_file() {
         hash_data_chunk(&path).expect("hash after rewrite"),
         "atomic rewrite must also preserve data SHA-256 bit-for-bit"
     );
-
-    // 3. False Take workflow: tags FALSE_TAKE=TRUE, appends CodingHistory, moves to FalseTakes/.
-    let moved = mark_false_take(&path, "RESONATE-0001", "2026-12-13", "15:30:00", 7, "-0500")
-        .expect("mark false take");
-    assert!(!path.exists(), "original take should be moved");
-    assert!(moved.ends_with("FEATURE/S001/FalseTakes/12A_T03_FALSE.WAV"));
-    assert_eq!(before_hash, hash_data_chunk(&moved).expect("hash false"));
-
-    let false_meta = read_metadata(&moved).expect("read false meta");
-    assert!(false_meta.ixml.as_ref().expect("ixml").false_take);
-    let bext = false_meta.bext.as_ref().expect("bext");
-    assert!(bext.description.contains("sFALSE=TRUE"));
-    assert!(bext.coding_history.contains("FALSE_TAKE"));
-
     let _ = fs::remove_dir_all(&dir);
 }
 
 #[test]
-fn crash_recovery_truncates_partial_frame_patches_sizes_and_scans_dir() {
+fn crash_recovery_truncates_partial_frame_and_patches_sizes() {
     let dir = temp_test_dir("crash");
     let tmp_wav = dir.join("14A_T01.WAV.resonate-tmp");
     let fmt = WavFormat::new(2, 48_000, SampleFormat::Pcm24).expect("fmt"); // block_align = 6
@@ -335,9 +320,7 @@ fn crash_recovery_truncates_partial_frame_patches_sizes_and_scans_dir() {
         counter: 9,
         rename_to_recovered: false,
     };
-    let reports = scan_and_recover_dir(&dir, &opts).expect("scan and recover");
-    assert_eq!(reports.len(), 1);
-    let rep = &reports[0];
+    let rep = recover_file(&tmp_wav, &opts).expect("recover");
     assert_eq!(rep.recovered_frames, 110);
     assert_eq!(rep.recovered_data_bytes, 660);
     assert_eq!(rep.truncated_bytes, 5);

@@ -17,8 +17,8 @@ use rr_bwf::rf64::{Ds64Chunk, Ds64TableEntry};
 use rr_bwf::riff::{channel_mask_for_count, WavFormat, MAX_CHANNELS};
 use rr_bwf::samples::{decode_to_f32_into, encode_f32_into, f32_to_i16, f32_to_i24, SampleFormat};
 use rr_bwf::sanitize::{
-    build_take_path, format_extended_windows_path_str, format_roll, format_take,
-    is_windows_reserved, resolve_collision, sanitize_component, TakePathParams,
+    build_take_path, format_extended_windows_path_str, is_windows_reserved, resolve_collision,
+    sanitize_component, TakePathParams,
 };
 use uuid::Uuid;
 
@@ -276,10 +276,6 @@ fn cue_chunk_and_adtl_labels_round_trip() {
 
 #[test]
 fn sanitizer_reserved_names_extended_paths_and_collisions() {
-    assert_eq!(format_roll(1), "S001");
-    assert_eq!(format_take(3), "T03");
-    assert_eq!(format_take(100), "T100");
-
     assert_eq!(sanitize_component("12A/B:C?*\"<>|"), "12A_B_C______");
     assert_eq!(sanitize_component("CON"), "_CON");
     assert_eq!(sanitize_component("nul.txt"), "_nul.txt");

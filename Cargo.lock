@@ -616,8 +616,6 @@ name = "rr-control"
 version = "0.2.0"
 dependencies = [
  "crossbeam-channel",
- "rr-daemon",
- "rr-timecode",
  "serde",
  "serde_json",
  "sha2",
@@ -628,29 +626,13 @@ dependencies = [
 name = "rr-core"
 version = "0.2.0"
 dependencies = [
- "rr-timecode",
- "rtrb",
  "serde",
-]
-
-[[package]]
-name = "rr-daemon"
-version = "0.2.0"
-dependencies = [
- "rr-bwf",
- "rr-core",
- "rr-diagnostics",
- "rr-storage",
- "rr-timecode",
- "serde",
- "serde_json",
 ]
 
 [[package]]
 name = "rr-diagnostics"
 version = "0.2.0"
 dependencies = [
- "rtrb",
  "serde",
  "serde_json",
  "sha2",
@@ -664,8 +646,6 @@ dependencies = [
  "pdf-extract",
  "quick-xml",
  "rr-bwf",
- "rr-reports",
- "rr-storage",
  "serde",
  "serde_json",
  "uuid",
@@ -675,24 +655,15 @@ dependencies = [
 name = "rr-playback"
 version = "0.2.0"
 dependencies = [
- "rr-bwf",
- "rr-core",
- "rr-storage",
- "rr-timecode",
  "serde",
- "serde_json",
 ]
 
 [[package]]
 name = "rr-reports"
 version = "0.2.0"
 dependencies = [
- "rr-bwf",
- "rr-storage",
  "rr-timecode",
  "serde",
- "serde_json",
- "sha2",
 ]
 
 [[package]]
@@ -700,7 +671,6 @@ name = "rr-storage"
 version = "0.2.0"
 dependencies = [
  "bzip2",
- "crossbeam-channel",
  "quick-xml",
  "rr-bwf",
  "rusqlite",
@@ -717,12 +687,6 @@ version = "0.2.0"
 dependencies = [
  "serde",
 ]
-
-[[package]]
-name = "rtrb"
-version = "0.3.6"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "342e1478a6e1c839e7405033eabfdc954d4d5dabd39f34e83420a43a95acfb04"
 
 [[package]]
 name = "rusqlite"

@@ -11,16 +11,6 @@ const WINDOWS_RESERVED: &[&str] = &[
 /// Path-length threshold at which Windows `\\?\` extended prefix is applied (`MAX_PATH = 260`).
 pub const WINDOWS_EXTENDED_PATH_THRESHOLD: usize = 240;
 
-/// Format a Sound Roll number using film default `S001`, `S002`, ... (`Q2`).
-pub fn format_roll(roll_number: u32) -> String {
-    format!("S{roll_number:03}")
-}
-
-/// Format a Take number using 2-digit zero-padding `T01`..`T99`, `T100` (`Q1`).
-pub fn format_take(take_number: u32) -> String {
-    format!("T{take_number:02}")
-}
-
 /// Sanitize a single path component (project, roll, scene, take) so it is always valid on Windows & POSIX.
 pub fn sanitize_component(raw: &str) -> String {
     let mut cleaned: String = raw
