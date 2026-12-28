@@ -12,15 +12,24 @@ import pathlib, re, sys
 
 bad = []
 pat = re.compile(r'\.(unwrap|expect)\s*\(|\b(panic|todo|unimplemented)!\s*\(')
-paths = sorted(pathlib.Path("crates").glob("*/src/**/*.rs"))
-# Desktop backend too (whole-file test modules are named *_tests.rs).
+# Whole-file test modules are named *_tests.rs.
+paths = sorted(p for p in pathlib.Path("crates").glob("*/src/**/*.rs")
+               if not p.name.endswith("_tests.rs"))
 paths += sorted(p for p in pathlib.Path("apps/desktop/src-tauri/src").glob("**/*.rs")
                 if not p.name.endswith("_tests.rs"))
 for path in paths:
     lines = path.read_text().splitlines()
+    test_item, depth = False, 0
     for i, line in enumerate(lines, 1):
-        if "#[cfg(test)]" in line:
-            break
+        # Leave out the one item after `#[cfg(test)]`, up to its closing bracket.
+        if test_item:
+            depth += sum(line.count(c) for c in "{([") - sum(line.count(c) for c in "})]")
+            if depth <= 0 and line.rstrip().endswith(("}", ";", ",")):
+                test_item = False
+            continue
+        if line.strip().startswith("#[cfg(test)]"):
+            test_item, depth = True, 0
+            continue
         stripped = line.strip()
         if stripped.startswith("//"):
             continue
