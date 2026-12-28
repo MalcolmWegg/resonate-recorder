@@ -64,6 +64,8 @@ export interface ConsoleSettings {
   address: string;
   /** The console channel at input 1. */
   first: number;
+  /** The mute group a soft key switches as REC. 0 = none. */
+  recGroup: number;
 }
 export interface ConsoleColor {
   track: number;
@@ -88,7 +90,14 @@ export interface Bridges {
     midi: Health;
     serial: Health;
     radio: Array<{ health: Health; channels: Record<string, RadioChannel> }>;
-    console: { health: Health; model: string | null; inputs: number; named: number };
+    console: {
+      health: Health;
+      model: string | null;
+      inputs: number;
+      named: number;
+      keyReady: boolean;
+      keyProblem: string | null;
+    };
     learning: RemoteKey | null;
   };
   midiInputs: string[];

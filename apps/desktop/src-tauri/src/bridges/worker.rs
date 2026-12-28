@@ -173,7 +173,7 @@ impl Worker {
             self.radio.set_up(&new.radio);
         }
         if first || old.console != new.console {
-            self.console.set_up(&new.console);
+            self.console.set_up(&new.console, self.actions.0.clone());
         }
         self.look();
     }
@@ -332,6 +332,7 @@ impl Worker {
                 self.tell(|s| &mut s.serial, |shown| shown.clone_from(&h));
             }
         }
+        self.console.rolls(status.recording);
         self.osc.tell(&status);
         self.midi.shown = shown;
         if self.radio.look(&self.engine, &self.midi.shown.strips) {

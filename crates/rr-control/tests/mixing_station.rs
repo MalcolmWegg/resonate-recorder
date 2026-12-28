@@ -86,3 +86,37 @@ fn rubbish_and_a_refusal() {
     m.take(no);
     assert_eq!(m.refused(), Some("no access"));
 }
+
+#[test]
+fn a_mute_group_as_a_key_only_while_nothing_is_in_it() {
+    let mut m = MixingStation::with_key(Some(8));
+    assert!(m.switch(true).is_none(), "no console");
+    let questions = m.take(&state("connected"));
+    assert_eq!(questions.len(), 6);
+    assert!(questions[4].contains(r#""path":"ch.*.grp.mute.7""#));
+    assert!(questions[5].contains(r#""path":"mutegrp.7.mute""#));
+
+    assert_eq!(m.key_heard(), None);
+    m.take(&value("mutegrp.7.mute", "true"));
+    assert_eq!((m.key_heard(), m.key_heard()), (Some(true), None));
+    assert_eq!(m.light(), Some(true));
+    m.take(&value("mutegrp.6.mute", "true"));
+    assert_eq!(m.key_heard(), None, "another group");
+
+    let message = m.switch(false).expect("empty");
+    assert!(message.contains(r#""path":"/console/data/set/mutegrp.7.mute/val""#));
+    assert!(message.contains(r#""method":"POST""#) && message.contains("false"));
+    m.take(&value("ch.4.grp.mute.6", "true"));
+    m.take(&value("ch.4.grp.mute.7", "false"));
+    assert_eq!(m.in_group(), 0);
+    m.take(&value("ch.4.grp.mute.7", "true"));
+    assert_eq!(m.in_group(), 1);
+    assert!(m.switch(true).is_none(), "it would mute that channel");
+    m.take(&value("ch.4.grp.mute.7", "false"));
+    assert!(m.switch(true).is_some());
+
+    // Another console: nothing is known of its group.
+    m.take(&state("idle"));
+    assert_eq!(m.light(), None);
+    assert_eq!(m.take(&state("connected")).len(), 6);
+}

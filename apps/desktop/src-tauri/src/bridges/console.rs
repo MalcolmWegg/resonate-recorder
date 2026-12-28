@@ -1,6 +1,6 @@
-//! Names and colours of the console, by way of Mixing Station. Read only: nothing is ever sent
-//! that changes the console. A thread of its own listens; the recorder is touched once a second,
-//! and not at all while it records.
+//! Names and colours of the console, by way of Mixing Station, and one of its soft keys as REC.
+//! Nothing is ever changed on the console but the empty mute group of that key. A thread of its
+//! own listens; for the names the recorder is touched once a second, and not while it records.
 
 use std::collections::BTreeMap;
 use std::io::{ErrorKind, Read};
@@ -9,7 +9,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use rr_control::{ConsoleChannel, MixingStation, WsClient, WsFrame, MIXING_STATION_PORT};
+use crossbeam_channel::Sender;
+use rr_control::{
+    ConsoleChannel, ConsoleKey, ControlAction, KeyPress, MixingStation, WsClient, WsFrame,
+    MIXING_STATION_PORT,
+};
 use serde::{Deserialize, Serialize};
 
 use super::Health;
@@ -21,6 +25,8 @@ use crate::types::TrackDto;
 const CONNECT: Duration = Duration::from_secs(3);
 /// The longest the thread does not look whether it is to stop.
 const WAIT: Duration = Duration::from_millis(250);
+/// With a REC key: its light changes that soon after the recorder.
+const SOON: Duration = Duration::from_millis(50);
 const TRY_AGAIN: Duration = Duration::from_secs(3);
 /// It is asked for a sign of life this often, and is gone after `SILENT` without one.
 const PING: Duration = Duration::from_secs(2);
@@ -37,6 +43,8 @@ pub struct ConsoleSettings {
     pub address: String,
     /// The console channel that comes in at input 1. The others follow in order.
     pub first: usize,
+    /// The mute group (from 1) a soft key switches as REC. 0 = none.
+    pub rec_group: usize,
 }
 
 impl Default for ConsoleSettings {
@@ -45,6 +53,7 @@ impl Default for ConsoleSettings {
             on: false,
             address: "127.0.0.1".into(),
             first: 1,
+            rec_group: 0,
         }
     }
 }
@@ -57,6 +66,9 @@ pub struct ConsoleStatus {
     /// How many input channels it has, and how many of them have a name.
     pub inputs: usize,
     pub named: usize,
+    /// The REC key works, or why it does not.
+    pub key_ready: bool,
+    pub key_problem: Option<String>,
     #[serde(skip)]
     channels: Channels,
 }
@@ -84,6 +96,7 @@ impl Drop for Listening {
 pub struct Console {
     listening: Option<Listening>,
     first: usize,
+    rolling: Arc<AtomicBool>,
     looked: Option<Instant>,
     /// Names that came from the console: they follow it until somebody types another.
     filled: BTreeMap<usize, String>,
@@ -91,13 +104,23 @@ pub struct Console {
 }
 
 impl Console {
-    pub fn set_up(&mut self, new: &ConsoleSettings) {
+    pub fn set_up(&mut self, new: &ConsoleSettings, rec: Sender<ControlAction>) {
         self.listening = None;
         self.first = new.first.max(1);
         self.looked = None;
         if new.on {
-            self.listening = Some(listen(new.address.clone()));
+            let key = RecKey {
+                group: Some(new.rec_group).filter(|g| *g > 0),
+                rolling: Arc::clone(&self.rolling),
+                rec,
+            };
+            self.listening = Some(listen(new.address.clone(), key));
         }
+    }
+
+    /// For the light of the REC key.
+    pub fn rolls(&self, rolling: bool) {
+        self.rolling.store(rolling, Ordering::SeqCst);
     }
 
     pub fn status(&self) -> ConsoleStatus {
@@ -191,7 +214,34 @@ impl Console {
     }
 }
 
-fn listen(address: String) -> Listening {
+/// The REC key on the console.
+struct RecKey {
+    group: Option<usize>,
+    rolling: Arc<AtomicBool>,
+    rec: Sender<ControlAction>,
+}
+
+impl RecKey {
+    fn heard(&self, key: &mut ConsoleKey, on: bool) {
+        let rolling = self.rolling.load(Ordering::SeqCst);
+        let action = match key.heard(on, rolling, Instant::now()) {
+            Some(KeyPress::Record) => ControlAction::Record,
+            Some(KeyPress::Stop) => ControlAction::Stop,
+            None => return,
+        };
+        let _ = self.rec.send(action);
+    }
+
+    fn switch(&self, key: &mut ConsoleKey, station: &MixingStation) -> Option<WsFrame> {
+        if !station.has_console() || station.in_group() > 0 {
+            return None;
+        }
+        let on = key.switch(self.rolling.load(Ordering::SeqCst), Instant::now())?;
+        station.switch(on).map(WsFrame::Text)
+    }
+}
+
+fn listen(address: String, key: RecKey) -> Listening {
     let here = Listening {
         stop: Arc::default(),
         status: Arc::default(),
@@ -199,7 +249,7 @@ fn listen(address: String) -> Listening {
     let (stop, status) = (Arc::clone(&here.stop), Arc::clone(&here.status));
     let run = move || {
         while !stop.load(Ordering::SeqCst) {
-            let ended = find(&address).and_then(|to| follow(to, &stop, &status));
+            let ended = find(&address).and_then(|to| follow(to, &key, &stop, &status));
             if let (Err(e), Ok(mut s)) = (ended, status.lock()) {
                 *s = ConsoleStatus::default();
                 s.health.problem = Some(e);
@@ -237,15 +287,22 @@ fn find(address: &str) -> Result<SocketAddr, String> {
         .ok_or_else(|| format!("{text} is not found"))
 }
 
-fn follow(to: SocketAddr, stop: &AtomicBool, status: &Mutex<ConsoleStatus>) -> Result<(), String> {
+fn follow(
+    to: SocketAddr,
+    rec: &RecKey,
+    stop: &AtomicBool,
+    status: &Mutex<ConsoleStatus>,
+) -> Result<(), String> {
     let gone = |e: std::io::Error| format!("Mixing Station is gone: {e}");
     let mut wire = TcpStream::connect_timeout(&to, CONNECT)
         .map_err(|e| format!("Mixing Station does not answer at {to}: {e}"))?;
-    wire.set_read_timeout(Some(WAIT)).map_err(gone)?;
+    let wait = if rec.group.is_some() { SOON } else { WAIT };
+    wire.set_read_timeout(Some(wait)).map_err(gone)?;
     wire.set_write_timeout(Some(CONNECT)).map_err(gone)?;
     let mut talk = WsClient::new(&to.to_string());
     talk.greet(&mut wire).map_err(|e| e.to_string())?;
-    let (mut station, mut buf) = (MixingStation::default(), vec![0; 64 * 1024]);
+    let (mut station, mut buf) = (MixingStation::with_key(rec.group), vec![0; 64 * 1024]);
+    let mut key = ConsoleKey::default();
     let (mut last, mut asked) = (Instant::now(), Instant::now());
     let mut greeted = false;
     while !stop.load(Ordering::SeqCst) {
@@ -264,6 +321,12 @@ fn follow(to: SocketAddr, stop: &AtomicBool, status: &Mutex<ConsoleStatus>) -> R
                     match frame {
                         WsFrame::Text(t) => {
                             answers.extend(station.take(&t).into_iter().map(WsFrame::Text));
+                            let heard = station.key_heard();
+                            if !station.has_console() || station.in_group() > 0 {
+                                key.restart(station.light(), Instant::now());
+                            } else if let Some(on) = heard {
+                                rec.heard(&mut key, on);
+                            }
                         }
                         WsFrame::Ping(p) => answers.push(WsFrame::Pong(p)),
                         WsFrame::Close => {
@@ -276,11 +339,14 @@ fn follow(to: SocketAddr, stop: &AtomicBool, status: &Mutex<ConsoleStatus>) -> R
                     talk.send(&mut wire, answer).map_err(|e| e.to_string())?;
                 }
                 if greeted {
-                    tell(&station, status);
+                    tell(&station, rec.group, &key, status);
                 }
             }
             Err(e) if is_only_late(&e) => {}
             Err(e) => return Err(gone(e)),
+        }
+        if let Some(light) = rec.switch(&mut key, &station) {
+            talk.send(&mut wire, &light).map_err(|e| e.to_string())?;
         }
         if talk.is_open() && asked.elapsed() > PING {
             asked = Instant::now();
@@ -299,15 +365,40 @@ fn is_only_late(e: &std::io::Error) -> bool {
     matches!(e.kind(), TimedOut | WouldBlock | Interrupted)
 }
 
-fn tell(station: &MixingStation, status: &Mutex<ConsoleStatus>) {
+fn key_problem(station: &MixingStation, group: usize, key: &ConsoleKey) -> Option<String> {
+    match station.in_group() {
+        0 if key.is_stuck() => Some(format!(
+            "The console does not let mute group {group} be switched: the light may be wrong"
+        )),
+        0 => None,
+        1 => Some(format!(
+            "One channel is in mute group {group}. The key does nothing until it is out"
+        )),
+        n => Some(format!(
+            "{n} channels are in mute group {group}. The key does nothing until they are out"
+        )),
+    }
+}
+
+fn tell(
+    station: &MixingStation,
+    group: Option<usize>,
+    key: &ConsoleKey,
+    status: &Mutex<ConsoleStatus>,
+) {
     let channels = station.channels();
     let problem = match station.refused() {
-        Some(e) => Some(format!("Mixing Station does not tell the names: {e}")),
+        Some(e) => Some(format!(
+            "Mixing Station does not tell all it was asked: {e}"
+        )),
         None if station.has_console() => None,
         None => Some("Mixing Station runs, but is not connected to a console".into()),
     };
+    let key_problem = group.and_then(|g| key_problem(station, g, key));
     if let Ok(mut s) = status.lock() {
         *s = ConsoleStatus {
+            key_ready: group.is_some() && problem.is_none() && key_problem.is_none(),
+            key_problem,
             health: Health {
                 connected: problem.is_none(),
                 problem,

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import type { Bridges, ConsoleSettings } from '../../ipc/bridges';
 import { useTransportStore } from '../../stores/transportStore';
 import { Field, HealthLine, Panel, Row } from './BridgeParts';
+import { ConsoleKeyRow } from './ConsoleKeyRow';
 
 const SURE_MS = 4000;
 
@@ -34,11 +35,12 @@ export function ConsolePanel({ state, change, takeNames }: Props) {
       <div className="text-text-secondary">
         Track names and colours from your console, for example a dLive or an Avantis. Mixing Station runs on
         this computer or another one on the network, as its desktop version, with GLOBAL SETTINGS → API: REST /
-        WEBSOCKET switched on. The recorder changes nothing on the console.
+        WEBSOCKET switched on. The recorder changes nothing on the console, except the mute group of a REC key if you choose one.
       </div>
       <Field label="ADDRESS OF MIXING STATION" value={address} placeholder="127.0.0.1:8080" onDone={(next) => change({ address: next })} />
       <Field label="INPUT 1 IS CONSOLE CHANNEL" value={String(first)} onDone={setFirst} />
       {bad && <div role="alert" className="text-status-rec">A channel is a number from 1 to 512.</div>}
+      <ConsoleKeyRow state={state} change={change} />
       <HealthLine on={on} health={health} showHeard={false} />
       {on && health.connected && (
         <>

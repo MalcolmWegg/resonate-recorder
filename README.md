@@ -71,6 +71,7 @@
 ![Daylight mode while recording](docs/screenshots/sun-mode.png)
 
 - **SUN** switches to high contrast for exteriors.
+- Start and stop it with a soft key of your console, by way of Mixing Station.
 - Control it from a Stream Deck, OSC, MIDI, Mackie Control or a footswitch.
 - Track names and colours from your console, through the desktop version of Mixing Station (tried with an offline dLive and Avantis).
 - The Windows installers have ASIO built in. If the driver crashes in the middle of a take, the app restarts it, the take goes on, and the gap is filled and reported.

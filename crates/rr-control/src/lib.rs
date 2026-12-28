@@ -7,6 +7,7 @@
 
 pub mod auth;
 pub mod command;
+pub mod console_key;
 pub mod error;
 pub mod gpio_serial;
 pub mod hotkeys;
@@ -28,6 +29,7 @@ pub use auth::{
     DEFAULT_OSC_PORT, PIN_FAILURES_BEFORE_LOCKOUT, PIN_FAILURES_OF_ALL,
 };
 pub use command::{ControlAction, ControlEvent, ControlSource, ControlStatus, MetadataPatch};
+pub use console_key::{ConsoleKey, KeyPress};
 pub use error::{ControlError, Result};
 pub use gpio_serial::{
     encode_tally_frame, parse_serial_command_line, usual_pins, GpioController, GpioPin,
