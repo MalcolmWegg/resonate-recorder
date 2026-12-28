@@ -1,7 +1,7 @@
 ```markdown
 # Timecode and Auto-Roll in Resonate Recorder
 
-This document describes the timecode decoding, generation, and auto-roll subsystems of Resonate Recorder. It covers SMPTE 12M Linear Timecode (LTC), MIDI Timecode (MTC), the internal Time-of-Day (ToD) clock, and the Auto-Roll state machine.
+This document describes the timecode decoding, generation, and auto-roll subsystems of Resonate Recorder. It covers SMPTE 12M Linear Timecode (LTC), the internal Time-of-Day (ToD) clock, and the Auto-Roll state machine.
 
 ---
 
@@ -139,76 +139,9 @@ This ensures that timestamps remain monotonic while tracking wall-clock time wit
 
 ---
 
-## 3. MIDI Timecode (MTC) Parsing
+## 3. Timecode Over MIDI and Bluetooth
 
-MTC is received via MIDI input (USB or 5-pin DIN). Two message types are parsed:
-
-### 3.1 Quarter-Frame Messages (F1)
-
-Each quarter-frame message carries 2 bytes:
-
-```
-F1 <data>
-```
-
-The data byte encodes:
-
-| Bits | Field |
-|------|-------|
-| 0–3  | Value (nibble) |
-| 4–6  | Piece index (0–7) |
-| 7    | Unused (0) |
-
-Eight quarter-frame messages assemble a full timecode:
-
-| Piece | Field |
-|-------|-------|
-| 0     | Frame units (low nibble) |
-| 1     | Frame tens (low nibble) |
-| 2     | Seconds units (low nibble) |
-| 3     | Seconds tens (low nibble) |
-| 4     | Minutes units (low nibble) |
-| 5     | Minutes tens (low nibble) |
-| 6     | Hours units (low nibble) |
-| 7     | Hours tens + rate (high nibble) |
-
-The rate nibble in piece 7:
-
-| Value | Framerate |
-|-------|-----------|
-| 0     | 24 fps    |
-| 1     | 25 fps    |
-| 2     | 29.97 DF  |
-| 3     | 30 fps    |
-
-The parser validates piece ordering (0→7) and rejects out-of-order or duplicate pieces.
-
-### 3.2 Full-Frame SysEx Messages
-
-```
-F0 7F <device_id> 01 01 <hr> <mn> <sc> <fr> F7
-```
-
-| Byte | Field |
-|------|-------|
-| `7F` | Universal SysEx (real-time) |
-| `<device_id>` | 0x7F = all devices |
-| `01 01` | MTC full-frame message |
-| `<hr>` | Hours (0–23, bit 5–4 = rate) |
-| `<mn>` | Minutes (0–59) |
-| `<sc>` | Seconds (0–59) |
-| `<fr>` | Frames (0–29) |
-
-The rate bits in the hours byte:
-
-| Bits 5–4 | Framerate |
-|----------|-----------|
-| 00       | 24 fps    |
-| 01       | 25 fps    |
-| 10       | 29.97 DF  |
-| 11       | 30 fps    |
-
-Full-frame messages reset the quarter-frame assembly state and provide an immediate timecode update.
+Planned, not in the app. LTC is the only timecode input.
 
 ---
 
@@ -235,7 +168,7 @@ IDLE → TC_DETECTED → RECORDING → HOLD_OFF → STOPPED
 ### 4.2 Transitions
 
 #### IDLE → TC_DETECTED
-- Trigger: Any valid timecode frame received (LTC or MTC).
+- Trigger: Any valid LTC frame received.
 - Action: Start debounce timer (default **500 ms**).
 
 #### TC_DETECTED → RECORDING
@@ -343,7 +276,7 @@ The synthesizer is used in the following unit tests:
 ---
 
 ## 6. Midnight Rollover & Exact `1000/1001` Pull-Down Math (Mandatory Unit Tests)
-- **Midnight Wrap-Around (`23:59:59:FF -> 00:00:00:00`):** Auto-Roll and TC Drift MUST treat `23:59:59 -> 00:00:00` as forward `+1` frame progression (never a negative 24-hour jump). BEXT `TimeReference` stays anchored at the take start sample count since midnight.
+- **Midnight Wrap-Around (`23:59:59:FF -> 00:00:00:00`):** Auto-Roll MUST treat `23:59:59 -> 00:00:00` as forward `+1` frame progression (never a negative 24-hour jump). BEXT `TimeReference` stays anchored at the take start sample count since midnight.
 - **Exact Integer Pull-Down Ratios:** For `23.976` (`24000/1001`) and `29.97` (`30000/1001`), compute `TimeReference` and frame durations using exact rational/u128 integer arithmetic (`48000 * 1001 / 24000 = 2002` samples/frame at 48 kHz) — zero floating-point drift over 12-hour rolls.
 
 ---

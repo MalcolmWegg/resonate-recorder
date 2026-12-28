@@ -24,4 +24,4 @@ A mixer on a fresh rental laptop MUST be able to launch Resonate Recorder, pick 
 Audio capture and disk integrity outrank *everything*. If any secondary subsystem fails (Whisper transcription, Sides PDF parsing, RF telemetry polling, LAN Web Companion, Sound Report PDF, or even the Tauri UI itself), it MUST degrade silently to a non-blocking warning badge and **NEVER** stall, drop samples, or interrupt recording.
 
 ## 6. Open Data, Zero Lock-In (MIT From Day One)
-Everything is transparent and community-extensible: human-readable `project.json`, standard SQLite Take Log (WAL mode), append-only `audit.jsonl`, spec-compliant BWF/RF64/iXML/ALE/MHL outputs, and a clean documented HTTP/WebSocket/OSC API.
+Everything is transparent and community-extensible: human-readable `project.json`, standard SQLite Take Log (WAL mode), spec-compliant BWF/RF64/iXML/ALE/MHL outputs, and a clean documented HTTP/WebSocket/OSC API.

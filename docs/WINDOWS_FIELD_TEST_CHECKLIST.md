@@ -21,12 +21,11 @@ Record Date, Tester, Windows Build, Laptop/Cart CPU, and Interface Firmware for 
 ## 2. Real Windows Audio Hardware (ASIO, Dante & WASAPI)
 
 - [ ] **Dante Virtual Soundcard (DVS) — 64ch @ 48 kHz:** Record 64 ISO channels simultaneously for 30+ minutes; verify zero XRUNs, clean BWF track names, and bit-exact Primary/Backup SHA-256 match.
-- [ ] **Dante Virtual Soundcard (DVS) — External 96 kHz Clock Mismatch (Q10):** Switch DVS to 96 kHz while project is 48 kHz; verify loud crimson `SAMPLE RATE MISMATCH` banner before rolling and clean 1-tap `Adopt Interface SR`.
-- [ ] **RME ASIO (Babyface / Digiface / Fireface):** Verify 128 & 256 sample buffer stability, `rr-diagnostics` callback jitter `p99 < 1.0 ms`, and real-time 60fps Canvas metering without UI stutter.
+- [ ] **Dante Virtual Soundcard (DVS) — External 96 kHz Clock Mismatch (Q10):** Switch DVS to 96 kHz while project is 48 kHz; verify the red `WRONG SAMPLE RATE` banner or a restart of the driver at the right rate.
+- [ ] **RME ASIO (Babyface / Digiface / Fireface):** Verify 128 & 256 sample buffer stability, the DPC pill in the top bar below `1.0 ms`, and real-time 60fps Canvas metering without UI stutter.
 - [ ] **Sound Devices USB / Scorpio / 8-Series / MixPre:** Verify multi-channel capture, pre-roll accuracy, and LTC alignment.
 - [ ] **Driver Out of Step (Focusrite, RME, DVS):** While a take rolls on the `ASIO:` line, (1) set another sample rate in Windows or in the maker's panel, (2) set the smallest buffer and load the computer (video, browser, Wi-Fi) for 10 minutes, (3) press `Ctrl+Shift+D` twice. Note each `AUDIO INPUT RESTARTED` with its reason and the length of the silence. In 30 minutes without load there must be none.
 - [ ] **3-Mode DVS Headphone Monitoring:** Verify independent WASAPI headphone out (laptop jack / USB DAC) while capturing ASIO, AND bidirectional DVS Ch 1–2 monitor return.
-- [ ] **Dual-ASIO (`rr-asio-worker`):** Capture simultaneously from DVS ASIO + secondary USB console ASIO; verify `AsioSharedRingHeader` lock-free transfer and zero dropped blocks.
 - [ ] **Comms Isolation (Q62):** Confirm `PRIVATE LINE (PL)` reaches Boom Op IFB ONLY and prints **digital silence (`-∞ dBFS`)** on all recorded ISOs, Mix L/R, and Video Village. Set the mic at `I/O Patch → Outputs → TALKBACK MIC`; try tap (latch), hold (push-to-talk), `F7`/`F8`, and touch.
 - [ ] **Talkback Mic Refusals:** Confirm PL is refused with a reason when no mic is chosen, when IFB 2 is unpatched, and when IFB 2 shares an output with another bus.
 
@@ -38,13 +37,13 @@ Record Date, Tester, Windows Build, Laptop/Cart CPU, and Interface Firmware for 
 - [ ] **Auto-Roll + 5s Pre-Roll (Q9):** Trigger recording from camera/TC generator run-start; confirm WAV starts at `TC_start - 5 s` with a valid WAV `cue ` marker at `TC_start`.
 - [ ] **Mid-Take LTC Cable Unplug (Q7):** Pull LTC cable while rolling; verify recording NEVER stops, TC badge turns amber `LTC LOST — FREE-RUN`, clock continues smoothly, and Sound Report logs the event.
 - [ ] **LTC OUT After a Restart:** With LTC OUT on, quit and reopen, then force-kill and reopen; confirm timecode returns by itself on the same output at the right time, and that headphones, mix and IFB stay silent until HW OUT is pressed.
-- [ ] **2-Hour Drift Watchdog:** Compare LTC vs audio clock over 2 hours; verify `±0.5` frame drift warning fires accurately if clocks are intentionally unsynced.
+- [ ] **2-Hour Drift:** Record LTC on a track for 2 hours and compare it at the end with the timecode of the file. The app does not warn about slow drift.
 
 ---
 
 ## 4. Windows DPC Latency, ETW & Chaos Fault-Injection
 
-- [ ] **Set Mode Verification:** Confirm `timeBeginPeriod(1)`, MMCSS `"Pro Audio"` thread elevation, and audio thread Core-0 avoidance active while armed/rolling.
+- [ ] **Set Mode Verification:** Confirm `timeBeginPeriod(1)` and no sleep while the app is open, and MMCSS `"Pro Audio"` for the sound thread while an interface is open.
 - [ ] **FIND WHAT STUTTERS (REPORTS & DPC):** Press it, say yes to Windows, and switch Wi-Fi on and off meanwhile. The countdown runs, and after a minute there is either "The drivers are fine" or a list with real driver names. Compare the longest block with LatencyMon (run one after the other).
 - [ ] **FIND WHAT STUTTERS, the exceptions:** "No" to Windows gives a message. STOP gives a result after a few seconds. A take started during the measurement, by key and by remote control, starts at once and ends it. Close the app during the measurement: `logman query -ets` no longer lists "Resonate Recorder driver check". Repeat with a user who is not an administrator.
 - [ ] **24-Hour Soak Test:** 64ch @ 48 kHz / 24-bit continuous rolling on real Windows cart hardware with zero memory growth, zero ring-buffer overflows, and zero dropped samples.
@@ -53,7 +52,7 @@ Record Date, Tester, Windows Build, Laptop/Cart CPU, and Interface Firmware for 
 - [ ] **Radio Mics:** Real Shure or EW-DX receiver: battery and signal at the meter agree with the receiver's display. EW-DX with firmware 4 or newer: first with `3rd party access` off (the app says what to switch), then on `Legacy`. Switch a transmitter off: an alarm within a few seconds. Pull the network cable: an alarm, and the take goes on.
 - [ ] **Console Names:** Mixing Station (desktop) connected to the real dLive or Avantis, `CONSOLE (MIXING STATION)` on: names and colours are at the right tracks. Rename a channel on the console, stopped and in a take (there it waits for STOP). Recall a scene. Close Mixing Station in a take: the take goes on.
 - [ ] **SD Card Full Mid-Day & Safe Eject (Q32/Q35/Q38):** Fill SD card during rolling; verify Primary continues, `SD CARD FULL` alert fires, roll manifest finalizes, and true read-back SHA-256 completes before Safe Eject.
-- [ ] **UI Crash Survival & Q56 Close Guard:** Confirm `X` / `Alt+F4` is blocked while rolling; force-kill `ResonateRecorder.exe` via Task Manager while rolling and verify `rr-daemon.exe` keeps recording cleanly and UI re-attaches via `STATE_FULL`.
+- [ ] **UI Crash Survival & Q56 Close Guard:** Confirm `X` / `Alt+F4` is blocked while rolling; with RECORDER AND WINDOW APART on, end the window's process (the one started with `--window`) in Task Manager while rolling: the take goes on and a new window opens.
 - [ ] **Sudden Power Loss / Crash Recovery:** Hard power-cycle test machine mid-take; confirm BWF/RF64 header flushed within `<= 5 s` recovers cleanly in `rr-bwf` and opens in Pro Tools / Resolve.
 
 ---

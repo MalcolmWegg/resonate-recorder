@@ -2,6 +2,11 @@
 
 This document specifies the **On-Set Production Playback Engine (`rr-playback`)** and the **WildTrax-parity workflow & toolkit extensions** for Resonate Recorder.
 
+> **This is the plan, not a description of the app.** Playback runs in the desktop app (`src-tauri/src/playback_bridge.rs`,
+> `play_out.rs`, `songs.rs`, and `src/ipc/showPlayer.ts`); `rr-playback` finds the tempo and draws the spectrum. Not in the app: timecode out that follows a song,
+> named markers and song sections found by themselves, snapshots with Recall Safe, placing files by
+> timecode, joining split takes, Bluetooth timecode, channel names from Dante, the clip and peak finder, sweeps and pink noise.
+
 ---
 
 ## 1. Dual Playback Architecture & Safety Interlock

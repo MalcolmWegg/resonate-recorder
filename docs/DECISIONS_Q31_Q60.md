@@ -38,7 +38,7 @@ Every decision below is authoritative and overrides any generic default.
 - **Q55 (Take Search Scope):** Search active Roll (`S001`) by default with a 1-tap `All Rolls` toggle.
 
 ## Quit Safety, Prep Mode, Portable Profiles & v1.0.0 Bar (Q56–Q60)
-- **Q56 (Accidental Close While Rolling):** Block accidental `X` / `Alt+F4` / `Ctrl+Q` while `REC` is active with a non-blocking banner `RECORDING ACTIVE — STOP BEFORE CLOSING` (`rr-daemon` keeps rolling regardless).
+- **Q56 (Accidental Close While Rolling):** Block accidental `X` / `Alt+F4` / `Ctrl+Q` while `REC` is active with a non-blocking banner `RECORDING ACTIVE — STOP BEFORE CLOSING` (the recorder keeps rolling regardless).
 - **Q57 (HiDPI & UI Scale):** Built-in `UI SCALE` selector (`85% / 100% / 115% / 130%`) + native Windows HiDPI scaling.
 - **Q58 (Offline Prep Mode):** Open and prep full projects offline without audio hardware (Track Templates, Virtual I/O patch, Sides/Call Sheet import, Cast colors, Show Playback cues & BPM grid).
 - **Q59 (Portable Cart Brain):** 1-click Export/Import all global settings (Hotkeys, MIDI/Foot-Pedal maps, Note Banks, Track Templates, Color Groups, UI Scale) as a single `resonate-profile.json`.
