@@ -108,7 +108,9 @@ fn a_full_file_is_put_aside_once_and_two_programs_share_it() {
         s.spawn(|| send(&b, "b"));
     });
     let (new, old) = (text(&dir, FILE), text(&dir, OLDER));
-    assert!(new.len() as u64 <= MOST_BYTES && old.len() as u64 <= MOST_BYTES);
+    // Each looks at the size before it writes, so the last line of the other may come on top.
+    let most = MOST_BYTES as usize + 2 * long.len();
+    assert!(new.len() <= most && old.len() <= most);
     assert!(!old.is_empty() && !new.is_empty());
     let all = old + &new;
     // 1.2 MB in all: none may be missing or torn.
