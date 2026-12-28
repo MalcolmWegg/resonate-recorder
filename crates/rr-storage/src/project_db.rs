@@ -1,18 +1,14 @@
 //! Portable drive-resident project state (`docs/MIXER_JUDGMENT.md` §8, `DESIGN_PHILOSOPHY.md` §6):
 //! - Human-readable `project.json` (atomic save/load)
 //! - Standard SQLite Take Log (`take_log.sqlite`, WAL mode) with Q55 Roll vs. All-Rolls search
-//! - Append-only `audit.jsonl` event log
-//! - Atomic Primary -> Backup state sync for 5-second spare-laptop swap.
 
-use std::fs::{self, OpenOptions};
-use std::io::Write;
+use std::fs;
 use std::path::{Path, PathBuf};
 
 use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
 
 use crate::error::Result;
-use crate::mirror::copy_and_verify;
 
 /// Human-readable portable project metadata (`project.json`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -96,25 +92,6 @@ pub struct TakeRecord {
     pub moving: String,
     /// What its files will be called, without the ending. Empty = their name stays.
     pub new_name: String,
-}
-
-/// Append-only audit event written to `audit.jsonl`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct AuditEvent {
-    pub timestamp_utc: String,
-    pub kind: String,
-    pub detail: String,
-}
-
-/// Append a single JSON-line entry to `{project_dir}/audit.jsonl`.
-pub fn append_audit_event(project_dir: &Path, event: &AuditEvent) -> Result<PathBuf> {
-    fs::create_dir_all(project_dir)?;
-    let path = project_dir.join("audit.jsonl");
-    let mut f = OpenOptions::new().create(true).append(true).open(&path)?;
-    let line = serde_json::to_string(event)?;
-    writeln!(f, "{line}")?;
-    f.sync_data()?;
-    Ok(path)
 }
 
 /// SQLite WAL-mode Take Log (`take_log.sqlite`).
@@ -277,18 +254,6 @@ impl ProjectTakeDb {
             .execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")?;
         Ok(())
     }
-}
-
-/// Mirror `project.json`, `take_log.sqlite`, and `audit.jsonl` from Primary -> Backup project dir.
-pub fn mirror_project_state(primary_project_dir: &Path, backup_project_dir: &Path) -> Result<()> {
-    fs::create_dir_all(backup_project_dir)?;
-    for fname in ["project.json", "take_log.sqlite", "audit.jsonl"] {
-        let src = primary_project_dir.join(fname);
-        if src.exists() {
-            copy_and_verify(&src, &backup_project_dir.join(fname))?;
-        }
-    }
-    Ok(())
 }
 
 fn map_take_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<TakeRecord> {

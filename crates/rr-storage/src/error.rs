@@ -15,32 +15,11 @@ pub enum StorageError {
     InvalidConfig(String),
     /// A download did not succeed; says why.
     Download(String),
-    QueueOverflow {
-        drive: String,
-        dropped_frames: u64,
-    },
-    DriveDisconnected {
-        drive: String,
-        sample_position: u64,
-    },
-    DiskFull {
-        drive: String,
-        sample_position: u64,
-    },
     ChecksumMismatch {
         path: PathBuf,
         expected: String,
         actual: String,
     },
-    VolumeMismatch {
-        expected_guid: String,
-        actual_guid: String,
-    },
-    UnsafeFormatTarget {
-        path: PathBuf,
-        reason: String,
-    },
-    ConformError(String),
     /// Whoever asked for it no longer wants it.
     Stopped,
 }
@@ -55,27 +34,6 @@ impl fmt::Display for StorageError {
             Self::Xml(m) => write!(f, "MHL XML error: {m}"),
             Self::InvalidConfig(m) => write!(f, "invalid storage config: {m}"),
             Self::Download(m) => write!(f, "download failed: {m}"),
-            Self::QueueOverflow {
-                drive,
-                dropped_frames,
-            } => write!(
-                f,
-                "drive '{drive}' RAM write-behind queue overflowed ({dropped_frames} frames)"
-            ),
-            Self::DriveDisconnected {
-                drive,
-                sample_position,
-            } => write!(
-                f,
-                "drive '{drive}' disconnected at sample {sample_position}"
-            ),
-            Self::DiskFull {
-                drive,
-                sample_position,
-            } => write!(
-                f,
-                "drive '{drive}' out of space (ENOSPC) at sample {sample_position}"
-            ),
             Self::ChecksumMismatch {
                 path,
                 expected,
@@ -85,17 +43,6 @@ impl fmt::Display for StorageError {
                 "checksum mismatch on {}: expected {expected}, got {actual}",
                 path.display()
             ),
-            Self::VolumeMismatch {
-                expected_guid,
-                actual_guid,
-            } => write!(
-                f,
-                "bound volume mismatch: expected GUID {expected_guid}, found {actual_guid}"
-            ),
-            Self::UnsafeFormatTarget { path, reason } => {
-                write!(f, "refused to format {}: {reason}", path.display())
-            }
-            Self::ConformError(m) => write!(f, "conform error: {m}"),
             Self::Stopped => write!(f, "stopped"),
         }
     }

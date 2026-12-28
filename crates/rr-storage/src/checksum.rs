@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use xxhash_rust::xxh64::Xxh64;
 
-use crate::error::{Result, StorageError};
+use crate::error::Result;
 
 /// Combined fast XXH64 + cryptographic SHA-256 file digest.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -74,33 +74,6 @@ pub fn hash_file_while(path: &Path, go_on: &mut dyn FnMut() -> bool) -> Result<F
         go_on()
     })?;
     Ok(hasher.finalize())
-}
-
-/// Verify that `path` on disk matches `expected_sha256` byte-for-byte via true read-back.
-pub fn verify_file_readback_sha256(path: &Path, expected_sha256: &str) -> Result<FileChecksums> {
-    let actual = hash_file_readback(path)?;
-    if !actual.sha256_hex.eq_ignore_ascii_case(expected_sha256) {
-        return Err(StorageError::ChecksumMismatch {
-            path: path.to_path_buf(),
-            expected: expected_sha256.to_ascii_lowercase(),
-            actual: actual.sha256_hex,
-        });
-    }
-    Ok(actual)
-}
-
-/// Compare Primary and Backup files byte-for-byte via read-back SHA-256 + XXH64.
-pub fn verify_mirror_pair(primary: &Path, backup: &Path) -> Result<FileChecksums> {
-    let p_hash = hash_file_readback(primary)?;
-    let b_hash = hash_file_readback(backup)?;
-    if p_hash.sha256_hex != b_hash.sha256_hex || p_hash.xxh64_hex != b_hash.xxh64_hex {
-        return Err(StorageError::ChecksumMismatch {
-            path: backup.to_path_buf(),
-            expected: p_hash.sha256_hex,
-            actual: b_hash.sha256_hex,
-        });
-    }
-    Ok(p_hash)
 }
 
 fn bytes_to_hex(bytes: &[u8]) -> String {
