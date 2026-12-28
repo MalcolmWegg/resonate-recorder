@@ -173,7 +173,8 @@ fn a_slow_drive_gets_20_seconds_and_what_is_lost_then_is_told() {
     };
     let kept = (0..15_000).filter(|n| offer(*n)).count();
     assert_eq!(kept, 7_500, "20 s");
-    let e = ar.fault().expect("told");
+    let e = ar.hole().expect("told");
+    assert_eq!(ar.fault(), None, "it goes on");
     assert!(e.contains("20.0 s of sound are missing"), "{e}");
 
     // The drive is back. Told until ten seconds went well.
@@ -184,7 +185,7 @@ fn a_slow_drive_gets_20_seconds_and_what_is_lost_then_is_told() {
     };
     // Catching up does not count.
     (0..30).for_each(|_| recovery.wrote(48_000, 48_000, &sink.queue));
-    assert!(ar.fault().is_some());
+    assert!(ar.hole().is_some());
     for c in rx.try_iter() {
         sink.queue
             .waiting
@@ -195,7 +196,7 @@ fn a_slow_drive_gets_20_seconds_and_what_is_lost_then_is_told() {
         (1..)
             .find(|_| {
                 r.wrote(48_000, 48_000, &sink.queue);
-                ar.fault().is_none()
+                ar.hole().is_none()
             })
             .expect("clears")
     };
@@ -203,7 +204,7 @@ fn a_slow_drive_gets_20_seconds_and_what_is_lost_then_is_told() {
     sink.lost(480);
     recovery.wrote(48_000, 48_000, &sink.queue);
     recovery.wrote(48_000, 48_000, &sink.queue);
-    assert!(ar.fault().is_some(), "again");
+    assert!(ar.hole().is_some(), "again");
     sink.lost(480);
     assert_eq!(seconds(&mut recovery), 11, "counted from the last hole");
 }
@@ -216,7 +217,9 @@ fn a_hole_in_the_tape_is_told_until_it_goes_well_again() {
     assert!(ar.status().active);
     sink.lost(48_000);
     let s = ar.status();
-    assert!(!s.active && s.status_message.contains("1.0 s"), "{s:?}");
+    assert!(s.active && s.status_message.contains("1.0 s"), "{s:?}");
+    let alert = ar.alert().expect("told");
+    assert!(!alert.contains("NOT RECORDING"), "{alert}");
     let mut told = 0;
     for n in 100..1_500 {
         assert!(sink.send(block(n * 480)));
@@ -224,13 +227,13 @@ fn a_hole_in_the_tape_is_told_until_it_goes_well_again() {
             let waiting = || sink.queue.waiting.load(Ordering::Acquire);
             wait("written", || waiting() == 0);
         }
-        told += u64::from(!ar.status().active);
+        told += u64::from(ar.hole().is_some());
     }
     assert!(
         (950..1_110).contains(&told),
         "for about 10 s: {told} blocks"
     );
-    wait("well again", || ar.status().active);
+    wait("well again", || ar.alert().is_none());
     ar.stop();
     let _ = fs::remove_dir_all(&dir);
 }
@@ -245,6 +248,7 @@ fn a_tape_that_dies_or_cannot_start_says_so() {
     }));
     wait("told", || ar.fault().is_some());
     assert!(!ar.status().active);
+    assert!(ar.alert().is_some_and(|a| a.contains("NOT RECORDING")));
     wait("refused", || !sink.send(block(0)));
 
     crate::fast_thread::NO_ROOM.set(true);

@@ -257,13 +257,26 @@ impl AlwaysRecordEngine {
         if self.paused_low_space.lock().is_ok_and(|p| *p) {
             return self.status_message.lock().ok().map(|m| m.clone());
         }
-        let fault = self.fault.lock().ok().and_then(|f| f.clone());
-        fault.or_else(|| {
-            let lost = self.queue.lost.load(Ordering::Acquire);
-            let secs = lost as f64 / f64::from(self.sample_rate);
-            (lost > 0).then(|| {
-                format!("not all of it reached the drive in time, {secs:.1} s of sound are missing")
-            })
+        self.fault.lock().ok().and_then(|f| f.clone())
+    }
+
+    /// The tape goes on, but not all of it is there.
+    pub fn hole(&self) -> Option<String> {
+        let lost = self.queue.lost.load(Ordering::Acquire);
+        let secs = lost as f64 / f64::from(self.sample_rate);
+        (self.config.enabled && lost > 0).then(|| {
+            format!("{secs:.1} s of sound are missing, they did not reach the drive in time")
+        })
+    }
+
+    /// What the operator has to know, as a whole sentence.
+    pub fn alert(&self) -> Option<String> {
+        let dead = self
+            .fault()
+            .map(|e| format!("ALWAYS-RECORD IS NOT RECORDING: {e}"));
+        dead.or_else(|| {
+            let hole = self.hole()?;
+            Some(format!("ALWAYS-RECORD GOES ON WITH A HOLE: {hole}"))
         })
     }
 
@@ -502,9 +515,10 @@ impl AlwaysRecordEngine {
             max_gb: self.config.max_gb,
             segment_count: 0,
             paused_low_space: self.paused_low_space.lock().map(|g| *g).unwrap_or(false),
-            status_message: match fault {
-                Some(e) => format!("NOT RECORDING: {e}"),
-                None => self
+            status_message: match (fault, self.hole()) {
+                (Some(e), _) => format!("NOT RECORDING: {e}"),
+                (None, Some(hole)) => format!("RECORDING WITH A HOLE: {hole}"),
+                (None, None) => self
                     .status_message
                     .lock()
                     .map(|g| g.clone())

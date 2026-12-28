@@ -44,6 +44,8 @@ pub const BANNER_TAKE_LOG: &str = "TAKE_LOG";
 pub const BANNER_ALWAYS_RECORD: &str = "ALWAYS_RECORD";
 /// The 1 kHz tone was switched on but does not sound.
 pub const BANNER_TONE: &str = "TONE";
+/// A job beside the take has a fault in the program itself.
+pub const BANNER_SIDE_FAULT: &str = "SIDE_FAULT";
 
 pub struct DesktopEngine {
     pub state: FullStateDto,
@@ -984,6 +986,15 @@ impl DesktopEngine {
             None => self.clear_banner(BANNER_AUDIO_DEVICE),
         }
         self.warn_about_the_rate();
+        let fault = self.audio.health.side_fault();
+        match fault.filter(|_| self.audio.live_active) {
+            Some(what) => self.push_banner(
+                "CRITICAL",
+                BANNER_SIDE_FAULT,
+                &format!("A FAULT INSIDE THE RECORDER: {what}. Recording goes on, and it is tried again by itself"),
+            ),
+            None => self.clear_banner(BANNER_SIDE_FAULT),
+        }
         if let Some(msg) = self.restarted() {
             self.push_banner("WARNING", BANNER_AUDIO_RESTART, &msg);
         }
@@ -1010,12 +1021,8 @@ impl DesktopEngine {
         }
         self.warn_about_slow_drives();
         self.warn_about_saving();
-        match self.always_record.fault() {
-            Some(e) => self.push_banner(
-                "CRITICAL",
-                BANNER_ALWAYS_RECORD,
-                &format!("ALWAYS-RECORD IS NOT RECORDING: {e}"),
-            ),
+        match self.always_record.alert() {
+            Some(e) => self.push_banner("CRITICAL", BANNER_ALWAYS_RECORD, &e),
             None => self.clear_banner(BANNER_ALWAYS_RECORD),
         }
     }
@@ -1097,6 +1104,23 @@ mod show_folder_tests;
 mod tests {
     use super::*;
     use crate::report_bridge::{export_roll_report, run_cart_preflight};
+
+    #[test]
+    fn a_fault_beside_the_take_is_on_the_screen_while_it_lasts() {
+        let mut e = DesktopEngine::new();
+        e.audio.live_active = true;
+        let told = |e: &mut DesktopEngine| {
+            e.update_health_banners(None, 0);
+            let of = |b: &&BannerDto| b.code == BANNER_SIDE_FAULT;
+            e.state.banners.iter().find(of).map(|b| b.message.clone())
+        };
+        assert_eq!(told(&mut e), None);
+        let what = Some("the headphones".to_owned());
+        e.audio.health.tell_side_fault(what);
+        assert!(told(&mut e).is_some_and(|m| m.contains("the headphones")));
+        e.audio.health.tell_side_fault(None);
+        assert_eq!(told(&mut e), None);
+    }
 
     fn temp_engine(tag: &str) -> (DesktopEngine, std::path::PathBuf) {
         let mut eng = DesktopEngine::new();

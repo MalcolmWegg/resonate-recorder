@@ -330,7 +330,7 @@ impl CaptureHealth {
         open_slot(&self.side_fault).clone()
     }
 
-    fn tell_side_fault(&self, what: Option<String>) {
+    pub(crate) fn tell_side_fault(&self, what: Option<String>) {
         *open_slot(&self.side_fault) = what;
     }
 
