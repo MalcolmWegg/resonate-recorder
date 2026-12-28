@@ -16,7 +16,7 @@
 >
 > - The page (WebView2, WebKit) has a process of its own. When it dies, the recording goes on and the
 >   page comes back by itself. ASIO drivers have one each (`ASIO_BUILD_GUIDE.md` 2a).
-> - **RECORDER AND WINDOW APART** (Settings, SYSTEM & MODELS; on by default, a change counts from the next start on;
+> - **RECORDER AND WINDOW APART** (Settings, SYSTEM & MODELS; on by default, on macOS off; a change counts from the next start on;
 >   `RR_TWO_PROGRAMS=1` or `0` in the environment wins). The program that is started is the recorder:
 >   sound, files, timecode, companion, settings, high priority. It starts itself once more with
 >   `--window` for the windows, at normal priority, and talks to it through that program's standard

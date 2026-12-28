@@ -3,7 +3,8 @@
 //! program and talks to it through two pipes. If the windows crash or hang, the take does not
 //! notice, and new windows come. If the recorder crashes, the windows start it again.
 //!
-//! On unless it is turned off (`AppSettings::recorder_apart`, or `RR_TWO_PROGRAMS=0`).
+//! On unless it is turned off (`AppSettings::recorder_apart`, or `RR_TWO_PROGRAMS=0`); on macOS
+//! off unless it is turned on.
 
 use serde::Serialize;
 
@@ -58,8 +59,9 @@ fn tell_crash(crash: Crash) -> Vec<String> {
     ]
 }
 
-/// For everybody who has never touched the switch.
-const USUAL: bool = true;
+/// For everybody who has never touched the switch. Not on macOS yet: nobody has tried there how
+/// the system takes a program that is started from the Dock and has no window of its own.
+const USUAL: bool = cfg!(not(target_os = "macos"));
 
 fn chosen(s: &AppSettings) -> bool {
     s.recorder_apart.unwrap_or(USUAL || s.separate_recorder)
