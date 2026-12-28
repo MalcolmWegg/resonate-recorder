@@ -1,7 +1,7 @@
 <#
 .SYNOPSIS
     Assemble the Resonate Recorder Windows x64 zero-install Portable .zip bundle
-    with portable.flag, rr-daemon.exe, ResonateRecorder.exe, and SHA256SUMS.txt.
+    with portable.flag, ResonateRecorder.exe, and SHA256SUMS.txt.
 
 .DESCRIPTION
     Creates a self-contained portable cart distribution that stores all settings,
@@ -12,7 +12,6 @@
 param(
     [string]$Version = "0.1.0",
     [string]$OutDir = "dist-release",
-    [string]$DaemonExe = "target\release\rr-daemon.exe",
     [string]$DesktopExe = "apps\desktop\src-tauri\target\release\resonate-desktop.exe",
     [string]$BundleDir = "apps\desktop\src-tauri\target\release\bundle"
 )
@@ -31,12 +30,8 @@ New-Item -ItemType Directory -Force -Path $stageDir | Out-Null
 if (-not (Test-Path $DesktopExe)) {
     throw "Missing desktop executable: $DesktopExe (run Tauri release build first)"
 }
-if (-not (Test-Path $DaemonExe)) {
-    throw "Missing daemon executable: $DaemonExe (run cargo build --release -p rr-daemon first)"
-}
 
 Copy-Item -Path $DesktopExe -Destination (Join-Path $stageDir "ResonateRecorder.exe")
-Copy-Item -Path $DaemonExe -Destination (Join-Path $stageDir "rr-daemon.exe")
 if (Test-Path "LICENSE") {
     Copy-Item -Path "LICENSE" -Destination (Join-Path $stageDir "LICENSE.txt")
 }
@@ -54,7 +49,7 @@ Resonate Recorder v$Version — Portable Windows Cart Edition
 1. Keep portable.flag beside ResonateRecorder.exe.
 2. All settings, profiles, cache, and offline Whisper models are stored in
    ./resonate-data/ with zero Windows AppData or Registry writes.
-3. Project audio, project.json, SQLite Take Log, and audit.jsonl stay on your
+3. Project audio, project.json and the SQLite Take Log stay on your
    Primary and Backup shoot drives for 5-second spare-laptop swaps.
 4. For optional Steinberg ASIO SDK builds or Dante Virtual Soundcard setup,
    see docs/ASIO_BUILD_GUIDE.md and docs/CART_QUICK_START.md.

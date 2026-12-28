@@ -2,8 +2,7 @@
 //! HTTP/1.1 REST + RFC 6455 WebSocket Stream Deck API & LAN Web Companion (6-digit PIN/QR,
 //! `127.0.0.1` default), OSC 1.0 server/client, what a console tells by way of Mixing Station (Q61),
 //! radio mic receivers of Shure and Sennheiser (Q41), MIDI MMC + bidirectional Mackie Control (Q45) +
-//! MTC passthrough + MIDI Learn, GPIO/RS-232 contact closure (Q43), 3-pedal USB HID foot switch
-//! (Q44), and global hotkeys with Q26 typing-focus safety.
+//! MIDI Learn, and GPIO/RS-232 contact closure (Q43).
 
 pub mod auth;
 pub mod command;
@@ -12,7 +11,6 @@ mod console_signals;
 mod console_values;
 pub mod error;
 pub mod gpio_serial;
-pub mod hotkeys;
 pub mod http_api;
 mod http_routes;
 pub mod mackie;
@@ -38,10 +36,6 @@ pub use gpio_serial::{
     encode_tally_frame, parse_serial_command_line, usual_pins, GpioController, GpioPin,
     GpioPinBinding,
 };
-pub use hotkeys::{
-    ControlProfile, FootPedalDecoder, FootPedalMap, HotkeyBackend, HotkeyChord, HotkeyMap, KeyCode,
-    KeyModifiers, MockHotkeyBackend, PedalBinding, PedalSlot,
-};
 pub use http_api::{HttpControlServer, HttpServerConfig};
 pub use mackie::{MackieSurface, StripState, SurfaceState};
 pub use midi::{
@@ -63,8 +57,3 @@ pub use ws::{
     compute_ws_accept_key, read_ws_frame, write_ws_client_frame, write_ws_server_frame, WsFrame,
 };
 pub use ws_client::WsClient;
-
-/// Return the canonical crate identifier.
-pub fn crate_name() -> &'static str {
-    "rr-control"
-}
