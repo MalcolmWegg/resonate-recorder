@@ -7,6 +7,22 @@ This is the single ordered execution map unifying `SPEC.md`, `DESIGN_PHILOSOPHY.
 > service of its own, the Mix Guardian, snapshots with Recall Safe, and placing files by timecode. What the app does today is in the
 > `README.md`, `CART_QUICK_START.md` and `RELIABILITY_AND_DPC.md`.
 
+**Where to start when one of these is built.** Early drafts of some parts are no longer in the code, because the app never used
+them and they would have to be reworked anyway. They are kept in the history. The last commit that has them all is `207fca4`
+(`git show 207fca4:PATH`):
+
+| Part | Draft |
+|---|---|
+| Timecode over MIDI, over Bluetooth; warning about drift | `crates/rr-timecode/src/` `mtc.rs`, `ble.rs`, `drift.rs` |
+| Formatting SD cards, spanning cards | `crates/rr-storage/src/sd_card.rs` |
+| Cloud upload | `crates/rr-storage/src/cloud_rclone.rs` |
+| A third full copy, splitting long takes | `crates/rr-storage/src/` `mirror.rs`, `writer_thread.rs` |
+| Snapshots with Recall Safe, placing files by timecode | `crates/rr-storage/src/` `snapshots.rs`, `conform.rs` |
+| Binding a drive by its volume | `crates/rr-storage/src/volume_guid.rs` |
+| A second ASIO device on its own clock | `crates/rr-core/src/asrc.rs` |
+| Clip finder | `crates/rr-playback/src/clip_finder.rs` |
+| Mix Guardian | `crates/rr-intelligence/src/mix_guardian.rs` |
+
 The files each crate has today are listed in `ARCHITECTURE_MODULARITY.md`.
 
 ---
