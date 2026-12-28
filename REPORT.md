@@ -490,6 +490,8 @@ Built after the answers of 2026-12-26 in `QUESTIONS.md`.
 - **Priority on Linux and Mac**: see `docs/RELIABILITY_AND_DPC.md`. The app claimed before that Linux does this by itself; it does not.
 - **Windows: one setup program and the portable ZIP**, no MSI. The ZIP was missing on the release page and is now put there.
 
+- **REC with a soft key of the console** (dLive, Avantis): the key switches a mute group nothing is in, Mixing Station passes it on. One press rolls, two within a second stop. The light follows the recorder: this one empty group is the only thing the recorder ever changes on a console, and not while a channel is in it. Nothing starts because a console connects, and a take rolls on when Mixing Station is gone.
+
 Found and fixed on the way:
 
 - The first version of the songs sent a whole file at once. With 29 MB a rolling take of 87 s lost its timecode. Now small pieces, and a copy is never sent while a take rolls: 17/17 in the real app.
@@ -509,4 +511,5 @@ Tests:
 - Setup program on Windows: over an MSI, over both, over itself, and uninstall: all pass without a question.
 - Songs on Windows, 10 takes with a song fetched while the take rolls (266 s) and 10 without (155 s): no loss with, one of 19 ms without. The virtual cable of the test machine breaks the timecode in both (51 and 44 times).
 - With the last build on Linux: songs 17/17, roll again 23/23, console 24/25 (the test did not get Mixing Station to change to the Avantis; the app showed the console that was there. It passed in earlier runs).
+- REC key: the real app with the real Mixing Station in its offline mode, dLive and Avantis: 52/52, among them bumps, double presses 0.15 to 0.7 s apart, STOP and REC on the computer (light right within 0.1 s), a channel put into the group, and Mixing Station killed in a take. The presses were made through its interface, not with a real key.
 - Not tested: a real console, a real receiver, priority on a Mac, the step of the release workflow that uploads the ZIP.
