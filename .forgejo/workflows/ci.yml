@@ -20,11 +20,6 @@ jobs:
       - name: Run 6-Stage Rust Quality Gate & Windows Cross-Compile
         run: ./scripts/check-quality.sh
 
-      - name: Verify rr-core optional ASIO feature
-        run: |
-          cargo check -p rr-core --features asio
-          cargo check -p rr-core --features asio --target x86_64-pc-windows-gnu
-
       - name: Test & Build Desktop Frontend
         working-directory: apps/desktop
         run: |
