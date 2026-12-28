@@ -1,8 +1,6 @@
 //! RFC 4180 CSV Sound Report exporter (`SPEC.md` §2.2.5, Q21).
 
 use std::fmt::Write as _;
-use std::fs;
-use std::path::Path;
 
 use crate::error::Result;
 use crate::model::{validate_report_data, RollReportData};
@@ -47,16 +45,6 @@ pub fn render_sound_report_csv(data: &RollReportData) -> Result<String> {
     }
 
     Ok(out)
-}
-
-/// Write a CSV Sound Report to `output_path`.
-pub fn write_sound_report_csv(data: &RollReportData, output_path: &Path) -> Result<usize> {
-    let csv = render_sound_report_csv(data)?;
-    if let Some(parent) = output_path.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    fs::write(output_path, csv.as_bytes())?;
-    Ok(csv.len())
 }
 
 /// RFC 4180 field escaper: quotes any field containing comma, quote, CR, or LF.

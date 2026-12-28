@@ -1,8 +1,5 @@
 //! Broadcast-grade PDF Sound Report renderer (Q21 strikethrough False Takes, Q22 Landscape/A4/Portrait).
 
-use std::fs;
-use std::path::Path;
-
 use crate::error::Result;
 use crate::model::{
     format_duration_tc, validate_report_data, LogoImage, PdfReportConfig, ReportTakeEntry,
@@ -101,20 +98,6 @@ pub fn render_sound_report_pdf(data: &RollReportData, config: &PdfReportConfig) 
     }
 
     Ok(assemble_pdf(page_w, page_h, pages, parsed_png.as_ref()))
-}
-
-/// Render and write a PDF Sound Report to `output_path`.
-pub fn write_sound_report_pdf(
-    data: &RollReportData,
-    config: &PdfReportConfig,
-    output_path: &Path,
-) -> Result<usize> {
-    let bytes = render_sound_report_pdf(data, config)?;
-    if let Some(parent) = output_path.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    fs::write(output_path, &bytes)?;
-    Ok(bytes.len())
 }
 
 struct ColumnLayout {
