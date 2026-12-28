@@ -188,7 +188,7 @@ pub fn run_preflight(inputs: &HostAuditInputs) -> PreflightReport {
         healthy_detail: "No active Wi-Fi or Bluetooth adapter",
         unhealthy_detail: "Wi-Fi or Bluetooth active (can cause driver latency spikes)",
         unhealthy_status: CheckStatus::Warn,
-        remediation: "Disable Wi-Fi/BT if not required for LAN Web Companion or BLE TC",
+        remediation: "Disable Wi-Fi/BT if not required for the LAN Web Companion",
     }));
 
     // FAT32 4 GiB limit check (only if the record filesystems were actually probed)

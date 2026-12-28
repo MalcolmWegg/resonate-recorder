@@ -13,7 +13,7 @@ pub struct SetModeConfig {
     pub avoid_core_zero: bool,
     /// Elevate RT thread to Windows MMCSS `"Pro Audio"` (`AVRT_PRIORITY_CRITICAL`).
     pub enable_mmcss_pro_audio: bool,
-    /// Prevent OS S3/S4 sleep and display-off while daemon is active.
+    /// Prevent OS S3/S4 sleep and display-off while the app holds the guard.
     pub prevent_sleep_and_display_off: bool,
     /// Request 1 ms system timer resolution (`timeBeginPeriod(1)`).
     pub timer_resolution_1ms: bool,
@@ -113,7 +113,7 @@ impl SetModeGuard {
         &self.status
     }
 
-    /// Re-verify mitigations (called periodically every 30s by watchdog per `RELIABILITY_AND_DPC.md` §2.2).
+    /// Ask Windows again for no sleep, and say what is active.
     pub fn reverify(&mut self) -> &SetModeStatus {
         #[cfg(windows)]
         {

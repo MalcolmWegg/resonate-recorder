@@ -5,7 +5,7 @@ use std::thread;
 
 use rr_diagnostics::{
     check_for_update, compare_with_newest, parse_release_json, parse_release_list, parse_semver,
-    spawn_silent_update_check, UpdateCheckResult, UpdateConfig,
+    UpdateCheckResult, UpdateConfig,
 };
 
 #[test]
@@ -90,12 +90,7 @@ fn silent_update_check_detects_update_with_zero_telemetry_and_offline_grace() {
         endpoint_url: format!("http://{addr}/releases/latest"),
         timeout_ms: 2000,
     };
-    let (res_tx, res_rx) = mpsc::channel();
-    spawn_silent_update_check(cfg, move |res| {
-        let _ = res_tx.send(res);
-    });
-
-    let result = res_rx.recv().expect("async update result");
+    let result = check_for_update(&cfg);
     server.join().expect("server thread");
 
     match result {
