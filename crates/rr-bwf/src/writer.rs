@@ -63,13 +63,6 @@ impl BwfWriter {
                 std::fs::create_dir_all(parent)?;
             }
         }
-        let mut file = OpenOptions::new()
-            .create(true)
-            .truncate(true)
-            .read(true)
-            .write(true)
-            .open(&target)?;
-
         let meta_encoded = EncodedMetaChunks::encode(
             &config.format,
             &config.bext,
@@ -91,8 +84,21 @@ impl BwfWriter {
             },
             &meta_encoded,
         )?;
-        file.write_all(&header)?;
-        file.sync_data()?;
+        let mut file = OpenOptions::new()
+            .create(true)
+            .truncate(true)
+            .create_new(config.never_overwrite)
+            .read(true)
+            .write(true)
+            .open(&target)?;
+        if let Err(e) = file.write_all(&header).and_then(|()| file.sync_data()) {
+            drop(file);
+            if config.never_overwrite {
+                // It was made here just now. An empty file would only take up its name.
+                let _ = std::fs::remove_file(&target);
+            }
+            return Err(e.into());
+        }
 
         Ok(Self {
             path: path.as_ref().to_path_buf(),
