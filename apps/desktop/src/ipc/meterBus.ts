@@ -1,4 +1,5 @@
 import type { MeterFrame } from './types';
+import { noteWindowError } from './windowErrors';
 
 type MeterListener = (frame: MeterFrame) => void;
 
@@ -25,7 +26,12 @@ const listeners = new Set<MeterListener>();
 export function publishMeterFrame(frame: MeterFrame): void {
   latestFrame = frame;
   for (const listener of listeners) {
-    listener(frame);
+    try {
+      listener(frame);
+    } catch (err) {
+      // One broken reader must not keep the frame from the others, the timecode for one.
+      noteWindowError('reading the meters', err);
+    }
   }
 }
 

@@ -10,7 +10,11 @@ export function DpcTelemetryPill({ compact = false }: { compact?: boolean }) {
   useEffect(() => {
     const id = window.setInterval(() => {
       const f = getLatestMeterFrame();
-      setSnap({ peak: f.dpcPeakUs, p99: f.dpcP99Us, sev: f.dpcSeverity });
+      setSnap((old) =>
+        old.peak === f.dpcPeakUs && old.p99 === f.dpcP99Us && old.sev === f.dpcSeverity
+          ? old
+          : { peak: f.dpcPeakUs, p99: f.dpcP99Us, sev: f.dpcSeverity },
+      );
     }, 500);
     return () => window.clearInterval(id);
   }, []);

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { getLatestMeterFrame, subscribeMeterFrames } from '../../ipc/meterBus';
+import { writeStyle, writeText } from '../../ipc/paint';
 import type { RowDensity, TrackInfo } from '../../ipc/types';
 import { useIntelligenceStore } from '../../stores/intelligenceStore';
 import { useLayoutStore } from '../../stores/layoutStore';
@@ -58,20 +59,9 @@ export function TrackRow({ track, onArmSwipeStart, onArmSwipeEnter }: TrackRowPr
   useEffect(() => {
     let lastUpdate = 0;
     const renderTelemetry = (db: number, grDb: number) => {
-      if (peakReadoutRef.current) {
-        if (db <= -58) {
-          peakReadoutRef.current.textContent = '-∞';
-          peakReadoutRef.current.style.color = '';
-        } else {
-          peakReadoutRef.current.textContent = db.toFixed(1);
-          peakReadoutRef.current.style.color =
-            db >= -3 ? 'var(--color-rec)' : db >= -12 ? 'var(--color-warn)' : '';
-        }
-      }
-      if (duganBarRef.current) {
-        const pct = Math.min(100, Math.round((Math.abs(grDb) / 18) * 100));
-        duganBarRef.current.style.width = `${pct}%`;
-      }
+      writeText(peakReadoutRef.current, db <= -58 ? '-∞' : db.toFixed(1));
+      writeStyle(peakReadoutRef.current, 'color', db >= -3 ? 'var(--color-rec)' : db >= -12 ? 'var(--color-warn)' : '');
+      writeStyle(duganBarRef.current, 'width', `${Math.min(100, Math.round((Math.abs(grDb) / 18) * 100))}%`);
     };
     const latest = getLatestMeterFrame();
     renderTelemetry(latest.peaksDbfs[track.index] ?? -96, latest.duganGrDb[track.index] ?? 0);

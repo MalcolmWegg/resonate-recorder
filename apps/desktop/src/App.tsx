@@ -1,4 +1,5 @@
 import { useEffect } from 'react';
+import { Guard } from './components/common/Guard';
 import { StartupScreen } from './components/common/StartupScreen';
 import { ShortcutsOverlayModal } from './components/common/ShortcutsOverlayModal';
 import { StatusFooterBar } from './components/common/StatusFooterBar';
@@ -27,8 +28,10 @@ import { useLiveScriptFollow } from './hooks/useLiveScriptFollow';
 import { useSidesAutoFollow } from './hooks/useSidesAutoFollow';
 import { useSidesSession } from './hooks/useSidesSession';
 import { startSongs } from './ipc/songFiles';
+import { isWithoutKept } from './stores/kept';
 import { useLayoutStore } from './stores/layoutStore';
 import { useStartupStore } from './stores/startupStore';
+import { useTransportStore } from './stores/transportStore';
 
 export function App() {
   useUiScale();
@@ -39,6 +42,15 @@ export function App() {
   useEffect(() => startSongs(), []);
   useSidesAutoFollow();
   useLiveScriptFollow();
+  useEffect(() => {
+    if (!isWithoutKept()) return;
+    useTransportStore.getState().pushBanner({
+      id: 'b-WINDOW_PLAIN',
+      severity: 'WARNING',
+      code: 'WINDOW_PLAIN',
+      message: 'THE WINDOW FAILED SEVERAL TIMES. It runs with its default layout and without the song list until it opens again. What you had is kept.',
+    });
+  }, []);
 
   const { activeView, takeBrowserOpen, guestLocked, toggleGuestLock } = useLayoutStore();
   const ready = useStartupStore((s) => s.ready);
@@ -50,49 +62,107 @@ export function App() {
   if (isPopoutSides) {
     return (
       <div className="h-screen w-screen flex flex-col bg-bg-base text-text-primary overflow-hidden">
-        <SidesDrawer mode="full" />
-        <SidesImportModal />
+        <Guard name="SIDES">
+          <SidesDrawer mode="full" />
+        </Guard>
+        <Guard name="SIDES IMPORT" small>
+          <SidesImportModal />
+        </Guard>
       </div>
     );
   }
 
   return (
     <div className="h-screen w-screen flex flex-col bg-bg-base text-text-primary overflow-hidden">
-      <TitleBar />
-      <RecStatusBanner />
+      <Guard name="TOP BAR" small>
+        <TitleBar />
+      </Guard>
+      <Guard name="MESSAGES" small>
+        <RecStatusBanner />
+      </Guard>
 
       <div className="flex flex-1 min-h-0 overflow-hidden">
         <main className="flex flex-col flex-1 min-w-0 min-h-0 overflow-hidden">
           {activeView === 'cart' && (
             <>
-              <QcRadarBar />
-              <TrackTable />
+              <Guard name="CHECKS" small>
+                <QcRadarBar />
+              </Guard>
+              <Guard name="TRACKS">
+                <TrackTable />
+              </Guard>
               {takeBrowserOpen && (
                 <div className="flex min-h-[190px] max-h-[260px] border-t border-border-hard">
-                  <HeadphoneMonitorPanel />
-                  <TakeBrowserTable />
+                  <Guard name="HEADPHONES">
+                    <HeadphoneMonitorPanel />
+                  </Guard>
+                  <Guard name="TAKES">
+                    <TakeBrowserTable />
+                  </Guard>
                 </div>
               )}
-              <SlateBar />
+              <Guard name="TRANSPORT" small>
+                <SlateBar />
+              </Guard>
             </>
           )}
-          {activeView === 'mixer' && <MixerView />}
-          {activeView === 'sides' && <SidesDrawer mode="full" />}
-          {activeView === 'patchbay' && <CrosspointMatrix />}
-          {activeView === 'playback' && <PlaybackView />}
-          {activeView === 'reports' && <ReportsDiagnosticsView />}
-          {activeView === 'settings' && <SettingsView />}
+          {activeView === 'mixer' && (
+            <Guard key="mixer" name="MIXER">
+              <MixerView />
+            </Guard>
+          )}
+          {activeView === 'sides' && (
+            <Guard key="sides" name="SCRIPT">
+              <SidesDrawer mode="full" />
+            </Guard>
+          )}
+          {activeView === 'patchbay' && (
+            <Guard key="patchbay" name="I/O MATRIX">
+              <CrosspointMatrix />
+            </Guard>
+          )}
+          {activeView === 'playback' && (
+            <Guard key="playback" name="PLAYBACK">
+              <PlaybackView />
+            </Guard>
+          )}
+          {activeView === 'reports' && (
+            <Guard key="reports" name="REPORTS">
+              <ReportsDiagnosticsView />
+            </Guard>
+          )}
+          {activeView === 'settings' && (
+            <Guard key="settings" name="SETTINGS">
+              <SettingsView />
+            </Guard>
+          )}
         </main>
-        {activeView !== 'sides' && <SidesDrawer />}
+        {activeView !== 'sides' && (
+          <Guard name="SIDES" small>
+            <SidesDrawer />
+          </Guard>
+        )}
       </div>
 
-      <StatusFooterBar />
+      <Guard name="STATUS LINE" small>
+        <StatusFooterBar />
+      </Guard>
 
-      <SlateKeypadModal />
-      <TimecodePanel />
-      <SoundReportModal />
-      <SidesImportModal />
-      <ShortcutsOverlayModal />
+      <Guard name="KEYPAD" small>
+        <SlateKeypadModal />
+      </Guard>
+      <Guard name="TIMECODE PANEL" small>
+        <TimecodePanel />
+      </Guard>
+      <Guard name="SOUND REPORT" small>
+        <SoundReportModal />
+      </Guard>
+      <Guard name="SIDES IMPORT" small>
+        <SidesImportModal />
+      </Guard>
+      <Guard name="SHORTCUTS" small>
+        <ShortcutsOverlayModal />
+      </Guard>
 
       {guestLocked && (
         <div

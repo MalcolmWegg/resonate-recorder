@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { broadcastScaleNorm, subscribeMeterFrames } from '../../ipc/meterBus';
+import { percent, writeStyle, writeText } from '../../ipc/paint';
 import type { TrackInfo } from '../../ipc/types';
 import { useMonitorStore } from '../../stores/monitorStore';
 import { useOutputMatrixStore } from '../../stores/outputMatrixStore';
@@ -34,24 +35,17 @@ export function MixerFaderStrip({ track }: MixerFaderStripProps) {
       const db = frame.peaksDbfs[track.index] ?? -96;
       const holdDb = frame.peakHoldDbfs[track.index] ?? db;
       const clipped = Boolean(frame.clipped[track.index]);
-      const pct = broadcastScaleNorm(db) * 100;
-      const holdPct = broadcastScaleNorm(holdDb) * 100;
 
-      if (meterFillRef.current) {
-        meterFillRef.current.style.height = `${pct}%`;
-        meterFillRef.current.style.backgroundColor =
-          db >= -2 ? 'var(--color-rec)' : db >= -12 ? 'var(--color-warn)' : 'var(--color-ok)';
-      }
-      if (peakLineRef.current) {
-        peakLineRef.current.style.bottom = `${holdPct}%`;
-        peakLineRef.current.style.opacity = holdDb > -58 ? '1' : '0';
-      }
-      if (clipLedRef.current) {
-        clipLedRef.current.style.backgroundColor = clipped ? '#FF2A2A' : '#1E293B';
-      }
-      if (peakReadoutRef.current) {
-        peakReadoutRef.current.textContent = db <= -72 ? '-∞' : `${db.toFixed(0)}`;
-      }
+      writeStyle(meterFillRef.current, 'height', percent(broadcastScaleNorm(db)));
+      writeStyle(
+        meterFillRef.current,
+        'backgroundColor',
+        db >= -2 ? 'var(--color-rec)' : db >= -12 ? 'var(--color-warn)' : 'var(--color-ok)',
+      );
+      writeStyle(peakLineRef.current, 'bottom', percent(broadcastScaleNorm(holdDb)));
+      writeStyle(peakLineRef.current, 'opacity', holdDb > -58 ? '1' : '0');
+      writeStyle(clipLedRef.current, 'backgroundColor', clipped ? '#FF2A2A' : '#1E293B');
+      writeText(peakReadoutRef.current, db <= -72 ? '-∞' : db.toFixed(0));
     });
   }, [track.index]);
 
