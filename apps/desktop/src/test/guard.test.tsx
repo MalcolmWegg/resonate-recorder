@@ -8,6 +8,7 @@ import { describeError, forgetWindowErrors, noteWindowError, watchForErrors } fr
 import { useLayoutStore } from '../stores/layoutStore';
 import type { TrackRadio } from '../ipc/bridges';
 import { useRadioStore } from '../stores/radioStore';
+import { useTakesStore } from '../stores/takesStore';
 import { useTracksStore } from '../stores/tracksStore';
 
 const reload = vi.fn();
@@ -82,6 +83,20 @@ describe('a part of the window that cannot be drawn', () => {
     act(() => useTracksStore.setState({ tracks: good }));
     screen.getAllByRole('button', { name: 'SHOW AGAIN' }).forEach((b) => fireEvent.click(b));
     expect(screen.queryByText(/CANNOT BE SHOWN/)).toBeNull();
+  });
+
+  it('is guarded in the pop-out too', () => {
+    const good = useTracksStore.getState().tracks;
+    window.history.pushState({}, '', '?popout=sides');
+    render(<App />);
+    expect(screen.queryByRole('button', { name: 'Record' })).toBeNull();
+    act(() => useTakesStore.setState({ takes: null as unknown as [] }));
+    expect(screen.getByRole('alert')).toHaveTextContent('SIDES CANNOT BE SHOWN');
+    window.history.pushState({}, '', '/');
+    act(() => {
+      useTakesStore.setState({ takes: [] });
+      useTracksStore.setState({ tracks: good });
+    });
   });
 
   it('one track that is broken leaves the other tracks', () => {
