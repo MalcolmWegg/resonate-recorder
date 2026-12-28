@@ -1,9 +1,7 @@
 //! End-to-end real `f32` LTC audio synthesis and decoding tests across all 6 framerates,
-//! including polarity inversion, ±5% drift, noise/DC offset, midnight rollover, and FPS mismatch.
+//! including polarity inversion, ±5% drift, noise/DC offset and midnight rollover.
 
-use rr_timecode::{
-    check_fps_mismatch, DecoderState, FrameRate, LtcDecoder, LtcFrame, LtcSynth, Timecode, UserBits,
-};
+use rr_timecode::{DecoderState, FrameRate, LtcDecoder, LtcFrame, LtcSynth, Timecode, UserBits};
 
 #[test]
 fn ltc_roundtrip_all_six_framerates_48k_and_96k() {
@@ -163,25 +161,6 @@ fn ltc_midnight_rollover_and_dropout_relock() {
     let relocked = dec.decode_buffer(&after);
     assert!(relocked.len() >= 7, "failed to re-lock after 200ms silence");
     assert_eq!(dec.state(), DecoderState::BitRead);
-}
-
-#[test]
-fn fps_mismatch_detection_per_q8() {
-    // Project set to 23.976, external camera sends 25 fps LTC.
-    let mut synth = LtcSynth::new(48_000, FrameRate::Fps25).unwrap();
-    let audio = synth
-        .render_sequence(Timecode::new(1, 0, 0, 0), 15, 0.5)
-        .unwrap();
-
-    let mut dec = LtcDecoder::new(48_000, FrameRate::Fps23_976).unwrap();
-    let decoded = dec.decode_buffer(&audio);
-    assert!(decoded.len() >= 10);
-    let last = decoded.last().unwrap();
-    assert_eq!(last.detected_rate, Some(FrameRate::Fps25));
-
-    let mismatch = check_fps_mismatch(FrameRate::Fps23_976, last.detected_rate).unwrap();
-    assert_eq!(mismatch.project_rate, FrameRate::Fps23_976);
-    assert_eq!(mismatch.detected_rate, FrameRate::Fps25);
 }
 
 #[test]

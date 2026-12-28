@@ -8,10 +8,6 @@ use crate::types::{Timecode, UserBits};
 
 /// Forward SMPTE 12M 16-bit sync word (bits 64..=79 transmitted MSB-first: `0011 1111 1111 1101`).
 pub const LTC_SYNC_WORD: u16 = 0x3FFD;
-/// Bitwise complement of [`LTC_SYNC_WORD`] (for bit-inverted streams).
-pub const LTC_SYNC_WORD_INVERTED: u16 = !LTC_SYNC_WORD;
-/// Reverse-direction sync word (`1011 1111 1111 1100`).
-pub const LTC_SYNC_WORD_REVERSE: u16 = 0xBFFC;
 
 /// Complete 80-bit SMPTE 12M LTC frame payload.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
