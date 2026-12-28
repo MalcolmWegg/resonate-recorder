@@ -116,10 +116,15 @@ pub fn may_load(drivers: &[(String, Trial)], wanted: &str) -> Result<(), String>
 mod tests {
     use super::*;
 
-    fn sh(script: &str) -> Trial {
+    fn try_for(limit: Duration, script: &str) -> Trial {
         let mut cmd = Command::new("sh");
         cmd.args(["-c", script]);
-        try_driver(cmd, Duration::from_millis(700))
+        try_driver(cmd, limit)
+    }
+
+    /// Long enough for a computer that runs many tests at once.
+    fn sh(script: &str) -> Trial {
+        try_for(Duration::from_secs(20), script)
     }
 
     #[test]
@@ -136,7 +141,8 @@ mod tests {
         assert_eq!(sh(&format!("{says}; kill -SEGV $$")), Trial::Crashes);
         assert_eq!(sh("exit 0"), Trial::Crashes, "ended without an answer");
         let started = Instant::now();
-        assert_eq!(sh("exec sleep 30"), Trial::Hangs);
+        let soon = Duration::from_millis(700);
+        assert_eq!(try_for(soon, "exec sleep 30"), Trial::Hangs);
         assert!(started.elapsed() < Duration::from_secs(5));
     }
 
