@@ -29,6 +29,8 @@ const PATIENCE_MS = 10_000;
 
 /** `null`: the browser keeps it. */
 let kept: { rev: number; items: Record<string, string> } | null = null;
+/** Started without what is kept (`loadKept`): the show whose settings are left alone. */
+let leftAlone: number | null = null;
 let changed: Record<string, string> = {};
 let timer: ReturnType<typeof setTimeout> | undefined;
 const readers = new Map<string, Set<() => void>>();
@@ -38,7 +40,7 @@ const again = (): void => window.location.reload();
 /** Send what has changed. */
 export function flushKept(): void {
   clearTimeout(timer);
-  if (!kept || Object.keys(changed).length === 0) return;
+  if (!kept || leftAlone !== null || Object.keys(changed).length === 0) return;
   const items = changed;
   changed = {};
   // If it cannot be saved, the recorder says so itself.
@@ -69,14 +71,25 @@ function leftByOlderVersion(): Record<string, string> {
   return Object.fromEntries(keys.filter((k) => OURS.test(k)).map((k) => [k, store.getItem(k) ?? '']));
 }
 
-/** Before any store is made: they read what they need when they are loaded. */
-export async function loadKept(): Promise<void> {
+/** The screens run with their defaults, and what is kept stays as it is until the next start. */
+export const isWithoutKept = (): boolean => leftAlone !== null;
+
+/**
+ * Before any store is made: they read what they need when they are loaded. `without`: the window
+ * has failed again and again, perhaps because of what is kept.
+ */
+export async function loadKept(without = false): Promise<void> {
   if (!isTauriRuntime()) return;
   const end = Date.now() + PATIENCE_MS;
   void listen<NewsOfItems>('window-items', (e) => takeNews(e.payload)).catch(() => undefined);
   for (;;) {
     try {
       const got = await invokeBridge<WindowItems>('get_window_items');
+      if (got && without) {
+        leftAlone = got.rev;
+        kept = { rev: -1, items: {} };
+        return;
+      }
       if (got) {
         kept = { rev: got.rev, items: got.firstTime ? leftByOlderVersion() : got.items };
         if (got.firstTime) changed = { ...kept.items };
@@ -98,7 +111,7 @@ export async function loadKept(): Promise<void> {
 
 /** The recorder says which show's settings are in force. Another one: start this screen again. */
 export function followShow(rev: number | undefined): void {
-  if (kept && rev !== undefined && kept.rev !== rev) {
+  if (kept && rev !== undefined && (leftAlone ?? kept.rev) !== rev) {
     changed = {};
     clearTimeout(timer);
     kept = { ...kept, rev };

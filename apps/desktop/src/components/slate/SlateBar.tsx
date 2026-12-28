@@ -1,4 +1,5 @@
 import { useWidth } from '../../hooks/useWidth';
+import { Guard } from '../common/Guard';
 import { TimecodeDisplay } from '../hero/TimecodeDisplay';
 import { QuickNotesInput } from './QuickNotesInput';
 import { RollSelector } from './RollSelector';
@@ -27,21 +28,29 @@ export function SlateBar() {
         className="slate-deck flex flex-wrap items-center gap-x-3 gap-y-1.5 px-2 py-1.5 bg-bg-panel border-t border-border-hard"
       >
         <div className="slate-transport flex items-center">
-          <TransportActions />
+          <Guard name="TRANSPORT KEYS" small>
+            <TransportActions />
+          </Guard>
         </div>
 
         <div className="slate-steppers flex flex-nowrap items-center gap-1.5" aria-label="Slate Steppers">
-          <SceneStepper />
-          <TakeStepper />
-          <RollSelector />
+          <Guard name="SLATE" small>
+            <SceneStepper />
+            <TakeStepper />
+            <RollSelector />
+          </Guard>
         </div>
 
         <div className="slate-tc flex">
-          <TimecodeDisplay />
+          <Guard name="TIMECODE" small>
+            <TimecodeDisplay />
+          </Guard>
         </div>
 
         <div className="slate-notes flex flex-1 min-w-[300px]">
-          <QuickNotesInput />
+          <Guard name="NOTES">
+            <QuickNotesInput />
+          </Guard>
         </div>
       </section>
     </div>

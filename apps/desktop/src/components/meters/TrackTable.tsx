@@ -4,6 +4,7 @@ import { useLayoutStore } from '../../stores/layoutStore';
 import { useMonitorStore } from '../../stores/monitorStore';
 import { useTracksStore } from '../../stores/tracksStore';
 import { useTransportStore } from '../../stores/transportStore';
+import { Guard } from '../common/Guard';
 import { CanvasMeter } from './CanvasMeter';
 import { MeterScaleHeader } from './MeterScaleHeader';
 import { TrackRow } from './TrackRow';
@@ -84,11 +85,13 @@ export function TrackTable() {
               onDragEnd={() => setDragTrackIdx(null)}
               className={dragTrackIdx === track.index ? 'opacity-60' : ''}
             >
-              <TrackRow
-                track={track}
-                onArmSwipeStart={handleArmSwipeStart}
-                onArmSwipeEnter={handleArmSwipeEnter}
-              />
+              <Guard name={`TRACK ${track.number}`} small>
+                <TrackRow
+                  track={track}
+                  onArmSwipeStart={handleArmSwipeStart}
+                  onArmSwipeEnter={handleArmSwipeEnter}
+                />
+              </Guard>
             </div>
           ))}
         </div>
