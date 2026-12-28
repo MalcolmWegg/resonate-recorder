@@ -529,7 +529,7 @@ Found and fixed on the way:
 
 Tests:
 
-- Console, real app with the real Mixing Station in its offline mode, Avantis and dLive: 90/90. The levels were put in by the test, since the offline mode has none.
+- Console, real app with the real Mixing Station in its offline mode, Avantis and dLive: 94/94, twice. In the run before, 92/94: once the dead line warning did not go within 15 s after the line was back. It did in 0.3 s in the 24 tries after that, and the cause was not found; the test machine was short of memory in that run. The levels were put in by the test, since the offline mode has none.
 - Playback, real app on Linux, sound measured on two outputs of a virtual card: 27/27 as one program and 27/27 as two. Among them each mic alone on its output at the level it was recorded, a song that plays on without a gap when a take starts (24 s) and is not in the recording, and HW OUT switched off in the middle.
 - Four songs of 5 minutes (58 MB each) loaded and played while takes roll: 12/12, no sound lost in the takes. This test uses up the 2.9 GB of the test machine: twice Linux ended the window for lack of memory at the fourth song, and the input was restarted in the take that rolled; what that take lost was not measured. The window needs about the same without playback on the cart (peak 1.2 GB, with it 1.4 GB).
 - Not tested: a real console, an interface with more than two outputs, Windows.
