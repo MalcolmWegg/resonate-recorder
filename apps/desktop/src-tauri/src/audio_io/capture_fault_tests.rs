@@ -84,13 +84,16 @@ impl Rig {
 
     /// Everything that was pushed is dealt with.
     fn settle(&self) {
+        let alive = || assert!(!self.worker.is_finished(), "the worker is gone");
         while self.sound.slots() < CH * 96_000 {
+            alive();
             std::thread::yield_now();
         }
         // The look it is at now, and a whole one.
         let turns = || self.breaks.turns.load(Ordering::Acquire);
         let now = turns();
         while turns() < now + 2 {
+            alive();
             std::thread::yield_now();
         }
     }
