@@ -513,3 +513,23 @@ Tests:
 - With the last build on Linux: songs 17/17, roll again 23/23, console 24/25 (the test did not get Mixing Station to change to the Avantis; the app showed the console that was there. It passed in earlier runs).
 - REC key: the real app with the real Mixing Station in its offline mode, dLive and Avantis: 52/52, among them bumps, double presses 0.15 to 0.7 s apart, STOP and REC on the computer (light right within 0.1 s), a channel put into the group, and Mixing Station killed in a take. The presses were made through its interface, not with a real key.
 - Not tested: a real console, a real receiver, priority on a Mac, the step of the release workflow that uploads the ZIP.
+
+### The console, second part, and playback into it
+
+- **Mixing Station has a settings page of its own**, with a switch for each feature: names, colours, patch, dead line warning, changes in the notes, headphones follow PFL, and soft keys for REC, CIRCLE, FALSE TAKE and WILD. A talkback key can hold SLATE. The recorder still changes nothing on a console but the empty mute groups chosen as keys.
+- **Playback into the console** (Settings, AUDIO ENGINE, PLAYBACK OUTPUTS): takes go out as the mix on two outputs or with each track on its own one; songs and pads on two outputs, click and thumper with them or apart. It is added to what HW OUT plays, so no other stream is opened while a take rolls. Never onto the timecode output. As delivered, everything plays where it did before.
+
+Found and fixed on the way:
+
+- The dead line warning never came: the input meter ends at -60 dB, and the warning waited for silence below that. Inputs are now measured down to -150 dB.
+- Once raised, the same warning would have stayed on the screen after the line was back: its code was missing in the list of warnings the recorder takes back. Found by an older test.
+- Mixing Station sends long answers in several pieces (the patch of a dLive), which the connection did not understand.
+- PFL was not released here when the console went away.
+- After STOP, a take played on the cart's outputs kept its file open, so SAFE EJECT would have refused the drive. Found on reading the code again before it was built into anything.
+
+Tests:
+
+- Console, real app with the real Mixing Station in its offline mode, Avantis and dLive: 90/90. The levels were put in by the test, since the offline mode has none.
+- Playback, real app on Linux, sound measured on two outputs of a virtual card: 27/27 as one program and 27/27 as two. Among them each mic alone on its output at the level it was recorded, a song that plays on without a gap when a take starts (24 s) and is not in the recording, and HW OUT switched off in the middle.
+- Four songs of 5 minutes (58 MB each) loaded and played while takes roll: 12/12, no sound lost in the takes. This test uses up the 2.9 GB of the test machine: twice Linux ended the window for lack of memory at the fourth song, and the input was restarted in the take that rolled; what that take lost was not measured. The window needs about the same without playback on the cart (peak 1.2 GB, with it 1.4 GB).
+- Not tested: a real console, an interface with more than two outputs, Windows.

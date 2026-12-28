@@ -328,11 +328,13 @@ fn a_silent_input_is_known_to_be_silent() {
     let mut shown = 0.0;
     for _ in 0..12 {
         std::thread::sleep(std::time::Duration::from_millis(110));
-        c.e.audio.tap.push_interleaved_f32(&[0.0; 4], 2);
+        // As much as really comes in: the DC blocker rings on for a few hundredths of a second.
+        c.e.audio.tap.push_interleaved_f32(&[0.0; 9600], 2);
         shown = c.e.tick_meters().input_peaks_dbfs[0];
     }
     assert_eq!(shown, -60.0, "where the meter ends");
-    assert!(c.e.meters.input_peaks()[0] < -100.0);
+    let exact = c.e.meters.input_peaks()[0];
+    assert!(exact < -100.0, "{exact}");
 }
 
 #[test]
