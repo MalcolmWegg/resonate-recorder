@@ -17,6 +17,10 @@
   input and output (`src-tauri/src/two_programs/`). No network, no name another program could open.
   - Window crashed or ended: a new one opens, at once for the first three times in a minute.
   - Window hangs: ended and replaced when it has not read for 20 s. It gets 90 s to open.
+  - No window can be opened at all (five in a row do not open or are gone within 10 s, or two hang
+    while opening): the recorder opens the window itself and the app is one program until it is
+    closed. A message says so. The setting stays, the next start tries it apart again. While a take
+    rolls or is still being written this waits, and new windows are tried, at most 15 s apart.
   - Recorder crashed or ended: the window starts it again, at most five times in a row. The take is
     repaired. If one was rolling, a new take of the same scene starts by itself as soon as the
     interface is open, with a note that says how much is missing (Q-20261225-01). A take begun by
