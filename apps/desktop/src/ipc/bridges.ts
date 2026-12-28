@@ -62,10 +62,30 @@ export interface ConsoleSettings {
   on: boolean;
   /** Of Mixing Station: `address` or `address:port`. */
   address: string;
-  /** The console channel at input 1. */
+  names: boolean;
+  colors: boolean;
+  /** The output port that goes to the recorder. `null` = channels in order. */
+  port: number | null;
+  /** The output of that port at input 1. */
+  firstOutput: number;
+  /** In order: the console channel at input 1. */
   first: number;
-  /** The mute group a soft key switches as REC. 0 = none. */
+  deadLines: boolean;
+  changes: boolean;
+  followSolo: boolean;
+  talkSlate: boolean;
+  /** The mute groups that soft keys switch. 0 = none. */
   recGroup: number;
+  circleGroup: number;
+  falseGroup: number;
+  wildGroup: number;
+}
+export type ConsoleKeyKind = 'rec' | 'circle' | 'falseTake' | 'wild';
+export interface ConsolePatchLine {
+  input: number;
+  track: string;
+  channel: number | null;
+  name: string;
 }
 export interface ConsoleColor {
   track: number;
@@ -95,8 +115,9 @@ export interface Bridges {
       model: string | null;
       inputs: number;
       named: number;
-      keyReady: boolean;
-      keyProblem: string | null;
+      keys: Array<{ key: ConsoleKeyKind; group: number; problem: string | null }>;
+      ports: Array<{ id: number; name: string; outputs: number }>;
+      patch: ConsolePatchLine[];
     };
     learning: RemoteKey | null;
   };

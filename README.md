@@ -71,9 +71,9 @@
 ![Daylight mode while recording](docs/screenshots/sun-mode.png)
 
 - **SUN** switches to high contrast for exteriors.
-- Start and stop it with a soft key of your console, by way of Mixing Station.
+- Roll, stop, circle, false take and wild with soft keys of your console, by way of Mixing Station.
 - Control it from a Stream Deck, OSC, MIDI, Mackie Control or a footswitch.
-- Track names and colours from your console, through the desktop version of Mixing Station (tried with an offline dLive and Avantis).
+- Works with your console through the desktop version of Mixing Station (tried with an offline dLive and Avantis): track names, colours and patch, a warning when a line is dead, and gain or 48V changes written in the notes of the take.
 - The Windows installers have ASIO built in. If the driver crashes in the middle of a take, the app restarts it, the take goes on, and the gap is filled and reported.
 - On Windows, **FIND WHAT STUTTERS** names the driver that is holding your computer up.
 - **STRICT NDA MODE** keeps track names, patch, script notes, songs and sample pads on the recording drive and off the computer.

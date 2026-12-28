@@ -130,6 +130,11 @@ pub(crate) fn rta_source_mask(tracks: &[TrackDto]) -> u64 {
 }
 
 impl MeterProcessor {
+    /// The peaks of all inputs of the interface in dBFS, input 1 first.
+    pub fn input_peaks(&self) -> &[f32] {
+        &self.inputs
+    }
+
     pub fn new(track_count: usize) -> Self {
         Self {
             peaks: vec![-60.0; track_count],

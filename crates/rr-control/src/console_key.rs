@@ -1,13 +1,13 @@
-//! A soft key of the console as REC. The key switches a mute group nothing is in: on = the
-//! recorder rolls. Both follow each other, so the light of the key always tells the truth.
-//! It rolls with one press and stops with two, so that a bump does not end a take.
+//! A soft key of the console as a key of the recorder. It switches a mute group nothing is in:
+//! on = the recorder rolls, or the take is circled. Both follow each other, so the light of the
+//! key always tells the truth. What a bump must not do (end a take) needs two presses.
 
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
 /// After the console is there, its values first come in; none of them is a press.
 const SETTLE: Duration = Duration::from_secs(2);
-/// The second press for STOP comes within this time.
+/// The second press comes within this time.
 const TWICE: Duration = Duration::from_secs(1);
 /// The own switching comes back within this time.
 const ECHO: Duration = Duration::from_secs(1);
@@ -18,12 +18,6 @@ const TO_STOP: Duration = Duration::from_secs(5);
 const AGAIN: Duration = Duration::from_secs(1);
 const TRIES: u32 = 3;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum KeyPress {
-    Record,
-    Stop,
-}
-
 /// The key, for one connection to a console.
 #[derive(Debug, Default)]
 pub struct ConsoleKey {
@@ -32,7 +26,7 @@ pub struct ConsoleKey {
     since: Option<Instant>,
     /// What was switched from here and has not come back yet.
     echoes: VecDeque<(bool, Instant)>,
-    /// The first of the two presses for STOP.
+    /// The first of two presses.
     pressed: Option<Instant>,
     /// What the recorder was told to do, until it does.
     told: Option<(bool, Instant)>,
@@ -50,8 +44,9 @@ impl ConsoleKey {
         };
     }
 
-    /// The console says how the light is.
-    pub fn heard(&mut self, on: bool, rolling: bool, now: Instant) -> Option<KeyPress> {
+    /// The console says how the light is, `is` = how it should be. Returns what was pressed.
+    /// `twice`: for this one it takes two presses.
+    pub fn heard(&mut self, on: bool, is: bool, twice: Option<bool>, now: Instant) -> Option<bool> {
         let before = self.light.replace(on);
         let since = *self.since.get_or_insert(now);
         self.echoes.retain(|(_, t)| now - *t < ECHO);
@@ -63,26 +58,25 @@ impl ConsoleKey {
         if before.is_none_or(|b| b == on) || now - since < SETTLE {
             return None;
         }
-        match (on, self.wanted(rolling, now)) {
-            (true, false) => {
-                self.told = Some((true, now));
-                Some(KeyPress::Record)
-            }
-            (false, true) => {
-                if self.pressed.take().is_some_and(|t| now - t < TWICE) {
-                    self.told = Some((false, now));
-                    return Some(KeyPress::Stop);
-                }
-                self.pressed = Some(now);
-                None
-            }
-            _ => None,
+        if on == self.wanted(is, now) {
+            return None;
         }
+        if twice == Some(on) && !self.pressed.take().is_some_and(|t| now - t < TWICE) {
+            self.pressed = Some(now);
+            return None;
+        }
+        self.told = Some((on, now));
+        Some(on)
+    }
+
+    /// What was pressed cannot be done: put the light right at once.
+    pub fn refuse(&mut self) {
+        self.told = None;
     }
 
     /// How the light has to be switched, if it is wrong. Ask often.
-    pub fn switch(&mut self, rolling: bool, now: Instant) -> Option<bool> {
-        let wanted = self.wanted(rolling, now);
+    pub fn switch(&mut self, is: bool, now: Instant) -> Option<bool> {
+        let wanted = self.wanted(is, now);
         if self.light? == wanted {
             self.tries = 0;
             return None;
@@ -101,15 +95,15 @@ impl ConsoleKey {
         self.tries > TRIES
     }
 
-    fn wanted(&mut self, rolling: bool, now: Instant) -> bool {
+    fn wanted(&mut self, is: bool, now: Instant) -> bool {
         if let Some((to, since)) = self.told {
             let patience = if to { TO_ROLL } else { TO_STOP };
-            if rolling != to && now - since < patience {
+            if is != to && now - since < patience {
                 return to;
             }
             self.told = None;
         }
-        rolling
+        is
     }
 }
 
@@ -123,9 +117,9 @@ mod tests {
     }
 
     impl Desk {
-        fn heard(&mut self, ms: u64, on: bool, rolling: bool) -> Option<KeyPress> {
+        fn heard(&mut self, ms: u64, on: bool, rolling: bool) -> Option<bool> {
             let now = self.began + Duration::from_millis(ms);
-            self.key.heard(on, rolling, now)
+            self.key.heard(on, rolling, Some(false), now)
         }
         fn switch(&mut self, ms: u64, rolling: bool) -> Option<bool> {
             let now = self.began + Duration::from_millis(ms);
@@ -144,7 +138,7 @@ mod tests {
     #[test]
     fn one_press_rolls_and_two_stop() {
         let mut d = desk(false);
-        assert_eq!(d.heard(3000, true, false), Some(KeyPress::Record));
+        assert_eq!(d.heard(3000, true, false), Some(true));
         assert_eq!(d.switch(3010, false), None, "it is about to roll");
         assert_eq!(d.switch(3500, true), None);
         // A bump: the light comes back, the take goes on.
@@ -158,10 +152,10 @@ mod tests {
         );
         assert_eq!(d.switch(10_501, true), Some(true));
         assert_eq!(d.heard(10_510, true, true), None);
-        assert_eq!(d.heard(10_900, false, true), Some(KeyPress::Stop));
+        assert_eq!(d.heard(10_900, false, true), Some(false));
         assert_eq!(d.switch(10_910, true), None, "it is about to stop");
         assert_eq!(d.switch(11_500, false), None);
-        assert_eq!(d.heard(12_000, true, false), Some(KeyPress::Record));
+        assert_eq!(d.heard(12_000, true, false), Some(true));
     }
 
     #[test]
@@ -208,7 +202,7 @@ mod tests {
     fn the_first_press_after_the_group_was_emptied_counts() {
         let mut d = desk(false);
         d.key.restart(Some(false), d.began + Duration::from_secs(9));
-        assert_eq!(d.heard(12_000, true, false), Some(KeyPress::Record));
+        assert_eq!(d.heard(12_000, true, false), Some(true));
         // While it is no key, what happens to the group is no press.
         d.key.restart(Some(true), d.began + Duration::from_secs(20));
         assert_eq!(d.switch(21_000, false), None);
@@ -218,15 +212,30 @@ mod tests {
     #[test]
     fn a_recorder_that_cannot_roll_puts_the_light_out() {
         let mut d = desk(false);
-        assert_eq!(d.heard(3000, true, false), Some(KeyPress::Record));
+        assert_eq!(d.heard(3000, true, false), Some(true));
         assert_eq!(d.switch(4900, false), None);
         assert_eq!(d.switch(5100, false), Some(false));
         assert_eq!(d.heard(5110, false, false), None);
-        assert_eq!(
-            d.heard(6000, true, false),
-            Some(KeyPress::Record),
-            "once more"
-        );
+        assert_eq!(d.heard(6000, true, false), Some(true), "once more");
+    }
+
+    #[test]
+    fn a_mark_is_one_press_and_what_cannot_be_done_goes_back() {
+        let mut d = desk(false);
+        let began = d.began;
+        let at = |ms| began + Duration::from_millis(ms);
+        assert_eq!(d.key.heard(true, false, None, at(3000)), Some(true));
+        assert_eq!(d.key.heard(false, true, None, at(5000)), Some(false));
+        // FALSE TAKE while it rolls: two presses, because it ends the take.
+        assert_eq!(d.key.heard(true, false, Some(true), at(11_000)), None);
+        assert_eq!(d.switch(11_010, false), Some(false));
+        assert_eq!(d.key.heard(false, false, Some(true), at(11_020)), None);
+        let second = d.key.heard(true, false, Some(true), at(11_500));
+        assert_eq!(second, Some(true));
+        assert_eq!(d.key.heard(false, true, None, at(14_000)), Some(false));
+        assert_eq!(d.switch(14_010, true), None);
+        d.key.refuse();
+        assert_eq!(d.switch(14_020, true), Some(true));
     }
 
     #[test]

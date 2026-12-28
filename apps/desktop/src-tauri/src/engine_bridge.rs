@@ -86,6 +86,8 @@ pub struct DesktopEngine {
     journal: Option<TakeJournal>,
     /// A take that was repaired after an interruption and still has to be hashed.
     pub(crate) recovered_takes: Vec<String>,
+    /// What is changed on the console while a take rolls.
+    pub(crate) console_log: crate::console_log::ConsoleLog,
     /// Incremented whenever backend state changes outside a UI command (remote control).
     pub(crate) state_rev: u64,
 }
@@ -178,6 +180,7 @@ impl DesktopEngine {
             last_take_seq: 0,
             journal: None,
             recovered_takes: Vec::new(),
+            console_log: crate::console_log::ConsoleLog::default(),
             state_rev: 0,
         };
         engine.reopen_folders(primary, backup);
@@ -599,6 +602,8 @@ impl DesktopEngine {
         self.clear_banner(BANNER_DROPOUT);
         self.clear_banner(BANNER_REC_FAIL);
         self.clear_banner(BANNER_BACKUP_FAIL);
+        let now = std::time::Instant::now();
+        self.console_log.begin(&self.state.tracks, now);
         self.warn_about_failed_drives();
         if unpatched.is_empty() {
             self.clear_banner(BANNER_UNPATCHED);
@@ -731,6 +736,9 @@ impl DesktopEngine {
             notes = join_notes(&notes, &msg);
         }
         if let Some(msg) = self.restarted() {
+            notes = join_notes(&notes, &msg);
+        }
+        if let Some(msg) = self.console_log.end(std::time::Instant::now()) {
             notes = join_notes(&notes, &msg);
         }
         if self.tc.lost_in_take {

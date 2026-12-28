@@ -1,20 +1,30 @@
 use super::*;
-use rr_control::{compute_ws_accept_key, read_ws_frame, write_ws_server_frame};
+use rr_control::{compute_ws_accept_key, read_ws_frame, write_ws_server_frame, WsFrame};
 use std::io::{BufRead, BufReader, Write};
-use std::net::TcpListener;
+use std::net::{TcpListener, TcpStream};
 
-fn channels(names: &[(usize, &str)]) -> Channels {
+fn channels(names: &[(usize, &str)]) -> ConsoleStatus {
     let channel = |(n, name): &(usize, &str)| {
-        let color = Some("#FF1744");
-        let name = (*name).to_owned();
-        (*n, ConsoleChannel { name, color })
+        let channel = ConsoleChannel {
+            name: (*name).to_owned(),
+            color: Some("#FF1744"),
+            ..ConsoleChannel::default()
+        };
+        (*n, channel)
     };
-    names.iter().map(channel).collect()
+    ConsoleStatus {
+        channels: Arc::new(names.iter().map(channel).collect()),
+        ..ConsoleStatus::default()
+    }
 }
 
 fn console(first: usize) -> Console {
-    Console {
+    let settings = ConsoleSettings {
         first,
+        ..ConsoleSettings::default()
+    };
+    Console {
+        settings,
         ..Console::default()
     }
 }
@@ -86,7 +96,7 @@ fn greeted(server: &TcpListener) -> (BufReader<TcpStream>, TcpStream) {
 fn station(server: &TcpListener) {
     let (mut read, mut wire) = greeted(server);
     let mut asked = 0;
-    while asked < 5 {
+    while asked < 10 {
         if matches!(read_ws_frame(&mut read), Ok(WsFrame::Text(_))) {
             asked += 1;
         }
@@ -142,6 +152,19 @@ fn a_name_on_the_console_comes_to_its_track_and_stays() {
     assert!(c.status().health.problem.is_some());
     c.take_all(&engine);
     assert_eq!(name(), "ANNA", "names stay when Mixing Station is closed");
+}
+
+fn rolls(c: &Console, on: bool) {
+    c.lights.rolling.store(on, Ordering::SeqCst);
+}
+
+fn problem(c: &Console) -> Option<String> {
+    c.status().keys.first()?.problem.clone()
+}
+
+fn ready(c: &Console) -> bool {
+    let status = c.status();
+    status.health.connected && status.keys.iter().any(|k| k.problem.is_none())
 }
 
 /// Mixing Station with mute group 8 as the REC key.
@@ -205,13 +228,13 @@ fn a_key_on_the_console_rolls_and_its_light_follows() {
     let mut c = Console::default();
     c.set_up(&settings, rec);
     let mut desk = Desk::new(&server);
-    wait("the key", || c.status().key_ready);
+    wait("the key", || ready(&c));
     std::thread::sleep(Duration::from_millis(2100));
     let soon = Duration::from_secs(1);
 
     desk.light(true);
     assert_eq!(told.recv_timeout(soon), Ok(ControlAction::Record));
-    c.rolls(true);
+    rolls(&c, true);
     assert_eq!(desk.is_switched(1), None, "it is right already");
     // A bump, then two presses.
     desk.light(false);
@@ -221,15 +244,15 @@ fn a_key_on_the_console_rolls_and_its_light_follows() {
     assert_eq!(desk.is_switched(1), Some(true));
     desk.light(false);
     assert_eq!(told.recv_timeout(soon), Ok(ControlAction::Stop));
-    c.rolls(false);
+    rolls(&c, false);
     assert_eq!(desk.is_switched(1), None);
     // REC on the computer.
-    c.rolls(true);
+    rolls(&c, true);
     assert_eq!(desk.is_switched(1), Some(true));
     // A channel in the group: hands off.
     desk.member(true);
-    wait("the reason", || c.status().key_problem.is_some());
-    c.rolls(false);
+    wait("the reason", || problem(&c).is_some());
+    rolls(&c, false);
     desk.light(false);
     desk.light(true);
     assert_eq!(desk.is_switched(2), None);
@@ -237,12 +260,131 @@ fn a_key_on_the_console_rolls_and_its_light_follows() {
     // Taken out: the light is put right, and the key works again.
     desk.member(false);
     assert_eq!(desk.is_switched(4), Some(false));
-    wait("ready again", || c.status().key_ready);
+    wait("ready again", || ready(&c));
     desk.light(true);
     assert_eq!(told.recv_timeout(soon), Ok(ControlAction::Record));
     // Gone in a take: nobody stops it.
-    c.rolls(true);
+    rolls(&c, true);
     let _ = desk.wire.shutdown(std::net::Shutdown::Both);
     wait("told that it is gone", || !c.status().health.connected);
     assert!(told.try_recv().is_err());
+}
+
+/// Tracks 3 and 4 (inputs 3 and 4) are outputs 11 and 12 of port 3: channels 20 and 21.
+#[test]
+fn the_patch_of_the_console_says_which_channel_comes_in_where() {
+    let mut c = console(1);
+    c.settings.port = Some(3);
+    c.settings.first_output = 9;
+    let mut heard = channels(&[(3, "NOT ME"), (20, "ANNA"), (21, "BEN"), (22, "")]);
+    let mut outputs = vec![None; 16];
+    outputs[10..14].copy_from_slice(&[Some(20), Some(21), Some(22), Some(99)]);
+    heard.outputs = Arc::new(outputs);
+    let tracks = build_default_tracks(16);
+    let names = c.new_names(&tracks, &heard, false);
+    assert_eq!(names, [(2, "ANNA".into()), (3, "BEN".into())]);
+    let patch = c.patch_of(&tracks, &heard);
+    let line = |input: usize| patch.iter().find(|l| l.input == input).expect("a line");
+    assert_eq!((line(3).channel, line(3).name.as_str()), (Some(20), "ANNA"));
+    assert_eq!(line(5).channel, Some(22));
+    assert_eq!(line(6).channel, None, "a channel the console does not have");
+    c.settings.colors = false;
+    assert!(c.colors_of(&tracks, &heard).is_empty());
+}
+
+#[test]
+fn a_mute_group_is_only_one_key() {
+    let mut s = ConsoleSettings {
+        rec_group: 8,
+        circle_group: 8,
+        wild_group: 7,
+        ..ConsoleSettings::default()
+    };
+    assert_eq!(s.keys(), [(KeyKind::Rec, 8), (KeyKind::Wild, 7)]);
+    s.rec_group = 0;
+    assert_eq!(s.wants().groups, [8, 7]);
+    // Settings from before there was all this.
+    let old = r#"{"on":true,"address":"10.0.0.5","first":33,"recGroup":8}"#;
+    let old: ConsoleSettings = serde_json::from_str(old).expect("old settings");
+    assert!(old.names && old.colors && old.port.is_none() && !old.follow_solo);
+    assert_eq!((old.first, old.rec_group), (33, 8));
+}
+
+/// All that a console tells while somebody works at it.
+#[test]
+fn listening_talkback_and_changes_reach_the_recorder() {
+    let server = TcpListener::bind("127.0.0.1:0").expect("bind");
+    let settings = ConsoleSettings {
+        on: true,
+        address: server.local_addr().expect("address").to_string(),
+        follow_solo: true,
+        talk_slate: true,
+        ..ConsoleSettings::default()
+    };
+    let mut eng = DesktopEngine::new();
+    let folder = std::env::temp_dir().join(format!("rr-console-{}", std::process::id()));
+    eng.set_storage_paths(folder.display().to_string(), None)
+        .expect("a folder");
+    eng.allow_offline_record = true;
+    let engine = Mutex::new(eng);
+    let (act, told) = crossbeam_channel::unbounded();
+    let mut c = Console::default();
+    c.set_up(&settings, act.clone());
+    let mut desk = Desk::new(&server);
+    let mut now = |path: &str, value: &str| {
+        let path = format!("/console/data/get/{path}");
+        say(&mut desk.wire, &path, &format!(r#"{{"value":{value}}}"#));
+    };
+    let layout = r#"{"channelTypes":[{"type":0,"offset":0,"count":96}]}"#;
+    now("ch.2.cfg.name", "\"ANNA\"");
+    now("ch.2.headamp.gain", "30");
+    now("tb.ch.0.talk", "false");
+    say(&mut desk.wire, "/console/information", layout);
+    let c = std::cell::RefCell::new(c);
+    let turn = |what: &str, f: &dyn Fn(&DesktopEngine) -> bool| {
+        wait(what, || {
+            c.borrow_mut().follow(&engine);
+            c.borrow_mut().look(&engine);
+            f(&engine.lock().expect("engine"))
+        });
+    };
+    turn("the name", &|g| g.state.tracks[2].name == "ANNA");
+    // Listened to on the console; what is pressed here stays.
+    engine.lock().expect("engine").state.tracks[5].pfl = true;
+    let mut now = |path: &str, value: &str| {
+        let path = format!("/console/data/get/{path}");
+        say(&mut desk.wire, &path, &format!(r#"{{"value":{value}}}"#));
+    };
+    now("ch.2.solo", "true");
+    turn("PFL", &|g| g.state.tracks[2].pfl);
+    now("ch.2.solo", "false");
+    turn("PFL off", &|g| !g.state.tracks[2].pfl);
+    assert!(engine.lock().expect("engine").state.tracks[5].pfl);
+    let slate = |active| Ok(ControlAction::SlatePtt { active });
+    now("tb.ch.0.talk", "true");
+    turn("SLATE", &|_| !told.is_empty());
+    assert_eq!(told.try_recv(), slate(true));
+    // A gain is turned while it rolls.
+    engine.lock().expect("engine").start_record().expect("REC");
+    now("ch.2.headamp.gain", "36.5");
+    wait("the gain", || {
+        let gain = c.borrow().status().channels[&3].input.gain;
+        gain == Some(365)
+    });
+    c.borrow_mut().follow(&engine);
+    engine.lock().expect("engine").stop_record().expect("STOP");
+    let notes = engine.lock().expect("engine").state.takes[0].notes.clone();
+    assert!(
+        notes.contains("CONSOLE: ANNA GAIN 30 > 36.5 dB AT 0:0"),
+        "{notes}"
+    );
+    // Gone, or switched off: nothing stays open.
+    now("ch.2.solo", "true");
+    turn("PFL", &|g| g.state.tracks[2].pfl);
+    assert!(told.is_empty(), "SLATE is still held");
+    c.borrow_mut().set_up(&ConsoleSettings::default(), act);
+    c.borrow_mut().follow(&engine);
+    assert_eq!(told.try_recv(), slate(false));
+    assert!(!engine.lock().expect("engine").state.tracks[2].pfl);
+    let _ = std::fs::remove_dir_all(folder);
 }

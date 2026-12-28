@@ -118,6 +118,16 @@ export function HealthLine({ on, health, showHeard = true }: { on: boolean; heal
   );
 }
 
+/** A box without a switch: it is no feature of its own. */
+export function Section({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section aria-label={title} className="bg-bg-panel border border-border-hard p-3 flex flex-col gap-2 font-mono text-xs">
+      <div className="font-bold text-border-active uppercase">{title}</div>
+      {children}
+    </section>
+  );
+}
+
 export function Panel({ title, on, onChange, children }: {
   title: string;
   on: boolean;

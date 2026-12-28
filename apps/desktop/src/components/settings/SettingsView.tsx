@@ -6,6 +6,7 @@ import { AudioEngineTab } from './AudioEngineTab';
 import { BridgesCard } from './BridgesCard';
 import { CompanionControlCard } from './CompanionControlCard';
 import { AlwaysRecordCard } from './AlwaysRecordCard';
+import { MixingStationTab } from './MixingStationTab';
 import { StorageTab } from './StorageTab';
 import { ProfileTransferCard } from './ProfileTransferCard';
 import { TwoProgramsCard } from './TwoProgramsCard';
@@ -14,7 +15,7 @@ import { SpeechPackCard } from './SpeechPackCard';
 import { TemplatesCard } from './TemplatesCard';
 import { WhisperModelsCard } from './WhisperModelsCard';
 
-type SettingsTab = 'audio' | 'drives' | 'templates' | 'control' | 'appearance' | 'system';
+type SettingsTab = 'audio' | 'drives' | 'templates' | 'control' | 'console' | 'appearance' | 'system';
 
 export function SettingsView() {
   const [tab, setTab] = useState<SettingsTab>('audio');
@@ -33,6 +34,7 @@ export function SettingsView() {
             ['drives', 'DRIVE MIRRORING'],
             ['templates', 'TRACK TEMPLATES'],
             ['control', 'REMOTE CONTROL'],
+            ['console', 'MIXING STATION'],
             ['appearance', 'APPEARANCE & PROFILE'],
             ['system', 'SYSTEM & MODELS'],
           ] as Array<[SettingsTab, string]>
@@ -64,6 +66,8 @@ export function SettingsView() {
         {tab === 'templates' && <TemplatesCard />}
 
         {tab === 'control' && (<><CompanionControlCard /><BridgesCard /></>)}
+
+        {tab === 'console' && <MixingStationTab />}
 
         {tab === 'appearance' && (
           <div className="bg-bg-panel border border-border-hard p-3 flex flex-col gap-3 font-mono text-xs">

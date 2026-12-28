@@ -6,7 +6,8 @@ use uuid::Uuid;
 
 use crate::error::{ControlError, Result};
 use crate::ws::{
-    base64_encode, compute_ws_accept_key, read_ws_frame, write_ws_client_frame, WsFrame,
+    base64_encode, compute_ws_accept_key, read_ws_part, whole_ws_frame, write_ws_client_frame,
+    WsFrame, MAX_WS_PAYLOAD_BYTES,
 };
 
 /// An answer to the greeting is never longer than this.
@@ -19,6 +20,8 @@ pub struct WsClient {
     open: bool,
     /// Bytes of a frame that is not complete yet.
     rest: Vec<u8>,
+    /// The beginning of a message that is cut into several frames, and what kind it is.
+    begun: Option<(u8, Vec<u8>)>,
 }
 
 impl WsClient {
@@ -28,6 +31,7 @@ impl WsClient {
             key: base64_encode(Uuid::new_v4().as_bytes()),
             open: false,
             rest: Vec::new(),
+            begun: None,
         }
     }
 
@@ -66,11 +70,12 @@ impl WsClient {
             self.rest.drain(..end + END.len());
         }
         let mut frames = Vec::new();
-        let mut left = self.rest.as_slice();
+        let rest = std::mem::take(&mut self.rest);
+        let mut left = rest.as_slice();
         loop {
             let before = left;
-            match read_ws_frame(&mut left) {
-                Ok(frame) => frames.push(frame),
+            match read_ws_part(&mut left) {
+                Ok(part) => frames.extend(self.whole(part.last, part.opcode, part.payload)?),
                 Err(ControlError::Io(e)) if e.kind() == ErrorKind::UnexpectedEof => {
                     self.rest = before.to_vec();
                     return Ok(frames);
@@ -78,6 +83,31 @@ impl WsClient {
                 Err(e) => return Err(e),
             }
         }
+    }
+
+    /// Mixing Station cuts messages of more than 64 KB. A ping may come between the pieces.
+    fn whole(&mut self, last: bool, opcode: u8, payload: Vec<u8>) -> Result<Option<WsFrame>> {
+        let (kind, all) = match (opcode, self.begun.take()) {
+            (0, None) => {
+                return Err(ControlError::Protocol("the end of nothing came".into()));
+            }
+            (0, Some((kind, mut all))) => {
+                if all.len() + payload.len() > MAX_WS_PAYLOAD_BYTES {
+                    return Err(ControlError::Protocol("a message without end".into()));
+                }
+                all.extend(payload);
+                (kind, all)
+            }
+            (_, begun) => {
+                self.begun = begun.filter(|_| opcode >= 8);
+                (opcode, payload)
+            }
+        };
+        if last {
+            return whole_ws_frame(kind, all).map(Some);
+        }
+        self.begun = Some((kind, all));
+        Ok(None)
     }
 
     fn agreed(&self, answer: &str) -> Result<()> {
@@ -128,6 +158,20 @@ mod tests {
             }
             assert_eq!(got, frames);
         }
+    }
+
+    #[test]
+    fn a_message_in_several_frames_is_one() {
+        let mut c = WsClient::new("x");
+        c.open = true;
+        let mut got = c.take(&[0x01, 2, b'a', b'b', 0x89, 0]).expect("begun");
+        got.extend(
+            c.take(&[0x00, 1, b'c', 0x80, 1, b'd', 0x81, 1, b'e'])
+                .expect("ended"),
+        );
+        let text = |t: &str| WsFrame::Text(t.into());
+        assert_eq!(got, [WsFrame::Ping(Vec::new()), text("abcd"), text("e")]);
+        assert!(c.take(&[0x80, 1, b'f']).is_err(), "the end of nothing");
     }
 
     #[test]

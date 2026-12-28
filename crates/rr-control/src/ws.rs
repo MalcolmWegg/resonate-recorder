@@ -29,6 +29,19 @@ pub fn compute_ws_accept_key(client_key: &str) -> String {
 
 /// Read a single WebSocket frame (handles masked client frames and unmasked server frames).
 pub fn read_ws_frame<R: Read>(reader: &mut R) -> Result<WsFrame> {
+    let part = read_ws_part(reader)?;
+    whole_ws_frame(part.opcode, part.payload)
+}
+
+/// A frame as it comes. A long message can be cut into several.
+pub(crate) struct WsPart {
+    pub last: bool,
+    /// 0 = it belongs to the one before.
+    pub opcode: u8,
+    pub payload: Vec<u8>,
+}
+
+pub(crate) fn read_ws_part<R: Read>(reader: &mut R) -> Result<WsPart> {
     let mut header = [0u8; 2];
     reader.read_exact(&mut header)?;
     let opcode = header[0] & 0x0F;
@@ -76,6 +89,14 @@ pub fn read_ws_frame<R: Read>(reader: &mut R) -> Result<WsFrame> {
         }
     }
 
+    Ok(WsPart {
+        last: (header[0] & 0x80) != 0,
+        opcode,
+        payload,
+    })
+}
+
+pub(crate) fn whole_ws_frame(opcode: u8, payload: Vec<u8>) -> Result<WsFrame> {
     match opcode {
         0x1 => {
             let text = String::from_utf8(payload)

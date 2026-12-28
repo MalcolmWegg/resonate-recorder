@@ -174,6 +174,8 @@ impl Worker {
         }
         if first || old.console != new.console {
             self.console.set_up(&new.console, self.actions.0.clone());
+            // Let go what the old connection held.
+            self.console.follow(&self.engine);
         }
         self.look();
     }
@@ -332,7 +334,7 @@ impl Worker {
                 self.tell(|s| &mut s.serial, |shown| shown.clone_from(&h));
             }
         }
-        self.console.rolls(status.recording);
+        self.console.follow(&self.engine);
         self.osc.tell(&status);
         self.midi.shown = shown;
         if self.radio.look(&self.engine, &self.midi.shown.strips) {

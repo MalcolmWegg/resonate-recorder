@@ -1,9 +1,11 @@
 //! Cart bridges: OSC, a MIDI controller or Mackie surface, footswitches on a serial port, radio
-//! mic receivers, and the names on the console.
+//! mic receivers, and the console.
 //! All off until the operator turns them on. One thread of its own runs them; the sound knows
 //! nothing of it, and what they ask for goes the same way as the buttons of the companion page.
 
 pub mod console;
+mod console_wire;
+mod dead_lines;
 mod midi_port;
 mod osc;
 pub mod radio;

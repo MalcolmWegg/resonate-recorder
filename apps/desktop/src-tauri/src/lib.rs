@@ -15,6 +15,7 @@ pub mod cart_setup;
 pub mod commands;
 pub mod companion_bridge;
 mod companion_sides;
+mod console_log;
 pub mod control_playback_bridge;
 pub mod drive_space;
 pub mod drive_writer;

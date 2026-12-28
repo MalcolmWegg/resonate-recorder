@@ -1,23 +1,42 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { ConsolePanel } from '../components/settings/ConsolePanel';
-import type { Bridges } from '../ipc/bridges';
+import { MixingStationPage } from '../components/settings/MixingStationTab';
+import type { Bridges, ConsoleSettings } from '../ipc/bridges';
 import { showConsoleColors } from '../stores/consoleColors';
 import { useTracksStore } from '../stores/tracksStore';
 import { useTransportStore } from '../stores/transportStore';
 
-const state = (connected: boolean, recGroup = 0, keyProblem: string | null = null) =>
+const usual: ConsoleSettings = {
+  on: true, address: '127.0.0.1', names: true, colors: true, port: null, firstOutput: 1, first: 1,
+  deadLines: true, changes: true, followSolo: false, talkSlate: false,
+  recGroup: 0, circleGroup: 0, falseGroup: 0, wildGroup: 0,
+};
+const state = (connected: boolean, settings: Partial<ConsoleSettings> = {}, keys: unknown[] = []) =>
   ({
-    settings: { console: { on: true, address: '127.0.0.1', first: 1, recGroup } },
+    settings: { console: { ...usual, ...settings } },
     status: {
       console: {
         health: { connected, problem: connected ? null : 'does not answer', heard: null },
-        model: 'Avantis', inputs: 96, named: 12,
-        keyReady: connected && recGroup > 0 && !keyProblem, keyProblem,
+        model: 'Avantis', inputs: 96, named: 12, keys,
+        ports: connected ? [{ id: 1, name: 'SLink', outputs: 128 }, { id: 3, name: 'I/O Port 1', outputs: 128 }] : [],
+        patch: [
+          { input: 3, track: 'ANNA', channel: 20, name: 'ANNA' },
+          { input: 4, track: 'BOOM 2', channel: null, name: '' },
+        ],
       },
     },
   }) as unknown as Bridges;
 
+const show = (s: Bridges, change = vi.fn(), takeNames = vi.fn()) => {
+  const page = (now: Bridges) => <MixingStationPage state={now} change={change} takeNames={takeNames} />;
+  const { rerender } = render(page(s));
+  return { change, takeNames, now: (next: Bridges) => rerender(page(next)) };
+};
+const type = (name: string, value: string) => {
+  const field = screen.getByRole('textbox', { name });
+  fireEvent.change(field, { target: { value } });
+  fireEvent.blur(field);
+};
 const colorOf = (i: number) => useTracksStore.getState().tracks[i].customColor;
 
 describe('the console', () => {
@@ -26,9 +45,26 @@ describe('the console', () => {
     useTransportStore.setState({ transport: 'idle' } as never);
   });
 
+  it('has a switch for each thing it does', () => {
+    const { change } = show(state(true));
+    const switches: Array<[string, Partial<ConsoleSettings>]> = [
+      ['MIXING STATION', { on: false }],
+      ['TAKE THE NAMES FROM THE CONSOLE', { names: false }],
+      ['TAKE THE COLOURS FROM THE CONSOLE', { colors: false }],
+      ['DEAD LINE WARNING', { deadLines: false }],
+      ['CONSOLE CHANGES IN THE TAKE NOTES', { changes: false }],
+      ['HEADPHONES FOLLOW THE CONSOLE', { followSolo: true }],
+      ['TALKBACK KEY OPENS THE SLATE MIC', { talkSlate: true }],
+    ];
+    for (const [name, part] of switches) {
+      fireEvent.click(screen.getByRole('switch', { name }));
+      expect(change).toHaveBeenLastCalledWith(part);
+    }
+    expect(screen.getAllByRole('switch')).toHaveLength(switches.length);
+  });
+
   it('replaces typed names only after a second press, and never in a take', () => {
-    const takeNames = vi.fn();
-    render(<ConsolePanel state={state(true)} change={vi.fn()} takeNames={takeNames} />);
+    const { takeNames } = show(state(true));
     expect(screen.getByText('Avantis · 96 INPUTS · 12 WITH A NAME')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'TAKE ALL NAMES' }));
     expect(takeNames).not.toHaveBeenCalled();
@@ -39,31 +75,48 @@ describe('the console', () => {
   });
 
   it('says why it is not connected, and takes a channel only when it is one', () => {
-    const change = vi.fn();
-    render(<ConsolePanel state={state(false)} change={change} takeNames={vi.fn()} />);
+    const { change } = show(state(false, { port: 3 }));
     expect(screen.getByRole('alert').textContent).toBe('does not answer');
     expect(screen.queryByRole('button', { name: 'TAKE ALL NAMES' })).toBeNull();
-    const first = screen.getByRole('textbox', { name: 'INPUT 1 IS CONSOLE CHANNEL' });
-    fireEvent.change(first, { target: { value: '0' } });
-    fireEvent.blur(first);
+    expect(screen.queryByRole('list', { name: 'PATCH' })).toBeNull();
+    // The chosen port stays chosen while the console is away.
+    const ports = screen.getByRole('combobox', { name: 'WHAT GOES TO THE RECORDER' }) as HTMLSelectElement;
+    expect(ports.value).toBe('3');
+    type('INPUT 1 IS OUTPUT NUMBER', '0');
     expect(change).not.toHaveBeenCalled();
-    fireEvent.change(first, { target: { value: '33' } });
-    fireEvent.blur(first);
-    expect(change).toHaveBeenCalledWith({ first: 33 });
+    type('INPUT 1 IS OUTPUT NUMBER', '33');
+    expect(change).toHaveBeenCalledWith({ firstOutput: 33 });
   });
 
-  it('takes a mute group as the REC key, and says why the key does nothing', () => {
-    const change = vi.fn();
-    const panel = (s: Bridges) => <ConsolePanel state={s} change={change} takeNames={vi.fn()} />;
-    const { rerender } = render(panel(state(true)));
-    expect(screen.queryByText('● REC KEY READY')).toBeNull();
-    fireEvent.change(screen.getByRole('combobox', { name: 'REC WITH THE SOFT KEY OF' }), { target: { value: '8' } });
+  it('reads the patch of a port, and shows what comes in where', () => {
+    const { change, now } = show(state(true));
+    type('INPUT 1 IS CONSOLE CHANNEL', '17');
+    expect(change).toHaveBeenCalledWith({ first: 17 });
+    const ports = screen.getByRole('combobox', { name: 'WHAT GOES TO THE RECORDER' });
+    fireEvent.change(ports, { target: { value: '3' } });
+    expect(change).toHaveBeenLastCalledWith({ port: 3 });
+    now(state(true, { port: 3 }));
+    const patch = screen.getByRole('list', { name: 'PATCH' }).textContent;
+    expect(patch).toContain('IN 3 · ANNACH 20 ANNA');
+    expect(patch).toContain('IN 4 · BOOM 2NO CHANNEL');
+    fireEvent.change(ports, { target: { value: '' } });
+    expect(change).toHaveBeenLastCalledWith({ port: null });
+  });
+
+  it('takes mute groups as keys, each for one key, and says why a key does nothing', () => {
+    const { change, now } = show(state(true));
+    fireEvent.change(screen.getByRole('combobox', { name: 'REC IS THE KEY OF' }), { target: { value: '8' } });
     expect(change).toHaveBeenCalledWith({ recGroup: 8 });
-    rerender(panel(state(true, 8)));
+    now(state(true, { recGroup: 8, wildGroup: 7 }, [
+      { key: 'rec', group: 8, problem: null },
+      { key: 'wild', group: 7, problem: 'One channel is in mute group 7.' },
+    ]));
     expect(screen.getByText('● REC KEY READY')).toBeTruthy();
-    rerender(panel(state(true, 8, 'One channel is in mute group 8.')));
-    expect(screen.queryByText('● REC KEY READY')).toBeNull();
+    expect(screen.queryByText('● WILD KEY READY')).toBeNull();
     expect(screen.getByRole('alert').textContent).toContain('One channel');
+    const circle = screen.getByRole('combobox', { name: 'CIRCLE IS THE KEY OF' });
+    const closed = [...circle.querySelectorAll('option')].filter((o) => o.disabled).map((o) => o.value);
+    expect(closed).toEqual(['7', '8']);
   });
 
   it('colours a track as on the console, until a colour is picked here', () => {
