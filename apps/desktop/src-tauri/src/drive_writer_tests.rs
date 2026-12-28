@@ -6,12 +6,28 @@ fn soon() -> Instant {
     Instant::now() + Duration::from_secs(10)
 }
 
-fn open(dir: &Path) -> DriveWriter {
+fn config() -> WriterConfig {
     let format = WavFormat::new(1, 48_000, SampleFormat::Pcm24).expect("format");
-    let config = WriterConfig::new(format, BextChunk::default(), IxmlMetadata::default());
-    let d = OpeningDrive::begin(dir.into(), config, ChannelMap::new(1, &[0], false));
+    WriterConfig::new(format, BextChunk::default(), IxmlMetadata::default())
+}
+
+fn open(dir: &Path) -> DriveWriter {
+    begin(dir, config()).keep_new("T.WAV")
+}
+
+fn begin(dir: &Path, config: WriterConfig) -> OpeningDrive {
+    let map = ChannelMap::new(1, &[0], false);
+    let d = OpeningDrive::begin(dir.into(), config, map).expect("starts");
     d.names(soon()).expect("answers");
-    d.create("T.WAV", soon()).expect("opens")
+    d
+}
+
+impl OpeningDrive {
+    fn keep_new(self, name: &str) -> DriveWriter {
+        self.open(name);
+        self.opened(soon()).expect("opens");
+        self.keep(name)
+    }
 }
 
 fn temp(name: &str) -> PathBuf {
@@ -129,4 +145,53 @@ fn a_drive_that_fails_is_reported_and_the_feed_says_when_nobody_is_left() {
     assert_eq!(mb.samples(1).len(), 2 * 48_000);
     drop(mb);
     assert!(!feed.push(second(3)).recording);
+}
+
+/// Another program makes a file of that name after the drive was asked for its names.
+#[test]
+fn a_name_that_is_taken_after_all_is_never_overwritten() {
+    let dir = temp("taken");
+    let d = begin(&dir, config());
+    let theirs = dir.join("T.WAV");
+    std::fs::write(&theirs, b"theirs").expect("write");
+    d.open("T.WAV");
+    let r = d.opened(soon());
+    assert!(matches!(r, Err(NotOpened::NameTaken(_))), "{r:?}");
+    // The other drive could not take the next one, so this one is asked for a third.
+    d.open("T_01.WAV");
+    d.opened(soon()).expect("free");
+    assert!(dir.join("T_01.WAV").exists());
+    let d = d.keep_new("T_02.WAV");
+    let mut feed = TakeFeed::new(std::iter::once(&d), 48_000);
+    feed.push(second(1));
+    drop(feed);
+    d.end();
+    assert!(d.status.wait_closed(Duration::from_secs(10)));
+    assert_eq!(std::fs::read(&theirs).expect("read"), b"theirs");
+    assert!(!dir.join("T_01.WAV").exists(), "nothing is left behind");
+    let meta = rr_bwf::read_metadata(dir.join("T_02.WAV")).expect("take");
+    assert_eq!(meta.frame_count, 48_000);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_file_nobody_wants_any_more_goes_away() {
+    let dir = temp("unwanted");
+    let d = begin(&dir, config());
+    d.open("T.WAV");
+    d.opened(soon()).expect("opens");
+    let status = Arc::clone(&d.status);
+    drop(d);
+    assert!(status.wait_closed(Duration::from_secs(10)));
+    assert!(!dir.join("T.WAV").exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_drive_without_a_thread_is_an_error_and_not_the_end() {
+    let dir = temp("nothread");
+    crate::fast_thread::NO_ROOM.set(true);
+    let r = OpeningDrive::begin(dir, config(), ChannelMap::new(1, &[0], false));
+    crate::fast_thread::NO_ROOM.set(false);
+    assert!(r.is_err_and(|e| e.contains("another thread")));
 }

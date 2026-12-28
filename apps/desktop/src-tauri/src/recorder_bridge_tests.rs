@@ -295,3 +295,71 @@ fn a_marker_shows_where_rec_was_pressed() {
     assert_eq!(marker(&s.file_path), None);
     let _ = std::fs::remove_dir_all(&base);
 }
+
+/// The lists of names say nothing, as if every name on the drives were written another way.
+fn blind<T>(f: impl FnOnce() -> T) -> T {
+    crate::drive_writer::BLIND.set(true);
+    let r = f();
+    crate::drive_writer::BLIND.set(false);
+    r
+}
+
+#[test]
+fn a_take_never_replaces_a_file_and_both_copies_keep_one_name() {
+    let (mut rec, base) = recorder("fooled");
+    // The first name is taken on the backup, the next one on the main drive.
+    let theirs = [
+        base.join("backup/R1/1_T01.WAV"),
+        base.join("main/R1/1_T01_01.WAV"),
+    ];
+    for f in &theirs {
+        std::fs::create_dir_all(f.parent().expect("folder")).expect("mkdir");
+        std::fs::write(f, b"old").expect("old");
+    }
+    blind(|| roll(&mut rec, 3));
+    let s = stop(&mut rec);
+    assert_eq!(s.filename, "1_T01_02.WAV");
+    let copy = s.backup_path.expect("backup");
+    let whole = std::fs::read(&s.file_path).expect("main");
+    assert!(whole == std::fs::read(&copy).expect("backup"));
+    assert!(s.verified && copy.ends_with("1_T01_02.WAV"), "{copy}");
+    for f in &theirs {
+        assert_eq!(std::fs::read(f).expect("old"), b"old", "{}", f.display());
+    }
+    for drive in ["main/R1", "backup/R1"] {
+        let files = std::fs::read_dir(base.join(drive)).expect("folder").count();
+        assert_eq!(files, 2, "{drive}: theirs and the take, nothing else");
+    }
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// One drive has every name there is: the take rolls on the other one.
+#[test]
+fn a_drive_with_no_free_name_is_left_out() {
+    let (mut rec, base) = recorder("full-of-names");
+    let folder = base.join("backup/R1");
+    std::fs::create_dir_all(&folder).expect("mkdir");
+    std::fs::write(folder.join("1_T01.WAV"), b"old").expect("old");
+    for n in 1..NAMES_TO_TRY {
+        std::fs::write(folder.join(format!("1_T01_{n:02}.WAV")), b"old").expect("old");
+    }
+    blind(|| roll(&mut rec, 1));
+    let s = stop(&mut rec);
+    assert!(s.verified && s.backup_failed && s.backup_error.is_some());
+    assert_eq!(s.frames_written, 4_800);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn no_thread_for_the_drives_refuses_rec_and_nothing_worse() {
+    let (mut rec, base) = recorder("nothreads");
+    crate::fast_thread::NO_ROOM.set(true);
+    let r = rec.start(params());
+    crate::fast_thread::NO_ROOM.set(false);
+    let e = r.err().expect("refused");
+    assert!(e.contains("another thread"), "{e}");
+    assert!(!rec.is_active());
+    roll(&mut rec, 1);
+    assert!(stop(&mut rec).verified, "the next one rolls");
+    let _ = std::fs::remove_dir_all(&base);
+}

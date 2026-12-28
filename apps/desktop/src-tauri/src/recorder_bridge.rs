@@ -7,13 +7,16 @@
 
 use rr_bwf::{sanitize_component, CueChunk, SampleFormat, WavFormat, WriterConfig};
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::drive_space::{drive_dto, room_on, Room};
-use crate::drive_writer::{ChannelMap, DriveStatus, DriveWriter, OpeningDrive, TakeFeed};
+use crate::drive_writer::{
+    ChannelMap, DriveStatus, DriveWriter, NotOpened, OpeningDrive, TakeFeed,
+};
 use crate::input_route::UNPATCHED_SRC;
 use crate::recorder_meta::{build_bwf_metadata, take_file_name};
 use crate::types::{DriveDto, FullStateDto};
@@ -27,6 +30,9 @@ const BACKUP_PATIENCE: Duration = Duration::from_secs(1);
 const START_PATIENCE: Duration = Duration::from_secs(3);
 /// … and if there is no other drive (a sleeping hard disk needs a while to spin up).
 const ONLY_DRIVE_PATIENCE: Duration = Duration::from_secs(15);
+/// Names to try if there are files the list of names did not show. After that a drive that still
+/// has one is left out.
+const NAMES_TO_TRY: usize = 20;
 /// Sound waiting in memory before the operator is told that a drive is slow.
 const SLOW_SECS: u64 = 3;
 /// Closing the app is refused for this long while a drive still has sound to write.
@@ -341,28 +347,16 @@ impl DiskRecorder {
         let soon = started + START_PATIENCE;
         let main = open(&self.primary_dir);
         let backup = self.backup_dir.as_ref().map(open);
-        let backup = backup.map(|d| d.names(soon).map(|taken| (d, taken)));
+        let backup = backup.map(|d| d.and_then(|d| Ok((d.names(soon)?, d))));
         // With no other drive to fall back on, give the main one time to wake up.
         let until = match backup {
             Some(Ok(_)) => soon,
             _ => started + ONLY_DRIVE_PATIENCE,
         };
-        let main = main.names(until).map(|taken| (main, taken));
+        let main = main.and_then(|d| Ok((d.names(until)?, d)));
 
-        let taken = [
-            main.as_ref().ok(),
-            backup.as_ref().and_then(|b| b.as_ref().ok()),
-        ];
-        let taken: Vec<_> = taken
-            .into_iter()
-            .flatten()
-            .map(|(_, names)| names)
-            .collect();
-        let filename = take_file_name(&params, |n| taken.iter().any(|t| t.contains(n)));
         let until = until.max(Instant::now() + BACKUP_PATIENCE);
-        let main = main.and_then(|(d, _)| d.create(&filename, until));
-        let until = soon.max(Instant::now() + BACKUP_PATIENCE);
-        let backup = backup.map(|b| b.and_then(|(d, _)| d.create(&filename, until)));
+        let (filename, main, backup) = open_both(&params, main, backup, until, soon);
 
         let main_path = self.primary_dir.join(&roll).join(&filename);
         if let (Err(e), None | Some(Err(_))) = (&main, &backup) {
@@ -563,6 +557,66 @@ impl DiskRecorder {
         self.late
             .iter()
             .any(|l| !l.status.is_closed() && l.since.elapsed() < CLOSE_PATIENCE)
+    }
+}
+
+/// The names a drive has, and the drive.
+type Asked = Result<(HashSet<String>, OpeningDrive), String>;
+
+/// Open a new file on every drive that answers, under one name that no drive has yet. The lists
+/// of names can be wrong (another program, another way to write an accent), so a drive that finds
+/// a file of that name after all makes both take the next one. Nothing is ever overwritten.
+fn open_both(
+    params: &RecordStartParams,
+    main: Asked,
+    backup: Option<Asked>,
+    until_main: Instant,
+    soon: Instant,
+) -> (
+    String,
+    Result<DriveWriter, String>,
+    Option<Result<DriveWriter, String>>,
+) {
+    let mut taken = HashSet::new();
+    let mut known = |asked: Asked| {
+        asked.map(|(names, drive)| {
+            taken.extend(names);
+            drive
+        })
+    };
+    let mut main = known(main);
+    let mut backup = backup.map(&mut known);
+    let mut tries = 0;
+    loop {
+        let name = take_file_name(params, |n| taken.contains(n));
+        for d in main.iter().chain(backup.iter().flatten()) {
+            d.open(&name);
+        }
+        let main_is = main.as_ref().ok().map(|d| d.opened(until_main));
+        let until = soon.max(Instant::now() + BACKUP_PATIENCE);
+        let backup_is = backup.iter().flatten().next().map(|d| d.opened(until));
+
+        tries += 1;
+        let refused = |r: &Option<_>| matches!(r, Some(Err(NotOpened::NameTaken(_))));
+        let again = (refused(&main_is) || refused(&backup_is))
+            && tries < NAMES_TO_TRY
+            && Instant::now() < until_main;
+        let still_in = |d: Result<OpeningDrive, String>, is: Option<Result<(), NotOpened>>| {
+            let d = d?;
+            match is {
+                Some(Err(NotOpened::NameTaken(_))) if again => Ok(d),
+                Some(Err(NotOpened::NameTaken(e) | NotOpened::Failed(e))) => Err(e),
+                _ => Ok(d),
+            }
+        };
+        main = still_in(main, main_is);
+        backup = backup.map(|d| still_in(d, backup_is));
+        if !again {
+            let main = main.map(|d| d.keep(&name));
+            let backup = backup.map(|d| d.map(|d| d.keep(&name)));
+            return (name, main, backup);
+        }
+        taken.insert(name.to_uppercase());
     }
 }
 
