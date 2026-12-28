@@ -14,6 +14,12 @@ use rr_bwf::{extended_windows_path, PolyBwfWriter, WriterConfig};
 
 use crate::input_route::UNPATCHED_SRC;
 
+mod parts;
+use parts::Home;
+pub use parts::{Part, Trouble};
+#[cfg(test)]
+pub use parts::{Step, FAULT};
+
 /// How much sound may wait in memory for a drive before it is given up.
 const MAX_WAIT_SECS: u64 = 60;
 /// … and the same limit in samples (512 MB), for very many channels.
@@ -34,6 +40,9 @@ pub struct DriveStatus {
     waiting: AtomicU64,
     written: AtomicU64,
     error: Mutex<Option<String>>,
+    trouble: Mutex<Option<Trouble>>,
+    parts: Mutex<Vec<Part>>,
+    stopped: Mutex<Option<Instant>>,
     ended: Mutex<bool>,
     end: Condvar,
 }
@@ -47,6 +56,40 @@ impl DriveStatus {
     }
     pub fn error(&self) -> Option<String> {
         self.error.lock().ok().and_then(|e| e.clone())
+    }
+    /// An error the take has got over, or is trying to. After [`Self::error`] there is no more
+    /// hope for this drive.
+    pub fn trouble(&self) -> Option<Trouble> {
+        self.trouble.lock().ok().and_then(|t| t.clone())
+    }
+    /// The file failed and there is no further one yet. The sound waits.
+    pub fn is_trying(&self) -> bool {
+        let lost = |t: Trouble| t.goes_on_in.is_none();
+        self.error().is_none() && self.trouble().is_some_and(lost)
+    }
+    fn trouble_is(&self, why: &str, goes_on_in: Option<String>) {
+        if let Ok(mut t) = self.trouble.lock() {
+            let why = why.to_owned();
+            *t = Some(Trouble { why, goes_on_in });
+        }
+    }
+    /// The take's files on this drive, in their order. Usually one.
+    pub fn parts(&self) -> Vec<Part> {
+        self.parts.lock().map_or(Vec::new(), |p| p.clone())
+    }
+    fn with_parts(&self, change: impl FnOnce(&mut Vec<Part>)) {
+        if let Ok(mut p) = self.parts.lock() {
+            change(&mut p);
+        }
+    }
+    fn stop(&self) {
+        if let Ok(mut s) = self.stopped.lock() {
+            s.get_or_insert_with(Instant::now);
+        }
+    }
+    fn stopped_for(&self) -> Duration {
+        let since = self.stopped.lock().ok().and_then(|s| *s);
+        since.map_or(Duration::ZERO, |s| s.elapsed())
     }
     /// Frames handed over but not on the drive yet.
     pub fn waiting(&self) -> u64 {
@@ -149,7 +192,15 @@ impl DriveWriter {
     }
     /// Close the file once everything handed over so far is in it.
     pub fn end(&self) {
+        self.status.stop();
         let _ = self.tx.send(Msg::End);
+    }
+}
+
+impl Drop for DriveWriter {
+    fn drop(&mut self) {
+        // Nobody waits for ever for a drive nobody asks about.
+        self.status.stop();
     }
 }
 
@@ -196,21 +247,35 @@ fn answer<T, E: From<String>>(rx: &Receiver<Result<T, E>>, until: Instant) -> Re
 }
 
 impl OpeningDrive {
-    /// Start the drive's thread. Nothing here waits for the drive.
-    pub fn begin(dir: PathBuf, mut config: WriterConfig, map: ChannelMap) -> Result<Self, String> {
+    /// Start the drive's thread. Nothing here waits for the drive. `day` = samples from midnight
+    /// to midnight in the take's timecode.
+    pub fn begin(
+        dir: PathBuf,
+        mut config: WriterConfig,
+        map: ChannelMap,
+        day: u64,
+    ) -> Result<Self, String> {
         config.never_overwrite = true;
         let (names_tx, names) = mpsc::channel();
         let (ask, asked) = mpsc::channel();
         let (opened_tx, opened) = mpsc::channel();
         let (tx, rx) = mpsc::channel();
         let status = Arc::new(DriveStatus::default());
-        let (st, folder, in_ch) = (Arc::clone(&status), dir.clone(), map.in_ch);
+        let (st, in_ch) = (Arc::clone(&status), map.in_ch);
+        let home = Home {
+            folder: dir.clone(),
+            config,
+            map,
+            day,
+            #[cfg(test)]
+            fault: FAULT.with_borrow(Clone::clone),
+        };
         crate::fast_thread::spawn("rr-drive", move || {
             crate::fast_thread::for_disk();
             let _closed = ClosedAtEnd(Arc::clone(&st));
-            let _ = names_tx.send(names_in(&folder).map_err(|e| e.to_string()));
-            if let Some(file) = open_as_asked(&folder, &config, &asked, &opened_tx) {
-                write_until_end(file, &rx, &map, &st);
+            let _ = names_tx.send(names_in(&home.folder).map_err(|e| e.to_string()));
+            if let Some(file) = open_as_asked(&home.folder, &home.config, &asked, &opened_tx) {
+                parts::write_until_end(file, &rx, &home, &st);
             }
         })?;
         Ok(Self {
@@ -305,51 +370,6 @@ fn names_in(dir: &Path) -> std::io::Result<HashSet<String>> {
         .collect())
 }
 
-fn write_until_end(
-    mut file: PolyBwfWriter,
-    rx: &Receiver<Msg>,
-    map: &ChannelMap,
-    status: &DriveStatus,
-) {
-    let mut mapped = Vec::new();
-    let quiet = vec![0.0f32; map.in_ch * 4096];
-    let result = loop {
-        let wrote = match rx.recv() {
-            Ok(Msg::Audio(block)) => {
-                let frames = (block.len() / map.in_ch) as u64;
-                let r = file.write_interleaved_f32(map.map(&block, &mut mapped));
-                status.waiting.fetch_sub(frames, Ordering::AcqRel);
-                r.map(|()| frames)
-            }
-            Ok(Msg::Silence(frames)) => {
-                let mut left = frames as usize;
-                let mut r = Ok(());
-                while left > 0 && r.is_ok() {
-                    let n = left.min(4096);
-                    let zeros = &quiet[..n * map.in_ch];
-                    r = file.write_interleaved_f32(map.map(zeros, &mut mapped));
-                    left -= n;
-                }
-                r.map(|()| frames)
-            }
-            Ok(Msg::Start(time, pre_roll)) => file.set_start(time, pre_roll).map(|()| 0),
-            Ok(Msg::End) | Err(_) => break Ok(()),
-        };
-        match wrote {
-            Ok(n) => {
-                status.written.fetch_add(n, Ordering::AcqRel);
-            }
-            Err(e) => break Err(e.to_string()),
-        }
-    };
-    if let Err(e) = result {
-        status.fail(e);
-    }
-    if let Err(e) = file.finalize() {
-        status.fail(format!("could not close the file: {e}"));
-    }
-}
-
 /// What became of one block.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Fed {
@@ -399,6 +419,15 @@ impl TakeFeed {
             .retain(|l| l.status.error().is_none() && !l.status.is_closed());
         let limit = self.limit;
         let room = |l: &Lane| l.status.waiting() + frames <= limit;
+        // A drive that failed has as long to come back as the sound for it fits in here.
+        self.lanes.retain(|l| {
+            let hopeless = !room(l) && l.status.is_trying();
+            if let Some(t) = l.status.trouble().filter(|_| hopeless) {
+                l.status
+                    .fail(format!("{}, and it did not come back in time", t.why));
+            }
+            !hopeless
+        });
         if self.lanes.iter().any(room) {
             // One drive has it all, so the one that is hopelessly behind is let go. It still
             // writes what is waiting for it if it ever comes back.

@@ -79,7 +79,27 @@ pub fn verify_take_files(primary: &Path, backup: Option<&Path>) -> TakeVerificat
 /// caller still holds that lock (e.g. from inside `stop_record`).
 pub fn spawn_take_verification(shared: Arc<Mutex<DesktopEngine>>, take_id: String) {
     std::thread::spawn(move || {
-        file_work(&shared, &take_id, false);
+        let mut failed = file_work(&shared, &take_id, false);
+        // After a drive error the take can be in several files. All of them are read back.
+        let others: Vec<String> = shared.lock().map_or(Vec::new(), |g| {
+            let parts = g.all_parts(&take_id);
+            let due = |t: &&TakeDto| t.sha256.is_none() || t.edit_owed;
+            let takes = g.state.takes.iter().filter(due).map(|t| t.id.clone());
+            takes
+                .filter(|id| *id != take_id && parts.contains(id))
+                .collect()
+        });
+        if others.is_empty() {
+            return;
+        }
+        for id in &others {
+            failed = failed.or(file_work(&shared, id, false));
+        }
+        // A part that is fine does not take back what was said about another one.
+        if let (Some(why), Ok(mut g)) = (failed, shared.lock()) {
+            g.push_banner("CRITICAL", BANNER_MIRROR, &format!("VERIFY FAILED: {why}"));
+            g.bump_state_rev();
+        }
     });
 }
 
@@ -144,6 +164,9 @@ fn file_work(shared: &Arc<Mutex<DesktopEngine>>, take_id: &str, edited: bool) ->
     let late: Vec<_> = main.iter().chain(&copy).collect();
     for drive in &late {
         drive.wait_closed(LATE_PATIENCE);
+    }
+    if let (Some(drive), Ok(mut g)) = (&main, shared.lock()) {
+        g.list_late_parts(take_id, drive);
     }
     let failed = late.iter().find_map(|d| match d.error() {
         None if !d.is_closed() => Some("the drive never answered".to_owned()),

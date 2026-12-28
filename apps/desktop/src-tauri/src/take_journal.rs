@@ -17,12 +17,18 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use serde::{Deserialize, Serialize};
+
 use rr_bwf::{needs_recovery, read_metadata, recover_file, RecoveryOptions};
 
+use crate::drive_writer::Part;
 use crate::engine_bridge::DesktopEngine;
-use crate::persistence_bridge::{load_session_from_disk, persist_take_and_manifest, save_later};
+use crate::persistence_bridge::{load_session_from_disk, persist_takes, save_later};
 use crate::recorder_bridge::same_folder;
-use crate::tc_clock::{format_duration_hms, local_date_time_strings, local_utc_offset_secs};
+use crate::take_parts::{after_a_crash, entries, length, CutOff};
+use crate::tc_clock::{
+    format_duration_hms, local_date_time_strings, local_utc_offset_secs, tc_str_to_samples,
+};
 use crate::types::TakeDto;
 
 pub const JOURNAL_FILE: &str = "take-in-progress.json";
@@ -73,6 +79,16 @@ impl Drop for Name {
     }
 }
 
+/// What is written there: the take, and the ID inside its files, which also finds the further
+/// ones a drive error led to.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct Description {
+    #[serde(flatten)]
+    take: TakeDto,
+    #[serde(default)]
+    recording_uid: String,
+}
+
 /// The open, locked description of the take being recorded.
 pub struct TakeJournal {
     file: File,
@@ -81,9 +97,13 @@ pub struct TakeJournal {
 
 impl TakeJournal {
     /// Describe a take that has just started rolling. Safely on disk when this returns.
-    pub fn begin(dir: &Path, take: &TakeDto) -> Result<Self, String> {
+    pub fn begin(dir: &Path, take: &TakeDto, uid: &str) -> Result<Self, String> {
         let (mut file, name) = Self::unused(dir)?;
-        let json = serde_json::to_vec_pretty(take).map_err(|e| e.to_string())?;
+        let what = Description {
+            take: take.clone(),
+            recording_uid: uid.to_owned(),
+        };
+        let json = serde_json::to_vec_pretty(&what).map_err(|e| e.to_string())?;
         file.set_len(0)
             .and_then(|()| file.write_all(&json))
             .and_then(|()| file.sync_all())
@@ -126,13 +146,13 @@ impl TakeJournal {
 
     /// The descriptions left behind by takes that never finished, oldest take first. Nothing
     /// that this or another copy of the app is recording right now.
-    fn left_behind(dir: &Path) -> Vec<(Self, Result<TakeDto, String>)> {
+    fn left_behind(dir: &Path) -> Vec<(Self, Result<Description, String>)> {
         let mut paths: Vec<PathBuf> = journal_paths(dir).filter(|p| p.is_file()).collect();
         paths.sort_by_key(|p| fs::metadata(p).and_then(|m| m.modified()).ok());
         paths.into_iter().filter_map(Self::read_back).collect()
     }
 
-    fn read_back(path: PathBuf) -> Option<(Self, Result<TakeDto, String>)> {
+    fn read_back(path: PathBuf) -> Option<(Self, Result<Description, String>)> {
         let name = Name::take(path)?;
         let mut file = OpenOptions::new()
             .read(true)
@@ -164,7 +184,11 @@ fn is_hopeless(take: &TakeDto, journal: &TakeJournal) -> bool {
 }
 
 /// Make one interrupted WAV whole again and return `(frames, sample rate)` on disk.
-fn repair(path: &Path, opts: &RecoveryOptions, broken: bool) -> Result<(u64, u32), String> {
+pub(crate) fn repair(
+    path: &Path,
+    opts: &RecoveryOptions,
+    broken: bool,
+) -> Result<(u64, u32), String> {
     if !path.is_file() {
         return Err(format!("{} is missing", path.display()));
     }
@@ -178,16 +202,19 @@ fn repair(path: &Path, opts: &RecoveryOptions, broken: bool) -> Result<(u64, u32
     Ok((meta.frame_count, meta.format.sample_rate.max(1)))
 }
 
-/// Repair the files of `take` and fill in what is only known afterwards.
-fn repair_take(take: &mut TakeDto) -> Result<(), String> {
-    let offset = local_utc_offset_secs();
-    let (date, time) = local_date_time_strings(offset);
-    let opts = RecoveryOptions {
+pub(crate) fn recovery_options() -> RecoveryOptions {
+    let (date, time) = local_date_time_strings(local_utc_offset_secs());
+    RecoveryOptions {
         recorder_id: "Resonate Recorder".into(),
         date,
         time,
         ..RecoveryOptions::default()
-    };
+    }
+}
+
+/// Repair the files of `take` and fill in what is only known afterwards.
+fn repair_take(take: &mut TakeDto) -> Result<(), String> {
+    let opts = recovery_options();
     let primary = take.file_path.clone().unwrap_or_default();
     let backup = take.backup_path.clone();
     // One copy may look whole by chance. The repair leaves a line in the file, so both get it
@@ -251,7 +278,7 @@ impl DesktopEngine {
         let dir = PathBuf::from(self.recorder_primary_dir());
         TakeJournal::left_behind(&dir)
             .into_iter()
-            .filter_map(|(journal, take)| self.recover_take(&dir, journal, take))
+            .flat_map(|(journal, take)| self.recover_take(&dir, journal, take))
             .collect()
     }
 
@@ -259,10 +286,10 @@ impl DesktopEngine {
         &mut self,
         dir: &Path,
         journal: TakeJournal,
-        take: Result<TakeDto, String>,
-    ) -> Option<String> {
-        let mut take = match take {
-            Ok(t) => t,
+        take: Result<Description, String>,
+    ) -> Vec<String> {
+        let (mut take, uid) = match take {
+            Ok(d) => (d.take, d.recording_uid),
             Err(_) => {
                 self.push_banner(
                     "CRITICAL",
@@ -270,7 +297,7 @@ impl DesktopEngine {
                     &format!("A take was cut off when the app or computer stopped, and its details could not be read. Check the newest file in {}", dir.display()),
                 );
                 journal.finish();
-                return None;
+                return Vec::new();
             }
         };
         let mut same_file = self
@@ -283,13 +310,21 @@ impl DesktopEngine {
             if same_file.any(|t| t.tc_start == take.tc_start) {
                 // Stopped and logged; only the clean-up was missed.
                 journal.finish();
-                return None;
+                return Vec::new();
             }
             // The main file was lost, and a later take got its name. That one is not touched.
             take.file_path = None;
         }
         let name = format!("Scene {} take {}", take.scene, take.take);
-        if let Err(e) = repair_take(&mut take) {
+        let parts = match after_a_crash(&mut take, &uid) {
+            CutOff::Parts(parts) => parts,
+            CutOff::OneFile => Vec::new(),
+        };
+        let repaired = match parts.is_empty() {
+            true => repair_take(&mut take),
+            false => Ok(()),
+        };
+        if let Err(e) = repaired {
             self.push_banner(
                 "CRITICAL",
                 BANNER_TAKE_RECOVERED,
@@ -299,14 +334,30 @@ impl DesktopEngine {
             if is_hopeless(&take, &journal) {
                 journal.finish();
             }
-            return None;
+            return Vec::new();
         }
-        let secs = take.duration_secs;
+        let rate = take.sample_rate.unwrap_or(48_000).max(1);
+        let secs = match parts.is_empty() {
+            true => take.duration_secs,
+            false => length(&parts) as f64 / f64::from(rate),
+        };
         take.notes = join_notes(
             &take.notes,
             &format!("{CUT_OFF} when the app or computer stopped, {secs:.1} s saved"),
         );
-        take.id = self.next_take_id();
+        let mut takes = match parts.is_empty() {
+            true => vec![take.clone()],
+            false => {
+                let time = |p: &Part| Some(read_metadata(&p.path).ok()?.bext?.time_reference);
+                let first = parts.first().filter(|p| p.first == 0).and_then(time);
+                let start =
+                    first.or_else(|| tc_str_to_samples(&take.tc_start, &self.state.fps, rate).ok());
+                entries(&take, &parts, start.unwrap_or(0), &self.state.fps)
+            }
+        };
+        for t in &mut takes {
+            t.id = self.next_take_id();
+        }
         self.push_banner(
             "WARNING",
             BANNER_TAKE_RECOVERED,
@@ -318,11 +369,12 @@ impl DesktopEngine {
         if !take.wild_track {
             self.state.take = take.take.saturating_add(1);
         }
-        let id = take.id.clone();
-        self.state.takes.insert(0, take.clone());
-        persist_take_and_manifest(&take, &self.state, dir);
+        for t in &takes {
+            self.state.takes.insert(0, t.clone());
+        }
+        persist_takes(&takes, &self.state, dir);
         journal.finish();
-        Some(id)
+        takes.into_iter().map(|t| t.id).collect()
     }
 
     /// The next unused take ID. Counting the takes is not enough: after one is removed, or

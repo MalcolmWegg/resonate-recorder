@@ -188,9 +188,9 @@ fn a_take_started_right_after_stop_is_described_as_well() {
     (first.scene, first.file_path) = ("1".into(), file("a.wav"));
     let mut second = first.clone();
     (second.scene, second.file_path) = ("2".into(), file("b.wav"));
-    let one = TakeJournal::begin(&dir, &first).expect("first");
+    let one = TakeJournal::begin(&dir, &first, "").expect("first");
     std::thread::sleep(std::time::Duration::from_millis(20));
-    let two = TakeJournal::begin(&dir, &second).expect("the first is not in the log yet");
+    let two = TakeJournal::begin(&dir, &second, "").expect("the first is not in the log yet");
     assert!(TakeJournal::left_behind(&dir).is_empty(), "both are in use");
     // The first take reaches the log: only its own description goes.
     let keep = fs::read(dir.join(JOURNAL_FILE)).expect("first");
@@ -200,7 +200,7 @@ fn a_take_started_right_after_stop_is_described_as_well() {
     drop(two);
     let left = |dir: &Path| -> Vec<String> {
         let all = TakeJournal::left_behind(dir).into_iter();
-        all.map(|(_, t)| t.expect("readable").scene).collect()
+        all.map(|(_, t)| t.expect("readable").take.scene).collect()
     };
     assert_eq!(left(&dir), ["2"]);
     // A drive in memory is so fast that both would have the same age.

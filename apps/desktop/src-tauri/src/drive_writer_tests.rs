@@ -2,6 +2,8 @@ use super::*;
 
 use rr_bwf::{BextChunk, IxmlMetadata, SampleFormat, WavFormat};
 
+const DAY: u64 = 48_000 * 86_400;
+
 fn soon() -> Instant {
     Instant::now() + Duration::from_secs(10)
 }
@@ -17,7 +19,7 @@ fn open(dir: &Path) -> DriveWriter {
 
 fn begin(dir: &Path, config: WriterConfig) -> OpeningDrive {
     let map = ChannelMap::new(1, &[0], false);
-    let d = OpeningDrive::begin(dir.into(), config, map).expect("starts");
+    let d = OpeningDrive::begin(dir.into(), config, map, DAY).expect("starts");
     d.names(soon()).expect("answers");
     d
 }
@@ -191,7 +193,7 @@ fn a_file_nobody_wants_any_more_goes_away() {
 fn a_drive_without_a_thread_is_an_error_and_not_the_end() {
     let dir = temp("nothread");
     crate::fast_thread::NO_ROOM.set(true);
-    let r = OpeningDrive::begin(dir, config(), ChannelMap::new(1, &[0], false));
+    let r = OpeningDrive::begin(dir, config(), ChannelMap::new(1, &[0], false), DAY);
     crate::fast_thread::NO_ROOM.set(false);
     assert!(r.is_err_and(|e| e.contains("another thread")));
 }
