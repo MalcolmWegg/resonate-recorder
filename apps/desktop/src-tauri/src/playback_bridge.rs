@@ -682,13 +682,17 @@ mod tests {
             out
         };
         let (mut heard, mut last) = (0, vec![]);
-        for _ in 0..100 {
+        // The drive may be slow: go on until all of it has come.
+        for _ in 0..1000 {
             let out = block();
             let n = out.chunks(12).filter(|f| f[8] > 0.2).count();
             if n == 480 {
                 last = out[12 * 479..].to_vec();
             }
             heard += n;
+            if heard > 23_500 && n == 0 {
+                break;
+            }
         }
         assert!(
             (23_500..24_100).contains(&heard),
@@ -704,7 +708,7 @@ mod tests {
         assert!(rest.abs() < 1e-9, "nothing on the others");
 
         play_take(&shared, &file, 0.0, None).expect("again");
-        assert!(block().iter().any(|s| *s > 0.1));
+        assert!((0..1000).any(|_| block().iter().any(|s| *s > 0.1)));
         shared.lock().expect("engine").stop_playback();
         std::thread::sleep(Duration::from_millis(150));
         block();

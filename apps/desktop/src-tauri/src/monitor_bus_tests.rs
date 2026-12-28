@@ -334,7 +334,7 @@ fn a_silent_input_is_known_to_be_silent() {
     }
     assert_eq!(shown, -60.0, "where the meter ends");
     let exact = c.e.meters.input_peaks()[0];
-    assert!(exact < -100.0, "{exact}");
+    assert!(exact < -90.0, "{exact}");
 }
 
 #[test]

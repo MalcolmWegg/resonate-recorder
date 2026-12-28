@@ -34,8 +34,8 @@ pub struct MeterProcessor {
 /// Lowest level shown for an output bus.
 const BUS_FLOOR_DB: f32 = -96.0;
 
-/// Quieter than the last bit of 24.
-const SILENCE_DB: f32 = -150.0;
+/// Where measuring ends (`linear_to_dbfs`), below the noise of any real input.
+const SILENCE_DB: f32 = -96.0;
 
 /// FFT window for the live RTA (~85 ms at 48 kHz, ~11.7 Hz bin spacing).
 const RTA_FFT_SIZE: usize = 4096;
@@ -135,7 +135,7 @@ pub(crate) fn rta_source_mask(tracks: &[TrackDto]) -> u64 {
 }
 
 impl MeterProcessor {
-    /// The peaks of all inputs of the interface in dBFS, input 1 first, down to silence.
+    /// The peaks of all inputs of the interface in dBFS, input 1 first, down to -96.
     pub fn input_peaks(&self) -> &[f32] {
         &self.exact
     }

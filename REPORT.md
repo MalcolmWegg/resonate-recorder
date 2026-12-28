@@ -521,7 +521,7 @@ Tests:
 
 Found and fixed on the way:
 
-- The dead line warning never came: the input meter ends at -60 dB, and the warning waited for silence below that. Inputs are now measured down to -150 dB.
+- The dead line warning never came: the input meter ends at -60 dB, and the warning waited for silence below that. Inputs are now measured down to -96 dB.
 - Once raised, the same warning would have stayed on the screen after the line was back: its code was missing in the list of warnings the recorder takes back. Found by an older test.
 - Mixing Station sends long answers in several pieces (the patch of a dLive), which the connection did not understand.
 - PFL was not released here when the console went away.
