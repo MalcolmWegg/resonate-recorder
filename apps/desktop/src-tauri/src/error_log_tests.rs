@@ -198,3 +198,12 @@ fn names_do_not_get_through() {
     }
     assert!(kept(&"é".repeat(900)).len() < 450);
 }
+
+#[test]
+fn a_fault_in_the_window_keeps_its_place_on_one_line() {
+    let said = "METERS: TypeError: x is not a function at index-a1.js:3:77\nmore";
+    let line = window_line(said, false);
+    assert!(line.contains("index-a1.js:3:77 more"), "{line}");
+    assert!(window_line(&"é".repeat(5_000), false).len() < 450);
+    assert_eq!(window_line(said, true), "a fault in the window");
+}

@@ -201,6 +201,7 @@ pub fn commands<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send +
 fn all_commands<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync + 'static {
     tauri::generate_handler![
         crate::commands::get_full_state,
+        crate::error_log::note_window_error,
         crate::commands::start_record,
         crate::commands::stop_record,
         crate::live_follow::live_follow_status,

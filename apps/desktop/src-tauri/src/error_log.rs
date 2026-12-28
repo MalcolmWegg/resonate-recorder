@@ -104,6 +104,21 @@ fn leave(text: &str, why: Option<String>) {
     }
 }
 
+/// A fault in the page. The page itself has left out everything but the kind and the place
+/// (`windowErrors.ts`); in STRICT NDA mode not even that is kept.
+#[tauri::command(async)]
+pub fn note_window_error(message: &str) {
+    note(&window_line(message, crate::app_settings::strict_nda()));
+}
+
+fn window_line(message: &str, strict: bool) -> String {
+    if strict {
+        return "a fault in the window".to_owned();
+    }
+    let one_line = message.replace(char::is_control, " ");
+    format!("window: {}", start_of(&one_line, LONGEST_TEXT))
+}
+
 /// Before the program ends: what was left so far gets into the file.
 pub fn finish(patience: Duration) {
     if let Some(log) = LOG.get() {
