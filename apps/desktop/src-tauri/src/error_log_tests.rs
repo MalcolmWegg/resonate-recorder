@@ -73,7 +73,7 @@ fn a_panic_that_ends_the_program_is_in_the_file() {
     let last = last.expect("the panic that ended it");
     assert!(last.contains("[recorder ") && last.contains("error_log_tests.rs:"));
     assert!(!log.contains("SECRET"), "{log}");
-    assert!(log.contains("trace:") && log.contains("called_by_the_system"));
+    assert!(log.contains("trace of the fault") && log.contains("called_by_the_system"));
     let _ = fs::remove_dir_all(&dir);
 }
 
@@ -137,7 +137,7 @@ fn a_disk_that_hangs_holds_up_nobody() {
     }
     assert!(began.elapsed() < Duration::from_millis(500));
     assert!(log.lost.load(Ordering::Relaxed) > 0);
-    log.finish(LAST_WORDS);
+    log.finish(Duration::from_millis(400));
     assert!(
         began.elapsed() < Duration::from_secs(2),
         "it waits without end"
@@ -206,4 +206,39 @@ fn a_fault_in_the_window_keeps_its_place_on_one_line() {
     assert!(line.contains("index-a1.js:3:77 more"), "{line}");
     assert!(window_line(&"é".repeat(5_000), false).len() < 450);
     assert_eq!(window_line(said, true), "a fault in the window");
+}
+
+#[test]
+fn the_reason_never_waits_for_an_older_trace() {
+    let (lines, waiting) = sync_channel(MOST_WAITING);
+    for n in 0..MOST_TRACES + 4 {
+        let fault = Fault {
+            at: OffsetDateTime::now_utc(),
+            thread: format!("t{n}"),
+            place: "here".into(),
+            said: None,
+            trace: Backtrace::force_capture(),
+        };
+        assert!(lines.try_send(Line::Fault(Box::new(fault))).is_ok());
+    }
+    let (done, _wait) = sync_channel(1);
+    assert!(lines.try_send(Line::Written(done)).is_ok());
+    drop(lines);
+    let dir = folder("order");
+    let mut writer = Writer {
+        dir: dir.clone(),
+        who: "recorder",
+        strict: || false,
+        lost: Box::leak(Box::default()),
+        begun: false,
+        traces: Vec::new(),
+    };
+    writer.run(&waiting);
+    let log = text(&dir, FILE);
+    let last = log.rfind("PANIC in thread").expect("a fault");
+    let trace = log.find("trace of the fault").expect("a trace");
+    assert!(last < trace, "{log}");
+    assert_eq!(log.matches("PANIC in thread").count(), MOST_TRACES + 4);
+    assert_eq!(log.matches("trace of the fault").count(), MOST_TRACES);
+    let _ = fs::remove_dir_all(&dir);
 }

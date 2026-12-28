@@ -49,6 +49,33 @@ pub fn bext_from(ago_secs: f64, time_reference: u64) -> BextChunk {
     }
 }
 
+/// The date and time of a file that begins `secs` later than the one `bext` was made for.
+pub fn shift_origination(bext: &mut BextChunk, secs: u64) {
+    let numbers = |s: &str| -> Vec<u16> { s.split(['-', ':']).flat_map(str::parse).collect() };
+    let small = |n: u16| u8::try_from(n).unwrap_or(u8::MAX);
+    let (day, at) = (
+        numbers(&bext.origination_date),
+        numbers(&bext.origination_time),
+    );
+    let (&[y, mo, d], &[h, mi, s]) = (day.as_slice(), at.as_slice()) else {
+        return;
+    };
+    let month = time::Month::try_from(small(mo));
+    let day = month.and_then(|m| time::Date::from_calendar_date(i32::from(y), m, small(d)));
+    let at = time::Time::from_hms(small(h), small(mi), small(s));
+    let (Ok(day), Ok(at)) = (day, at) else { return };
+    let secs = time::Duration::seconds(i64::try_from(secs).unwrap_or(0));
+    let Some(later) = day.with_time(at).assume_utc().checked_add(secs) else {
+        return;
+    };
+    let (date, time) = date_time_strings_at(later, 0);
+    // The line about the recorder says it as well.
+    let words = |date: &str, time: &str| format!("{date},{time}");
+    let was = words(&bext.origination_date, &bext.origination_time);
+    bext.coding_history = bext.coding_history.replace(&was, &words(&date, &time));
+    (bext.origination_date, bext.origination_time) = (date, time);
+}
+
 pub fn build_bwf_metadata(
     params: &RecordStartParams,
     sample_rate: u32,

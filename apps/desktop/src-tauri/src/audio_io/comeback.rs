@@ -7,6 +7,8 @@ use std::sync::{Mutex, PoisonError};
 use super::devices::{device_ids, find_device, Need, OpenDevice};
 use super::LiveAudioSession;
 use crate::engine_bridge::DesktopEngine;
+use crate::error_log::note;
+use crate::stay_alive;
 
 /// An interface that is back under another name.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -23,8 +25,9 @@ static RENAMED: Mutex<Vec<Renamed>> = Mutex::new(Vec::new());
 pub fn follow_new_names(engine: &Mutex<DesktopEngine>) {
     let renamed = std::mem::take(&mut *RENAMED.lock().unwrap_or_else(PoisonError::into_inner));
     for r in renamed {
-        eprintln!("resonate-desktop: {} is now called {}", r.old, r.new);
-        if let Ok(mut g) = engine.lock() {
+        note(&format!("{} is now called {}", r.old, r.new));
+        {
+            let mut g = stay_alive::lock(engine);
             r.apply(&mut g.audio);
             g.bump_state_rev();
         }

@@ -7,6 +7,28 @@
 //! program for it. Such a thread loses its priority first (`watchdog`). The Mac gives sound
 //! threads their priority itself.
 
+/// `std::thread::spawn` ends the calling thread if the system has no room for another one. This
+/// says so instead.
+pub fn spawn<T: Send + 'static>(
+    name: &str,
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Result<std::thread::JoinHandle<T>, String> {
+    #[cfg(test)]
+    if NO_ROOM.get() {
+        return Err("the system cannot start another thread (test)".into());
+    }
+    std::thread::Builder::new()
+        .name(name.into())
+        .spawn(work)
+        .map_err(|e| format!("the system cannot start another thread: {e}"))
+}
+
+#[cfg(test)]
+thread_local! {
+    /// [`spawn`] fails when called from this thread.
+    pub static NO_ROOM: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 /// A thread between the sound and the drive. It works like any other if the system refuses.
 pub fn for_disk() {
     #[cfg(target_os = "linux")]

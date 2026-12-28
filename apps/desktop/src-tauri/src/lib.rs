@@ -59,6 +59,7 @@ mod take_batch;
 pub mod take_journal;
 mod take_move;
 pub mod take_ops_bridge;
+pub mod take_parts;
 pub mod take_speech;
 mod take_verify;
 pub mod talk_commands;

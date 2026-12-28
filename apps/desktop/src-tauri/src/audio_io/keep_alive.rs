@@ -8,6 +8,7 @@ use super::devices::{Kind, OpenDevice};
 use super::pro_audio::ProAudio;
 use super::*;
 use std::sync::mpsc::{RecvTimeoutError, TryRecvError};
+use std::thread::JoinHandle;
 
 /// WASAPI keeps only about 20 ms by default and silently discards audio when the computer
 /// stalls longer than that. A larger buffer costs nothing: packets still arrive every 10 ms.
@@ -145,7 +146,7 @@ where
             }
             // A broken stream repeats its error thousands of times a second.
             if !health.stream_failed.load(Ordering::Relaxed) {
-                eprintln!("resonate-desktop audio input error: {err}");
+                crate::error_log::note_error("audio input error", &err);
             }
             health.report_stream_error(err.to_string());
         },
@@ -239,6 +240,30 @@ fn restart(
     start_stream(dev, &cfg, rt, health, back_tx)
 }
 
+const WORKER_GONE: &str =
+    "the part of the recorder that takes in the sound has stopped. Select the interface again";
+
+/// Tells the operator if the thread that keeps the input running ends by a fault: nobody else
+/// would notice that the sound has stopped.
+pub(super) struct ToldIfItDies(pub Arc<CaptureHealth>);
+
+impl Drop for ToldIfItDies {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            self.0.report_stream_error(WORKER_GONE.to_owned());
+        }
+    }
+}
+
+/// The driver goes on delivering without its worker, so there is no other sign of it.
+pub(super) fn told_if_gone(worker: &JoinHandle<()>, health: &CaptureHealth) -> bool {
+    let gone = worker.is_finished();
+    if gone {
+        health.report_stream_error(WORKER_GONE.to_owned());
+    }
+    gone
+}
+
 /// Runs until `stop` fires. Afterwards the capture state is gone and the worker can finish.
 pub(super) fn keep_alive(
     (stream, dev): (Stream, OpenDevice),
@@ -246,6 +271,7 @@ pub(super) fn keep_alive(
     format: (usize, u32),
     health: &Arc<CaptureHealth>,
     loans: (Sender<RtCapture>, Receiver<RtCapture>),
+    worker: &JoinHandle<()>,
     stop: &Receiver<()>,
 ) {
     let mut known = Comeback::new(id, true, need, &dev);
@@ -253,6 +279,9 @@ pub(super) fn keep_alive(
     let (mut watch, mut restarted) = (StallWatch::default(), false);
     let (mut hiccup, mut why) = (Hiccup::default(), None);
     while stop.recv_timeout(WATCH_EVERY) == Err(RecvTimeoutError::Timeout) {
+        if told_if_gone(worker, health) {
+            continue;
+        }
         let failed = health.stream_failed.load(Ordering::Relaxed);
         let look = if health.stream_ended.swap(false, Ordering::Acquire) {
             watch.stopped()
@@ -294,7 +323,7 @@ pub(super) fn keep_alive(
         if stop.try_recv() != Err(TryRecvError::Empty) {
             break; // another input was chosen meanwhile: leave its status alone
         }
-        eprintln!("resonate-desktop audio input stopped: {state}");
+        crate::error_log::note_error("audio input stopped", &state);
         health.report_stream_error(format!("the input stopped, {state}"));
     }
     // The stream must close before its device.

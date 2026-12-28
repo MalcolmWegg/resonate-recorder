@@ -33,6 +33,9 @@ pub struct BwfWriter {
     data_payload_offset: u64,
     data_bytes_written: u64,
     frames_written: u64,
+    /// Frames in the file when the drive was last asked to secure it, and when it last did.
+    frames_asked: u64,
+    frames_safe: u64,
     flush_interval: Duration,
     last_flush: Instant,
     rf64_threshold: u64,
@@ -63,13 +66,6 @@ impl BwfWriter {
                 std::fs::create_dir_all(parent)?;
             }
         }
-        let mut file = OpenOptions::new()
-            .create(true)
-            .truncate(true)
-            .read(true)
-            .write(true)
-            .open(&target)?;
-
         let meta_encoded = EncodedMetaChunks::encode(
             &config.format,
             &config.bext,
@@ -91,8 +87,21 @@ impl BwfWriter {
             },
             &meta_encoded,
         )?;
-        file.write_all(&header)?;
-        file.sync_data()?;
+        let mut file = OpenOptions::new()
+            .create(true)
+            .truncate(true)
+            .create_new(config.never_overwrite)
+            .read(true)
+            .write(true)
+            .open(&target)?;
+        if let Err(e) = file.write_all(&header).and_then(|()| file.sync_data()) {
+            drop(file);
+            if config.never_overwrite {
+                // It was made here just now. An empty file would only take up its name.
+                let _ = std::fs::remove_file(&target);
+            }
+            return Err(e.into());
+        }
 
         Ok(Self {
             path: path.as_ref().to_path_buf(),
@@ -108,6 +117,8 @@ impl BwfWriter {
             data_payload_offset: header.len() as u64,
             data_bytes_written: 0,
             frames_written: 0,
+            frames_asked: 0,
+            frames_safe: 0,
             flush_interval: Duration::from_secs(config.flush_interval_secs.max(1)),
             last_flush: Instant::now(),
             rf64_threshold: config.rf64_threshold_bytes,
@@ -153,6 +164,8 @@ impl BwfWriter {
     pub fn flush_header(&mut self) -> Result<()> {
         self.write_header_to_disk(false)?;
         self.file.sync_data()?;
+        self.frames_asked = self.frames_written;
+        self.frames_safe = self.frames_written;
         self.last_flush = Instant::now();
         Ok(())
     }
@@ -208,6 +221,12 @@ impl BwfWriter {
         self.frames_written
     }
 
+    /// Frames the drive has confirmed. The ones after them may still be lost if it fails, although
+    /// the system took them.
+    pub fn frames_safe(&self) -> u64 {
+        self.frames_safe
+    }
+
     /// Total raw audio payload bytes written so far.
     pub fn data_bytes_written(&self) -> u64 {
         self.data_bytes_written
@@ -261,10 +280,15 @@ impl BwfWriter {
             }
             return Ok(());
         };
-        if !sync.is_idle()? || self.last_flush.elapsed() < self.flush_interval {
+        if !sync.is_idle()? {
+            return Ok(());
+        }
+        self.frames_safe = self.frames_asked;
+        if self.last_flush.elapsed() < self.flush_interval {
             return Ok(());
         }
         self.write_header_to_disk(false)?;
+        self.frames_asked = self.frames_written;
         if let Some(sync) = self.sync.as_mut() {
             sync.begin()?;
         }
@@ -327,79 +351,5 @@ impl Drop for BwfWriter {
 }
 
 #[cfg(test)]
-mod sync_tests {
-    use std::sync::atomic::{AtomicU32, Ordering};
-    use std::sync::Arc;
-
-    use super::*;
-    use crate::samples::SampleFormat;
-
-    const BLOCK: usize = 480;
-
-    fn writer(name: &str) -> BwfWriter {
-        let dir = std::env::temp_dir().join(format!("rr-sync-{}-{name}", std::process::id()));
-        let fmt = WavFormat::new(2, 48_000, SampleFormat::Pcm24).unwrap();
-        let mut cfg = WriterConfig::new(fmt, BextChunk::default(), IxmlMetadata::default());
-        cfg.flush_interval_secs = 1;
-        BwfWriter::create(dir.join("a.wav"), cfg).unwrap()
-    }
-
-    fn on_disk(w: &BwfWriter) -> u64 {
-        std::fs::metadata(w.path()).unwrap().len() - w.data_payload_offset
-    }
-
-    /// Writes for `ms`; the longest one block took.
-    fn write_for(w: &mut BwfWriter, ms: u64) -> Result<Duration> {
-        let (t, mut longest) = (Instant::now(), Duration::ZERO);
-        while t.elapsed() < Duration::from_millis(ms) {
-            let a = Instant::now();
-            w.write_interleaved_f32(&[0.25; BLOCK * 2])?;
-            longest = longest.max(a.elapsed());
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        Ok(longest)
-    }
-
-    #[test]
-    fn a_slow_drive_does_not_keep_sound_in_the_app() {
-        let mut w = writer("slow");
-        let asked = Arc::new(AtomicU32::new(0));
-        let n = Arc::clone(&asked);
-        w.sync = BackgroundSync::start(move || {
-            n.fetch_add(1, Ordering::SeqCst);
-            std::thread::sleep(Duration::from_millis(900));
-            Ok(())
-        })
-        .ok();
-        let longest = write_for(&mut w, 1_700).unwrap();
-        assert_eq!(asked.load(Ordering::SeqCst), 1);
-        assert!(longest < Duration::from_millis(400), "{longest:?}");
-        assert_eq!(on_disk(&w), w.data_bytes_written());
-    }
-
-    #[test]
-    fn a_drive_that_hangs_holds_the_writer_after_two_seconds() {
-        let mut w = writer("hung");
-        w.sync = BackgroundSync::start(|| {
-            std::thread::sleep(Duration::from_millis(3_500));
-            Ok(())
-        })
-        .ok();
-        let longest = write_for(&mut w, 3_300).unwrap();
-        assert!(longest > Duration::from_millis(1_000), "{longest:?}");
-    }
-
-    #[test]
-    fn an_error_of_the_drive_reaches_the_writer() {
-        let mut w = writer("error");
-        w.sync = BackgroundSync::start(|| Err(std::io::Error::other("drive is full"))).ok();
-        let e = write_for(&mut w, 1_500).unwrap_err();
-        assert!(e.to_string().contains("drive is full"), "{e}");
-
-        let mut w = writer("error-at-the-end");
-        w.sync = BackgroundSync::start(|| Err(std::io::Error::other("drive is full"))).ok();
-        w.write_interleaved_f32(&[0.25; BLOCK * 2]).unwrap();
-        w.sync.as_mut().unwrap().begin().unwrap();
-        assert!(w.finalize().is_err());
-    }
-}
+#[path = "writer_sync_tests.rs"]
+mod sync_tests;

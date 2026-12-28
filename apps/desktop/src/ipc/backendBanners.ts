@@ -36,6 +36,7 @@ export const BACKEND_BANNER_CODES = [
   'ONE_PROGRAM',
   'RECORDER_BACK',
   'FAILED_INSIDE',
+  'SIDE_FAULT',
   'LTC_OUT',
   'HW_OUT',
   'TONE',

@@ -20,6 +20,7 @@ use super::asio_watch::{Quiet, Restarts, LOOK};
 use super::devices::{AudioDeviceDto, Need};
 use super::driver_trial::{self, may_load, Trial};
 use super::pro_audio::ProAudio;
+use crate::error_log::{note, note_error};
 
 pub use super::asio_link::FLAG as HOST_FLAG;
 pub use super::open_gate::ASIO_PREFIX as PREFIX;
@@ -124,7 +125,7 @@ impl State {
         let started = match Link::start(&wish) {
             // Better the recording alone than nothing.
             Err(e) if wish.input && wish.output && !matches!(e, NoStart::TooSlow) => {
-                eprintln!("resonate-desktop: ASIO {wish:?}: {}", e.why());
+                note_error(&format!("ASIO {wish:?}"), e.why());
                 (wish.output, one_way) = (false, true);
                 Link::start(&wish)
             }
@@ -136,7 +137,7 @@ impl State {
             }
             format!("ASIO driver {}: {}", wish.name, e.why())
         })?;
-        eprintln!("resonate-desktop: ASIO driver {} runs: {fmt:?}", wish.name);
+        note(&format!("ASIO driver {} runs: {fmt:?}", wish.name));
         self.lost.is_back();
         self.sessions += 1;
         let (users, stop) = (Arc::<Users>::default(), Arc::<AtomicBool>::default());
@@ -202,7 +203,7 @@ fn serve(
         }
     };
     let at = Instant::now();
-    eprintln!("resonate-desktop: ASIO driver ended: {why}");
+    note_error("ASIO driver ended", &why);
     link.kill();
     users.end(&why);
     Some(at)
@@ -217,7 +218,7 @@ fn try_out(name: &str) -> Trial {
     // CREATE_NO_WINDOW
     cmd.args([FLAG, name]).creation_flags(0x0800_0000);
     let trial = driver_trial::try_driver(cmd, LIMIT);
-    eprintln!("resonate-desktop: ASIO driver {name}: {trial:?}");
+    note(&format!("ASIO driver {name}: {trial:?}"));
     trial
 }
 

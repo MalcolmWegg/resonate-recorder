@@ -28,6 +28,9 @@ pub struct WriterConfig {
     pub rf64_threshold_bytes: u64,
     /// Automatically populate `bext.Description` with Sound Devices `s*` tags when empty.
     pub populate_sound_devices_description: bool,
+    /// Fail if there is already a file of that name, instead of replacing it (default `false`).
+    /// The file system decides, so letter case, accents and other programs cannot fool it.
+    pub never_overwrite: bool,
 }
 
 impl WriterConfig {
@@ -43,6 +46,7 @@ impl WriterConfig {
             flush_interval_secs: 5,
             rf64_threshold_bytes: RF64_THRESHOLD_BYTES,
             populate_sound_devices_description: true,
+            never_overwrite: false,
         }
     }
 }

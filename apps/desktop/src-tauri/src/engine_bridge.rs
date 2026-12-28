@@ -13,11 +13,12 @@ use crate::always_record_bridge::AlwaysRecordEngine;
 use crate::audio_io::{InputRestarts, LiveAudioSession};
 use crate::audio_output::LiveAudioOutput;
 use crate::meter_engine::MeterProcessor;
-use crate::persistence_bridge::{persist_take_and_manifest, save_error, save_manifest_to_disk};
+use crate::persistence_bridge::{persist_takes, save_error, save_manifest_to_disk};
 use crate::playback_bridge::AudioPlaybackEngine;
 use crate::recorder_bridge::{build_start_params, bytes_per_sec, DiskRecorder, StoragePathsDto};
 use crate::seed::{build_default_monitor, build_default_tracks, DEFAULT_TRACK_COUNT};
 use crate::take_journal::{join_notes, TakeJournal, BANNER_FOLDER, BANNER_TAKE_RECOVERED};
+use crate::take_parts::{entries, first_stem};
 use crate::tc_clock::{
     format_duration_hms, is_valid_fps_label, parse_frame_rate, samples_to_tc_str, TimecodeClock,
 };
@@ -44,6 +45,8 @@ pub const BANNER_TAKE_LOG: &str = "TAKE_LOG";
 pub const BANNER_ALWAYS_RECORD: &str = "ALWAYS_RECORD";
 /// The 1 kHz tone was switched on but does not sound.
 pub const BANNER_TONE: &str = "TONE";
+/// A job beside the take has a fault in the program itself.
+pub const BANNER_SIDE_FAULT: &str = "SIDE_FAULT";
 
 pub struct DesktopEngine {
     pub state: FullStateDto,
@@ -304,6 +307,10 @@ impl DesktopEngine {
                 let begun = || t.moving.as_ref().and_then(|m| m.find(backup));
                 t.backup_path = same
                     .map(|rel| backup.join(rel))
+                    // Both drives can have a second part of one name, begun at different times.
+                    .filter(|_| {
+                        t.mirror_verified == Some(true) || first_stem(&t.filename).is_none()
+                    })
                     .filter(|p| p.is_file())
                     .or_else(begun)
                     .map(|p| p.to_string_lossy().into_owned());
@@ -672,7 +679,8 @@ impl DesktopEngine {
         }
         let take = self.take_entry(file, backup, name, tracks);
         let dir = std::path::PathBuf::from(self.recorder_primary_dir());
-        match TakeJournal::begin(&dir, &take) {
+        let uid = self.recorder.active_uid().unwrap_or_default();
+        match TakeJournal::begin(&dir, &take, uid) {
             Ok(j) => self.journal = Some(j),
             Err(e) => self.push_banner(
                 "WARNING",
@@ -692,7 +700,7 @@ impl DesktopEngine {
         }
         let summary = self.recorder.stop();
         let recorded = match &summary {
-            Ok(Some(s)) => (s.duration_secs * f64::from(s.sample_rate)).round() as u64,
+            Ok(Some(s)) => s.frames_written,
             _ => 0,
         };
         self.update_tc();
@@ -754,8 +762,8 @@ impl DesktopEngine {
             self.warn_about_backup(e);
         }
 
+        let (parts, start) = (summary.parts, summary.time_reference);
         let entry = TakeDto {
-            id: self.next_take_id(),
             duration_secs: summary.duration_secs,
             duration_tc: format_duration_hms(summary.duration_secs),
             notes,
@@ -770,15 +778,21 @@ impl DesktopEngine {
             )
         };
         let pdir = std::path::PathBuf::from(self.recorder.storage_paths().primary_dir);
-        self.state.takes.insert(0, entry);
+        // Usually one. After a drive error, one for each file the take is in.
+        let mut takes = match parts.is_empty() {
+            true => vec![entry],
+            false => entries(&entry, &parts, start, &self.state.fps),
+        };
+        for t in &mut takes {
+            t.id = self.next_take_id();
+            self.state.takes.insert(0, t.clone());
+        }
         self.state.notes.clear();
         if !wild {
             self.state.take = self.state.take.saturating_add(1);
         }
         self.state.wild_armed = false;
-        if let Some(t) = self.state.takes.first() {
-            persist_take_and_manifest(t, &self.state, &pdir);
-        }
+        persist_takes(&takes, &self.state, &pdir);
         if let Some(j) = self.journal.take() {
             j.finish();
         }
@@ -791,6 +805,8 @@ impl DesktopEngine {
             self.stop_record()?;
         }
         let current_take = self.state.take;
+        let newest = self.state.takes.first().map(|t| t.id.clone());
+        let all = newest.map_or(Vec::new(), |id| self.all_parts(&id));
         if let Some(latest) = self.state.takes.first_mut() {
             if !latest.false_take {
                 latest.false_take = true;
@@ -801,10 +817,16 @@ impl DesktopEngine {
                 }
             }
         }
-        if let Some(t) = self.state.takes.first() {
-            let pdir = std::path::PathBuf::from(self.recorder.storage_paths().primary_dir);
-            persist_take_and_manifest(t, &self.state, &pdir);
+        // The newest one's files are written right away, those of its other parts after them.
+        for t in self.state.takes.iter_mut().skip(1) {
+            if all.contains(&t.id) && !t.false_take {
+                (t.false_take, t.circled, t.edit_owed) = (true, false, true);
+            }
         }
+        let of_it = |t: &&TakeDto| all.contains(&t.id);
+        let takes: Vec<TakeDto> = self.state.takes.iter().filter(of_it).cloned().collect();
+        let pdir = std::path::PathBuf::from(self.recorder.storage_paths().primary_dir);
+        persist_takes(&takes, &self.state, &pdir);
         Ok(&self.state)
     }
 
@@ -984,6 +1006,15 @@ impl DesktopEngine {
             None => self.clear_banner(BANNER_AUDIO_DEVICE),
         }
         self.warn_about_the_rate();
+        let fault = self.audio.health.side_fault();
+        match fault.filter(|_| self.audio.live_active) {
+            Some(what) => self.push_banner(
+                "CRITICAL",
+                BANNER_SIDE_FAULT,
+                &format!("A FAULT INSIDE THE RECORDER: {what}. Recording goes on, and it is tried again by itself"),
+            ),
+            None => self.clear_banner(BANNER_SIDE_FAULT),
+        }
         if let Some(msg) = self.restarted() {
             self.push_banner("WARNING", BANNER_AUDIO_RESTART, &msg);
         }
@@ -1010,12 +1041,8 @@ impl DesktopEngine {
         }
         self.warn_about_slow_drives();
         self.warn_about_saving();
-        match self.always_record.fault() {
-            Some(e) => self.push_banner(
-                "CRITICAL",
-                BANNER_ALWAYS_RECORD,
-                &format!("ALWAYS-RECORD IS NOT RECORDING: {e}"),
-            ),
+        match self.always_record.alert() {
+            Some(e) => self.push_banner("CRITICAL", BANNER_ALWAYS_RECORD, &e),
             None => self.clear_banner(BANNER_ALWAYS_RECORD),
         }
     }
@@ -1097,6 +1124,23 @@ mod show_folder_tests;
 mod tests {
     use super::*;
     use crate::report_bridge::{export_roll_report, run_cart_preflight};
+
+    #[test]
+    fn a_fault_beside_the_take_is_on_the_screen_while_it_lasts() {
+        let mut e = DesktopEngine::new();
+        e.audio.live_active = true;
+        let told = |e: &mut DesktopEngine| {
+            e.update_health_banners(None, 0);
+            let of = |b: &&BannerDto| b.code == BANNER_SIDE_FAULT;
+            e.state.banners.iter().find(of).map(|b| b.message.clone())
+        };
+        assert_eq!(told(&mut e), None);
+        let what = Some("the headphones".to_owned());
+        e.audio.health.tell_side_fault(what);
+        assert!(told(&mut e).is_some_and(|m| m.contains("the headphones")));
+        e.audio.health.tell_side_fault(None);
+        assert_eq!(told(&mut e), None);
+    }
 
     fn temp_engine(tag: &str) -> (DesktopEngine, std::path::PathBuf) {
         let mut eng = DesktopEngine::new();

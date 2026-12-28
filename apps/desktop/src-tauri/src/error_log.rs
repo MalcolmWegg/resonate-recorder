@@ -16,7 +16,7 @@ use std::io::Write;
 use std::panic::PanicHookInfo;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::mpsc::{sync_channel, Receiver, SyncSender};
+use std::sync::mpsc::{sync_channel, Receiver, RecvTimeoutError, SyncSender};
 use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -34,7 +34,12 @@ const MOST_WAITING: usize = 200;
 const LONGEST_TEXT: usize = 400;
 const LONGEST_TRACE: usize = 16_000;
 /// How long a panic may wait for the disk.
-const LAST_WORDS: Duration = Duration::from_millis(400);
+const LAST_WORDS: Duration = Duration::from_millis(if cfg!(test) { 20_000 } else { 400 });
+/// Looking up the names in a trace can take a second. It begins when nothing else has come for
+/// this long, so that it never stands in front of the line that says why the program ended.
+const TRACES_AFTER: Duration = Duration::from_secs(1);
+/// Traces that wait for that. Of more, the oldest go.
+const MOST_TRACES: usize = 16;
 const WRITER: &str = "error-log";
 
 static LOG: OnceLock<Log> = OnceLock::new();
@@ -207,6 +212,7 @@ impl Log {
             strict,
             lost,
             begun: false,
+            traces: Vec::new(),
         };
         std::thread::Builder::new()
             .name(WRITER.to_owned())
@@ -246,19 +252,31 @@ struct Writer {
     strict: fn() -> bool,
     lost: &'static AtomicU32,
     begun: bool,
+    traces: Vec<(OffsetDateTime, Backtrace)>,
 }
 
 impl Writer {
     fn run(&mut self, waiting: &Receiver<Line>) {
-        while let Ok(line) = waiting.recv() {
+        loop {
+            let next = match self.traces.is_empty() {
+                true => waiting.recv().map_err(|_| RecvTimeoutError::Disconnected),
+                false => waiting.recv_timeout(TRACES_AFTER),
+            };
             // A fault in here must not end the log. It cannot write about itself.
-            let _ = stay_alive::handled(|| self.take(line));
+            let _ = match next {
+                Ok(line) => stay_alive::handled(|| self.take(line)),
+                Err(RecvTimeoutError::Timeout) => stay_alive::handled(|| self.put_a_trace()),
+                Err(RecvTimeoutError::Disconnected) => return,
+            };
         }
     }
 
     fn take(&mut self, line: Line) {
         on_the_console(&line);
         if let Line::Written(done) = line {
+            while !self.traces.is_empty() {
+                self.put_a_trace();
+            }
             let _ = done.send(());
             return;
         }
@@ -289,15 +307,25 @@ impl Writer {
                 let said = f.said.filter(|_| !quiet).map(|s| without_names(&s));
                 let said = said.map_or(String::new(), |s| format!(": {s}"));
                 let head = format!("PANIC in thread {} at {}{said}", f.thread, f.place);
-                // First what matters. The names in the trace can take a while.
                 self.put(f.at, &head);
-                let trace = format!("{:#}", f.trace);
-                self.put(
-                    f.at,
-                    &format!("trace:\n{}", start_of(&trace, LONGEST_TRACE)),
-                );
+                if self.traces.len() >= MOST_TRACES {
+                    drop(self.traces.remove(0));
+                }
+                self.traces.push((f.at, f.trace));
             }
             Line::Written(_) => {}
+        }
+    }
+
+    /// The newest one: if the program is ending, that is the one that says why.
+    fn put_a_trace(&mut self) {
+        if let Some((at, trace)) = self.traces.pop() {
+            let trace = format!("{trace:#}");
+            let text = format!(
+                "trace of the fault at this time:\n{}",
+                start_of(&trace, LONGEST_TRACE)
+            );
+            self.put(at, &text);
         }
     }
 

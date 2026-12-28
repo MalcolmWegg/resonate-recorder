@@ -67,6 +67,7 @@ impl MonoBwfWriter {
             mono_cfg.force_rf64 = config.force_rf64;
             mono_cfg.junk_size_bytes = config.junk_size_bytes;
             mono_cfg.flush_interval_secs = config.flush_interval_secs;
+            mono_cfg.never_overwrite = config.never_overwrite;
             mono_cfg.rf64_threshold_bytes = config.rf64_threshold_bytes;
             mono_cfg.populate_sound_devices_description = config.populate_sound_devices_description;
 

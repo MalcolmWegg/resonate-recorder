@@ -45,6 +45,13 @@ pub enum BwfError {
     SizeOverflow(&'static str),
 }
 
+impl BwfError {
+    /// There is already a file of that name ([`crate::WriterConfig::never_overwrite`]).
+    pub fn is_name_taken(&self) -> bool {
+        matches!(self, Self::Io(e) if e.kind() == io::ErrorKind::AlreadyExists)
+    }
+}
+
 impl fmt::Display for BwfError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
