@@ -26,11 +26,16 @@ pub struct MeterProcessor {
     pub(crate) post_fader: bool,
     buses: [f32; OUTPUT_BUS_COUNT],
     inputs: Vec<f32>,
+    /// The same, but not only down to where a meter ends: is there nothing at all?
+    exact: Vec<f32>,
     rta: RtaAnalyzer,
 }
 
 /// Lowest level shown for an output bus.
 const BUS_FLOOR_DB: f32 = -96.0;
+
+/// Quieter than the last bit of 24.
+const SILENCE_DB: f32 = -150.0;
 
 /// FFT window for the live RTA (~85 ms at 48 kHz, ~11.7 Hz bin spacing).
 const RTA_FFT_SIZE: usize = 4096;
@@ -130,9 +135,9 @@ pub(crate) fn rta_source_mask(tracks: &[TrackDto]) -> u64 {
 }
 
 impl MeterProcessor {
-    /// The peaks of all inputs of the interface in dBFS, input 1 first.
+    /// The peaks of all inputs of the interface in dBFS, input 1 first, down to silence.
     pub fn input_peaks(&self) -> &[f32] {
-        &self.inputs
+        &self.exact
     }
 
     pub fn new(track_count: usize) -> Self {
@@ -150,6 +155,7 @@ impl MeterProcessor {
             post_fader: false,
             buses: [BUS_FLOOR_DB; OUTPUT_BUS_COUNT],
             inputs: Vec::new(),
+            exact: Vec::new(),
             rta: RtaAnalyzer::new(),
         }
     }
@@ -283,6 +289,10 @@ impl MeterProcessor {
             .resize(audio.active_channels.min(hw_peaks.len()), -60.0);
         for (shown, peak) in self.inputs.iter_mut().zip(hw_peaks) {
             *shown = (*shown - fall_db).max(linear_to_dbfs(peak)).max(-60.0);
+        }
+        self.exact.resize(self.inputs.len(), SILENCE_DB);
+        for (exact, peak) in self.exact.iter_mut().zip(hw_peaks) {
+            *exact = (*exact - fall_db).max(linear_to_dbfs(peak)).max(SILENCE_DB);
         }
 
         // Real RTA: FFT of the live PFL/mix feed captured by the audio tap. No live input = floor.

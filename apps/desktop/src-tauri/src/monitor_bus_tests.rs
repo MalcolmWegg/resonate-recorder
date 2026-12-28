@@ -320,6 +320,22 @@ fn meter(c: &mut Cart, input: f32) -> (f32, bool) {
 }
 
 #[test]
+fn a_silent_input_is_known_to_be_silent() {
+    let mut c = Cart::new();
+    meter(&mut c, 0.1);
+    assert!((c.e.meters.input_peaks()[0] + 20.0).abs() < 0.1);
+    c.e.meters.set_ballistics(120.0, 0.0);
+    let mut shown = 0.0;
+    for _ in 0..12 {
+        std::thread::sleep(std::time::Duration::from_millis(110));
+        c.e.audio.tap.push_interleaved_f32(&[0.0; 4], 2);
+        shown = c.e.tick_meters().input_peaks_dbfs[0];
+    }
+    assert_eq!(shown, -60.0, "where the meter ends");
+    assert!(c.e.meters.input_peaks()[0] < -100.0);
+}
+
+#[test]
 fn post_fader_meters_show_the_mix_level_and_still_warn_of_a_clipped_recording() {
     // Outputs off: worked out from the strip.
     let mut c = Cart::new();

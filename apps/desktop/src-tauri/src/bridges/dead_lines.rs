@@ -9,7 +9,7 @@ pub const BANNER_DEAD_LINE: &str = "DEAD_LINE";
 const LOOK: Duration = Duration::from_millis(250);
 /// Louder than this is sound, whatever the console calls 0 dB.
 const SOUND: f32 = -40.0;
-/// The noise of any open analogue input is louder than this.
+/// Quieter than this is nothing, or only the noise of an input without a signal.
 const NOTHING: f32 = -80.0;
 /// So long nothing came in, and the console was loud at so many looks (2 s, with pauses).
 const QUIET: Duration = Duration::from_secs(3);
