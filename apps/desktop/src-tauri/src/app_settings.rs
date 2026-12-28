@@ -41,8 +41,12 @@ pub struct AppSettings {
     pub always_record: Option<crate::always_record_bridge::AlwaysRecordConfigDto>,
     /// Timecode mode, user bits and the running clock.
     pub tc: TcSettings,
-    /// Recorder and windows as two programs (`two_programs`), from the next start on.
+    /// Recorder and windows as two programs, as versions up to 0.2.0-dev.23 kept it. They wrote
+    /// "off" also when nobody had chosen, so only "on" says something.
     pub separate_recorder: bool,
+    /// The same as chosen by the operator, from the next start on. `None` = never chosen
+    /// (`two_programs::chosen`).
+    pub recorder_apart: Option<bool>,
     /// The cart is kept on the recording drive instead of here (`show_settings`).
     pub strict_nda: bool,
     /// OSC, MIDI controller, footswitches (`bridges`). All off until turned on.
@@ -214,6 +218,7 @@ mod tests {
                 ..TcSettings::default()
             },
             separate_recorder: true,
+            recorder_apart: Some(true),
             strict_nda: true,
             bridges: crate::bridges::BridgeSettings::default(),
             play_to: crate::play_out::PlayTo {

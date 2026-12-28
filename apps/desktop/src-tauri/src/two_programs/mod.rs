@@ -3,11 +3,11 @@
 //! program and talks to it through two pipes. If the windows crash or hang, the take does not
 //! notice, and new windows come. If the recorder crashes, the windows start it again.
 //!
-//! Off unless it is turned on (`AppSettings::separate_recorder`, or `RR_TWO_PROGRAMS=1`).
+//! On unless it is turned off (`AppSettings::recorder_apart`, or `RR_TWO_PROGRAMS=0`).
 
 use serde::Serialize;
 
-use crate::app_settings;
+use crate::app_settings::{self, AppSettings};
 use crate::roll_again::Crash;
 
 mod outbox;
@@ -58,12 +58,25 @@ fn tell_crash(crash: Crash) -> Vec<String> {
     ]
 }
 
+/// For everybody who has never touched the switch.
+const USUAL: bool = true;
+
+fn chosen(s: &AppSettings) -> bool {
+    s.recorder_apart.unwrap_or(USUAL || s.separate_recorder)
+}
+
+fn choose(s: &mut AppSettings, apart: bool) {
+    s.recorder_apart = Some(apart);
+    // For an older version, should somebody go back to it.
+    s.separate_recorder = apart;
+}
+
 /// From this start on, that is: the switch works from the next one on.
 pub fn wanted() -> bool {
     match std::env::var("RR_TWO_PROGRAMS").as_deref() {
         Ok("1") => true,
         Ok("0") => false,
-        _ => app_settings::load().separate_recorder,
+        _ => chosen(&app_settings::load()),
     }
 }
 
@@ -80,13 +93,13 @@ pub struct TwoPrograms {
 pub fn get_two_programs() -> TwoPrograms {
     TwoPrograms {
         running: recorder::is_running(),
-        wanted: app_settings::load().separate_recorder,
+        wanted: chosen(&app_settings::load()),
     }
 }
 
 #[tauri::command(async)]
 pub fn set_two_programs(enabled: bool) -> Result<TwoPrograms, String> {
-    app_settings::update(|s| s.separate_recorder = enabled)?;
+    app_settings::update(|s| choose(s, enabled))?;
     Ok(get_two_programs())
 }
 
@@ -94,6 +107,22 @@ pub fn set_two_programs(enabled: bool) -> Result<TwoPrograms, String> {
 mod tests {
     use super::*;
     use crate::roll_again::Rolls;
+
+    #[test]
+    fn who_never_chose_gets_the_usual_way_and_who_did_keeps_it() {
+        let read = |json: &str| serde_json::from_str::<AppSettings>(json).unwrap_or_default();
+        assert_eq!(chosen(&AppSettings::default()), USUAL, "a first start");
+        // Older versions wrote this without being asked.
+        assert_eq!(chosen(&read(r#"{"separateRecorder":false}"#)), USUAL);
+        assert!(chosen(&read(r#"{"separateRecorder":true}"#)));
+        for apart in [false, true, false] {
+            let mut s = AppSettings::default();
+            choose(&mut s, apart);
+            let json = serde_json::to_string(&s).unwrap_or_default();
+            assert_eq!(chosen(&read(&json)), apart, "{json}");
+            assert!(json.contains(&format!("\"separateRecorder\":{apart}")));
+        }
+    }
 
     #[test]
     fn the_next_recorder_learns_how_the_last_one_ended() {
