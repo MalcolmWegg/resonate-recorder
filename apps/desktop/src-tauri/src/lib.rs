@@ -137,12 +137,21 @@ pub fn run() {
         return two_programs::recorder::run(core, only_copy);
     }
     window_data::place_window_data(&paths);
-    run_as_one(core, only_copy);
+    start_as_one(core, only_copy);
 }
 
-/// Recorder and windows in one program.
-fn run_as_one(core: app_core::Core, only_copy: single_instance::OnlyCopy) {
+fn start_as_one(core: app_core::Core, only_copy: single_instance::OnlyCopy) {
     let core = Arc::new(core);
+    let begins = Arc::clone(&core);
+    run_as_one(core, move |app| {
+        screen::install(screen::Here(app.clone()));
+        begins.begin(only_copy);
+    });
+}
+
+/// Recorder and windows in one program. `ready` is called once the windows are there. Comes back
+/// only if they cannot be opened.
+fn run_as_one(core: Arc<app_core::Core>, ready: impl FnOnce(&tauri::AppHandle) + Send + 'static) {
     let (at_close, at_end) = (Arc::clone(&core), Arc::clone(&core));
     let others = app_core::commands();
     let back = Arc::clone(&core.engine);
@@ -151,8 +160,7 @@ fn run_as_one(core: app_core::Core, only_copy: single_instance::OnlyCopy) {
             web_guard::say_so(&back);
         }))
         .setup(move |app| {
-            screen::install(screen::Here(app.handle().clone()));
-            core.begin(only_copy);
+            ready(app.handle());
             Ok(())
         })
         .on_window_event(move |window, event| {

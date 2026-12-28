@@ -1,10 +1,11 @@
 //! The recorder's side: it does what the page asks for, without having a window itself, and
-//! sees to it that there always is one.
+//! sees to it that there always is one. If the windows cannot be opened as a program of their
+//! own, it opens them itself: sound, files, settings and the lock stay as they are.
 
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 use tauri::http::{HeaderMap, HeaderName, HeaderValue};
@@ -18,17 +19,23 @@ use super::wire::{self, Frame, Head};
 use super::{AGAIN_ENV, WINDOW_FLAG};
 use crate::app_core::{self, Core};
 use crate::roll_again::Rolls;
-use crate::screen::{self, Screen};
+use crate::screen::{self, Here, Screen};
 use crate::single_instance::OnlyCopy;
 use crate::web_guard::{self, Pace};
+use crate::{cart_setup, persistence_bridge, window_data};
 
 /// Where the page is, for the check that a command comes from the app's own page.
 #[cfg(windows)]
 const PAGE: &str = "http://tauri.localhost";
 #[cfg(not(windows))]
 const PAGE: &str = "tauri://localhost";
-/// So many windows in a row that never opened: there is no screen to show one on.
+pub const BANNER_ONE_PROGRAM: &str = "ONE_PROGRAM";
+/// So many windows in a row that did not open or were gone at once: it does not work this way.
 const GIVE_UP: u32 = 5;
+/// One that hung for all of `OPENING` counts for so many. Nobody waits that long five times.
+const HUNG: u32 = 3;
+/// A window that was there for so long was a good one.
+const GOOD: Duration = Duration::from_secs(10);
 /// A slow computer may need so long to open a window (a system service that does not answer
 /// alone costs 25 s).
 const OPENING: Duration = Duration::from_secs(90);
@@ -47,6 +54,8 @@ struct Link {
     now: Mutex<Option<Arc<Outbox>>>,
     owner: AtomicIsize,
     rolls: Mutex<Rolls>,
+    /// The windows of this program, once it had to open them itself.
+    here: OnceLock<Here>,
 }
 
 impl Link {
@@ -71,6 +80,9 @@ struct There(Arc<Link>);
 
 impl Screen for There {
     fn tell(&self, event: &str, json: String) {
+        if let Some(here) = self.0.here.get() {
+            return here.tell(event, json);
+        }
         self.0.push(Frame {
             head: Head::Event { name: event.into() },
             body: json.into_bytes(),
@@ -78,10 +90,16 @@ impl Screen for There {
     }
 
     fn front(&self) {
+        if let Some(here) = self.0.here.get() {
+            return here.front();
+        }
         self.0.push(Head::Front);
     }
 
     fn close(&self) -> Result<(), String> {
+        if let Some(here) = self.0.here.get() {
+            return here.close();
+        }
         match self.0.push(Head::Close) {
             true => Ok(()),
             false => Err("close the app now".to_owned()),
@@ -96,6 +114,9 @@ impl Screen for There {
     }
 
     fn owner(&self) -> isize {
+        if let Some(here) = self.0.here.get() {
+            return here.owner();
+        }
         self.0.owner.load(Ordering::Acquire)
     }
 }
@@ -169,6 +190,19 @@ struct Call {
     body: Vec<u8>,
 }
 
+impl Call {
+    /// Without anything to go with it, and nobody waits for the answer.
+    fn plain(cmd: &str) -> Self {
+        Self {
+            id: 0,
+            cmd: cmd.into(),
+            headers: Vec::new(),
+            raw: false,
+            body: b"{}".to_vec(),
+        }
+    }
+}
+
 fn header_map(all: Vec<(String, String)>) -> HeaderMap {
     all.into_iter()
         .filter_map(|(k, v)| {
@@ -191,15 +225,42 @@ fn answer(id: u64, response: InvokeResponse) -> Frame {
 }
 
 /// How it went with one set of windows.
+#[derive(Default)]
 struct Shown {
-    /// They were there.
-    opened: bool,
+    /// They were there since.
+    opened: Option<Instant>,
     /// The user has closed the app.
     done: bool,
 }
 
+/// Why no more windows are opened.
+#[derive(Debug, PartialEq, Eq)]
+enum End {
+    /// The user has closed the app.
+    Closed,
+    /// It does not work, and nothing is being recorded.
+    NoWindow,
+}
+
+/// Windows in a row that were no good.
+#[derive(Default)]
+struct Failed(u32);
+
+impl Failed {
+    /// `true`: it is no use going on like this.
+    fn count(&mut self, shown: &Shown, started: Instant, now: Instant) -> bool {
+        let took = |since| now.saturating_duration_since(since);
+        self.0 = match shown.opened {
+            Some(t) if took(t) >= GOOD => 0,
+            None if took(started) >= OPENING => self.0 + HUNG,
+            _ => self.0 + 1,
+        };
+        self.0 >= GIVE_UP
+    }
+}
+
 struct Recorder {
-    core: Core,
+    core: Arc<Core>,
     engine: Engine,
     link: Arc<Link>,
 }
@@ -210,7 +271,7 @@ pub fn run(core: Core, only_copy: OnlyCopy) {
         Ok(e) => e,
         Err(e) => {
             eprintln!("resonate-desktop: not as two programs: {e}");
-            return crate::run_as_one(core, only_copy);
+            return crate::start_as_one(core, only_copy);
         }
     };
     RUNNING.store(true, Ordering::Release);
@@ -220,52 +281,113 @@ pub fn run(core: Core, only_copy: OnlyCopy) {
         g.back_after_crash(crash);
     }
     core.begin(only_copy);
-    Recorder { core, engine, link }.keep_windows_open();
+    let core = Arc::new(core);
+    let recorder = Recorder { core, engine, link };
+    if recorder.keep_windows_open(window_program, std::thread::sleep) == End::NoWindow {
+        // Ends the program when the user closes it.
+        recorder.open_them_here();
+        eprintln!("resonate-desktop: as one program there is no window either");
+        // Perhaps somebody rolls from the phone page meanwhile, so it does not just end.
+        recorder.keep_windows_open(window_program, std::thread::sleep);
+        eprintln!("resonate-desktop: no window can be opened");
+    }
+    recorder.core.finish();
 }
 
 impl Recorder {
-    fn keep_windows_open(&self) {
+    /// Until the user closes the app, or it is no use. As long as something is recorded or
+    /// written it always goes on trying, at the pace of `web_guard`.
+    fn keep_windows_open(
+        &self,
+        program: impl Fn() -> std::io::Result<Command>,
+        sleep: impl Fn(Duration),
+    ) -> End {
         let mut pace = Pace::default();
-        let mut failed = 0;
+        let mut failed = Failed::default();
         let mut again = false;
         loop {
-            let shown = self.show(again).unwrap_or_else(|e| {
+            let started = Instant::now();
+            let shown = program().and_then(|p| self.show(p, again));
+            let shown = shown.unwrap_or_else(|e| {
                 eprintln!("resonate-desktop: the window did not start: {e}");
-                Shown {
-                    opened: false,
-                    done: false,
-                }
+                Shown::default()
             });
             self.link.set(None);
             if shown.done {
-                break;
+                return End::Closed;
             }
-            failed = if shown.opened { 0 } else { failed + 1 };
-            again |= shown.opened;
-            if failed >= GIVE_UP && !self.is_recording() {
-                eprintln!("resonate-desktop: no window can be opened");
-                break;
+            again |= shown.opened.is_some();
+            if failed.count(&shown, started, Instant::now()) && !self.is_busy() {
+                return End::NoWindow;
             }
-            std::thread::sleep(pace.wait(Instant::now()));
+            sleep(pace.wait(Instant::now()));
         }
-        self.core.finish();
     }
 
-    fn is_recording(&self) -> bool {
-        self.core.engine.lock().is_ok_and(|g| g.is_recording())
+    /// A take rolls or is about to, or a drive still writes one.
+    fn is_busy(&self) -> bool {
+        let g = self.lock();
+        g.who_rolls() != Rolls::No || g.recorder.must_stay_open()
+    }
+
+    /// The windows as part of this program, for this run. The interface stays open, and the
+    /// setting is not touched: the next start tries it apart again. Comes back only if this does
+    /// not work either.
+    fn open_them_here(&self) {
+        eprintln!(
+            "resonate-desktop: no window opens as a program of its own, so it is one program"
+        );
+        // What listened for the windows before.
+        let nobody = Arc::new(Outbox::default());
+        nobody.close();
+        self.engine.call(&nobody, Call::plain("stop_live_follow"));
+        // Everything is on the disk, should this go wrong badly.
+        let engine = Arc::clone(&self.core.engine);
+        persistence_bridge::save_later(move || cart_setup::save_now(&engine));
+        persistence_bridge::finish_saving(Duration::from_secs(10));
+        window_data::place_window_data(&rr_storage::resolve_current_exe_paths(None, false));
+        RUNNING.store(false, Ordering::Release);
+        self.say_one_program();
+        let link = Arc::clone(&self.link);
+        let core = Arc::clone(&self.core);
+        let done = catch_unwind(AssertUnwindSafe(|| {
+            crate::run_as_one(core, move |app| {
+                let _ = link.here.set(Here(app.clone()));
+            });
+        }));
+        if done.is_err() {
+            eprintln!("resonate-desktop: opening the window failed badly");
+        }
+        RUNNING.store(true, Ordering::Release);
+        // It is not one program after all.
+        let mut g = self.lock();
+        g.clear_banner(BANNER_ONE_PROGRAM);
+        g.bump_state_rev();
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, crate::engine_bridge::DesktopEngine> {
+        let g = self.core.engine.lock();
+        g.unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn say_one_program(&self) {
+        let mut g = self.lock();
+        g.push_banner(
+            "WARNING",
+            BANNER_ONE_PROGRAM,
+            "THE APP RUNS AS ONE PROGRAM until you close it, because its window did not open as a program of its own. Recording works as usual. The next start tries it again. The switch is in SETTINGS, SYSTEM & MODELS: RECORDER AND WINDOW APART",
+        );
+        g.bump_state_rev();
     }
 
     /// Open the windows and serve them until they are gone. `again`: they were there before.
-    fn show(&self, again: bool) -> std::io::Result<Shown> {
-        let mut child = start_window()?;
+    fn show(&self, program: Command, again: bool) -> std::io::Result<Shown> {
+        let mut child = start_window(program)?;
         let (Some(to), Some(mut from)) = (child.stdin.take(), child.stdout.take()) else {
             return Err(std::io::ErrorKind::BrokenPipe.into());
         };
         let out = Arc::new(Outbox::default());
-        let mut shown = Shown {
-            opened: false,
-            done: false,
-        };
+        let mut shown = Shown::default();
         let life = Life::default();
         std::thread::scope(|s| {
             s.spawn(|| out.pour(to));
@@ -274,7 +396,7 @@ impl Recorder {
                 match wire::read(&mut from) {
                     Ok(Some(frame)) => {
                         self.take(frame, &out, again, &mut shown);
-                        life.opened.store(shown.opened, Ordering::Release);
+                        life.opened.store(shown.opened.is_some(), Ordering::Release);
                     }
                     Ok(None) => break,
                     Err(e) => {
@@ -296,7 +418,7 @@ impl Recorder {
                 // Nothing is sent before: a window that is still opening does not read.
                 self.link.set(Some(Arc::clone(out)));
                 self.link.owner.store(owner, Ordering::Release);
-                shown.opened = true;
+                shown.opened = Some(Instant::now());
                 if again {
                     web_guard::say_so(&self.core.engine);
                 }
@@ -362,16 +484,19 @@ impl Life {
     }
 }
 
-fn start_window() -> std::io::Result<Child> {
+/// This program once more, as the windows.
+fn window_program() -> std::io::Result<Command> {
     let mut cmd = Command::new(std::env::current_exe()?);
-    cmd.arg(WINDOW_FLAG)
-        .env(
-            AGAIN_ENV,
-            super::after_crash().map_or(0, |c| c.count).to_string(),
-        )
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped());
-    let child = cmd.spawn()?;
+    cmd.arg(WINDOW_FLAG).env(
+        AGAIN_ENV,
+        super::after_crash().map_or(0, |c| c.count).to_string(),
+    );
+    Ok(cmd)
+}
+
+fn start_window(mut program: Command) -> std::io::Result<Child> {
+    program.stdin(Stdio::piped()).stdout(Stdio::piped());
+    let child = program.spawn()?;
     // The user has started the recorder, so the recorder has the right to the front.
     #[cfg(windows)]
     // SAFETY: only a process id.
@@ -396,6 +521,97 @@ mod tests {
         life.gone.store(true, Ordering::Release);
         assert!(!hangs(&life, 10_000), "it may take a moment to leave");
         assert!(hangs(&life, 10_010));
+    }
+
+    fn recorder(name: &str) -> Recorder {
+        let core = Core::new(&std::env::temp_dir().join(name));
+        Recorder {
+            engine: Engine::new(&core).unwrap_or_else(|e| panic!("{e}")),
+            core: Arc::new(core),
+            link: Arc::new(Link::default()),
+        }
+    }
+
+    /// It starts, says something that is no message, and is gone: this test program itself.
+    fn no_window() -> std::io::Result<Command> {
+        let mut cmd = Command::new(std::env::current_exe()?);
+        cmd.arg("--help");
+        Ok(cmd)
+    }
+
+    #[test]
+    fn without_a_window_it_becomes_one_program_soon() {
+        let r = recorder("rr-no-window");
+        for program in [no_window, || Err(std::io::ErrorKind::NotFound.into())] {
+            let waited = Mutex::new(Vec::new());
+            let end = r.keep_windows_open(program, |d| waited.lock().unwrap().push(d));
+            assert_eq!(end, End::NoWindow);
+            let waited = waited.into_inner().unwrap();
+            assert_eq!(waited.len() as u32, GIVE_UP - 1);
+            assert!(waited.iter().sum::<Duration>() < Duration::from_secs(12));
+        }
+        r.say_one_program();
+        let g = r.core.engine.lock().unwrap();
+        let b = g.state.banners.iter();
+        let b = b.filter(|b| b.code == BANNER_ONE_PROGRAM);
+        assert_eq!(b.count(), 1);
+    }
+
+    #[test]
+    fn a_take_that_rolls_is_never_given_up() {
+        let r = recorder("rr-no-window-take");
+        let engine = &r.core.engine;
+        {
+            let mut g = engine.lock().unwrap();
+            g.allow_offline_record = true;
+            let dir = std::env::temp_dir().join(format!("rr-no-window-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            g.set_storage_paths(dir.display().to_string(), None)
+                .unwrap();
+            g.start_record().unwrap();
+        }
+        let tried = Mutex::new(Vec::new());
+        let end = r.keep_windows_open(no_window, |d| {
+            let mut tried = tried.lock().unwrap();
+            tried.push(d);
+            let mut g = engine.lock().unwrap();
+            if tried.len() < 30 {
+                assert!(g.is_recording());
+            } else if g.is_recording() {
+                g.stop_record().unwrap();
+            }
+        });
+        assert_eq!(end, End::NoWindow);
+        let tried = tried.into_inner().unwrap();
+        assert_eq!(
+            tried.len(),
+            30,
+            "it goes on trying until the take has ended"
+        );
+        assert_eq!(tried[29], Duration::from_secs(15), "but does not spin");
+        assert_eq!(engine.lock().unwrap().state.takes.len(), 1);
+    }
+
+    #[test]
+    fn a_good_window_makes_up_for_bad_ones() {
+        let t = Instant::now();
+        let at = |s| t + Duration::from_secs(s);
+        let mut f = Failed::default();
+        let (none, soon) = (Shown::default(), |s| Shown {
+            opened: Some(at(s)),
+            done: false,
+        });
+        for _ in 0..4 {
+            assert!(!f.count(&none, t, at(1)));
+        }
+        assert!(!f.count(&soon(2), t, at(20)), "it was there for 18 s");
+        for _ in 0..4 {
+            assert!(!f.count(&soon(2), t, at(3)), "gone at once");
+        }
+        assert!(f.count(&soon(2), t, at(3)));
+        let mut hangs = Failed::default();
+        assert!(!hangs.count(&none, t, at(90)));
+        assert!(hangs.count(&none, t, at(90)), "not five times 90 s");
     }
 
     #[test]
