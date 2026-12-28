@@ -544,5 +544,7 @@ fn stop_does_not_wait_for_a_drive_that_is_still_trying() {
         (2, 144_000, None)
     );
     assert!(!rec.must_stay_open() && rec.behind().is_none());
+    // The screen asks before the take list does.
+    assert_eq!(rec.still_writing(&[&s.file_path]).len(), 1);
     let _ = std::fs::remove_dir_all(&base);
 }
