@@ -78,6 +78,18 @@ fn a_panic_that_ends_the_program_is_in_the_file() {
 }
 
 #[test]
+fn only_a_fault_that_ends_the_program_waits_for_the_disk() {
+    assert!(ends_the_program("main", Some("a fault")));
+    assert!(ends_the_program(
+        "rr-sound",
+        Some("panic in a function that cannot unwind")
+    ));
+    assert!(!ends_the_program("rr-sound", Some("a fault")));
+    let caught = stay_alive::caught(|| ends_the_program("main", None));
+    assert_eq!(caught, Some(false));
+}
+
+#[test]
 fn a_full_file_is_put_aside_once_and_two_programs_share_it() {
     let dir = folder("two");
     let (a, b) = (start_log(&dir, || false), start_log(&dir, || false));

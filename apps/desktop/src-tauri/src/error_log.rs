@@ -7,7 +7,7 @@
 //! what stays is when and where in the program it failed.
 //!
 //! A thread of its own writes it. Everybody else only leaves the line, so a slow disk holds up
-//! nobody. Only a panic waits a moment, because the program may end right after it.
+//! nobody. Only a panic that ends the program waits a moment for it.
 
 use std::backtrace::Backtrace;
 use std::fmt::Display;
@@ -145,14 +145,21 @@ fn on_panic(info: &PanicHookInfo<'_>) -> bool {
         // Only the addresses. Looking up the names takes long and is left to the writer.
         trace: Backtrace::force_capture(),
     };
+    let ends = ends_the_program(name, fault.said.as_deref());
     if let Some(log) = LOG.get() {
         log.leave(Line::Fault(Box::new(fault)));
-        // The writer cannot wait for itself.
-        if name != WRITER {
+        if ends {
             log.finish(LAST_WORDS);
         }
     }
     true
+}
+
+/// Only then does anybody wait for the disk: the thread that fails may hold the engine or handle
+/// sound. A fault that gets to code which is not Rust comes here a second time, with these words.
+fn ends_the_program(thread: &str, said: Option<&str>) -> bool {
+    let at_the_border = said.is_some_and(|s| s.starts_with("panic in a "));
+    at_the_border || (thread == "main" && !stay_alive::is_caught())
 }
 
 /// A place that fails again and again gets three entries and then one a minute.

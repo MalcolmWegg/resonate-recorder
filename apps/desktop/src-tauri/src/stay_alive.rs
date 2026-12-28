@@ -29,6 +29,7 @@ static UNTOLD: AtomicBool = AtomicBool::new(false);
 
 thread_local! {
     static HANDLED: Cell<bool> = const { Cell::new(false) };
+    static CAUGHT: Cell<bool> = const { Cell::new(false) };
 }
 
 /// The next look at the meters puts the banner up. Takes no lock: it is called while a fault
@@ -68,7 +69,10 @@ pub fn look_after(engine: &Mutex<DesktopEngine>) {
 
 /// `None` = it failed badly. The fault is in the error log and the banner comes.
 pub fn caught<T>(f: impl FnOnce() -> T) -> Option<T> {
-    catch_unwind(AssertUnwindSafe(f)).ok()
+    let before = CAUGHT.replace(true);
+    let done = catch_unwind(AssertUnwindSafe(f)).ok();
+    CAUGHT.set(before);
+    done
 }
 
 /// The same for work that may well fail on what it was given (a damaged PDF), where the caller
@@ -82,6 +86,11 @@ pub fn handled<T>(f: impl FnOnce() -> T) -> Option<T> {
 
 pub fn is_handled() -> bool {
     HANDLED.try_with(Cell::get).unwrap_or(false)
+}
+
+/// A fault here and now does not end the program.
+pub fn is_caught() -> bool {
+    CAUGHT.try_with(Cell::get).unwrap_or(false)
 }
 
 /// Tries something again and again. A fault costs that one round, and a rest before the next.
