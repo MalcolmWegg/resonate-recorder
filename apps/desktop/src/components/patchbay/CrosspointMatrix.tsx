@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { subscribeMeterFrames } from '../../ipc/meterBus';
+import { writeStyle } from '../../ipc/paint';
 import { useOutputMatrixStore } from '../../stores/outputMatrixStore';
 import { useTracksStore } from '../../stores/tracksStore';
 import { useTransportStore } from '../../stores/transportStore';
@@ -48,16 +49,12 @@ export function CrosspointMatrix() {
       if (now - last < 160) return;
       last = now;
       for (const ch of inputCols) {
-        const el = ledRefs.current[ch];
-        if (!el) continue;
         const db = frame.inputPeaksDbfs?.[ch] ?? -96;
-        if (db >= -6) {
-          el.style.backgroundColor = 'var(--color-warn)';
-        } else if (db >= -42) {
-          el.style.backgroundColor = 'var(--color-ok)';
-        } else {
-          el.style.backgroundColor = '#2A2F38';
-        }
+        writeStyle(
+          ledRefs.current[ch] ?? null,
+          'backgroundColor',
+          db >= -6 ? 'var(--color-warn)' : db >= -42 ? 'var(--color-ok)' : '#2A2F38',
+        );
       }
     });
   }, [bankId]);

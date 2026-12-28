@@ -115,9 +115,7 @@ export const useTransportStore = create<TransportStoreState>((set, get) => ({
       banners: [...s.banners.filter((b) => b.code !== banner.code), banner],
     })),
   dismissBanner: (code) =>
-    set((s) => ({
-      banners: s.banners.filter((b) => b.code !== code),
-    })),
+    set((s) => (s.banners.some((b) => b.code === code) ? { banners: s.banners.filter((b) => b.code !== code) } : s)),
   hideBanner: ({ code, message }) =>
     set((s) => ({
       banners: s.banners.filter((b) => b.code !== code),

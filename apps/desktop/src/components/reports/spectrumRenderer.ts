@@ -6,6 +6,20 @@ export const AXIS_TOP = 10;
 export const AXIS_BOTTOM = 22;
 export const FLOOR_DB = -96;
 
+/** Equal texts look the same: the curves to an eighth of a pixel, and all that is around them. */
+export function fftPicture(
+  c: HTMLCanvasElement,
+  dpr: number,
+  smooth: Float32Array,
+  peaks: Float32Array,
+  peakHoldOn: boolean,
+  hoverNormX: number | null,
+): string {
+  const fine = c.height * 8;
+  const ys = (arr: Float32Array) => Array.from(arr, (db) => Math.round(dbToNorm(db, FLOOR_DB) * fine)).join();
+  return `${c.width} ${c.height} ${dpr} ${hoverNormX} ${ys(smooth)} ${peakHoldOn ? ys(peaks) : '-'}`;
+}
+
 export function drawFftPane(
   c: HTMLCanvasElement,
   dpr: number,

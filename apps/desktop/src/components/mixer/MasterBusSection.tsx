@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { broadcastScaleNorm, subscribeMeterFrames } from '../../ipc/meterBus';
+import { percent, writeStyle, writeText } from '../../ipc/paint';
 import { useMonitorStore } from '../../stores/monitorStore';
 import { useOutputMatrixStore } from '../../stores/outputMatrixStore';
 import { ConsoleFader } from './ConsoleFader';
@@ -31,16 +32,16 @@ export function MasterBusSection() {
       const [mixL, mixR, ifb1, ifb2] = [bus(2), bus(3), bus(4), bus(5)];
 
       const paintVert = (el: HTMLDivElement | null, db: number) => {
-        if (!el) return;
-        el.style.height = `${broadcastScaleNorm(db) * 100}%`;
-        el.style.backgroundColor =
-          db >= -2 ? 'var(--color-rec)' : db >= -12 ? 'var(--color-warn)' : 'var(--color-ok)';
+        writeStyle(el, 'height', percent(broadcastScaleNorm(db)));
+        writeStyle(
+          el,
+          'backgroundColor',
+          db >= -2 ? 'var(--color-rec)' : db >= -12 ? 'var(--color-warn)' : 'var(--color-ok)',
+        );
       };
       const paintHoriz = (el: HTMLDivElement | null, db: number) => {
-        if (!el) return;
-        el.style.width = `${broadcastScaleNorm(db) * 100}%`;
-        el.style.backgroundColor =
-          db >= -2 ? 'var(--color-rec)' : db >= -12 ? 'var(--color-warn)' : '#38BDF8';
+        writeStyle(el, 'width', percent(broadcastScaleNorm(db)));
+        writeStyle(el, 'backgroundColor', db >= -2 ? 'var(--color-rec)' : db >= -12 ? 'var(--color-warn)' : '#38BDF8');
       };
 
       paintVert(mixLRef.current, mixL);
@@ -49,10 +50,10 @@ export function MasterBusSection() {
       paintHoriz(ifb2Ref.current, ifb2);
 
       const fmt = (db: number) => (db <= -72 ? '-∞' : `${db.toFixed(0)}`);
-      if (mixLDbRef.current) mixLDbRef.current.textContent = fmt(mixL);
-      if (mixRDbRef.current) mixRDbRef.current.textContent = fmt(mixR);
-      if (ifb1DbRef.current) ifb1DbRef.current.textContent = `${fmt(ifb1)} dB`;
-      if (ifb2DbRef.current) ifb2DbRef.current.textContent = `${fmt(ifb2)} dB`;
+      writeText(mixLDbRef.current, fmt(mixL));
+      writeText(mixRDbRef.current, fmt(mixR));
+      writeText(ifb1DbRef.current, `${fmt(ifb1)} dB`);
+      writeText(ifb2DbRef.current, `${fmt(ifb2)} dB`);
     });
   }, []);
 

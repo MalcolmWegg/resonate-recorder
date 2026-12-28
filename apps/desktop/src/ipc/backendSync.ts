@@ -213,14 +213,6 @@ export function handleMeterFrame(frame: MeterFrame): void {
     useTcStore.setState({ status: frame.tcStatus, userBits: frame.userBits ?? '' });
   }
   if (frame.banners) applyBackendBanners(frame.banners);
-  const d = useDiagnosticsStore.getState();
-  if (d.dpcPeakUs !== frame.dpcPeakUs || d.dpcSeverity !== frame.dpcSeverity) {
-    useDiagnosticsStore.setState({
-      dpcPeakUs: frame.dpcPeakUs,
-      dpcP99Us: frame.dpcP99Us,
-      dpcSeverity: frame.dpcSeverity,
-    });
-  }
   if (frame.stateRev !== undefined && frame.stateRev !== lastStateRev) {
     lastStateRev = frame.stateRev;
     void enqueue(refreshFromBackend);

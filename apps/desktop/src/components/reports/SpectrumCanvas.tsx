@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import { getLatestMeterFrame } from '../../ipc/meterBus';
+import { onEveryFrame, writeText } from '../../ipc/paint';
 import { binIndexToHz, formatHz, hzToNote, normXToHz } from './spectrumPalette';
 import {
   AXIS_LEFT,
   AXIS_RIGHT,
   drawFftPane,
+  fftPicture,
   FLOOR_DB,
 } from './spectrumRenderer';
 import { loadSpan, saveSpan, WATERFALL_SPANS, WaterfallHistory } from './waterfallHistory';
@@ -63,14 +65,25 @@ export function SpectrumCanvas() {
     if (typeof ResizeObserver === 'undefined') return;
     const ro = new ResizeObserver(syncSizes);
     for (const el of [fftRef.current, wfRef.current]) if (el) ro.observe(el);
-    return () => ro.disconnect();
+    const forget = () => {
+      viewRef.current = null;
+    };
+    const waterfall = wfRef.current;
+    waterfall?.addEventListener('contextrestored', forget);
+    return () => {
+      ro.disconnect();
+      waterfall?.removeEventListener('contextrestored', forget);
+    };
   }, [mode]);
 
   useEffect(() => {
-    let rafId = 0;
     let lastPeakLabelMs = 0;
+    /** What the curves look like now. */
+    let shown = '';
 
-    const render = () => {
+    return onEveryFrame((now, again) => {
+      // All of the waterfall again takes a while: only when it was away.
+      if (again === 'lost') viewRef.current = null;
       const dpr = Math.min(2, window.devicePixelRatio || 1);
       const rawBins = getLatestMeterFrame().spectrumBins;
       const n = rawBins.length;
@@ -83,7 +96,6 @@ export function SpectrumCanvas() {
       const smooth = smoothBinsRef.current;
       const peaks = peakBinsRef.current;
 
-      const now = performance.now();
       if (!pausedRef.current) {
         let domIdx = 0;
         let domDb = FLOOR_DB;
@@ -103,13 +115,19 @@ export function SpectrumCanvas() {
         if (peakBadgeRef.current && now - lastPeakLabelMs > 180) {
           lastPeakLabelMs = now;
           const hz = binIndexToHz(domIdx, n);
-          peakBadgeRef.current.textContent =
-            domDb > -88 ? `PEAK ${formatHz(hz)} (${hzToNote(hz)}) ${domDb.toFixed(1)} dB` : 'PEAK —';
+          writeText(
+            peakBadgeRef.current,
+            domDb > -88 ? `PEAK ${formatHz(hz)} (${hzToNote(hz)}) ${domDb.toFixed(1)} dB` : 'PEAK —',
+          );
         }
       }
 
       if (fftRef.current && (mode === 'both' || mode === 'fft')) {
-        drawFftPane(fftRef.current, dpr, smooth, peaks, peakHoldRef.current, hoverNormXRef.current);
+        const picture = fftPicture(fftRef.current, dpr, smooth, peaks, peakHoldRef.current, hoverNormXRef.current);
+        if (again || picture !== shown) {
+          drawFftPane(fftRef.current, dpr, smooth, peaks, peakHoldRef.current, hoverNormXRef.current);
+          shown = picture;
+        }
       }
       if (wfRef.current && (mode === 'both' || mode === 'waterfall')) {
         // Paused: the picture stands still, but another time setting can still be drawn.
@@ -122,12 +140,7 @@ export function SpectrumCanvas() {
           viewRef.current,
         );
       }
-
-      rafId = window.requestAnimationFrame(render);
-    };
-
-    rafId = window.requestAnimationFrame(render);
-    return () => window.cancelAnimationFrame(rafId);
+    });
   }, [mode]);
 
   const handleMouseMove = (e: React.MouseEvent<HTMLCanvasElement>) => {

@@ -3,7 +3,6 @@ import { isDemo } from '../ipc/demoMode';
 import { createInitialSnapshot, generateLocalPreflight } from '../ipc/virtualSim';
 import { forgetSamplePad, stopAllSamplePads } from '../ipc/playbackAudioEngine';
 import { cueHasAudio, forgetCue, playCue, stopCue } from '../ipc/showPlayer';
-import type { DpcSeverity } from '../ipc/meterTypes';
 import type { DriveInfo, PowerInfo, PreflightReport, SamplePadItem, ShowCueItem } from '../ipc/types';
 
 /** After a restart the songs are loaded one after the other. */
@@ -12,9 +11,6 @@ export type SongState = 'loading' | 'missing';
 interface DiagnosticsStoreState {
   drives: DriveInfo[];
   power: PowerInfo | null;
-  dpcPeakUs: number;
-  dpcP99Us: number;
-  dpcSeverity: DpcSeverity;
   preflight: PreflightReport;
   showCues: ShowCueItem[];
   activeCueId: string;
@@ -100,12 +96,9 @@ function restartPlayer(get: Get, posSec: number): boolean {
 }
 
 export const useDiagnosticsStore = create<DiagnosticsStoreState>((set, get) => ({
-  // Desktop app: drives & DPC come from the backend only (no demo values).
+  // Desktop app: drives come from the backend only (no demo values).
   drives: !isDemo() ? [] : initial.drives,
   power: null,
-  dpcPeakUs: !isDemo() ? 0 : initial.dpcPeakUs,
-  dpcP99Us: !isDemo() ? 0 : initial.dpcP99Us,
-  dpcSeverity: !isDemo() ? 'NONE' : initial.dpcSeverity,
   preflight: !isDemo() ? NOT_RUN_PREFLIGHT : generateLocalPreflight(),
   showCues: [],
   activeCueId: '',

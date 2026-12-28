@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { getLatestMeterFrame, subscribeMeterFrames } from '../../ipc/meterBus';
+import { writeText } from '../../ipc/paint';
 import type { MeterFrame } from '../../ipc/meterTypes';
 import { useLayoutStore } from '../../stores/layoutStore';
 import { AUTO_ROLL_BADGE } from '../timecode/autoRollText';
@@ -29,11 +30,8 @@ export function TimecodeDisplay() {
 
   useEffect(() => {
     const apply = (frame: MeterFrame) => {
-      if (tcRef.current) tcRef.current.textContent = frame.timecode;
-      if (elapsedRef.current) {
-        const rate = frame.recSampleRate || sampleRate;
-        elapsedRef.current.textContent = formatElapsed(frame.framesRecorded, rate);
-      }
+      writeText(tcRef.current, frame.timecode);
+      writeText(elapsedRef.current, formatElapsed(frame.framesRecorded, frame.recSampleRate || sampleRate));
     };
     apply(getLatestMeterFrame());
     return subscribeMeterFrames(apply);

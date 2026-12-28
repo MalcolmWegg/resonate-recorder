@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { getLatestMeterFrame, subscribeMeterFrames } from '../../ipc/meterBus';
+import { writeText } from '../../ipc/paint';
 import type { TcMode } from '../../ipc/types';
 import { useTcStore } from '../../stores/tcStore';
 import { useTransportStore } from '../../stores/transportStore';
@@ -31,9 +32,7 @@ const MODES: { id: TcMode; label: string; help: string }[] = [
 function LiveReadout() {
   const ref = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
-    const apply = (tc: string) => {
-      if (ref.current) ref.current.textContent = tc;
-    };
+    const apply = (tc: string) => writeText(ref.current, tc);
     apply(getLatestMeterFrame().timecode);
     return subscribeMeterFrames((f) => apply(f.timecode));
   }, []);
