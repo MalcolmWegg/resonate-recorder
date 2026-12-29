@@ -165,6 +165,8 @@ fn a_growing_file_gives_the_same_as_the_finished_one() {
         };
         assert!(reader.catch_up(&mut || true).expect("read"));
         live = Some(reader);
+        // The start of the take is known only when the file is there already.
+        w.set_start(48_000 * 3600 * 2, 0).expect("start");
     }
     w.finalize().expect("finalize");
     let live = live.expect("live").report("x");
@@ -173,7 +175,8 @@ fn a_growing_file_gives_the_same_as_the_finished_one() {
         .expect("sound");
     after.catch_up(&mut || true).expect("read");
     assert_eq!(live, after.report("x"));
-    assert_eq!(live.found.len(), 2, "{live:?}");
+    let tcs: Vec<_> = live.found.iter().map(|f| f.tc.as_str()).collect();
+    assert_eq!(tcs, ["02:00:03:00", "02:00:07:00"], "{live:?}");
 }
 
 #[test]

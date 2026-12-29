@@ -92,6 +92,59 @@ fn hum_is_found_under_a_voice_and_the_voice_alone_is_no_hum() {
     }
 }
 
+/// Timecode as it comes over a cable: a level change at each bit, and one more inside a 1.
+fn timecode(fps: f64, secs: usize, hour: u32, user: u64) -> Vec<f32> {
+    let nominal = fps.ceil() as u32;
+    let bit = |n: u64| -> bool {
+        let (frame, b) = ((n / 80) as u32, n % 80);
+        let (secs, f) = (frame / nominal + hour * 3600, frame % nominal);
+        let bcd = |v: u32| u64::from(v % 10) | u64::from(v / 10) << 8;
+        let (s, m, h) = (secs % 60, secs / 60 % 60, secs / 3600);
+        let time = bcd(f) | bcd(s) << 16 | bcd(m) << 32 | bcd(h) << 48;
+        if b < 64 {
+            (time | user) >> b & 1 == 1
+        } else {
+            0b1011_1111_1111_1100u32 >> (b - 64) & 1 == 1
+        }
+    };
+    let (mut level, mut slow, mut last) = (0.3f32, 0.0f32, 0u64);
+    let rate = f64::from(RATE);
+    (0..secs * RATE as usize)
+        .map(|i| {
+            let half = (i as f64 / rate * fps * 160.0) as u64;
+            if half != last && (half % 2 == 0 || bit(half / 2)) {
+                level = -level;
+            }
+            last = half;
+            slow += 0.5 * (level - slow);
+            slow
+        })
+        .collect()
+}
+
+#[test]
+fn timecode_is_no_hum_at_any_rate() {
+    for fps in [24.0 / 1.001, 24.0, 25.0, 30.0 / 1.001, 30.0] {
+        for (hour, user) in [(1, 0), (17, 0xA0B0_10C0_20D0_7000)] {
+            let found = check(&[timecode(fps, 20, hour, user)]);
+            assert_eq!(found, [], "{fps} fps");
+        }
+    }
+}
+
+#[test]
+fn hum_after_timecode_on_the_same_track_is_found() {
+    let mut t = timecode(25.0, 10, 1, 0);
+    t.extend(talk(20, 7));
+    for (i, s) in t.iter_mut().enumerate().skip(10 * RATE as usize) {
+        *s += 0.004 * (std::f32::consts::TAU * 100.0 * i as f32 / RATE as f32).sin();
+    }
+    let found = check(&[t]);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(matches!(found[0].what, Trouble::Hum(50.0, _)));
+    assert!(at(&found[0]) > 9.0, "{found:?}");
+}
+
 #[test]
 fn wind_is_one_find_from_where_it_begins() {
     let mut t = talk(30, 7);

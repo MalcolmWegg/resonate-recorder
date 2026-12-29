@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use rr_bwf::{BwfError, BwfReader};
+use rr_bwf::{BwfError, BwfMetadata, BwfReader};
 use rr_core::CLIP_THRESHOLD_DBFS;
 use rr_playback::{Found, TakeCheck, Trouble};
 use rr_timecode::{FrameRate, Timecode};
@@ -85,6 +85,14 @@ fn dbfs(linear: f32) -> f32 {
     (200.0 * linear.max(1e-5).log10()).round() / 10.0 + 0.0
 }
 
+/// Timecode of the first frame, in samples, and its rate.
+fn clock(meta: &BwfMetadata) -> Option<(u64, FrameRate)> {
+    let (b, x) = meta.bext.as_ref().zip(meta.ixml.as_ref())?;
+    let drop = x.speed.timecode_flag.as_deref() == Some("DF");
+    let rate = FrameRate::parse(&x.speed.timecode_rate, drop).ok()?;
+    Some((b.time_reference, rate))
+}
+
 struct Reader {
     path: PathBuf,
     check: TakeCheck,
@@ -110,11 +118,6 @@ impl Reader {
             found.map_or_else(|| format!("CH {}", i + 1), |t| t.name.clone())
         };
         let names: Vec<String> = (0..channels).map(name).collect();
-        let clock = meta.bext.as_ref().zip(ixml).and_then(|(b, x)| {
-            let drop = x.speed.timecode_flag.as_deref() == Some("DF");
-            let rate = FrameRate::parse(&x.speed.timecode_rate, drop).ok()?;
-            Some((b.time_reference, rate))
-        });
         let limit = 10f32.powf(CLIP_THRESHOLD_DBFS / 20.0);
         Ok(Some(Self {
             path: path.to_path_buf(),
@@ -124,13 +127,15 @@ impl Reader {
                 .collect(),
             names,
             rate,
-            clock,
+            clock: clock(&meta),
         }))
     }
 
     /// Everything the file has by now. Its header tells how much that is. False = stopped.
     fn catch_up(&mut self, go_on: &mut dyn FnMut() -> bool) -> Result<bool, BwfError> {
         let mut file = BwfReader::open_unfinished(&self.path)?;
+        // The recorder writes the start of a take a moment after it has made the file.
+        self.clock = clock(file.metadata());
         file.seek_frame(self.check.frames())?;
         let channels = self.names.len();
         let mut block = Vec::new();

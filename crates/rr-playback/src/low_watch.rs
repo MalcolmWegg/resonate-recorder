@@ -133,10 +133,62 @@ struct Heard {
     db: f32,
 }
 
+/// Knows timecode by its bits: it crosses zero after a whole bit or half a bit, and never in
+/// between. All of its tones are multiples of the frame rate, some of them right on the mains.
+#[derive(Debug)]
+struct TimecodeWatch {
+    /// Shortest and longest half bit, in samples: 30 fps and 24 fps, and some room.
+    half: [f32; 2],
+    above: bool,
+    since: f32,
+    halves: u32,
+    wholes: u32,
+    others: u32,
+}
+
+impl TimecodeWatch {
+    fn new(sample_rate: u32) -> Self {
+        let bit = |fps: f32| sample_rate as f32 / (fps * 80.0);
+        Self {
+            half: [bit(30.0) * 0.5 * 0.8, bit(24.0) * 0.5 * 1.2],
+            above: false,
+            since: 0.0,
+            halves: 0,
+            wholes: 0,
+            others: 0,
+        }
+    }
+
+    fn push(&mut self, s: f32) {
+        self.since += 1.0;
+        if (s > 0.0) == self.above {
+            return;
+        }
+        self.above = !self.above;
+        let long = std::mem::take(&mut self.since);
+        let is = |bits: f32| long >= self.half[0] * bits && long <= self.half[1] * bits;
+        if is(1.0) {
+            self.halves += 1;
+        } else if is(2.0) {
+            self.wholes += 1;
+        } else {
+            self.others += 1;
+        }
+    }
+
+    /// Was the last second timecode. The end of each frame alone has 24 half bits.
+    fn second(&mut self) -> bool {
+        let [halves, wholes, others] =
+            [&mut self.halves, &mut self.wholes, &mut self.others].map(std::mem::take);
+        halves > 300 && wholes > 300 && others * 20 < halves + wholes
+    }
+}
+
 #[derive(Debug)]
 pub struct HumWatch {
     size: u32,
     n: u32,
+    timecode: TimecodeWatch,
     /// Each tone, and both sides of it.
     bins: [[Goertzel; 3]; HUM.len()],
     seen: [Heard; HUM.len()],
@@ -152,6 +204,7 @@ impl HumWatch {
         Self {
             size: sample_rate.max(1),
             n: 0,
+            timecode: TimecodeWatch::new(sample_rate),
             bins: HUM.map(|(_, hz)| [bin(hz), bin(hz - ASIDE_HZ), bin(hz + ASIDE_HZ)]),
             seen: [Heard::default(); HUM.len()],
         }
@@ -160,6 +213,7 @@ impl HumWatch {
     /// `window`: sin² over the second, the same for all tracks. Every second: the mains
     /// frequency, the level and for how many seconds, if there is hum.
     pub fn push(&mut self, s: f32, window: f64) -> Option<Option<(f32, f32, u32)>> {
+        self.timecode.push(s);
         let x = f64::from(s) * window;
         for g in self.bins.iter_mut().flatten() {
             let y = x + g.k * g.z[0] - g.z[1];
@@ -172,8 +226,13 @@ impl HumWatch {
         self.n = 0;
         let n = f64::from(self.size);
         let mut hum = None;
+        let timecode = self.timecode.second();
         for ((bins, seen), (mains, _)) in self.bins.iter_mut().zip(&mut self.seen).zip(HUM) {
             let [tone, below, above] = bins.each_mut().map(|g| db(g.power(n)));
+            if timecode {
+                *seen = Heard::default();
+                continue;
+            }
             let clear = tone > HUM_DB && tone > below.max(above) + HUM_OVER;
             let steady = (tone - seen.db).abs() < HUM_STEADY;
             seen.secs += 1;
