@@ -20,6 +20,9 @@ pub const MAX_DELAY_MS: f32 = 20.0;
 /// Default Mix-Bus safety limiter ceiling (`-1.0 dBFS`, Q47).
 pub const DEFAULT_LIMITER_CEILING_DBFS: f32 = -1.0;
 
+/// Subnormal flush threshold to prevent x86 denormal CPU stalls in IIR filter feedback.
+const DENORMAL_FLOOR: f32 = 1e-20;
+
 /// Per-channel Mix-bus-only conditioning parameters.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct ChannelConditioning {
@@ -81,8 +84,16 @@ impl BiquadState {
     #[inline]
     fn process(&mut self, x: f32, c: BiquadCoeffs) -> f32 {
         let y = c.b0 * x + self.z1;
-        self.z1 = c.b1 * x - c.a1 * y + self.z2;
-        self.z2 = c.b2 * x - c.a2 * y;
+        let mut z1 = c.b1 * x - c.a1 * y + self.z2;
+        let mut z2 = c.b2 * x - c.a2 * y;
+        if z1.abs() < DENORMAL_FLOOR {
+            z1 = 0.0;
+        }
+        if z2.abs() < DENORMAL_FLOOR {
+            z2 = 0.0;
+        }
+        self.z1 = z1;
+        self.z2 = z2;
         y
     }
 }
@@ -134,9 +145,20 @@ impl MixConditioningBank {
                 limit: self.channels,
             });
         }
-        cfg.delay_ms = cfg.delay_ms.clamp(0.0, MAX_DELAY_MS);
-        let delay_smp = (((self.sample_rate as f32) * cfg.delay_ms * 0.001).round() as usize)
-            .min(self.max_delay_samples);
+        cfg.delay_ms = if cfg.delay_ms.is_finite() {
+            cfg.delay_ms.clamp(0.0, MAX_DELAY_MS)
+        } else {
+            0.0
+        };
+        cfg.hpf_hz = if cfg.hpf_hz.is_finite() && cfg.hpf_hz > 0.0 {
+            cfg.hpf_hz.clamp(20.0, 500.0)
+        } else {
+            0.0
+        };
+        let delay_smp = ((cfg.delay_ms * 0.001) * self.sample_rate as f32)
+            .round()
+            .max(0.0) as usize;
+        let delay_smp = delay_smp.min(self.max_delay_samples);
         if self.params[ch].hpf_hz != cfg.hpf_hz {
             self.hpf_coeffs[ch] =
                 BiquadCoeffs::butterworth_hpf(self.sample_rate, f64::from(cfg.hpf_hz));
@@ -152,14 +174,16 @@ impl MixConditioningBank {
         self.params.get(ch).copied()
     }
 
-    /// Process one sample for channel `ch` on the RT thread (zero allocations, zero locks).
+    /// Process one sample for channel `ch` on the RT thread (zero allocations, zero locks,
+    /// zero integer divisions, non-finite safe).
     #[inline]
     pub fn process_sample(&mut self, ch: usize, input: f32) -> f32 {
         if ch >= self.channels {
-            return input;
+            return if input.is_finite() { input } else { 0.0 };
         }
+        let clean = if input.is_finite() { input } else { 0.0 };
         let p = self.params[ch];
-        let mut x = if p.polarity_invert { -input } else { input };
+        let mut x = if p.polarity_invert { -clean } else { clean };
         if p.hpf_hz > 0.0 {
             x = self.hpf_state[ch].process(x, self.hpf_coeffs[ch]);
         }
@@ -169,9 +193,14 @@ impl MixConditioningBank {
             let base = ch * stride;
             let w = self.delay_write_pos[ch];
             self.delay_buf[base + w] = x;
-            let r = (w + stride - delay) % stride;
+            let r = if w >= delay {
+                w - delay
+            } else {
+                w + stride - delay
+            };
             let out = self.delay_buf[base + r];
-            self.delay_write_pos[ch] = (w + 1) % stride;
+            let next_w = w + 1;
+            self.delay_write_pos[ch] = if next_w == stride { 0 } else { next_w };
             out
         } else {
             x
@@ -181,7 +210,7 @@ impl MixConditioningBank {
 
 /// Transparent stereo Mix-Bus safety limiter (`-1.0 dBFS` ceiling, default ON, Q47).
 ///
-/// Zero allocations, zero locks, linked stereo gain reduction so stereo imaging never shifts.
+/// Zero allocations, zero locks, zero per-sample transcendentals, linked stereo gain reduction.
 #[derive(Debug, Clone)]
 pub struct MixSafetyLimiter {
     enabled: bool,
@@ -189,14 +218,12 @@ pub struct MixSafetyLimiter {
     ceiling_linear: f32,
     gain: f32,
     release_coeff: f32,
-    last_gr_db: f32,
 }
 
 impl MixSafetyLimiter {
     /// Create a `-1.0 dBFS` safety limiter enabled by default.
     pub fn new(sample_rate: u32) -> Self {
         let sr = (sample_rate.max(1)) as f32;
-        // Smooth 50 ms release envelope
         let release_coeff = (-1.0 / (sr * 0.050)).exp();
         Self {
             enabled: true,
@@ -204,7 +231,6 @@ impl MixSafetyLimiter {
             ceiling_linear: dbfs_to_linear(DEFAULT_LIMITER_CEILING_DBFS),
             gain: 1.0,
             release_coeff,
-            last_gr_db: 0.0,
         }
     }
 
@@ -214,7 +240,6 @@ impl MixSafetyLimiter {
         self.enabled = enabled;
         if !enabled {
             self.gain = 1.0;
-            self.last_gr_db = 0.0;
         }
     }
 
@@ -226,23 +251,34 @@ impl MixSafetyLimiter {
 
     /// Set limiter ceiling in dBFS (clamped to `-12.0..=-0.1 dBFS`).
     pub fn set_ceiling_dbfs(&mut self, ceiling_dbfs: f32) {
-        self.ceiling_dbfs = ceiling_dbfs.clamp(-12.0, -0.1);
+        let finite = if ceiling_dbfs.is_finite() {
+            ceiling_dbfs
+        } else {
+            DEFAULT_LIMITER_CEILING_DBFS
+        };
+        self.ceiling_dbfs = finite.clamp(-12.0, -0.1);
         self.ceiling_linear = dbfs_to_linear(self.ceiling_dbfs);
     }
 
-    /// Current gain reduction in dB (`<= 0.0`).
+    /// Current gain reduction in dB (`<= 0.0`), computed lazily on read.
     #[inline]
     pub fn gain_reduction_db(&self) -> f32 {
-        self.last_gr_db
+        if !self.enabled || self.gain >= 0.9999 {
+            0.0
+        } else {
+            20.0 * self.gain.max(1e-6).log10()
+        }
     }
 
-    /// Process a stereo sample pair `(left, right)` on the RT thread.
+    /// Process a stereo sample pair `(left, right)` on the RT thread (non-finite safe).
     #[inline]
     pub fn process_stereo(&mut self, left: f32, right: f32) -> (f32, f32) {
+        let l = if left.is_finite() { left } else { 0.0 };
+        let r = if right.is_finite() { right } else { 0.0 };
         if !self.enabled {
-            return (left, right);
+            return (l, r);
         }
-        let peak = left.abs().max(right.abs());
+        let peak = l.abs().max(r.abs());
         let target_gain = if peak > self.ceiling_linear {
             self.ceiling_linear / peak
         } else {
@@ -254,13 +290,8 @@ impl MixSafetyLimiter {
         } else {
             self.gain = self.release_coeff * self.gain + (1.0 - self.release_coeff) * target_gain;
         }
-        let out_l = (left * self.gain).clamp(-self.ceiling_linear, self.ceiling_linear);
-        let out_r = (right * self.gain).clamp(-self.ceiling_linear, self.ceiling_linear);
-        self.last_gr_db = if self.gain >= 0.9999 {
-            0.0
-        } else {
-            20.0 * self.gain.max(1e-6).log10()
-        };
+        let out_l = (l * self.gain).clamp(-self.ceiling_linear, self.ceiling_linear);
+        let out_r = (r * self.gain).clamp(-self.ceiling_linear, self.ceiling_linear);
         (out_l, out_r)
     }
 }

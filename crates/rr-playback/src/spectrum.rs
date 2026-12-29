@@ -146,7 +146,8 @@ impl SpectrumAnalyzer {
     pub fn analyze_window(&mut self, samples: &[f32]) {
         let n = self.fft_size;
         for i in 0..n {
-            let s = samples.get(i).copied().unwrap_or(0.0);
+            let raw = samples.get(i).copied().unwrap_or(0.0);
+            let s = if raw.is_finite() { raw } else { 0.0 };
             let rev = self.bit_rev[i];
             self.re[rev] = s * self.window[i];
             self.im[rev] = 0.0;
@@ -182,17 +183,19 @@ impl SpectrumAnalyzer {
         let bins = self.magnitudes_dbfs.len();
         let norm = self.window_norm;
         let decay = self.peak_decay_db_per_frame;
+        let norm_sq = norm * norm;
+        let edge_norm_sq = norm_sq * 0.25;
         for k in 0..bins {
-            let scale = if k == 0 || k == bins - 1 {
-                norm * 0.5
+            let scale_sq = if k == 0 || k == bins - 1 {
+                edge_norm_sq
             } else {
-                norm
+                norm_sq
             };
-            let mag = (self.re[k] * self.re[k] + self.im[k] * self.im[k]).sqrt() * scale;
-            let db = if mag <= 1e-6 {
+            let power = (self.re[k] * self.re[k] + self.im[k] * self.im[k]) * scale_sq;
+            let db = if !power.is_finite() || power <= 1e-12 {
                 SPECTRUM_FLOOR_DBFS
             } else {
-                (20.0 * mag.log10()).clamp(SPECTRUM_FLOOR_DBFS, 0.0)
+                (10.0 * power.log10()).clamp(SPECTRUM_FLOOR_DBFS, 0.0)
             };
             self.magnitudes_dbfs[k] = db;
             let decayed = (self.peak_hold_dbfs[k] - decay).max(SPECTRUM_FLOOR_DBFS);

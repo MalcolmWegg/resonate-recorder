@@ -14,7 +14,7 @@ pub const DIM_GAIN_LINEAR: f32 = 0.1;
 
 pub use dugan::{DuganAutomixer, DuganMode, MAX_WEIGHT_DB, MIN_WEIGHT_DB};
 pub use error::{CoreError, Result};
-pub use metering::{linear_to_dbfs, CLIP_THRESHOLD_DBFS};
+pub use metering::{linear_to_dbfs, CLIP_THRESHOLD_DBFS, FLOOR_DBFS};
 pub use mix_dsp::{
     ChannelConditioning, MixConditioningBank, MixSafetyLimiter, DEFAULT_HPF_HZ,
     DEFAULT_LIMITER_CEILING_DBFS, MAX_DELAY_MS,

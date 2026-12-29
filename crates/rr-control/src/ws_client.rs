@@ -77,6 +77,11 @@ impl WsClient {
             match read_ws_part(&mut left) {
                 Ok(part) => frames.extend(self.whole(part.last, part.opcode, part.payload)?),
                 Err(ControlError::Io(e)) if e.kind() == ErrorKind::UnexpectedEof => {
+                    if before.len() > MAX_WS_PAYLOAD_BYTES + 16 {
+                        return Err(ControlError::Protocol(
+                            "incomplete WebSocket frame exceeds maximum payload size".into(),
+                        ));
+                    }
                     self.rest = before.to_vec();
                     return Ok(frames);
                 }
@@ -87,21 +92,32 @@ impl WsClient {
 
     /// Mixing Station cuts messages of more than 64 KB. A ping may come between the pieces.
     fn whole(&mut self, last: bool, opcode: u8, payload: Vec<u8>) -> Result<Option<WsFrame>> {
+        // RFC 6455 §5.5: control frames (opcodes 0x8..=0xF) MUST NOT be fragmented and <= 125 B.
+        if opcode >= 8 {
+            if !last || payload.len() > 125 {
+                return Err(ControlError::Protocol(
+                    "fragmented or oversized WebSocket control frame".into(),
+                ));
+            }
+            return whole_ws_frame(opcode, payload).map(Some);
+        }
         let (kind, all) = match (opcode, self.begun.take()) {
             (0, None) => {
                 return Err(ControlError::Protocol("the end of nothing came".into()));
             }
             (0, Some((kind, mut all))) => {
-                if all.len() + payload.len() > MAX_WS_PAYLOAD_BYTES {
+                if all.len().saturating_add(payload.len()) > MAX_WS_PAYLOAD_BYTES {
                     return Err(ControlError::Protocol("a message without end".into()));
                 }
                 all.extend(payload);
                 (kind, all)
             }
-            (_, begun) => {
-                self.begun = begun.filter(|_| opcode >= 8);
-                (opcode, payload)
+            (_, Some(_)) => {
+                return Err(ControlError::Protocol(
+                    "new data frame started before fragmented message ended".into(),
+                ));
             }
+            (_, None) => (opcode, payload),
         };
         if last {
             return whole_ws_frame(kind, all).map(Some);

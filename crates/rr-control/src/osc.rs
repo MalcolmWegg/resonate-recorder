@@ -104,28 +104,53 @@ pub fn encode_osc_message(msg: &OscMessage) -> Result<Vec<u8>> {
     Ok(out)
 }
 
+/// Maximum allowed `#bundle` nesting depth (prevents stack-overflow DoS on crafted UDP packets).
+pub const MAX_OSC_BUNDLE_DEPTH: usize = 16;
+/// Maximum total OSC messages decoded from a single UDP packet.
+pub const MAX_OSC_BUNDLE_MESSAGES: usize = 256;
+
 /// Decode an OSC 1.0 packet (either a single message or `#bundle`) into messages.
 pub fn decode_osc_packet(bytes: &[u8]) -> Result<Vec<OscMessage>> {
+    let mut out = Vec::new();
+    decode_osc_packet_depth(bytes, 0, &mut out)?;
+    Ok(out)
+}
+
+fn decode_osc_packet_depth(bytes: &[u8], depth: usize, out: &mut Vec<OscMessage>) -> Result<()> {
+    if depth > MAX_OSC_BUNDLE_DEPTH {
+        return Err(ControlError::Protocol(
+            "OSC bundle nesting depth limit exceeded".into(),
+        ));
+    }
     if bytes.starts_with(b"#bundle\0") {
         if bytes.len() < 16 {
             return Err(ControlError::Protocol("truncated OSC bundle header".into()));
         }
         let mut pos = 16usize;
-        let mut out = Vec::new();
         while pos + 4 <= bytes.len() {
             let elem_len =
                 u32::from_be_bytes([bytes[pos], bytes[pos + 1], bytes[pos + 2], bytes[pos + 3]])
                     as usize;
             pos += 4;
-            if elem_len == 0 || pos + elem_len > bytes.len() {
+            let Some(end) = pos.checked_add(elem_len) else {
+                return Err(ControlError::Protocol(
+                    "OSC bundle element length overflow".into(),
+                ));
+            };
+            if elem_len == 0 || end > bytes.len() {
                 return Err(ControlError::Protocol(
                     "invalid OSC bundle element length".into(),
                 ));
             }
-            out.extend(decode_osc_packet(&bytes[pos..pos + elem_len])?);
-            pos += elem_len;
+            decode_osc_packet_depth(&bytes[pos..end], depth + 1, out)?;
+            pos = end;
         }
-        return Ok(out);
+        return Ok(());
+    }
+    if out.len() >= MAX_OSC_BUNDLE_MESSAGES {
+        return Err(ControlError::Protocol(
+            "OSC bundle message limit exceeded".into(),
+        ));
     }
 
     let (address, mut pos) = read_osc_string(bytes, 0)?;
@@ -135,7 +160,8 @@ pub fn decode_osc_packet(bytes: &[u8]) -> Result<Vec<OscMessage>> {
         )));
     }
     if pos >= bytes.len() {
-        return Ok(vec![OscMessage::new(address, Vec::new())]);
+        out.push(OscMessage::new(address, Vec::new()));
+        return Ok(());
     }
     let (tags, next_pos) = read_osc_string(bytes, pos)?;
     pos = next_pos;
@@ -188,7 +214,8 @@ pub fn decode_osc_packet(bytes: &[u8]) -> Result<Vec<OscMessage>> {
             }
         }
     }
-    Ok(vec![OscMessage::new(address, args)])
+    out.push(OscMessage::new(address, args));
+    Ok(())
 }
 
 /// Wait for room, but not when the server is to stop: the one who stops it may be the one who

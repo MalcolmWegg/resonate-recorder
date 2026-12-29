@@ -13,6 +13,7 @@ pub mod error;
 pub mod gpio_serial;
 pub mod http_api;
 mod http_routes;
+mod http_ws;
 pub mod mackie;
 pub mod midi;
 pub mod mixing_station;

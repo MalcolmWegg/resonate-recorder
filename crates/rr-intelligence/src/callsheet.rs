@@ -204,11 +204,9 @@ fn push_unique_scene(list: &mut Vec<String>, raw: &str) {
 }
 
 fn strip_prefix_ci<'a>(s: &'a str, prefix: &str) -> Option<&'a str> {
-    if s.len() >= prefix.len() && s[..prefix.len()].eq_ignore_ascii_case(prefix) {
-        Some(&s[prefix.len()..])
-    } else {
-        None
-    }
+    // `get`: the cut may fall inside a letter with an accent.
+    let (start, rest) = (s.get(..prefix.len())?, s.get(prefix.len()..)?);
+    start.eq_ignore_ascii_case(prefix).then_some(rest)
 }
 
 fn split_csv_row(line: &str) -> Vec<String> {

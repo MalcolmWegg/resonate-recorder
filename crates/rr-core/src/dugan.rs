@@ -15,6 +15,9 @@ use crate::MAX_TRACKS;
 pub const MIN_WEIGHT_DB: f32 = -12.0;
 pub const MAX_WEIGHT_DB: f32 = 12.0;
 
+/// Subnormal flush threshold to prevent x86 denormal CPU stalls during quiet pauses.
+const DENORMAL_FLOOR: f32 = 1e-20;
+
 /// Per-channel Dugan participation mode (Q46).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[repr(u8)]
@@ -45,9 +48,13 @@ pub struct DuganAutomixer {
     enabled: AtomicBool,
     modes: Vec<AtomicU8>,
     weights_linear: Vec<AtomicU32>,
-    gain_reduction_db: Vec<AtomicU32>,
+    /// Linear smoothed gain stored atomically by RT thread; converted to dB only on UI read.
+    gain_linear_meter: Vec<AtomicU32>,
     envelopes: Vec<f32>,
     smoothed_gains: Vec<f32>,
+    /// Pre-allocated per-frame scratch caches so RT loop loads each atomic only once.
+    mode_scratch: Vec<DuganMode>,
+    weight_scratch: Vec<f32>,
     attack_alpha: f32,
     release_alpha: f32,
     gain_smooth_alpha: f32,
@@ -69,11 +76,11 @@ impl DuganAutomixer {
 
         let mut modes = Vec::with_capacity(channels);
         let mut weights_linear = Vec::with_capacity(channels);
-        let mut gain_reduction_db = Vec::with_capacity(channels);
+        let mut gain_linear_meter = Vec::with_capacity(channels);
         for _ in 0..channels {
             modes.push(AtomicU8::new(DuganMode::Manual as u8));
             weights_linear.push(AtomicU32::new(1.0_f32.to_bits()));
-            gain_reduction_db.push(AtomicU32::new(0.0_f32.to_bits()));
+            gain_linear_meter.push(AtomicU32::new(1.0_f32.to_bits()));
         }
 
         Ok(Self {
@@ -81,9 +88,11 @@ impl DuganAutomixer {
             enabled: AtomicBool::new(false),
             modes,
             weights_linear,
-            gain_reduction_db,
+            gain_linear_meter,
             envelopes: vec![0.0; channels],
             smoothed_gains: vec![1.0; channels],
+            mode_scratch: vec![DuganMode::Manual; channels],
+            weight_scratch: vec![1.0; channels],
             attack_alpha,
             release_alpha,
             gain_smooth_alpha,
@@ -123,7 +132,12 @@ impl DuganAutomixer {
     #[inline]
     pub fn set_channel_weight_db(&self, ch: usize, weight_db: f32) {
         if let Some(w) = self.weights_linear.get(ch) {
-            let clamped = weight_db.clamp(MIN_WEIGHT_DB, MAX_WEIGHT_DB);
+            let finite = if weight_db.is_finite() {
+                weight_db
+            } else {
+                0.0
+            };
+            let clamped = finite.clamp(MIN_WEIGHT_DB, MAX_WEIGHT_DB);
             let lin = 10.0_f32.powf(clamped / 20.0);
             w.store(lin.to_bits(), Ordering::Relaxed);
         }
@@ -132,24 +146,31 @@ impl DuganAutomixer {
     /// Read real-time Gain Reduction in dB (`<= 0.0`, `0.0` when unity) for UI GR bar.
     #[inline]
     pub fn gain_reduction_db(&self, ch: usize) -> f32 {
-        self.gain_reduction_db
+        let smoothed = self
+            .gain_linear_meter
             .get(ch)
             .map(|g| f32::from_bits(g.load(Ordering::Relaxed)))
-            .unwrap_or(0.0)
+            .unwrap_or(1.0);
+        if !smoothed.is_finite() || smoothed >= 0.9999 {
+            0.0
+        } else if smoothed <= 1e-5 {
+            -96.0
+        } else {
+            20.0 * smoothed.log10()
+        }
     }
 
     /// Compute Dugan gain multipliers for one audio frame into `gains_out` (`len >= active_ch`).
     ///
-    /// Zero allocations, zero locks. Guarantees constant unity total system gain across
-    /// `AUTO` channels (`sum(g_i) <= 1.0` for speech sharing) while `MANUAL` stays `1.0`
-    /// and `OFF` stays `0.0`.
+    /// Zero allocations, zero locks, zero transcendentals (`log10` deferred to UI poll),
+    /// and immune to non-finite/subnormal samples.
     #[inline]
     pub fn compute_frame_gains(&mut self, frame_samples: &[f32], gains_out: &mut [f32]) {
         let n = self.channels.min(frame_samples.len()).min(gains_out.len());
         if !self.enabled.load(Ordering::Relaxed) {
             for c in 0..n {
                 gains_out[c] = 1.0;
-                self.gain_reduction_db[c].store(0.0_f32.to_bits(), Ordering::Relaxed);
+                self.gain_linear_meter[c].store(1.0_f32.to_bits(), Ordering::Relaxed);
             }
             return;
         }
@@ -160,50 +181,55 @@ impl DuganAutomixer {
 
         for c in 0..n {
             let mode = DuganMode::from_u8(self.modes[c].load(Ordering::Relaxed));
+            self.mode_scratch[c] = mode;
             if mode == DuganMode::Auto {
-                let x = frame_samples[c].abs();
+                let raw = frame_samples[c];
+                let x = if raw.is_finite() { raw.abs() } else { 0.0 };
                 let env = self.envelopes[c];
                 let alpha = if x > env {
                     self.attack_alpha
                 } else {
                     self.release_alpha
                 };
-                let new_env = env + alpha * (x - env);
+                let mut new_env = env + alpha * (x - env);
+                if new_env < DENORMAL_FLOOR {
+                    new_env = 0.0;
+                }
                 self.envelopes[c] = new_env;
                 let weight = f32::from_bits(self.weights_linear[c].load(Ordering::Relaxed));
+                self.weight_scratch[c] = weight;
                 weighted_sum += (new_env * weight) + NOISE_FLOOR;
                 auto_count += 1;
             }
         }
 
         let gs = self.gain_smooth_alpha;
+        let inv_sum = if auto_count > 1 && weighted_sum > 0.0 {
+            1.0 / weighted_sum
+        } else {
+            0.0
+        };
+
         for c in 0..n {
-            let mode = DuganMode::from_u8(self.modes[c].load(Ordering::Relaxed));
-            let target = match mode {
+            let target = match self.mode_scratch[c] {
                 DuganMode::Off => 0.0,
                 DuganMode::Manual => 1.0,
                 DuganMode::Auto => {
-                    if auto_count <= 1 || weighted_sum <= 0.0 {
+                    if inv_sum == 0.0 {
                         1.0
                     } else {
-                        let weight = f32::from_bits(self.weights_linear[c].load(Ordering::Relaxed));
-                        (((self.envelopes[c] * weight) + NOISE_FLOOR) / weighted_sum)
+                        (((self.envelopes[c] * self.weight_scratch[c]) + NOISE_FLOOR) * inv_sum)
                             .clamp(0.01, 1.0)
                     }
                 }
             };
-            let smoothed = self.smoothed_gains[c] + gs * (target - self.smoothed_gains[c]);
+            let mut smoothed = self.smoothed_gains[c] + gs * (target - self.smoothed_gains[c]);
+            if smoothed < DENORMAL_FLOOR {
+                smoothed = 0.0;
+            }
             self.smoothed_gains[c] = smoothed;
             gains_out[c] = smoothed;
-
-            let gr_db = if smoothed >= 0.9999 {
-                0.0
-            } else if smoothed <= 1e-5 {
-                -96.0
-            } else {
-                20.0 * smoothed.log10()
-            };
-            self.gain_reduction_db[c].store(gr_db.to_bits(), Ordering::Relaxed);
+            self.gain_linear_meter[c].store(smoothed.to_bits(), Ordering::Relaxed);
         }
     }
 }

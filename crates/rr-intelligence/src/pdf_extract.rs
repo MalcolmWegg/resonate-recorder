@@ -12,6 +12,8 @@ use flate2::read::{DeflateDecoder, ZlibDecoder};
 use crate::error::{IntelligenceError, Result};
 
 const MAX_DECOMPRESSED_STREAM_BYTES: u64 = 16 * 1024 * 1024;
+const MAX_TOTAL_PDF_STREAM_BYTES: usize = 32 * 1024 * 1024;
+const MAX_PDF_STREAMS: usize = 4096;
 
 /// Extracted raw pages and layout metadata from a PDF byte buffer.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -65,8 +67,12 @@ pub fn extract_pdf_text(pdf_bytes: &[u8]) -> Result<ExtractedPdfText> {
 
 fn collect_content_streams(data: &[u8]) -> Vec<Vec<u8>> {
     let mut out = Vec::new();
+    let mut total_bytes = 0usize;
     let mut pos = 0usize;
-    while let Some(rel) = find_bytes(&data[pos..], b"stream") {
+    while out.len() < MAX_PDF_STREAMS && total_bytes < MAX_TOTAL_PDF_STREAM_BYTES {
+        let Some(rel) = find_bytes(&data[pos..], b"stream") else {
+            break;
+        };
         let start_kw = pos + rel;
         let dict_start = start_kw.saturating_sub(512);
         let dict_slice = &data[dict_start..start_kw];
@@ -83,14 +89,22 @@ fn collect_content_streams(data: &[u8]) -> Vec<Vec<u8>> {
         let raw_slice = trim_trailing_eol(&data[s..s + end_rel]);
         let is_flate = find_bytes(dict_slice, b"FlateDecode").is_some();
 
-        if !is_flate && looks_like_text_stream(raw_slice) {
-            out.push(raw_slice.to_vec());
+        let candidate = if !is_flate && looks_like_text_stream(raw_slice) {
+            Some(raw_slice.to_vec())
         } else if let Some(decompressed) = try_flate_decompress(raw_slice) {
-            if looks_like_text_stream(&decompressed) {
-                out.push(decompressed);
-            }
+            looks_like_text_stream(&decompressed).then_some(decompressed)
         } else if looks_like_text_stream(raw_slice) {
-            out.push(raw_slice.to_vec());
+            Some(raw_slice.to_vec())
+        } else {
+            None
+        };
+        if let Some(buf) = candidate {
+            if total_bytes.saturating_add(buf.len()) <= MAX_TOTAL_PDF_STREAM_BYTES {
+                total_bytes += buf.len();
+                out.push(buf);
+            } else {
+                break;
+            }
         }
         pos = s + end_rel + 9;
     }
@@ -176,7 +190,12 @@ fn normalize_stream_lines(text: &str) -> Vec<String> {
         }
         current.push(b as char);
         i += 1;
-        if paren_depth == 0 && is_operator_boundary(&current, bytes.get(i).copied()) {
+        // After a space there is nothing new to find, and looking again for each one of a long
+        // run would take forever.
+        if paren_depth == 0
+            && !b.is_ascii_whitespace()
+            && is_operator_boundary(&current, bytes.get(i).copied())
+        {
             lines.push(current.trim().to_owned());
             current.clear();
         }
