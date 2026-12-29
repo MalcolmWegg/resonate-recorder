@@ -22,6 +22,9 @@ interface TracksStoreState {
   resetDisplayOrder: () => void;
   toggleHideTrack: (index: number) => void;
   showAllTracks: () => void;
+  togglePin: (index: number) => void;
+  /** Which tracks are seen and where. `null` = not known, stays as it is. */
+  setTrackView: (view: { order: number[] | null; hidden: number[]; pinned: number[] }) => void;
   toggleSolo: (index: number, soloMode: SoloMode, additive: boolean) => void;
   clearAllSolos: () => void;
   togglePfl: (index: number, soloMode: SoloMode, additive: boolean) => void;
@@ -127,6 +130,18 @@ export const useTracksStore = create<TracksStoreState>((set, get) => {
     },
     showAllTracks: () => {
       set((s) => ({ tracks: s.tracks.map((t) => ({ ...t, hidden: false })) }));
+      saveView(get().tracks);
+    },
+    togglePin: (index) => {
+      set((s) => ({ tracks: s.tracks.map((t, i) => (i === index ? { ...t, pinned: !t.pinned } : t)) }));
+      saveView(get().tracks);
+    },
+    setTrackView: ({ order, hidden, pinned }) => {
+      set((s) => ({
+        displayOrder: order ?? s.displayOrder,
+        tracks: s.tracks.map((t) => ({ ...t, hidden: hidden.includes(t.index), pinned: pinned.includes(t.index) })),
+      }));
+      saveOrder(get().displayOrder);
       saveView(get().tracks);
     },
     setTrackColor: (index, customColor) => {

@@ -4,7 +4,7 @@ import type { ActiveView, RowDensity, ThemeMode, UiScale } from '../ipc/types';
 
 const STORAGE_KEY = 'resonate.layout.v1';
 
-interface PersistedLayout {
+export interface PersistedLayout {
   theme: ThemeMode;
   uiScale: UiScale;
   tcFontSize: 48 | 64;
@@ -30,6 +30,7 @@ interface LayoutStoreState extends PersistedLayout {
   guestLocked: boolean;
   statusMessage: string;
   setActiveView: (view: ActiveView) => void;
+  setLayout: (layout: PersistedLayout) => void;
   toggleTheme: () => void;
   setTheme: (theme: ThemeMode) => void;
   setUiScale: (scale: UiScale) => void;
@@ -59,8 +60,8 @@ const initialRowDensity: RowDensity =
 
 const DENSITY_ORDER: RowDensity[] = ['compact', 'normal', 'large'];
 
-function persistFrom(s: LayoutStoreState): void {
-  remember(STORAGE_KEY, {
+export function layoutOf(s: PersistedLayout): PersistedLayout {
+  return {
     theme: s.theme,
     uiScale: s.uiScale,
     tcFontSize: s.tcFontSize,
@@ -70,7 +71,11 @@ function persistFrom(s: LayoutStoreState): void {
     meterPeakHoldSecs: s.meterPeakHoldSecs,
     showRmsOverlay: s.showRmsOverlay,
     takeBrowserOpen: s.takeBrowserOpen,
-  });
+  };
+}
+
+function persistFrom(s: LayoutStoreState): void {
+  remember(STORAGE_KEY, layoutOf(s));
 }
 
 export const useLayoutStore = create<LayoutStoreState>((set, get) => ({
@@ -91,6 +96,11 @@ export const useLayoutStore = create<LayoutStoreState>((set, get) => ({
   // Last UI event; the footer prefixes the live transport state itself.
   statusMessage: '',
   setActiveView: (activeView) => set({ activeView }),
+  setLayout: (layout) => {
+    syncThemeAttr(layout.theme);
+    set({ ...layoutOf(layout), compactRows: layout.rowDensity === 'compact' });
+    persistFrom(get());
+  },
   toggleTheme: () => {
     const next: ThemeMode = get().theme === 'dark' ? 'sun' : 'dark';
     syncThemeAttr(next);

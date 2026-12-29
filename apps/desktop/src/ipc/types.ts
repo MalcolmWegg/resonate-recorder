@@ -25,6 +25,8 @@ export interface TrackInfo {
   colorGroup: string;
   customColor?: string;
   hidden?: boolean;
+  /** Always at the top of the list, also when the others are scrolled. */
+  pinned?: boolean;
   hpfHz?: number;
   phaseInvert?: boolean;
   armed: boolean;

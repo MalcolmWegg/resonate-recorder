@@ -1,6 +1,7 @@
 import { useLayoutStore } from '../../stores/layoutStore';
 import { useTakesStore } from '../../stores/takesStore';
 import { useTransportStore } from '../../stores/transportStore';
+import { LayoutsKey } from './LayoutsKey';
 
 /** Q109: Static status text footer bar (no floating pop-up toasts) + Q84 TAKES drawer toggle. */
 export function StatusFooterBar() {
@@ -38,6 +39,7 @@ export function StatusFooterBar() {
         </span>
       </div>
 
+      <LayoutsKey />
       <button
         type="button"
         onClick={toggleShortcutsOpen}

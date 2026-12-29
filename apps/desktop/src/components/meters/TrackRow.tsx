@@ -44,7 +44,7 @@ export function TrackRow({ track, onArmSwipeStart, onArmSwipeEnter }: TrackRowPr
   const rowDensity = useLayoutStore((s) => s.rowDensity);
   const {
     toggleArm, toggleSolo, toggleMute, toggleStereoLink, setTrackName,
-    setTrackColor, toggleHideTrack, cycleTrackHpf, toggleTrackPhase, cycleDuganMode,
+    setTrackColor, toggleHideTrack, togglePin, cycleTrackHpf, toggleTrackPhase, cycleDuganMode,
   } = useTracksStore();
 
   const isNextSpeaker = useIntelligenceStore((s) => s.nextSpeakerTracks.includes(track.index));
@@ -269,6 +269,7 @@ export function TrackRow({ track, onArmSwipeStart, onArmSwipeEnter }: TrackRowPr
             { label: track.stereoLinkedNext ? 'Unlink Stereo Pair' : 'Link Stereo Pair', disabled: track.ltcChannel || track.number % 2 === 0, onSelect: () => toggleStereoLink(track.index) },
             { label: track.armed ? 'Disarm Track' : 'Arm Track', disabled: isRecording || track.ltcChannel, onSelect: () => toggleArm(track.index, isRecording) },
             { label: track.solo ? 'Clear Solo' : 'Solo Track', onSelect: () => toggleSolo(track.index, soloMode, false) },
+            { label: track.pinned ? 'Unpin Track' : 'Pin Track to Top', onSelect: () => togglePin(track.index) },
             { label: 'Hide Track', onSelect: () => toggleHideTrack(track.index) },
           ]}
         />

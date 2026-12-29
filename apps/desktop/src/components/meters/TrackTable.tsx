@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
+import type { TrackInfo } from '../../ipc/types';
 import { useWidth } from '../../hooks/useWidth';
 import { useLayoutStore } from '../../stores/layoutStore';
 import { useMonitorStore } from '../../stores/monitorStore';
+import { inOrder } from '../../stores/trackView';
 import { useTracksStore } from '../../stores/tracksStore';
 import { useTransportStore } from '../../stores/transportStore';
 import { Guard } from '../common/Guard';
@@ -38,10 +40,31 @@ export function TrackTable() {
 
   const [box, width] = useWidth<HTMLElement>();
   const isReordered = displayOrder.some((idx, pos) => idx !== pos);
-  const orderedTracks = displayOrder
-    .map((idx) => tracks[idx])
-    .filter((t): t is NonNullable<typeof t> => Boolean(t));
-  const visible = orderedTracks.filter((t) => !t.hidden && (!armedOnly || (t.armed && !t.ltcChannel)));
+  const visible = inOrder(tracks, displayOrder).filter((t) => !t.hidden && (!armedOnly || (t.armed && !t.ltcChannel)));
+  const pinned = visible.filter((t) => t.pinned);
+
+  const row = (track: TrackInfo) => (
+    <div
+      key={track.index}
+      draggable
+      onDragStart={(e) => {
+        // Swiping over the ARM column must not pick up the row.
+        if (swipeArmValueRef.current !== null) e.preventDefault();
+        else setDragTrackIdx(track.index);
+      }}
+      onDragOver={(e) => e.preventDefault()}
+      onDrop={() => {
+        if (dragTrackIdx !== null) reorderTrackDisplay(dragTrackIdx, track.index);
+        setDragTrackIdx(null);
+      }}
+      onDragEnd={() => setDragTrackIdx(null)}
+      className={dragTrackIdx === track.index ? 'opacity-60' : ''}
+    >
+      <Guard name={`TRACK ${track.number}`} small>
+        <TrackRow track={track} onArmSwipeStart={handleArmSwipeStart} onArmSwipeEnter={handleArmSwipeEnter} />
+      </Guard>
+    </div>
+  );
 
   return (
     <section
@@ -67,34 +90,14 @@ export function TrackTable() {
       )}
 
       {meterOrientation === 'horizontal' ? (
-        <div className="flex-1 overflow-y-auto">
-          {visible.map((track) => (
-            <div
-              key={track.index}
-              draggable
-              onDragStart={(e) => {
-                // Swiping over the ARM column must not pick up the row.
-                if (swipeArmValueRef.current !== null) e.preventDefault();
-                else setDragTrackIdx(track.index);
-              }}
-              onDragOver={(e) => e.preventDefault()}
-              onDrop={() => {
-                if (dragTrackIdx !== null) reorderTrackDisplay(dragTrackIdx, track.index);
-                setDragTrackIdx(null);
-              }}
-              onDragEnd={() => setDragTrackIdx(null)}
-              className={dragTrackIdx === track.index ? 'opacity-60' : ''}
-            >
-              <Guard name={`TRACK ${track.number}`} small>
-                <TrackRow
-                  track={track}
-                  onArmSwipeStart={handleArmSwipeStart}
-                  onArmSwipeEnter={handleArmSwipeEnter}
-                />
-              </Guard>
+        <>
+          {pinned.length > 0 && (
+            <div aria-label="Pinned Tracks" className="shrink-0 max-h-[50%] overflow-y-auto border-b-2 border-border-active">
+              {pinned.map(row)}
             </div>
-          ))}
-        </div>
+          )}
+          <div className="flex-1 min-h-0 overflow-y-auto">{visible.filter((t) => !t.pinned).map(row)}</div>
+        </>
       ) : (
         <div className="flex-1 overflow-x-auto flex items-stretch gap-1.5 p-2">
           {visible.map((track) => (

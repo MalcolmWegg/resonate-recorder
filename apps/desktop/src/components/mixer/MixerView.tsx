@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useOutputMatrixStore } from '../../stores/outputMatrixStore';
+import { inOrder } from '../../stores/trackView';
 import { useTracksStore } from '../../stores/tracksStore';
 import { HwOutKeys } from '../common/HwOutKeys';
 import { SyncBeepKey } from '../common/SyncBeepKey';
@@ -25,9 +26,7 @@ export function MixerView() {
     void refresh();
   }, [refresh]);
 
-  const activeTracks = displayOrder
-    .map((idx) => tracks[idx])
-    .filter((t): t is NonNullable<typeof t> => Boolean(t) && !t.hidden && !t.ltcChannel);
+  const activeTracks = inOrder(tracks, displayOrder).filter((t) => !t.hidden && !t.ltcChannel);
 
   const visibleTracks = activeTracks.filter((t) => {
     if (filter === 'armed') return t.armed;
