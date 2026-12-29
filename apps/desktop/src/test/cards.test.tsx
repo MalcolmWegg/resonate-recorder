@@ -11,7 +11,7 @@ const card = (id: string, set: number | null): CardInfo => ({
   id, set, label: `L${id}`, at: `${id}:\\`, fileSystem: 'exFAT', freeGb: 50, totalGb: 64, minutesLeft: 125,
 });
 const none: CardSet = {
-  state: 'NONE', card: null, now: null, onCard: 0, waiting: 0, outdated: 0, problems: [], speed: null, said: null,
+  state: 'NONE', card: null, now: null, onCard: 0, waiting: 0, outdated: 0, problems: [], live: false, speed: null, said: null,
 };
 const show = async (cards: Cards | null) => {
   vi.spyOn(ipc, 'cmdGetCards').mockResolvedValue(cards);
@@ -61,6 +61,13 @@ describe('SD cards', () => {
     await waitFor(() =>
       expect(order).toHaveBeenCalledWith(1, expect.objectContaining({ do: 'format', id: 'E', typed: 'FORMAT LE' })),
     );
+  });
+
+  it('copies while a take rolls only if it is switched on', async () => {
+    const order = vi.spyOn(ipc, 'cmdOrderCard').mockResolvedValue(null);
+    await show({ found: [card('E', 1)], sets: [{ ...none, state: 'READY', card: card('E', 1) }, none] });
+    fireEvent.click(key('COPY WHILE IT ROLLS: OFF'));
+    await waitFor(() => expect(order).toHaveBeenCalledWith(1, { do: 'live', on: true }));
   });
 
   it('ejects in spite of a problem only when asked again, and shows a refusal', async () => {

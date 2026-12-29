@@ -23,6 +23,8 @@ export interface CardSet {
   waiting: number;
   outdated: number;
   problems: string[];
+  /** Takes are copied already while they roll. */
+  live: boolean;
   speed: { writeMbS: number; readMbS: number; megabytes: number } | null;
   said: { ok: boolean; again: boolean; text: string } | null;
 }
@@ -37,6 +39,7 @@ export type CardOrder =
   | { do: 'use'; id: string }
   | { do: 'format'; id: string; name: string; typed: string }
   | { do: 'eject'; anyway: boolean }
+  | { do: 'live'; on: boolean }
   | { do: 'copyAll' | 'again' | 'forget' | 'speed' | 'fullTest' };
 
 /** null in the browser preview, which has no drives. */

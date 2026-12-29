@@ -39,12 +39,13 @@ pub struct Job {
 
 /// What should be on the card for this take. `None` = not yet: it has not been read back from
 /// the main drive, an edit is on its way into its file, or its file is not there.
-pub fn job_for(take: &TakeDto, main: &Path) -> Option<Job> {
+/// `folders`: the recording folders. If the main drive has failed, the take is on the backup.
+pub fn job_for(take: &TakeDto, folders: &[PathBuf]) -> Option<Job> {
     if take.edit_owed || take.moving.is_some() {
         return None;
     }
     let from = PathBuf::from(take.file_path.as_deref()?);
-    let below = from.strip_prefix(main).ok()?;
+    let below = folders.iter().find_map(|f| from.strip_prefix(f).ok())?;
     let names: Vec<_> = below
         .components()
         .map(|c| c.as_os_str().to_string_lossy().into_owned())
@@ -109,6 +110,14 @@ impl Job {
         let name = to.file_name().unwrap_or_default();
         let incoming = card.join(INCOMING);
         let tmp = incoming.join(name);
+        // Left from a copy that was made while the take rolled. It counts only if it is the same.
+        let left = tmp.is_file().then(|| known.read(&tmp, go_on));
+        match left {
+            Some(Err(StorageError::Stopped)) => return Err(Failed::Stopped),
+            Some(Ok(sums)) if sums.sha256_hex.eq_ignore_ascii_case(want) => {}
+            Some(_) => fs::remove_file(&tmp).map_err(|e| self.why(e.into()))?,
+            None => {}
+        }
         let copied = copy_checked(&self.from, &tmp, card, Some(want), go_on);
         let sums = copied.map_err(|e| self.why(e))?.checksums().clone();
         let place = || -> std::io::Result<()> {

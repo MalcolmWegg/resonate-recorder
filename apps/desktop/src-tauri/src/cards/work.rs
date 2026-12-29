@@ -6,8 +6,9 @@ use std::time::{Duration, Instant};
 
 use super::book::{Book, Card};
 use super::care;
-use super::check::{check, Speed, QUICK_MB};
-use super::copy::{job_for, on, Failed, Job};
+use super::check::{check, words, Speed, QUICK_MB};
+use super::copy::{job_for, on, Failed, Job, INCOMING};
+use super::follow::{self, Follower};
 use super::{Found, Order, Said, SetDto};
 use crate::drive_space::BANNER_DRIVE_SLOW;
 use crate::engine_bridge::DesktopEngine;
@@ -33,6 +34,10 @@ pub struct Worker {
     checked: Option<(String, Result<Speed, String>)>,
     /// Trouble with single takes on the card that is in, by take.
     problems: Vec<(String, String)>,
+    /// The take that rolls, on its way to the card.
+    follows: Option<Follower>,
+    /// The card that was in, in the last round.
+    was_in: String,
     /// A copy went wrong, and the card is still there.
     broke: bool,
     /// A copy was cut off when the card went away.
@@ -44,6 +49,9 @@ struct Now {
     card: Found,
     state: FullStateDto,
     recording: bool,
+    folders: Vec<PathBuf>,
+    /// The file of the take that rolls.
+    rolls: Option<PathBuf>,
 }
 
 /// May the work go on? Slows it down while a take rolls and stops it for an order.
@@ -82,6 +90,8 @@ impl Worker {
             known: KnownFiles::default(),
             checked: None,
             problems: Vec::new(),
+            follows: None,
+            was_in: String::new(),
             broke: false,
             pulled: false,
         }
@@ -147,20 +157,36 @@ impl Worker {
         }
         let now = {
             let g = lock(shared);
+            let rolls = g.recorder.active_files();
+            let main_is_open = g.recorder.main_is_open();
             self.card_in(&g.cards.found).map(|card| Now {
                 card,
                 state: g.state.clone(),
                 recording: g.is_recording(),
+                folders: g.recorder.folders(),
+                rolls: rolls
+                    .and_then(|(main, backup, ..)| if main_is_open { Some(main) } else { backup })
+                    .map(PathBuf::from),
             })
         };
         let Some(now) = now else {
             self.checked = None;
+            self.follows = None;
+            self.was_in.clear();
             self.problems.clear();
             // Asked for anything: the operator has seen it.
             self.pulled = (self.pulled || std::mem::take(&mut self.broke)) && order.is_none();
             self.finish(shared, None);
             return;
         };
+        if self.was_in != now.card.volume.id {
+            self.was_in.clone_from(&now.card.volume.id);
+            self.follows = None;
+            // What was said of a card that was taken out is not true of one that is in.
+            if order.is_none() {
+                self.show(shared, |s| s.said = None);
+            }
+        }
         self.pulled = false;
         self.broke &= self.checked.is_some();
         self.follow(shared, &now, order.as_ref());
@@ -188,6 +214,10 @@ impl Worker {
                 }
                 self.save(shared);
             }
+            Some(Order::Live { on }) => {
+                self.book.live = *on;
+                self.save(shared);
+            }
             Some(Order::Again) => {
                 self.checked = None;
                 self.broke = false;
@@ -204,8 +234,57 @@ impl Worker {
             Some(Order::FullTest) => self.full_test(shared, now),
             _ => {}
         }
-        if self.copy_takes(shared, now) && !now.recording {
-            let _ = self.write_lists(shared, now, false);
+        if !self.copy_takes(shared, now) {
+            return;
+        }
+        if now.recording {
+            self.follow_take(shared, now);
+        } else if self.write_lists(shared, now, false).is_some() {
+            let all_there = now.state.takes.iter().all(|t| t.sha256.is_some());
+            if all_there && self.follows.is_none() && now.card.volume.at.join(INCOMING).is_dir() {
+                follow::clear(&now.card.volume.at);
+            }
+        }
+    }
+
+    /// Bring over what the take that rolls has got since the last round.
+    fn follow_take(&mut self, shared: &Shared, now: &Now) {
+        let full = |c: &&Card| c.id == now.card.volume.id && c.full;
+        let Some(file) = now.rolls.as_ref().filter(|_| self.book.live) else {
+            return;
+        };
+        if self.book.cards.iter().any(|c| full(&c)) {
+            return;
+        }
+        let at = &now.card.volume.at;
+        let done = match self.follows.take().filter(|f| f.from == *file) {
+            Some(f) => Ok(f),
+            None => Follower::begin(file, at),
+        };
+        let done = done.and_then(|mut f| {
+            let free = rr_storage::query_disk_space(at).map_or(0, |(free, _)| free);
+            let on = f.catch_up(free, &mut pace(shared, self.set))?;
+            Ok((f, on))
+        });
+        match done {
+            Ok((f, true)) => self.follows = Some(f),
+            // It does not fit. After the take it goes onto the next card, whole.
+            Ok((f, false)) => {
+                let _ = std::fs::remove_file(&f.to);
+                if let Some(card) = self.book.card(&now.card.volume.id) {
+                    card.full = true;
+                }
+                self.save(shared);
+            }
+            Err(e) if !file.is_file() => {
+                // The recording drive has a problem of its own, and says so.
+                let _ = e;
+            }
+            Err(e) => {
+                self.broke = true;
+                self.pulled = std::fs::metadata(at).is_err();
+                self.checked = Some((now.card.volume.id.clone(), Err(words(&e))));
+            }
         }
     }
 
@@ -238,7 +317,7 @@ impl Worker {
         };
         let takes = now.state.takes.iter().rev().filter(wanted);
         takes
-            .filter_map(|t| Some((t, job_for(t, &self.main)?)))
+            .filter_map(|t| Some((t, job_for(t, &now.folders)?)))
             .collect()
     }
 
@@ -259,6 +338,7 @@ impl Worker {
                 shared,
                 format!("Copying {} ({} of {count})", take.filename, n + 1),
             );
+            free += self.end_of_follow(shared, &job, free);
             let done = match job.room(free, now.card.total, &now.card.volume.file_system) {
                 Some(why) => Err(why),
                 None => job.run(
@@ -306,6 +386,21 @@ impl Worker {
             }
         }
         true
+    }
+
+    /// If this take was followed while it rolled: bring over its end. Returns the room its copy
+    /// takes up already.
+    fn end_of_follow(&mut self, shared: &Shared, job: &Job, free: u64) -> u64 {
+        let ours = |f: &Follower| f.from == job.from || !f.from.is_file();
+        let Some(follower) = self.follows.take_if(|f| ours(f)) else {
+            return 0;
+        };
+        let to = follower
+            .to
+            .with_file_name(job.from.file_name().unwrap_or_default());
+        let _ = follower.finish(&job.from, free, &mut pace(shared, self.set));
+        // Whatever went wrong: the copy is compared now, and made again if it is not the same.
+        to.metadata().map_or(0, |m| m.len())
     }
 
     /// Reports and checksums for the rolls on the card. `all`: also for rolls that go on.
@@ -549,6 +644,7 @@ impl Worker {
             on_card,
             waiting,
             outdated,
+            live: self.book.live,
             problems: self.problems.iter().map(|(_, p)| p.clone()).collect(),
             speed: match &self.checked {
                 Some((_, Ok(speed))) if card.is_some() => Some(speed.clone()),

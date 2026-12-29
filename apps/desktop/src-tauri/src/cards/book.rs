@@ -39,6 +39,8 @@ pub struct Card {
 #[serde(default)]
 pub struct Book {
     pub cards: Vec<Card>,
+    /// Copy a take already while it rolls.
+    pub live: bool,
 }
 
 pub fn path(main: &Path, set: usize) -> PathBuf {

@@ -385,3 +385,79 @@ fn the_real_drive_of_this_computer_cannot_be_formatted() {
     let no = care::may_format(&card, &typed, &[]);
     assert!(no.expect_err("never").contains("built into the computer"));
 }
+
+#[test]
+fn a_take_is_copied_while_it_rolls_and_is_the_same_in_the_end() {
+    let mut c = cart("live");
+    c.insert(&[("A", ROOM)]);
+    c.use_card("A");
+    assert!(c.order(Order::Live { on: true }).live);
+    let more = |c: &Cart| {
+        let mut e = lock(&c.shared);
+        let armed = |t: &&crate::types::TrackDto| t.armed && !t.ltc_channel;
+        let n = e.state.tracks.iter().filter(armed).count();
+        for i in 0..20 {
+            let x = i as f32 / 40.0;
+            e.recorder.try_push_frames(vec![x; 48_000 / 4 * n]);
+        }
+    };
+    lock(&c.shared).start_record().expect("roll");
+    let mut sizes = Vec::new();
+    for _ in 0..3 {
+        more(&c);
+        std::thread::sleep(Duration::from_millis(1300));
+        c.round();
+        let there = c.files("A");
+        assert_eq!(there.len(), 1, "{there:?}");
+        assert!(there[0].starts_with(copy::INCOMING));
+        sizes.push(c.at("A").join(&there[0]).metadata().expect("file").len());
+    }
+    assert!(
+        sizes[0] > 100_000 && sizes[0] < sizes[1] && sizes[1] < sizes[2],
+        "{sizes:?}"
+    );
+    more(&c);
+    let id = {
+        let mut e = lock(&c.shared);
+        e.stop_record().expect("stop");
+        e.state.takes[0].id.clone()
+    };
+    crate::take_verify::spawn_take_verification(Arc::clone(&c.shared), id);
+    c.until(|e| e.state.takes[0].sha256.is_some());
+    let s = c.round();
+    assert_eq!((s.on_card, s.waiting, s.problems.len()), (1, 0, 0));
+    let (there, take) = (c.files("A"), lock(&c.shared).state.takes[0].clone());
+    assert_eq!(there.len(), 1, "{there:?}");
+    let sum = rr_storage::hash_file_readback(&c.at("A").join(&there[0])).expect("sum");
+    assert_eq!(Some(sum.sha256_hex), take.sha256);
+    c.round();
+    assert!(!c.at("A").join(copy::INCOMING).exists());
+}
+
+#[test]
+fn a_followed_file_ends_up_the_same_whatever_was_changed_at_its_ends() {
+    let base = std::env::temp_dir().join(format!("rr-follow-{}", std::process::id()));
+    let (main, card) = (base.join("main"), base.join("card"));
+    fs::create_dir_all(&main).expect("dir");
+    fs::create_dir_all(&card).expect("dir");
+    let file = main.join("a.wav");
+    let mut bytes: Vec<u8> = (0..5_000_000u32).map(|i| (i * 31 % 251) as u8).collect();
+    fs::write(&file, &bytes[..3_000_000]).expect("write");
+    let mut f = follow::Follower::begin(&file, &card).expect("begin");
+    let on = &mut || true;
+    assert!(f.catch_up(ROOM, on).expect("copy"));
+    bytes[4..60].fill(9);
+    let end = bytes.len() - 40;
+    bytes[end..].fill(7);
+    let new = main.join("b.wav");
+    fs::remove_file(&file).expect("remove");
+    fs::write(&new, &bytes).expect("write");
+    assert!(f.finish(&new, ROOM, on).expect("finish"));
+    let there = card.join(copy::INCOMING).join("b.wav");
+    assert!(fs::read(&there).expect("read") == bytes);
+    let mut f = follow::Follower::begin(&new, &card).expect("begin");
+    assert!(!f.catch_up(100 * MB, on).expect("no room"));
+    follow::clear(&card);
+    assert!(!card.join(copy::INCOMING).exists());
+    let _ = fs::remove_dir_all(&base);
+}

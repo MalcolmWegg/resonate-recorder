@@ -52,6 +52,15 @@ function SetRow({ n, s, rolling, onFormat }: { n: number; s: CardSet; rolling: b
               EJECT CARD {n} ANYWAY
             </button>
           )}
+          <button
+            type="button"
+            aria-pressed={s.live}
+            className={`${KEY} ${s.live ? 'border-border-active text-border-active' : ''}`}
+            onClick={() => order({ do: 'live', on: !s.live })}
+            title="The card gets the sound a second or two after the recording drive. It is read back after the take"
+          >
+            COPY WHILE IT ROLLS: {s.live ? 'ON' : 'OFF'}
+          </button>
           <button type="button" className={KEY} onClick={() => order({ do: 'copyAll' })} title="Also takes that are on an earlier card">
             COPY ALL TAKES
           </button>

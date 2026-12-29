@@ -22,6 +22,7 @@ mod care;
 mod check;
 pub mod commands;
 mod copy;
+mod follow;
 mod work;
 
 pub const SETS: usize = 2;
@@ -59,6 +60,8 @@ pub enum Order {
         name: String,
         typed: String,
     },
+    /// Copy a take already while it rolls, or only after it.
+    Live { on: bool },
     /// Write and read a longer file.
     Speed,
     /// Fill an empty card and read it back. Takes as long as filling it does, twice.
@@ -79,6 +82,8 @@ pub struct SetDto {
     /// Takes changed since they were copied to a card that is out.
     pub outdated: usize,
     pub problems: Vec<String>,
+    /// Takes are copied already while they roll.
+    pub live: bool,
     pub speed: Option<check::Speed>,
     /// The answer to the last order.
     pub said: Option<Said>,
