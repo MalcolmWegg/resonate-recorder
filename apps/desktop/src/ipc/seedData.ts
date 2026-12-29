@@ -152,7 +152,6 @@ export function createInitialSnapshot(): FullStateSnapshot {
       dim: false,
       slateActive: false,
       privateLineActive: false,
-      printSlateToIsos: false,
       mixLimiterEnabled: true,
       meterTap: 'PRE_FADER',
       levelPct: 78,

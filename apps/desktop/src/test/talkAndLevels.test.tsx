@@ -8,6 +8,7 @@ const invokeMock = vi.fn();
 vi.mock('@tauri-apps/api/core', () => ({ invoke: (...args: unknown[]) => invokeMock(...args) }));
 
 import { HwOutKeys } from '../components/common/HwOutKeys';
+import { SyncBeepKey } from '../components/common/SyncBeepKey';
 import { TalkKey } from '../components/common/TalkKey';
 import { MasterBusSection } from '../components/mixer/MasterBusSection';
 import { MixerFaderStrip } from '../components/mixer/MixerFaderStrip';
@@ -46,6 +47,19 @@ beforeEach(() => {
   useTracksStore.setState({ tracks: createInitialSnapshot().tracks });
   useTransportStore.setState({ transport: 'idle', banners: [] });
   publishMeterFrame(emptyFrame);
+});
+
+it('SYNC BEEP asks the recorder for one, and says why there is none', async () => {
+  (window as unknown as { __TAURI_INTERNALS__?: object }).__TAURI_INTERNALS__ = {};
+  render(<SyncBeepKey />);
+  const key = screen.getByRole('button', { name: 'SYNC BEEP' });
+  invokeMock.mockResolvedValueOnce(null);
+  fireEvent.click(key);
+  expect(invokeMock).toHaveBeenLastCalledWith('sync_beep');
+  invokeMock.mockRejectedValueOnce('no audio interface is open');
+  fireEvent.click(key);
+  await waitFor(() => expect(told('TALKBACK')).toContain('no audio interface is open'));
+  delete (window as unknown as { __TAURI_INTERNALS__?: object }).__TAURI_INTERNALS__;
 });
 
 describe('SLATE and PRIVATE LINE keys', () => {

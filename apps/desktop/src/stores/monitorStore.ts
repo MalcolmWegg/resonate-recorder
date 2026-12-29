@@ -10,7 +10,6 @@ interface MonitorStoreState extends HeadphoneState {
   setSource: (source: MonitorState['source']) => void;
   setSoloMode: (mode: SoloMode) => void;
   toggleDim: () => void;
-  togglePrintSlateToIsos: () => void;
   toggleMixLimiter: () => void;
   setMeterTap: (tap: MeterTap) => void;
   setLevelPct: (pct: number) => void;
@@ -23,7 +22,6 @@ export const useMonitorStore = create<MonitorStoreState>((set) => ({
   source: initial.source,
   soloMode: remembered(SOLO_KEY, initial.soloMode),
   dim: initial.dim,
-  printSlateToIsos: initial.printSlateToIsos,
   mixLimiterEnabled: initial.mixLimiterEnabled,
   meterTap: initial.meterTap,
   levelPct: initial.levelPct,
@@ -33,7 +31,6 @@ export const useMonitorStore = create<MonitorStoreState>((set) => ({
     remember(SOLO_KEY, soloMode);
   },
   toggleDim: () => set((s) => ({ dim: !s.dim })),
-  togglePrintSlateToIsos: () => set((s) => ({ printSlateToIsos: !s.printSlateToIsos })),
   toggleMixLimiter: () => set((s) => ({ mixLimiterEnabled: !s.mixLimiterEnabled })),
   setMeterTap: (meterTap) => set({ meterTap }),
   setLevelPct: (levelPct) => set({ levelPct: Math.max(0, Math.min(100, levelPct)) }),

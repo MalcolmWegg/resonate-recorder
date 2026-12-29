@@ -151,6 +151,7 @@ fn the_bottom_of_the_master_fader_is_off() {
     m.apply_options(&OutputBusOptionsPatchDto {
         ltc_out_enabled: None,
         thumper_out_enabled: None,
+        slate_on_tracks: None,
         master_mix_db: Some(-60.0),
     });
     arrive(&mut m, 0.9, 0.9);

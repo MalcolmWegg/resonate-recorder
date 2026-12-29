@@ -80,6 +80,8 @@ impl DesktopEngine {
         let rate = parse_frame_rate(&self.state.fps);
         let sample_rate = self.effective_sample_rate();
         let live = self.audio.live_active;
+        let channel = self.ltc_input_channel();
+        self.audio.talkback.keep_timecode_clean(channel);
         if live {
             self.audio.live_dsp.set_frame_rate(rate);
             self.audio

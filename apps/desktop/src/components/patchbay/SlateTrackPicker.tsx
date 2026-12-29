@@ -9,6 +9,8 @@ const PICK_REFUSED = 'SLATE_TRACK';
 /** The track that records what is said on SLATE. PRIVATE LINE never gets onto it. */
 export function SlateTrackPicker() {
   const hasMic = useOutputMatrixStore((s) => s.matrix.talkbackInput !== null);
+  const onAll = useOutputMatrixStore((s) => s.matrix.slateOnTracks);
+  const patchOptions = useOutputMatrixStore((s) => s.patchOptions);
   const tracks = useTracksStore((s) => s.tracks);
   const isRecording = useTransportStore((s) => s.transport === 'recording');
   const chosen = tracks.find((t) => t.slate);
@@ -25,6 +27,7 @@ export function SlateTrackPicker() {
   };
 
   return (
+    <>
     <label
       className="flex items-center gap-2 font-mono text-[11px] text-text-secondary"
       title={
@@ -57,5 +60,19 @@ export function SlateTrackPicker() {
         </span>
       )}
     </label>
+    <button
+      type="button"
+      role="switch"
+      aria-checked={onAll}
+      disabled={isRecording}
+      onClick={() => void patchOptions({ slateOnTracks: !onAll })}
+      title="SLATE is also added to every armed track, never to the timecode track. Without a talkback mic it is a tone"
+      className={`hw-key min-h-[44px] px-3 text-[11px] font-bold disabled:opacity-40 ${
+        onAll ? 'border-status-warn text-status-warn' : 'text-text-secondary'
+      }`}
+    >
+      SLATE ON ALL TRACKS: {onAll ? 'ON' : 'OFF'}
+    </button>
+    </>
   );
 }

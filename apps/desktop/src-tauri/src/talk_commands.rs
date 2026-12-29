@@ -27,14 +27,16 @@ impl DesktopEngine {
             0
         };
         // A track of its own records SLATE: that is somebody who hears it.
-        let recorded =
-            key == TalkKey::Slate && self.state.tracks.iter().any(|t| t.slate && t.armed);
+        let armed = |t: &TrackDto| t.armed && !t.ltc_channel;
+        let own = self.state.tracks.iter().any(|t| t.slate && armed(t));
+        let any = self.state.tracks.iter().any(armed);
         let mut mixer = self
             .audio_out
             .mixer
             .lock()
             .map_err(|_| "the output mixer stopped".to_owned())?;
         let out = &mut mixer.state;
+        let recorded = key == TalkKey::Slate && (own || (any && out.slate_on_tracks));
         if on {
             let problem = match out.talkback_input {
                 _ if !out.enabled && !recorded => Some("HW OUT is off".to_owned()),
@@ -66,6 +68,19 @@ impl DesktopEngine {
         out.private_line_active = private;
         self.state.monitor.slate_active = slate;
         self.state.monitor.private_line_active = private;
+        Ok(())
+    }
+
+    /// A short tone on all tracks, on the mix, the IFBs and the headphones, to line up a camera
+    /// that was started late.
+    pub fn sync_beep(&mut self) -> Result<(), String> {
+        if !self.audio.live_active {
+            return Err("no audio interface is open".into());
+        }
+        self.audio.talkback.beep();
+        if let Ok(mut mixer) = self.audio_out.mixer.lock() {
+            mixer.beep();
+        }
         Ok(())
     }
 
@@ -186,6 +201,11 @@ pub fn set_talk(
     let mut g = crate::stay_alive::lock(&engine.0);
     g.set_talk(key, active)?;
     Ok(g.audio_out.snapshot())
+}
+
+#[tauri::command]
+pub fn sync_beep(engine: State<'_, SharedEngine>) -> Result<(), String> {
+    crate::stay_alive::lock(&engine.0).sync_beep()
 }
 
 /// `input` = 0-based hardware input, -1 = no talkback mic.

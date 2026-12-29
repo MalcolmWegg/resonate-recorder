@@ -14,7 +14,6 @@ pub fn build_default_monitor() -> MonitorDto {
         dim: false,
         slate_active: false,
         private_line_active: false,
-        print_slate_to_isos: false,
         mix_limiter_enabled: true,
         meter_tap: "PRE_FADER".into(),
         level_pct: 78,

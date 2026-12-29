@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CrosspointMatrix } from '../components/patchbay/CrosspointMatrix';
 import { SlateTrackPicker } from '../components/patchbay/SlateTrackPicker';
@@ -49,6 +49,18 @@ describe('slate track', () => {
       const told = useTransportStore.getState().banners.find((b) => b.code === 'SLATE_TRACK');
       expect(told?.message).toContain('choose a talkback mic first');
     });
+  });
+
+  it('goes on all tracks when asked, but not in the middle of a take', () => {
+    const patch = vi.fn();
+    useOutputMatrixStore.setState({ patchOptions: patch });
+    render(<SlateTrackPicker />);
+    const key = screen.getByRole('switch', { name: 'SLATE ON ALL TRACKS: OFF' });
+    fireEvent.click(key);
+    expect(patch).toHaveBeenCalledWith({ slateOnTracks: true });
+    act(() => useTransportStore.setState({ transport: 'recording' }));
+    expect(key).toBeDisabled();
+    act(() => useTransportStore.setState({ transport: 'idle' }));
   });
 
   it('the patch shows the mic on its slate track', () => {

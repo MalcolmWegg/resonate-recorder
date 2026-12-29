@@ -280,3 +280,27 @@ fn slate_goes_to_its_track_while_the_outputs_are_off() {
     assert!(e.audio_out.snapshot().slate_active);
     e.set_talk(TalkKey::PrivateLine, true).expect_err("nobody");
 }
+
+#[test]
+fn slate_on_all_tracks_and_the_beep_need_somebody_who_records_or_hears_them() {
+    let mut e = cart();
+    if let Ok(mut m) = e.audio_out.mixer.lock() {
+        m.state.enabled = false;
+    }
+    assert!(e.set_talk(TalkKey::Slate, true).is_err());
+    if let Ok(mut m) = e.audio_out.mixer.lock() {
+        m.state.slate_on_tracks = true;
+    }
+    e.state.tracks.iter_mut().for_each(|t| t.armed = false);
+    assert!(e.set_talk(TalkKey::Slate, true).is_err(), "no track is armed");
+    e.state.tracks[2].armed = true;
+    assert!(e.set_talk(TalkKey::Slate, true).is_ok());
+    // Kept for the next start.
+    let cart = e.cart_setup();
+    assert!(cart.outputs.slate_on_tracks);
+    let mut next = DesktopEngine::new();
+    next.restore_cart(&cart);
+    assert!(next.audio_out.snapshot().slate_on_tracks);
+    assert!(next.sync_beep().is_err(), "no interface");
+    assert!(e.sync_beep().is_ok());
+}

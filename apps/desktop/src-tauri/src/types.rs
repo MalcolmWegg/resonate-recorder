@@ -119,7 +119,6 @@ pub struct MonitorDto {
     pub dim: bool,
     pub slate_active: bool,
     pub private_line_active: bool,
-    pub print_slate_to_isos: bool,
     pub mix_limiter_enabled: bool,
     pub meter_tap: String,
     pub level_pct: u8,

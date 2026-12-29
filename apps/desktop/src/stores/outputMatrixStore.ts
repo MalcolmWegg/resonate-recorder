@@ -53,6 +53,8 @@ export interface OutputMatrixStateDto {
   privateLineActive: boolean;
   ltcOutEnabled: boolean;
   thumperOutEnabled: boolean;
+  /** SLATE is recorded on all armed tracks, not only heard. */
+  slateOnTracks: boolean;
   masterMixDb: number;
   statusMessage: string;
 }
@@ -103,6 +105,7 @@ interface OutputMatrixStore {
   patchOptions: (patch: {
     ltcOutEnabled?: boolean;
     thumperOutEnabled?: boolean;
+    slateOnTracks?: boolean;
     masterMixDb?: number;
   }) => Promise<void>;
   patchTrackSend: (patch: {
@@ -141,6 +144,7 @@ export const useOutputMatrixStore = create<OutputMatrixStore>((set, get) => ({
     privateLineActive: false,
     ltcOutEnabled: false,
     thumperOutEnabled: false,
+    slateOnTracks: false,
     masterMixDb: 0,
     statusMessage: 'Hardware outputs OFF (safe boot — click HW OUT to enable)',
   },

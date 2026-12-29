@@ -539,6 +539,9 @@ pub fn set_output_bus_options(
     if let Ok(mut g) = eng.audio_out.mixer.lock() {
         g.apply_options(&patch);
     }
+    if let Some(on) = patch.slate_on_tracks {
+        eng.audio.talkback.slate_on_all(on);
+    }
     if patch.ltc_out_enabled == Some(false) {
         eng.stop_resumed_ltc();
     }

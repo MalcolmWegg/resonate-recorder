@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { useOutputMatrixStore } from '../../stores/outputMatrixStore';
 import { useTracksStore } from '../../stores/tracksStore';
 import { HwOutKeys } from '../common/HwOutKeys';
+import { SyncBeepKey } from '../common/SyncBeepKey';
 import { TalkKey } from '../common/TalkKey';
 import { MasterBusSection } from './MasterBusSection';
 import { MixerFaderStrip } from './MixerFaderStrip';
@@ -79,6 +80,7 @@ export function MixerView() {
           <HwOutKeys />
           <TalkKey talk="slate" />
           <TalkKey talk="private_line" />
+          <SyncBeepKey />
         </div>
       </div>
 

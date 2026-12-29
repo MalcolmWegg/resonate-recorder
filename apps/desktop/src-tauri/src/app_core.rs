@@ -243,6 +243,7 @@ fn all_commands<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send +
         crate::audio_output::set_output_bus_options,
         crate::audio_output::set_track_mix_send,
         crate::talk_commands::set_talk,
+        crate::talk_commands::sync_beep,
         crate::talk_commands::set_talkback_input,
         crate::talk_commands::set_slate_track,
         crate::waveform_popout_bridge::read_take_waveform,

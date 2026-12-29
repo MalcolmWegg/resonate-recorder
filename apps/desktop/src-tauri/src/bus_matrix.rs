@@ -52,6 +52,7 @@ impl OutputBusMixer {
                 private_line_active: false,
                 ltc_out_enabled: false,
                 thumper_out_enabled: false,
+                slate_on_tracks: false,
                 master_mix_db: 0.0,
                 status_message: "Hardware outputs OFF (safe boot — click HW OUT to enable)".into(),
             },
@@ -85,6 +86,10 @@ impl OutputBusMixer {
         self.ltc.begin_block(now, latency);
     }
 
+    pub fn beep(&mut self) {
+        self.talk.beep();
+    }
+
     pub fn set_bus_route(&mut self, bus_index: usize, physical_channel: u16) {
         if let Some(route) = self.state.bus_routes.get_mut(bus_index) {
             route.physical_channel = physical_channel.min(MAX_PHYSICAL_OUTPUTS as u16);
@@ -113,6 +118,9 @@ impl OutputBusMixer {
         }
         if let Some(v) = patch.thumper_out_enabled {
             self.state.thumper_out_enabled = v;
+        }
+        if let Some(v) = patch.slate_on_tracks {
+            self.state.slate_on_tracks = v;
         }
         if let Some(db) = patch.master_mix_db {
             self.state.master_mix_db = db.clamp(-60.0, 12.0);

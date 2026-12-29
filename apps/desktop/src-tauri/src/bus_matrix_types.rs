@@ -72,6 +72,8 @@ pub struct OutputMatrixStateDto {
     pub private_line_active: bool,
     pub ltc_out_enabled: bool,
     pub thumper_out_enabled: bool,
+    /// SLATE is recorded on all armed tracks, not only heard.
+    pub slate_on_tracks: bool,
     pub master_mix_db: f32,
     pub status_message: String,
 }
@@ -118,6 +120,7 @@ impl OutputMatrixStateDto {
 pub struct OutputBusOptionsPatchDto {
     pub ltc_out_enabled: Option<bool>,
     pub thumper_out_enabled: Option<bool>,
+    pub slate_on_tracks: Option<bool>,
     pub master_mix_db: Option<f32>,
 }
 

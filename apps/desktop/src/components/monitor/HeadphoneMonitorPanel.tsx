@@ -1,4 +1,5 @@
 import { useMonitorStore } from '../../stores/monitorStore';
+import { SyncBeepKey } from '../common/SyncBeepKey';
 import { TalkKey } from '../common/TalkKey';
 
 /**
@@ -92,6 +93,7 @@ export function HeadphoneMonitorPanel() {
       <div className="grid grid-cols-2 gap-1 pt-1 border-t border-border-soft">
         <TalkKey talk="slate" />
         <TalkKey talk="private_line" />
+        <SyncBeepKey className="col-span-2" />
       </div>
     </aside>
   );

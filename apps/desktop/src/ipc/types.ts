@@ -98,7 +98,6 @@ export interface MonitorState {
   dim: boolean;
   slateActive: boolean;
   privateLineActive: boolean;
-  printSlateToIsos: boolean;
   mixLimiterEnabled: boolean;
   meterTap: MeterTap;
   levelPct: number;

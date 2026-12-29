@@ -78,6 +78,8 @@ pub struct OutputSetup {
     /// Input of the talkback mic (0-based).
     pub talkback_input: Option<usize>,
     pub thumper_out: bool,
+    /// SLATE goes on all tracks.
+    pub slate_on_tracks: bool,
     pub master_mix_db: f32,
 }
 
@@ -115,6 +117,7 @@ impl DesktopEngine {
                 sends: out.track_sends,
                 ltc_out: out.ltc_out_enabled,
                 thumper_out: out.thumper_out_enabled,
+                slate_on_tracks: out.slate_on_tracks,
                 master_mix_db: out.master_mix_db,
             },
             phones: Some(PhonesSetup {
@@ -168,6 +171,8 @@ impl DesktopEngine {
             self.reserve_talkback(mic);
         }
         self.keep_slate();
+        let to_all = cart.outputs.slate_on_tracks;
+        self.audio.talkback.slate_on_all(to_all);
         self.audio_out.ltc_waiting = cart.outputs.ltc_running && cart.outputs.device_id.is_some();
         let Ok(mut out) = self.audio_out.mixer.lock() else {
             return;
@@ -189,6 +194,7 @@ impl DesktopEngine {
         out.state.selected_device_id = cart.outputs.device_id.clone();
         out.state.ltc_out_enabled = cart.outputs.ltc_out;
         out.state.thumper_out_enabled = cart.outputs.thumper_out;
+        out.state.slate_on_tracks = to_all;
         out.state.master_mix_db = cart.outputs.master_mix_db;
     }
 }
