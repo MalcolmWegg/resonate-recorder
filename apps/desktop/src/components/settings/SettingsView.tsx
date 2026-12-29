@@ -8,6 +8,7 @@ import { BridgesCard } from './BridgesCard';
 import { CompanionControlCard } from './CompanionControlCard';
 import { AlwaysRecordCard } from './AlwaysRecordCard';
 import { MixingStationTab } from './MixingStationTab';
+import { CardsCard } from './CardsCard';
 import { StorageTab } from './StorageTab';
 import { ProfileTransferCard } from './ProfileTransferCard';
 import { TwoProgramsCard } from './TwoProgramsCard';
@@ -67,7 +68,7 @@ export function SettingsView() {
           </>
         )}
 
-        {tab === 'drives' && (<div className="flex flex-col gap-3"><StorageTab /><AlwaysRecordCard /></div>)}
+        {tab === 'drives' && (<div className="flex flex-col gap-3"><StorageTab /><CardsCard /><AlwaysRecordCard /></div>)}
 
         {tab === 'templates' && <TemplatesCard />}
 

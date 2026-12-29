@@ -16,7 +16,7 @@ mod win;
 #[cfg(windows)]
 use win as this;
 
-pub use this::{can_eject, eject, mount_of, mounted, volume_of};
+pub use this::{can_eject, eject, format_card, mount_of, mounted, volume_of};
 
 /// A drive or card as it can be told from any other, whatever letter or folder it hangs in.
 #[derive(Debug, Clone, PartialEq, Eq)]

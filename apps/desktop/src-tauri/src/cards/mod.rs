@@ -18,6 +18,7 @@ use crate::stay_alive::{keep_doing, lock};
 mod book;
 #[cfg(test)]
 mod cards_tests;
+mod care;
 mod check;
 pub mod commands;
 mod copy;
@@ -52,6 +53,16 @@ pub enum Order {
     Eject { anyway: bool },
     /// Leave this card alone from now on. Nothing on it is touched.
     Forget,
+    /// Delete everything on the card, and use it for this set. `typed`: see [`care::password`].
+    Format {
+        id: String,
+        name: String,
+        typed: String,
+    },
+    /// Write and read a longer file.
+    Speed,
+    /// Fill an empty card and read it back. Takes as long as filling it does, twice.
+    FullTest,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]

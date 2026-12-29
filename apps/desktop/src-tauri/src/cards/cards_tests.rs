@@ -345,3 +345,43 @@ fn a_file_too_long_for_the_card_does_not_close_it() {
         Some(copy::Failed::Full)
     );
 }
+
+#[test]
+fn a_card_is_formatted_only_with_its_name_typed_and_never_a_built_in_drive() {
+    let mut c = cart("format");
+    c.take();
+    c.insert(&[("A", ROOM)]);
+    c.use_card("A");
+    let mut say = |typed: &str| {
+        let (id, name) = ("A".into(), "NEW".into());
+        let typed = typed.into();
+        let s = c.order(Order::Format { id, name, typed });
+        assert_eq!((s.on_card, c.wavs("A")), (1, 1), "nothing happened");
+        s.said.expect("said").text
+    };
+    assert_eq!(say("yes"), "type FORMAT LABEL A to format this card");
+    // The folder of this test is no card: its drive is another one.
+    assert_eq!(say("FORMAT LABEL A"), "another card is in its place now");
+    lock(&c.shared).start_record().expect("roll");
+    let (id, name, typed) = ("A".into(), String::new(), "FORMAT LABEL A".into());
+    let no = lock(&c.shared).order_card(1, Order::Format { id, name, typed });
+    assert_eq!(no.expect_err("no"), "Stop the take first");
+    assert_eq!(care::clean_name(" dit card / 01 é"), "DIT_CARD__0");
+    assert_eq!(care::password(""), "FORMAT");
+}
+
+#[test]
+fn the_real_drive_of_this_computer_cannot_be_formatted() {
+    let here = std::env::temp_dir();
+    let Some(volume) = crate::roll_delivery::volume_of(&here) else {
+        return;
+    };
+    let typed = care::password(&volume.label);
+    let card = Found {
+        volume,
+        free: 1,
+        total: 1,
+    };
+    let no = care::may_format(&card, &typed, &[]);
+    assert!(no.expect_err("never").contains("built into the computer"));
+}

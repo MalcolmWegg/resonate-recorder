@@ -115,3 +115,45 @@ pub fn eject(folder: &Path) -> Result<(), String> {
     let _ = udisks("power-off");
     Ok(())
 }
+
+/// By udisks, as the file manager does it: the app has no rights over disks of its own.
+pub fn format_card(at: &Path, name: &str) -> Result<(), String> {
+    let (_, device, _) = mount(at).ok_or("the card does not answer")?;
+    let device = fs::canonicalize(&device).map_err(|e| e.to_string())?;
+    let block = device.file_name().unwrap_or_default().to_string_lossy();
+    let run = |program: &str, args: &[&str]| {
+        let out = Command::new(program).args(args).env("LC_ALL", "C").output();
+        let out = out.map_err(|e| format!("{program} cannot be run: {e}"))?;
+        let why = String::from_utf8_lossy(&out.stderr).trim().to_owned();
+        (out.status.success()).then_some(()).ok_or(why)
+    };
+    let path = device.to_string_lossy();
+    let disk = |what| run("udisksctl", &[what, "--no-user-interaction", "-b", &path]);
+    disk("unmount").map_err(|why| {
+        if why.contains("busy") {
+            IN_USE.to_owned()
+        } else {
+            why
+        }
+    })?;
+    let object = format!("/org/freedesktop/UDisks2/block_devices/{block}");
+    let formatted = run(
+        "busctl",
+        &[
+            "--timeout=600",
+            "call",
+            "org.freedesktop.UDisks2",
+            &object,
+            "org.freedesktop.UDisks2.Block",
+            "Format",
+            "sa{sv}",
+            "exfat",
+            "1",
+            "label",
+            "s",
+            name,
+        ],
+    );
+    let back = disk("mount");
+    formatted.and(back)
+}

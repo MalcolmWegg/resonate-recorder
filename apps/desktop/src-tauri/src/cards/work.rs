@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use super::book::{Book, Card};
+use super::care;
 use super::check::{check, Speed, QUICK_MB};
 use super::copy::{job_for, on, Failed, Job};
 use super::{Found, Order, Said, SetDto};
@@ -16,6 +17,7 @@ use crate::types::{FullStateDto, TakeDto};
 
 type Shared = Arc<Mutex<DesktopEngine>>;
 
+const SPEED_MB: usize = 256;
 const ASK_EVERY: Duration = Duration::from_millis(50);
 /// A rest after each megabyte while a take rolls: about 7 MB a second, which no drive notices.
 const REST_WHILE_ROLLING: Duration = Duration::from_millis(140);
@@ -140,6 +142,9 @@ impl Worker {
                 self.save(shared);
             }
         }
+        if let Some(Order::Format { id, name, typed }) = &order {
+            self.format(shared, id, name, typed);
+        }
         let now = {
             let g = lock(shared);
             self.card_in(&g.cards.found).map(|card| Now {
@@ -188,10 +193,16 @@ impl Worker {
                 self.broke = false;
                 self.problems.clear();
             }
-            Some(Order::Use { .. }) | None => {}
+            Some(Order::Use { .. } | Order::Format { .. } | Order::Speed | Order::FullTest)
+            | None => {}
         }
         if !self.is_fit(shared, now) {
             return;
+        }
+        match order {
+            Some(Order::Speed) => self.speed(shared, now),
+            Some(Order::FullTest) => self.full_test(shared, now),
+            _ => {}
         }
         if self.copy_takes(shared, now) && !now.recording {
             let _ = self.write_lists(shared, now, false);
@@ -340,6 +351,88 @@ impl Worker {
         Some(problems)
     }
 
+    fn format(&mut self, shared: &Shared, id: &str, name: &str, typed: &str) {
+        let (card, used, rolls) = {
+            let g = lock(shared);
+            let card = g.cards.found.iter().find(|f| f.volume.id == id).cloned();
+            (card, g.folders_in_use(), g.is_recording())
+        };
+        let Some(card) = card.filter(|_| !rolls) else {
+            return self.say(shared, false, false, "the card was not formatted".into());
+        };
+        if let Err(why) = care::may_format(&card, typed, &used) {
+            return self.say(shared, false, false, why);
+        }
+        self.now(shared, "Formatting the card".into());
+        if let Err(why) = care::format(&card, name) {
+            return self.say(shared, false, false, format!("not formatted: {why}"));
+        }
+        if let Some(old) = self.book.card(id) {
+            old.gone = true;
+        }
+        let new = super::find(&used).into_iter().find(|f| {
+            f.volume.id != id
+                && (f.volume.at == card.volume.at || f.volume.label == care::clean_name(name))
+        });
+        let mut g = lock(shared);
+        g.cards.found.retain(|f| f.volume.id != id);
+        let Some(new) = new else {
+            drop(g);
+            self.save(shared);
+            let text = "the card is formatted. Take it out and put it in again".into();
+            return self.say(shared, true, false, text);
+        };
+        g.cards.found.retain(|f| f.volume.id != new.volume.id);
+        self.book.take_in(&new.volume.id, &new.volume.label);
+        g.cards.found.push(new);
+        drop(g);
+        (self.checked, self.broke) = (None, false);
+        self.problems.clear();
+        self.save(shared);
+        let text = format!("{} is formatted and empty", self.name());
+        self.say(shared, true, false, text);
+    }
+
+    fn speed(&mut self, shared: &Shared, now: &Now) {
+        self.now(shared, "Testing how fast the card is".into());
+        let done = check(&now.card.volume.at, SPEED_MB, &mut pace(shared, self.set));
+        let needs = {
+            let g = lock(shared);
+            g.recording_bytes_per_sec() as f64 / (1024.0 * 1024.0)
+        };
+        match done {
+            Ok(Some(s)) => {
+                let (w, r) = (s.write_mb_s, s.read_mb_s);
+                let text =
+                    format!("Writes {w} MB/s, reads {r} MB/s. Your tracks make {needs:.1} MB/s");
+                self.checked = Some((now.card.volume.id.clone(), Ok(s)));
+                self.say(shared, true, false, text);
+            }
+            Ok(None) => self.say(shared, false, false, "the test was stopped".into()),
+            Err(why) => self.checked = Some((now.card.volume.id.clone(), Err(why))),
+        }
+    }
+
+    fn full_test(&mut self, shared: &Shared, now: &Now) {
+        let tell = |text: String| self.now(shared, text);
+        let mut go_on = pace(shared, self.set);
+        match care::full_test(&now.card.volume.at, &tell, &mut go_on) {
+            Ok(Some(mb)) => {
+                let gb = mb as f64 / 1024.0;
+                let text = format!("All {gb:.1} GB came back right. The card is as big as it says");
+                self.say(shared, true, false, text);
+            }
+            Ok(None) => self.say(shared, false, false, "the test was stopped".into()),
+            Err(why) => {
+                if why.starts_with("IT DOES NOT") {
+                    self.checked = Some((now.card.volume.id.clone(), Err(why)));
+                } else {
+                    self.say(shared, false, false, why);
+                }
+            }
+        }
+    }
+
     fn eject(&mut self, shared: &Shared, now: &Now, anyway: bool) {
         if !anyway {
             // Whatever is not on the card yet is brought there first.
@@ -405,7 +498,12 @@ impl Worker {
         } else {
             takes.iter().filter(|t| !on_a_card(t)).count()
         };
-        let out = |t: &&TakeDto| self.book.cards.iter().any(|c| c.id != id && old(c, t));
+        let out = |t: &&TakeDto| {
+            self.book
+                .cards
+                .iter()
+                .any(|c| c.id != id && !c.gone && old(c, t))
+        };
         let outdated = takes.iter().filter(out).count();
         let on_card = card.map_or(0, |c| c.takes.len());
         let fault = match &self.checked {

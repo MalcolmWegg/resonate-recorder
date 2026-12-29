@@ -30,6 +30,8 @@ pub struct Card {
     pub full: bool,
     /// Takes that are on an earlier card of the set go onto this one too.
     pub all: bool,
+    /// Formatted since: its takes were handed over, and it never comes back.
+    pub gone: bool,
 }
 
 /// All cards of one set, the one used last at the end.

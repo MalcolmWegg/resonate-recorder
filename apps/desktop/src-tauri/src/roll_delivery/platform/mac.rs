@@ -58,3 +58,18 @@ pub fn eject(folder: &Path) -> Result<(), String> {
     let text = [out.stdout, out.stderr].concat();
     Err(String::from_utf8_lossy(&text).trim().to_owned())
 }
+
+pub fn format_card(at: &Path, name: &str) -> Result<(), String> {
+    can_eject(at)?;
+    let name = if name.is_empty() { "CARD" } else { name };
+    let out = Command::new("diskutil")
+        .args(["eraseVolume", "ExFAT", name])
+        .arg(at)
+        .output()
+        .map_err(|e| format!("diskutil cannot be run: {e}"))?;
+    if out.status.success() {
+        return Ok(());
+    }
+    let text = [out.stdout, out.stderr].concat();
+    Err(String::from_utf8_lossy(&text).trim().to_owned())
+}

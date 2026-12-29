@@ -50,7 +50,10 @@ impl DesktopEngine {
         if !(1..=SETS).contains(&set) {
             return Err("there is no such set of cards".into());
         }
-        if let Order::Use { id } = &order {
+        if matches!(order, Order::Format { .. }) && self.is_recording() {
+            return Err("Stop the take first".into());
+        }
+        if let Order::Use { id } | Order::Format { id, .. } = &order {
             if !self.cards.found.iter().any(|f| f.volume.id == *id) {
                 return Err("this card is not in the computer any more".into());
             }

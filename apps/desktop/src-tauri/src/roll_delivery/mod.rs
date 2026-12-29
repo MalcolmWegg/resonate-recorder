@@ -21,7 +21,7 @@ mod lists;
 pub mod pack;
 mod platform;
 pub use lists::{has_lists, stamp_of, write_on_card, Known as KnownFiles};
-pub use platform::{can_eject, eject as let_go, mount_of, mounted, volume_of, Volume};
+pub use platform::{can_eject, eject as let_go, format_card, mount_of, mounted, volume_of, Volume};
 #[cfg(test)]
 mod roll_delivery_tests;
 pub mod view;

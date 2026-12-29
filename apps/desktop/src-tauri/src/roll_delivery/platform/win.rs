@@ -299,3 +299,31 @@ fn parent_node(disk: &[u16]) -> Option<u32> {
         ok.then_some(parent)
     }
 }
+
+/// With the program Windows has for it. 128 KB at a time suits long files.
+pub fn format_card(at: &Path, name: &str) -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    can_eject(at)?;
+    let letter = at.to_string_lossy();
+    let letter = letter.trim_end_matches('\\');
+    let system = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into());
+    let is_letter = letter.len() == 2 && letter.ends_with(':');
+    if !is_letter || system.to_uppercase().starts_with(&letter.to_uppercase()) {
+        return Err("only a card with a drive letter can be formatted".into());
+    }
+    let out = std::process::Command::new(Path::new(&system).join("System32").join("format.com"))
+        .args([letter, "/FS:exFAT", "/A:128K", "/Q", "/X", "/Y"])
+        .arg(format!("/V:{name}"))
+        .creation_flags(CREATE_NO_WINDOW)
+        .stdin(std::process::Stdio::null())
+        .output()
+        .map_err(|e| format!("format cannot be run: {e}"))?;
+    if out.status.success() {
+        return Ok(());
+    }
+    let text = [out.stdout, out.stderr].concat();
+    let text = String::from_utf8_lossy(&text);
+    let last = text.lines().map(str::trim).rfind(|l| !l.is_empty());
+    Err(last.unwrap_or("Windows did not say why").to_owned())
+}
