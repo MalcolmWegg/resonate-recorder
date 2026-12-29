@@ -42,7 +42,7 @@ apps/desktop/src/
 ├── ipc/
 │   ├── daemonClient.ts          # Tauri IPC / event bridge
 │   ├── commands.ts              # Typed command wrappers
-│   └── types.ts                 # Shared DTOs matching src-tauri/src/types.rs
+│   └── types.ts                 # Shared DTOs matching src-tauri/src/cart/types.rs
 ├── stores/
 │   ├── transportStore.ts        # REC / STOP / PRE-ROLL / TC state
 │   ├── slateStore.ts            # Scene / Take / Roll / Notes / Note Banks

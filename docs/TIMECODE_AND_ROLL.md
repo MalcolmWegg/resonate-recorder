@@ -141,7 +141,7 @@ This ensures that timestamps remain monotonic while tracking wall-clock time wit
 
 ## 3. Timecode Over MIDI
 
-Code: `crates/rr-timecode/src/mtc.rs` (reads the messages), `apps/desktop/src-tauri/src/mtc_in.rs` (makes them look like LTC). Switched on in the timecode panel. While it is on, it replaces the LTC input; follow, jam, auto-roll and the warnings work the same.
+Code: `crates/rr-timecode/src/mtc.rs` (reads the messages), `apps/desktop/src-tauri/src/timecode/mtc_in.rs` (makes them look like LTC). Switched on in the timecode panel. While it is on, it replaces the LTC input; follow, jam, auto-roll and the warnings work the same.
 
 - Quarter frames and full-frame messages are read. The recorder does not send timecode over MIDI.
 - MIDI has four rates: 24, 25, 29.97 drop and 30. 23.976 is sent as 24 and 29.97 non-drop as 30, so the rate of the project decides which it is.
@@ -291,7 +291,7 @@ The synthesizer is used in the following unit tests:
 
 ## 7. Desktop Master Clock, Timecode Panel and User Bits
 
-Code: `apps/desktop/src-tauri/src/tc_engine.rs` (clock), `tc_settings.rs` (saved settings, user bits), `tc_commands.rs` (commands and engine glue), `ltc_out.rs` (LTC OUT). UI: `components/timecode/`, opened from the big timecode readout.
+Code: `apps/desktop/src-tauri/src/timecode/tc_engine.rs` (clock), `tc_settings.rs` (saved settings, user bits), `tc_commands.rs` (commands and engine glue), `ltc_out.rs` (LTC OUT). UI: `components/timecode/`, opened from the big timecode readout.
 
 One clock feeds the display, the WAV TimeReference and LTC OUT. It counts captured samples while an interface is open and uses the OS clock only across a gap (interface reopened, unplugged or stalled).
 

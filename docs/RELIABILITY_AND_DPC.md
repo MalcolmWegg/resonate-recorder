@@ -14,7 +14,7 @@
   `RR_TWO_PROGRAMS=1` or `0` in the environment wins). The program that is started is the recorder:
   sound, files, timecode, companion, settings, high priority. It starts itself once more with
   `--window` for the windows, at normal priority, and talks to it through that program's standard
-  input and output (`src-tauri/src/two_programs/`). No network, no name another program could open.
+  input and output (`src-tauri/src/system/two_programs/`). No network, no name another program could open.
   - Window crashed or ended: a new one opens, at once for the first three times in a minute.
   - Window hangs: ended and replaced when it has not read for 20 s. It gets 90 s to open.
   - No window can be opened at all (five in a row do not open or are gone within 10 s, or two hang
@@ -36,7 +36,7 @@
 
 ### 2.1 How Late the Sound Comes
 
-`CallbackTiming` in `src-tauri/src/audio_io.rs`. Every time the sound callback runs, it measures how far it is off the time it was due (block length divided by sample rate). It uses atomics only, so it cannot hold the callback up. The app keeps the last 128 values and the highest one, and needs no extra rights.
+`CallbackTiming` in `src-tauri/src/audio/audio_io.rs`. Every time the sound callback runs, it measures how far it is off the time it was due (block length divided by sample rate). It uses atomics only, so it cannot hold the callback up. The app keeps the last 128 values and the highest one, and needs no extra rights.
 
 The pill in the top bar shows the 99th percentile. The input has to be open.
 
@@ -83,7 +83,7 @@ Runs when you press its key under REPORTS & DPC. Each check gives PASS, WARN, FA
 
 ### 2.4 FIND WHAT STUTTERS: Which Driver Blocks the Computer
 
-**Where:** REPORTS & DPC, Windows only (`apps/desktop/src-tauri/src/driver_watch/`, arithmetic in `rr-diagnostics`: `etw_dpc.rs`, `driver_advice.rs`).
+**Where:** REPORTS & DPC, Windows only (`apps/desktop/src-tauri/src/audio/driver_watch/`, arithmetic in `rr-diagnostics`: `etw_dpc.rs`, `driver_advice.rs`).
 
 Windows shows these numbers only to an administrator. The app stays without extra rights: it starts a second copy of itself with `--measure-drivers`, and Windows asks the operator first (UAC). "No" ends it with a message.
 
@@ -177,7 +177,7 @@ Killing the app, pulling drives and long takes are tested by hand on the real ap
 
 ## 6. ASIO Drivers That Go Wrong
 
-Code: `src-tauri/src/audio_io/`.
+Code: `src-tauri/src/audio/audio_io/`.
 
 - **Lost blocks** (`asio_count.rs`). The driver's own sample count says at once how many are missing. Silence goes
   in exactly there. No restart. A driver that does not count is measured by the clock, which takes 2 s.
