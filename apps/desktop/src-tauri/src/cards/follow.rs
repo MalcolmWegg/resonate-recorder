@@ -48,7 +48,9 @@ impl Follower {
         from.seek(SeekFrom::Start(self.done))?;
         to.seek(SeekFrom::Start(self.done))?;
         let mut buf = vec![0u8; BLOCK];
-        while go_on() {
+        // Not to the end of the file: it grows meanwhile, and this would never be over.
+        let end = self.done + new;
+        while self.done < end && go_on() {
             let n = from.read(&mut buf)?;
             if n == 0 {
                 break;

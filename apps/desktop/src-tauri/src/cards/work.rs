@@ -9,7 +9,7 @@ use super::care;
 use super::check::{check, words, Speed, QUICK_MB};
 use super::copy::{job_for, on, Failed, Job, INCOMING};
 use super::follow::{self, Follower};
-use super::{Found, Order, Said, SetDto};
+use super::{Found, Order, Said, SetDto, Volume};
 use crate::drive_space::BANNER_DRIVE_SLOW;
 use crate::engine_bridge::DesktopEngine;
 use crate::roll_delivery::{has_lists, let_go, stamp_of, write_on_card, KnownFiles};
@@ -37,7 +37,7 @@ pub struct Worker {
     /// The take that rolls, on its way to the card.
     follows: Option<Follower>,
     /// The card that was in, in the last round.
-    was_in: String,
+    was_in: Option<Volume>,
     /// A copy went wrong, and the card is still there.
     broke: bool,
     /// A copy was cut off when the card went away.
@@ -91,7 +91,7 @@ impl Worker {
             checked: None,
             problems: Vec::new(),
             follows: None,
-            was_in: String::new(),
+            was_in: None,
             broke: false,
             pulled: false,
         }
@@ -159,8 +159,16 @@ impl Worker {
             let g = lock(shared);
             let rolls = g.recorder.active_files();
             let main_is_open = g.recorder.main_is_open();
-            self.card_in(&g.cards.found).map(|card| Now {
-                card,
+            self.card_in(&g.cards.found).map(|mut card| Now {
+                card: {
+                    // The finder looks every few seconds. Files may have been deleted since, and
+                    // a card that counts as full stays so.
+                    if order.is_some() {
+                        let now = rr_storage::query_disk_space(&card.volume.at);
+                        card.free = now.map_or(card.free, |(free, _)| free);
+                    }
+                    card
+                },
                 state: g.state.clone(),
                 recording: g.is_recording(),
                 folders: g.recorder.folders(),
@@ -171,16 +179,20 @@ impl Worker {
         };
         let Some(now) = now else {
             self.checked = None;
-            self.follows = None;
-            self.was_in.clear();
+            self.was_in = None;
             self.problems.clear();
+            // Linux lets go of a pulled card at once: then no write fails, the card is just gone.
+            let cut = self.follows.take().is_some() | std::mem::take(&mut self.broke);
             // Asked for anything: the operator has seen it.
-            self.pulled = (self.pulled || std::mem::take(&mut self.broke)) && order.is_none();
+            self.pulled = (self.pulled || cut) && order.is_none();
             self.finish(shared, None);
             return;
         };
-        if self.was_in != now.card.volume.id {
-            self.was_in.clone_from(&now.card.volume.id);
+        if self.was_in.as_ref() != Some(&now.card.volume) {
+            // Put in again, or in another place: whatever was wrong may be right now.
+            if self.was_in.replace(now.card.volume.clone()).is_some() {
+                self.checked = None;
+            }
             self.follows = None;
             // What was said of a card that was taken out is not true of one that is in.
             if order.is_none() {
@@ -562,7 +574,8 @@ impl Worker {
                     g.cards.found.retain(|f| f.volume.id != *id);
                 }
                 // It may be in again before anybody has seen that it was out.
-                self.was_in.clear();
+                self.was_in = None;
+                self.follows = None;
                 let label = &now.card.volume.label;
                 let text = format!("{} \"{label}\" can be taken out", self.name());
                 self.say(shared, true, false, text);

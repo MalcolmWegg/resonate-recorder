@@ -482,3 +482,70 @@ fn the_first_take_of_the_next_show_is_not_taken_for_the_one_on_the_card() {
     let book = super::book::Book::load(Path::new(&g.recorder_primary_dir()), 0);
     assert_eq!(book.cards[0].takes.len(), 2);
 }
+
+#[test]
+fn a_card_that_goes_away_while_a_rolling_take_is_copied_is_told() {
+    let mut c = cart("live-pulled");
+    c.insert(&[("A", ROOM)]);
+    c.use_card("A");
+    c.order(Order::Live { on: true });
+    lock(&c.shared).start_record().expect("roll");
+    c.round();
+    assert!(!c.files("A").is_empty(), "it is followed");
+    c.insert(&[]);
+    assert_eq!(c.round().state, "FAULT");
+    assert_eq!(c.round().state, "FAULT", "until it is in again");
+    let said = c.banner().expect("told");
+    assert!(
+        said.contains("WAS TAKEN OUT WHILE IT WAS WRITTEN ON"),
+        "{said}"
+    );
+    c.insert(&[("A", ROOM)]);
+    assert_eq!(c.round().state, "READY");
+    assert!(c.banner().is_none());
+    lock(&c.shared).stop_record().expect("stop");
+}
+
+#[test]
+fn a_card_is_not_called_full_for_files_that_are_deleted_already() {
+    let mut c = cart("old-room");
+    c.take();
+    // What the finder saw before they were deleted.
+    c.insert(&[("A", 100 * MB)]);
+    let s = c.use_card("A");
+    assert_eq!((s.state, s.on_card, s.waiting), ("READY", 1, 0));
+}
+
+#[test]
+fn a_round_ends_although_the_take_grows_faster_than_it_is_read() {
+    use std::io::Write;
+    let base = std::env::temp_dir().join(format!("rr-grows-{}", std::process::id()));
+    fs::create_dir_all(base.join("card")).expect("dir");
+    let file = base.join("a.wav");
+    fs::write(&file, vec![1u8; 3 * MB as usize]).expect("write");
+    let mut f = follow::Follower::begin(&file, &base.join("card")).expect("begin");
+    let mut asked = 0;
+    let more = &mut || {
+        asked += 1;
+        let mut to = fs::OpenOptions::new()
+            .append(true)
+            .open(&file)
+            .expect("open");
+        to.write_all(&vec![2u8; 2 * MB as usize]).expect("grow");
+        asked < 50
+    };
+    assert!(f.catch_up(ROOM, more).expect("copy"));
+    assert!(asked < 10, "{asked}");
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[test]
+fn a_card_that_comes_back_in_another_place_is_looked_at_again() {
+    let mut c = cart("place");
+    c.insert(&[("A", ROOM)]);
+    fs::remove_dir(c.at("A")).expect("gone");
+    assert_eq!(c.use_card("A").state, "FAULT");
+    c.insert(&[("B", ROOM)]);
+    lock(&c.shared).cards.found[0].volume.id = "A".into();
+    assert_eq!(c.round().state, "READY");
+}
