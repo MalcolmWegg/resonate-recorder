@@ -134,9 +134,9 @@ pub fn look(
     let new = {
         let mut g = lock(shared);
         if gone.is_empty() {
-            g.drives_known.moved.clear();
+            g.copies.known.moved.clear();
         } else if let Some(found) = found {
-            g.drives_known.find_moved(&gone, &found);
+            g.copies.known.find_moved(&gone, &found);
         }
         g.drives_seen(seen)
     };
@@ -149,15 +149,15 @@ pub fn look(
 impl DesktopEngine {
     /// `Some` = something new to remember.
     fn drives_seen(&mut self, seen: &[(PathBuf, Option<Volume>)]) -> Option<Drives> {
-        let before = self.drives_known.drives.clone();
+        let before = self.copies.known.drives.clone();
         let recording = self.is_recording();
-        let swapped = self.drives_known.compare(seen, recording);
+        let swapped = self.copies.known.compare(seen, recording);
         if swapped.is_empty() {
             self.clear_banner(BANNER_DRIVE_SWAPPED);
         } else {
             self.push_banner("WARNING", BANNER_DRIVE_SWAPPED, &swapped.join(". "));
         }
-        (self.drives_known.drives != before).then(|| self.drives_known.drives.clone())
+        (self.copies.known.drives != before).then(|| self.copies.known.drives.clone())
     }
 }
 

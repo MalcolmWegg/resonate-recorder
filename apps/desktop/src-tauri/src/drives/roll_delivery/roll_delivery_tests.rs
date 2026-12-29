@@ -98,7 +98,7 @@ fn a_closed_roll_has_reports_and_checksums_on_both_drives() {
     let shown = look(false).rolls.remove(0);
     assert!(shown.roll == "S001" && shown.takes == 1 && shown.without_backup == 0);
     assert!(shown.drives.iter().all(|d| d.listed_at_ms.is_some()));
-    assert!(shared.lock().expect("lock").owed.now.is_none());
+    assert!(shared.lock().expect("lock").copies.owed.now.is_none());
     let name = newest(&shared).filename;
     for drive in [&main, &backup] {
         let list = fs::read_to_string(drive.join("S001/S001.mhl")).expect("list");
@@ -126,7 +126,7 @@ fn an_edit_or_another_take_brings_the_lists_of_a_closed_roll_up_to_date() {
     // Back to the roll for one more take.
     next_roll_is(&shared, "S001");
     take(&shared);
-    until(&shared, |e| e.owed.rolls.contains_key("S001"));
+    until(&shared, |e| e.copies.owed.rolls.contains_key("S001"));
     work(&shared, &mut known);
     let after = fs::read_to_string(&list).expect("list");
     assert!(after.contains(&newest(&shared).filename), "{after}");
@@ -293,7 +293,7 @@ fn an_ejected_drive_is_no_alarm_until_it_has_come_back() {
         let room = |f: &PathBuf| (there || *f != backup).then_some(1 << 40);
         e.drives_answered(folders.map(|f| (f.clone(), room(&f))).collect());
     };
-    e.owed.ejected.push((backup.clone(), false));
+    e.copies.owed.ejected.push((backup.clone(), false));
     // An answer from before the eject.
     answer(&mut e, true);
     assert_eq!(state(&e), "EJECTED");

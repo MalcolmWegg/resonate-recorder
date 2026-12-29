@@ -49,7 +49,7 @@ pub fn watch(shared: Arc<Mutex<DesktopEngine>>) {
     // A question to a hung drive stays open. Never ask it a second one.
     let mut open: HashMap<PathBuf, Receiver<Answer>> = HashMap::new();
     let mut search = drive_identity::Search::default();
-    lock(&shared).drives_known.load();
+    lock(&shared).copies.known.load();
     keep_doing("drive-space", shared, move |shared| {
         std::thread::sleep(ASK_EVERY);
         let folders = lock(shared).recorder.folders();
@@ -152,7 +152,7 @@ impl DesktopEngine {
                 format!(
                     "{drive} DRIVE is not connected or does not answer: {}{}",
                     f.display(),
-                    self.drives_known.where_now(f)
+                    self.copies.known.where_now(f)
                 )
             })
             .collect();

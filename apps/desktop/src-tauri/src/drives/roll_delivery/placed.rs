@@ -390,7 +390,7 @@ pub fn place(
             size_text(need)
         ));
     }
-    let known = lock(shared).owed.known.clone();
+    let known = lock(shared).copies.owed.known.clone();
     let mut known: MutexGuard<'_, Known> = super::whole(&known);
     let to = free_name(parent, NAME, &wish.roll);
     let mut building = to.clone().into_os_string();

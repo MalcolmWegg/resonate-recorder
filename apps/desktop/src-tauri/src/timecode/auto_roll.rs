@@ -254,7 +254,7 @@ impl DesktopEngine {
     pub fn set_auto_roll(&mut self, on: bool) {
         self.auto_roll.set_enabled(on);
         self.tc.settings.auto_roll = on;
-        self.tc_saved_at = None;
+        self.tc_saved.at = None;
         self.clear_banner(BANNER_AUTO_ROLL);
         self.show_auto_roll();
     }

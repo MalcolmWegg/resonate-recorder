@@ -60,13 +60,17 @@ impl DesktopEngine {
     /// The operator went on to another roll.
     pub(crate) fn roll_closed(&mut self, roll: &str) {
         if self.state.takes.iter().any(|t| t.roll == roll) {
-            self.owed.rolls.insert(roll.to_owned(), true);
+            self.copies.owed.rolls.insert(roll.to_owned(), true);
         }
     }
 
     /// A file of this roll is not what it was.
     pub(crate) fn roll_changed(&mut self, roll: &str) {
-        self.owed.rolls.entry(roll.to_owned()).or_insert(false);
+        self.copies
+            .owed
+            .rolls
+            .entry(roll.to_owned())
+            .or_insert(false);
     }
 
     /// A take rolls, or a slow drive is still writing the end of one.
@@ -93,7 +97,7 @@ impl DesktopEngine {
 pub fn watch(shared: Arc<Mutex<DesktopEngine>>) {
     keep_doing("roll-delivery", shared, |shared| {
         std::thread::sleep(LOOK_EVERY);
-        let known = Arc::clone(&lock(shared).owed.known);
+        let known = Arc::clone(&lock(shared).copies.owed.known);
         work(shared, &mut whole(&known));
         ControlFlow::Continue(())
     });
@@ -110,7 +114,7 @@ fn whole(known: &Mutex<Known>) -> MutexGuard<'_, Known> {
 }
 
 fn say(shared: &Arc<Mutex<DesktopEngine>>, now: Option<String>) {
-    lock(shared).owed.now = now;
+    lock(shared).copies.owed.now = now;
 }
 
 /// One look at what is owed. Everything that can be done now is done.
@@ -133,7 +137,7 @@ fn do_what_is_owed(shared: &Arc<Mutex<DesktopEngine>>, known: &mut Known) {
         if done.is_none() {
             // A take began. The rest of it later.
             let mut g = lock(shared);
-            let again = g.owed.rolls.entry(roll).or_insert(false);
+            let again = g.copies.owed.rolls.entry(roll).or_insert(false);
             *again |= asked;
             return;
         }
@@ -145,7 +149,7 @@ fn next_roll(shared: &Arc<Mutex<DesktopEngine>>) -> Option<(String, bool)> {
     if g.is_busy() {
         return None;
     }
-    g.owed.rolls.pop_first()
+    g.copies.owed.rolls.pop_first()
 }
 
 /// False as soon as a take rolls.
@@ -167,10 +171,10 @@ fn copy_what_was_missed(shared: &Arc<Mutex<DesktopEngine>>, known: &mut Known) {
         return;
     }
     let there = g.folders_there();
-    if there != g.owed.there {
-        let more = there.len() >= g.owed.there.len();
-        g.owed.there.clone_from(&there);
-        g.owed.gave_up.clear();
+    if there != g.copies.owed.there {
+        let more = there.len() >= g.copies.owed.there.len();
+        g.copies.owed.there.clone_from(&there);
+        g.copies.owed.gave_up.clear();
         g.find_backup_copies();
         // Edits from while a drive was away or from before the start come first, or the copies
         // would differ.
@@ -182,7 +186,7 @@ fn copy_what_was_missed(shared: &Arc<Mutex<DesktopEngine>>, known: &mut Known) {
         }
     }
     let missed: Vec<TakeDto> = (g.state.takes.iter().rev())
-        .filter(|t| t.mirror_verified == Some(false) && !g.owed.gave_up.contains(&t.id))
+        .filter(|t| t.mirror_verified == Some(false) && !g.copies.owed.gave_up.contains(&t.id))
         .cloned()
         .collect();
     drop(g);
@@ -196,7 +200,7 @@ fn copy_what_was_missed(shared: &Arc<Mutex<DesktopEngine>>, known: &mut Known) {
             Ok(false) => {}
             Err(Failed::Stopped) => break,
             Err(Failed::Because(why)) => {
-                lock(shared).owed.gave_up.insert(take.id.clone());
+                lock(shared).copies.owed.gave_up.insert(take.id.clone());
                 failed.push(format!("{}: {why}", take.filename));
             }
         }
@@ -289,7 +293,7 @@ fn close_roll(
     let turn = file_turn();
     let mut g = lock(shared);
     // What has changed up to here gets into the lists. Whatever changes from now on asks again.
-    g.owed.rolls.remove(roll);
+    g.copies.owed.rolls.remove(roll);
     let state = g.state.clone();
     drop(g);
     let mut go_on = no_take_rolls(shared);

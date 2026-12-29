@@ -75,7 +75,7 @@ impl Cart {
                 total: 64_000 * MB,
             }
         });
-        lock(&self.shared).cards.found = found.collect();
+        lock(&self.shared).copies.cards.found = found.collect();
     }
 
     fn at(&self, id: &str) -> PathBuf {
@@ -89,7 +89,7 @@ impl Cart {
 
     fn round(&mut self) -> SetDto {
         self.worker.round(&self.shared);
-        lock(&self.shared).cards.sets[0].show.clone()
+        lock(&self.shared).copies.cards.sets[0].show.clone()
     }
 
     fn use_card(&mut self, id: &str) -> SetDto {
@@ -276,7 +276,7 @@ fn a_damaged_take_and_a_broken_card_are_told() {
     let s = c.round();
     assert_eq!((s.state, s.waiting), ("FAULT", 1));
     assert!(c.banner().expect("told").contains("TAKEN OUT WHILE"));
-    lock(&c.shared).cards.found.clear();
+    lock(&c.shared).copies.cards.found.clear();
     assert_eq!(c.round().state, "FAULT", "until it is back");
     c.insert(&[("A", ROOM)]);
     let s = c.round();
@@ -289,10 +289,10 @@ fn an_order_and_the_main_drive_come_before_the_copies() {
     let mut c = cart("order");
     c.take();
     c.insert(&[("A", ROOM)]);
-    lock(&c.shared).cards.hold = true;
+    lock(&c.shared).copies.cards.hold = true;
     let s = c.use_card("A");
     assert_eq!((s.on_card, c.files("A").len()), (0, 0), "held");
-    lock(&c.shared).cards.hold = false;
+    lock(&c.shared).copies.cards.hold = false;
     assert_eq!(c.round().on_card, 1, "the order was not lost");
     let s = c.order(Order::Forget);
     assert_eq!(
@@ -546,6 +546,6 @@ fn a_card_that_comes_back_in_another_place_is_looked_at_again() {
     fs::remove_dir(c.at("A")).expect("gone");
     assert_eq!(c.use_card("A").state, "FAULT");
     c.insert(&[("B", ROOM)]);
-    lock(&c.shared).cards.found[0].volume.id = "A".into();
+    lock(&c.shared).copies.cards.found[0].volume.id = "A".into();
     assert_eq!(c.round().state, "READY");
 }

@@ -67,7 +67,7 @@ pub fn wrap_pack(
         return Err(format!("{} is not there", parent.display()));
     }
     not_cancelled();
-    let known = lock(shared).owed.known.clone();
+    let known = lock(shared).copies.owed.known.clone();
     let mut known: MutexGuard<'_, Known> = super::whole(&known);
     let problems = loop {
         if !go_on(shared)() {

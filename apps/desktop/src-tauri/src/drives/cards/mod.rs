@@ -141,13 +141,13 @@ pub fn watch(shared: &Arc<Mutex<DesktopEngine>>) {
         std::thread::sleep(FIND_EVERY);
         let (used, ejected) = {
             let g = lock(shared);
-            (g.folders_in_use(), g.cards.ejected)
+            (g.folders_in_use(), g.copies.cards.ejected)
         };
         // A card that hangs holds up this thread and nothing else.
         let found = find(&used);
         let mut g = lock(shared);
-        if g.cards.ejected == ejected {
-            g.cards.found = found;
+        if g.copies.cards.ejected == ejected {
+            g.copies.cards.found = found;
         }
         drop(g);
         ControlFlow::Continue(())
@@ -164,11 +164,11 @@ pub fn watch(shared: &Arc<Mutex<DesktopEngine>>) {
 
 /// The main drive is to be ejected: wait until no copy has a file of it open.
 pub fn hold(shared: &Arc<Mutex<DesktopEngine>>, on: bool) {
-    lock(shared).cards.hold = on;
+    lock(shared).copies.cards.hold = on;
     let begun = Instant::now();
     while on && begun.elapsed() < LONGEST_HOLD {
         let g = lock(shared);
-        if g.cards.sets.iter().all(|s| !s.reads) && !g.third.reads {
+        if g.copies.cards.sets.iter().all(|s| !s.reads) && !g.copies.third.reads {
             return;
         }
         drop(g);
@@ -204,8 +204,8 @@ impl DesktopEngine {
         if tape.enabled {
             used.push(PathBuf::from(tape.target_dir.trim()));
         }
-        if !self.third.place.dir.is_empty() {
-            used.push(PathBuf::from(&self.third.place.dir));
+        if !self.copies.third.place.dir.is_empty() {
+            used.push(PathBuf::from(&self.copies.third.place.dir));
         }
         used
     }

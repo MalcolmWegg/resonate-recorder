@@ -57,7 +57,7 @@ impl Core {
             g.restore_tc(settings.tc.clone());
             g.audio_out.play_to = settings.play_to.clone();
             g.listening.when = settings.take_check;
-            g.third.place = settings.third.clone();
+            g.copies.third.place = settings.third.clone();
             // Starts as soon as the interface is open (`reconfigure_always_record`).
             if let Some(tape) = &settings.always_record {
                 g.always_record.config = tape.clone();

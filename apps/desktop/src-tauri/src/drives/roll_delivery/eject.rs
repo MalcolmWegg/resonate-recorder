@@ -40,7 +40,7 @@ impl DesktopEngine {
 
     /// Ejected drives are away because they were asked to be: no alarm.
     pub(crate) fn is_ejected(&self, folder: &Path) -> bool {
-        self.owed.ejected.iter().any(|(f, _)| f == folder)
+        self.copies.owed.ejected.iter().any(|(f, _)| f == folder)
     }
 
     /// The backup drive let the take down. Without surprise if the operator had it ejected.
@@ -58,7 +58,7 @@ impl DesktopEngine {
     /// A drive that was gone and answers again is a drive like any other.
     pub(crate) fn watch_ejected(&mut self) {
         let rooms = self.recorder.rooms();
-        self.owed.ejected.retain_mut(|(folder, gone)| {
+        self.copies.owed.ejected.retain_mut(|(folder, gone)| {
             let there = rooms.iter().any(|(f, room)| f == folder && room.is_some());
             *gone |= !there;
             !(there && *gone)
@@ -72,7 +72,7 @@ fn safe_eject(
     backup: bool,
     anyway: bool,
 ) -> Result<EjectDto, String> {
-    let known = lock(shared).owed.known.clone();
+    let known = lock(shared).copies.owed.known.clone();
     let mut known = super::whole(&known);
     let (folder, rolls) = {
         let mut g = lock(shared);
@@ -83,7 +83,7 @@ fn safe_eject(
         let active = g.state.roll.clone();
         g.roll_closed(&active);
         // Those only changed come first in line too: their lists would be out of date.
-        (folder, std::mem::take(&mut g.owed.rolls))
+        (folder, std::mem::take(&mut g.copies.owed.rolls))
     };
     super::platform::can_eject(&folder)?;
     let mut problems = Vec::new();
@@ -91,7 +91,8 @@ fn safe_eject(
     while let Some((roll, asked)) = left.next() {
         let Some(result) = close_roll(shared, &mut known, &roll, asked) else {
             let mut g = lock(shared);
-            g.owed
+            g.copies
+                .owed
                 .rolls
                 .extend(std::iter::once((roll, asked)).chain(left));
             return Err("a take began, so the drive stays".into());
@@ -108,7 +109,7 @@ fn safe_eject(
     say(shared, Some("Letting go of the drive".into()));
     super::platform::eject(&folder)?;
     let mut g = lock(shared);
-    g.owed.ejected.push((folder.clone(), false));
+    g.copies.owed.ejected.push((folder.clone(), false));
     let rooms = g.recorder.rooms().into_iter();
     let rooms = rooms.map(|(f, room)| (f.clone(), room.filter(|_| f != folder)));
     let rooms = rooms.collect();

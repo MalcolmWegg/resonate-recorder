@@ -57,11 +57,12 @@ impl Worker {
     pub fn round(&mut self, shared: &Shared) {
         let (main, order, held, place) = {
             let mut g = lock(shared);
-            let held = g.cards.hold;
-            let order = (!held).then(|| g.third.order.take()).flatten();
-            g.third.reads = !held && !(g.third.place.dir.is_empty() && order.is_none());
+            let held = g.copies.cards.hold;
+            let order = (!held).then(|| g.copies.third.order.take()).flatten();
+            g.copies.third.reads =
+                !held && !(g.copies.third.place.dir.is_empty() && order.is_none());
             let main = PathBuf::from(g.recorder_primary_dir());
-            (main, order, held, g.third.place.clone())
+            (main, order, held, g.copies.third.place.clone())
         };
         if !held {
             if main != self.main {
@@ -73,16 +74,16 @@ impl Worker {
             }
             self.work(shared, order, place);
         }
-        lock(shared).third.reads = false;
+        lock(shared).copies.third.reads = false;
     }
 
     fn say(&self, shared: &Shared, ok: bool, text: impl Into<String>) {
         let (again, text) = (false, text.into());
-        lock(shared).third.show.said = Some(Said { ok, again, text });
+        lock(shared).copies.third.show.said = Some(Said { ok, again, text });
     }
 
     fn tell(&self, shared: &Shared, now: String) {
-        let show = &mut lock(shared).third.show;
+        let show = &mut lock(shared).copies.third.show;
         (show.state, show.now) = ("BUSY", Some(now));
     }
 
@@ -127,8 +128,8 @@ impl Worker {
         }
         if place.dir.is_empty() {
             let mut g = lock(shared);
-            let said = g.third.show.said.take();
-            g.third.show = ThirdDto {
+            let said = g.copies.third.show.said.take();
+            g.copies.third.show = ThirdDto {
                 state: "OFF",
                 said,
                 ..ThirdDto::default()
@@ -418,7 +419,7 @@ impl Worker {
         }
         let gb = |bytes: u64| (bytes as f64 / GB * 10.0).round() / 10.0;
         let (free, total) = room.unwrap_or_default();
-        let show = &mut g.third.show;
+        let show = &mut g.copies.third.show;
         *show = ThirdDto {
             state,
             dir: dir.display().to_string(),
@@ -437,7 +438,7 @@ impl Worker {
 
 /// An order for the third drive interrupts, and so does the ejecting of the main drive.
 fn go_on(shared: &Shared) -> impl FnMut() -> bool + '_ {
-    pace(shared, |g| g.third.order.is_some())
+    pace(shared, |g| g.copies.third.order.is_some())
 }
 
 /// Copied beside its place and read back before it takes it.
@@ -468,7 +469,7 @@ fn of_a_drive(why: &str) -> String {
 }
 
 fn keep(shared: &Shared, place: &Place) -> Result<(), String> {
-    lock(shared).third.place = place.clone();
+    lock(shared).copies.third.place = place.clone();
     // The tests must not touch the settings of this computer.
     if !cfg!(test) {
         app_settings::update(|s| s.third = place.clone())?;

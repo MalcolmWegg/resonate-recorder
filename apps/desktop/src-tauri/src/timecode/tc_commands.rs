@@ -54,8 +54,8 @@ impl DesktopEngine {
         self.tc.restore(settings, rate, unix_us());
         self.skip_recovered_take();
         self.auto_roll.set_enabled(self.tc.settings.auto_roll);
-        self.persist_tc = true;
-        self.tc_saved_at = Some((Instant::now(), self.tc.source()));
+        self.tc_saved.on = true;
+        self.tc_saved.at = Some((Instant::now(), self.tc.source()));
         self.sync_tc_state();
     }
 
@@ -208,19 +208,20 @@ impl DesktopEngine {
             }
             None => self.clear_banner(BANNER_TC_DRIFT),
         }
-        if self.persist_tc && self.tc_save_due() {
+        if self.tc_saved.on && self.tc_save_due() {
             self.save_tc();
         }
     }
 
     /// Every 30 s, and at once when LTC takes over: a crash soon after must still know about it.
     fn tc_save_due(&self) -> bool {
-        self.tc_saved_at
+        self.tc_saved
+            .at
             .is_none_or(|(at, source)| at.elapsed() >= SAVE_EVERY || source != self.tc.source())
     }
 
     fn save_tc(&mut self) {
-        self.tc_saved_at = Some((Instant::now(), self.tc.source()));
+        self.tc_saved.at = Some((Instant::now(), self.tc.source()));
         let mut tc = self.tc.settings.clone();
         tc.saved = self.tc.saved(&self.state.fps, unix_us());
         // Off the meter thread: a slow system disk must never stall the display.
@@ -250,7 +251,7 @@ impl DesktopEngine {
         }
         self.tc.set_mode(mode);
         self.tc.settings.ubits = ubits;
-        self.tc_saved_at = None;
+        self.tc_saved.at = None;
         self.sync_tc_state();
         Ok(())
     }
@@ -275,7 +276,7 @@ impl DesktopEngine {
             TcAction::Nudge { frames } => self.tc.nudge(*frames)?,
             TcAction::Jam => self.tc.jam(),
         }
-        self.tc_saved_at = None;
+        self.tc_saved.at = None;
         self.sync_tc_state();
         Ok(())
     }

@@ -113,18 +113,18 @@ impl DesktopEngine {
             }
             crate::takes::recorder_bridge::fits_windows(dir)?;
             // The drive is asked by the thread that copies. It may take long to answer.
-        } else if self.third.place.dir.is_empty() {
+        } else if self.copies.third.place.dir.is_empty() {
             return Err("there is no third drive".into());
         }
-        self.third.show.said = None;
-        self.third.order = Some(order);
+        self.copies.third.show.said = None;
+        self.copies.third.order = Some(order);
         Ok(())
     }
 }
 
 #[tauri::command]
 pub fn get_third(engine: State<'_, SharedEngine>) -> Result<ThirdDto, String> {
-    Ok(lock_engine(&engine)?.third.show.clone())
+    Ok(lock_engine(&engine)?.copies.third.show.clone())
 }
 
 /// The answer comes with [`get_third`].

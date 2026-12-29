@@ -133,6 +133,15 @@ fn clean_hex(s: &str, len: usize) -> Option<String> {
     (v.len() == len && v.chars().all(|c| c.is_ascii_hexdigit())).then_some(v)
 }
 
+/// The running clock in the settings file.
+#[derive(Default)]
+pub(crate) struct TcSaved {
+    /// Off in tests.
+    pub on: bool,
+    /// When it was saved, and what it ran on then (`TcEngine::source`).
+    pub at: Option<(std::time::Instant, Option<bool>)>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -35,14 +35,20 @@ impl DesktopEngine {
     fn cards_view(&self) -> CardsDto {
         let set_of = |id: &str| {
             let is = |s: &super::Set| s.show.card.as_ref().is_some_and(|c| c.id == id);
-            self.cards.sets.iter().position(is).map(|n| n + 1)
+            self.copies.cards.sets.iter().position(is).map(|n| n + 1)
         };
-        let found = self.cards.found.iter();
+        let found = self.copies.cards.found.iter();
         CardsDto {
             found: found
                 .map(|f| self.card_dto(f, set_of(&f.volume.id)))
                 .collect(),
-            sets: self.cards.sets.iter().map(|s| s.show.clone()).collect(),
+            sets: self
+                .copies
+                .cards
+                .sets
+                .iter()
+                .map(|s| s.show.clone())
+                .collect(),
         }
     }
 
@@ -54,15 +60,15 @@ impl DesktopEngine {
             return Err("Stop the take first".into());
         }
         if let Order::Use { id } | Order::Format { id, .. } = &order {
-            if !self.cards.found.iter().any(|f| f.volume.id == *id) {
+            if !self.copies.cards.found.iter().any(|f| f.volume.id == *id) {
                 return Err("this card is not in the computer any more".into());
             }
-            let other = &self.cards.sets[SETS - set];
+            let other = &self.copies.cards.sets[SETS - set];
             if other.show.card.as_ref().is_some_and(|c| c.id == *id) {
                 return Err(format!("this is CARD {} already", SETS - set + 1));
             }
         }
-        let set = &mut self.cards.sets[set - 1];
+        let set = &mut self.copies.cards.sets[set - 1];
         set.show.said = None;
         set.order = Some(order);
         Ok(())

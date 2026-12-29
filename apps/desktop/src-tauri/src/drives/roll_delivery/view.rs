@@ -83,8 +83,13 @@ pub async fn get_roll_delivery(engine: State<'_, SharedEngine>) -> Result<Delive
             .filter(|(_, (_, room))| room.is_some())
             .map(|(label, (folder, _))| (label, folder))
             .collect();
-        let owed = g.owed.rolls.clone();
-        (g.state.takes.clone(), drives, owed, g.owed.now.clone())
+        let owed = g.copies.owed.rolls.clone();
+        (
+            g.state.takes.clone(),
+            drives,
+            owed,
+            g.copies.owed.now.clone(),
+        )
     };
     // Looks at the drives: never while holding the engine.
     tauri::async_runtime::spawn_blocking(move || {

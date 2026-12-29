@@ -103,8 +103,8 @@ fn a_clock_with_a_new_source_is_saved_at_once() {
     e.set_tc_config(TcMode::FreeRun, UbitsConfig::default())
         .expect("mode");
     let before = e.tc.source();
-    e.tc_saved_at = Some((Instant::now(), before));
+    e.tc_saved.at = Some((Instant::now(), before));
     assert!(!e.tc_save_due());
-    e.tc_saved_at = Some((Instant::now(), None));
+    e.tc_saved.at = Some((Instant::now(), None));
     assert!(e.tc_save_due(), "it was saved before there was a clock");
 }

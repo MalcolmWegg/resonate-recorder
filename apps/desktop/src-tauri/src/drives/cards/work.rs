@@ -65,7 +65,7 @@ pub(crate) fn pace<'a>(
         if asked.is_none_or(|at| at.elapsed() >= ASK_EVERY) {
             asked = Some(Instant::now());
             let g = lock(shared);
-            if g.cards.hold || order(&g) {
+            if g.copies.cards.hold || order(&g) {
                 return false;
             }
             rolling = g.is_recording();
@@ -85,7 +85,7 @@ pub(crate) fn pace<'a>(
 }
 
 fn go_on(shared: &Shared, set: usize) -> impl FnMut() -> bool + '_ {
-    pace(shared, move |g| g.cards.sets[set].order.is_some())
+    pace(shared, move |g| g.copies.cards.sets[set].order.is_some())
 }
 
 impl Worker {
@@ -109,7 +109,7 @@ impl Worker {
     }
 
     fn show(&self, shared: &Shared, change: impl FnOnce(&mut SetDto)) {
-        change(&mut lock(shared).cards.sets[self.set].show);
+        change(&mut lock(shared).copies.cards.sets[self.set].show);
     }
 
     fn now(&self, shared: &Shared, text: String) {
@@ -124,11 +124,11 @@ impl Worker {
         let (main, order, held) = {
             let mut g = lock(shared);
             let main = PathBuf::from(g.recorder_primary_dir());
-            let held = g.cards.hold;
+            let held = g.copies.cards.hold;
             let order = (!held)
-                .then(|| g.cards.sets[self.set].order.take())
+                .then(|| g.copies.cards.sets[self.set].order.take())
                 .flatten();
-            g.cards.sets[self.set].reads = !held;
+            g.copies.cards.sets[self.set].reads = !held;
             (main, order, held)
         };
         if !held {
@@ -140,7 +140,7 @@ impl Worker {
             }
             self.work(shared, order);
         }
-        lock(shared).cards.sets[self.set].reads = false;
+        lock(shared).copies.cards.sets[self.set].reads = false;
     }
 
     /// The card of this set that is in. If there are several, the one used last.
@@ -151,7 +151,7 @@ impl Worker {
 
     fn work(&mut self, shared: &Shared, order: Option<Order>) {
         if let Some(Order::Use { id }) = &order {
-            let found = lock(shared).cards.found.clone();
+            let found = lock(shared).copies.cards.found.clone();
             if let Some(f) = found.iter().find(|f| f.volume.id == *id) {
                 self.book.take_in(id, &f.volume.label);
                 self.checked = None;
@@ -166,7 +166,7 @@ impl Worker {
             let g = lock(shared);
             let rolls = g.recorder.active_files();
             let main_is_open = g.recorder.main_is_open();
-            self.card_in(&g.cards.found).map(|mut card| Now {
+            self.card_in(&g.copies.cards.found).map(|mut card| Now {
                 card: {
                     // The finder looks every few seconds. Files may have been deleted since, and
                     // a card that counts as full stays so.
@@ -468,7 +468,13 @@ impl Worker {
     fn format(&mut self, shared: &Shared, id: &str, name: &str, typed: &str) {
         let (card, used, rolls) = {
             let g = lock(shared);
-            let card = g.cards.found.iter().find(|f| f.volume.id == id).cloned();
+            let card = g
+                .copies
+                .cards
+                .found
+                .iter()
+                .find(|f| f.volume.id == id)
+                .cloned();
             (card, g.folders_in_use(), g.is_recording())
         };
         let Some(card) = card.filter(|_| !rolls) else {
@@ -489,16 +495,19 @@ impl Worker {
                 && (f.volume.at == card.volume.at || f.volume.label == care::clean_name(name))
         });
         let mut g = lock(shared);
-        g.cards.found.retain(|f| f.volume.id != id);
+        g.copies.cards.found.retain(|f| f.volume.id != id);
         let Some(new) = new else {
             drop(g);
             self.save(shared);
             let text = "the card is formatted. Take it out and put it in again".into();
             return self.say(shared, true, false, text);
         };
-        g.cards.found.retain(|f| f.volume.id != new.volume.id);
+        g.copies
+            .cards
+            .found
+            .retain(|f| f.volume.id != new.volume.id);
         self.book.take_in(&new.volume.id, &new.volume.label);
-        g.cards.found.push(new);
+        g.copies.cards.found.push(new);
         drop(g);
         (self.checked, self.broke) = (None, false);
         self.problems.clear();
@@ -577,8 +586,8 @@ impl Worker {
                 let id = &now.card.volume.id;
                 {
                     let mut g = lock(shared);
-                    g.cards.ejected += 1;
-                    g.cards.found.retain(|f| f.volume.id != *id);
+                    g.copies.cards.ejected += 1;
+                    g.copies.cards.found.retain(|f| f.volume.id != *id);
                 }
                 // It may be in again before anybody has seen that it was out.
                 self.was_in = None;
@@ -601,7 +610,8 @@ impl Worker {
     fn finish(&self, shared: &Shared, now: Option<&Now>) {
         let mut g = lock(shared);
         let here = now.filter(|n| {
-            g.cards
+            g.copies
+                .cards
                 .found
                 .iter()
                 .any(|f| f.volume.id == n.card.volume.id)
@@ -667,7 +677,7 @@ impl Worker {
             Some(text) => g.push_banner("WARNING", &code, &text),
             None => g.clear_banner(&code),
         }
-        let show = &mut g.cards.sets[self.set].show;
+        let show = &mut g.copies.cards.sets[self.set].show;
         *show = SetDto {
             state,
             card: dto,

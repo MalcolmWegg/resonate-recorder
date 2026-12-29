@@ -69,7 +69,7 @@ impl Cart {
     fn round(&mut self) -> ThirdDto {
         crate::takes::persistence_bridge::finish_saving(Duration::from_secs(5));
         self.worker.round(&self.shared);
-        lock(&self.shared).third.show.clone()
+        lock(&self.shared).copies.third.show.clone()
     }
 
     fn order(&mut self, order: Order) -> ThirdDto {
@@ -246,7 +246,7 @@ fn a_folder_that_would_copy_itself_is_refused_and_the_old_one_stays() {
     assert!(!c.at("Show/copy").exists());
     let mut e = lock(&c.shared);
     assert!(e.order_third(Order::Use { dir: " ".into() }).is_err());
-    e.third.place = Place::default();
+    e.copies.third.place = Place::default();
     assert!(e.order_third(Order::Eject).is_err());
 }
 
