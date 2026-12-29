@@ -134,7 +134,7 @@ describe('nine places in a song', () => {
     expect(play).not.toHaveBeenCalled();
     at(20);
     digit(2);
-    expect(play).toHaveBeenLastCalledWith('c1', 9, expect.anything(), null);
+    expect(play).toHaveBeenLastCalledWith('c1', 9, expect.anything(), null, expect.anything());
     expect(useDiagnosticsStore.getState().showPlaying).toBe(true);
     digit(2, { repeat: true });
     expect(play).toHaveBeenCalledTimes(1);
@@ -163,7 +163,7 @@ describe('nine places in a song', () => {
     digit(5);
     act(() => useDiagnosticsStore.setState({ abLoopEnabled: true, abLoopStartSec: 2, abLoopEndSec: 6 }));
     digit(5);
-    expect(play).toHaveBeenLastCalledWith('c1', 9, expect.anything(), null);
+    expect(play).toHaveBeenLastCalledWith('c1', 9, expect.anything(), null, expect.anything());
   });
 });
 

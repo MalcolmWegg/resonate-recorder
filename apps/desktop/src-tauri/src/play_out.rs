@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 use rr_bwf::{IxmlMetadata, TrackFunction};
+use rr_timecode::Timecode;
 use serde::{Deserialize, Serialize};
 use tauri::ipc::{InvokeBody, Request};
 use tauri::State;
@@ -12,7 +13,8 @@ use tauri::State;
 use crate::app_settings;
 use crate::bus_matrix_types::{OutputMatrixStateDto, BUS_LTC};
 use crate::commands::{lock_engine, SharedEngine};
-use crate::play_mix::{How, Pcm, PlayMix, Playing, Way};
+use crate::play_mix::{How, Pcm, PlayMix, Playing, SongTc, Way};
+use crate::tc_clock::parse_frame_rate;
 use crate::types::TrackDto;
 
 const OFF: &str = "HW OUT is off. Playback goes to the cart's outputs (Settings, Audio Engine): \
@@ -47,6 +49,8 @@ pub struct PlayTo {
     /// An output for the click and one for the thumper. 0 = together with the song.
     pub click: usize,
     pub thumper: usize,
+    /// An output for the timecode of the song. 0 = none.
+    pub song_tc: usize,
 }
 
 impl Default for PlayTo {
@@ -59,6 +63,7 @@ impl Default for PlayTo {
             songs_pair: 1,
             click: 0,
             thumper: 0,
+            song_tc: 0,
         }
     }
 }
@@ -82,6 +87,28 @@ fn usable(out: &OutputMatrixStateDto, output: usize) -> Result<usize, String> {
 
 fn pair(out: &OutputMatrixStateDto, first: usize) -> Result<[usize; 2], String> {
     Ok([usable(out, first)?, usable(out, first + 1)?])
+}
+
+/// The output for the timecode of songs. `None` = not wanted.
+fn song_tc_output(out: &OutputMatrixStateDto, to: &PlayTo) -> Result<Option<usize>, String> {
+    let wanted = to.song_tc;
+    if wanted == 0 {
+        return Ok(None);
+    }
+    if [to.songs_pair, to.songs_pair + 1, to.click, to.thumper].contains(&wanted) {
+        return Err(format!(
+            "OUT {wanted} plays the song, the click or the thumper: its timecode needs an output of its own"
+        ));
+    }
+    let routes = &out.bus_routes;
+    let bus = routes.iter().enumerate().find(|(i, r)| {
+        // LTC OUT that is off leaves its output free.
+        usize::from(r.physical_channel) == wanted && *i != BUS_LTC
+    });
+    if let Some((_, bus)) = bus {
+        return Err(format!("OUT {wanted} is {}: the timecode of songs needs an output of its own", bus.bus_label));
+    }
+    usable(out, wanted).map(Some)
 }
 
 /// What a take plays where.
@@ -285,7 +312,8 @@ fn view(out: &OutputMatrixStateDto, settings: PlayTo) -> PlayToDto {
         extra
             .iter()
             .filter(|o| **o > 0)
-            .try_for_each(|o| usable(out, *o).map(|_| ()))
+            .try_for_each(|o| usable(out, *o).map(|_| ()))?;
+        song_tc_output(out, &settings).map(|_| ())
     });
     let takes = match settings.takes {
         TakesTo::Headphones => None,
@@ -347,6 +375,8 @@ struct Outputs {
     mix: Arc<Mutex<PlayMix>>,
     out: OutputMatrixStateDto,
     to: PlayTo,
+    /// Of the project.
+    fps: String,
 }
 
 fn outputs(engine: &State<'_, SharedEngine>) -> Result<Outputs, String> {
@@ -355,12 +385,43 @@ fn outputs(engine: &State<'_, SharedEngine>) -> Result<Outputs, String> {
         mix: Arc::clone(&g.audio_out.play),
         out: g.audio_out.snapshot(),
         to: g.audio_out.play_to.clone(),
+        fps: g.state.fps.clone(),
     })
 }
 
 fn with<T>(mix: &Mutex<PlayMix>, f: impl FnOnce(&mut PlayMix) -> T) -> Result<T, String> {
     let mut mix = mix.lock().map_err(|_| "playback has stopped".to_owned())?;
     Ok(f(&mut mix))
+}
+
+/// `start`: the timecode at the beginning of the song.
+fn song_tc(
+    out: &OutputMatrixStateDto,
+    to: &PlayTo,
+    fps: &str,
+    start: &str,
+) -> Result<Option<SongTc>, String> {
+    let Some(output) = song_tc_output(out, to)? else {
+        return Ok(None);
+    };
+    let rate = parse_frame_rate(fps);
+    let start = Timecode::parse(start.trim(), rate)
+        .and_then(|tc| tc.to_frame_count(rate))
+        .map_err(|_| format!("'{start}' is no timecode at {fps} fps. Change the START TC of the song"))?;
+    Ok(Some(SongTc {
+        start: start as f64,
+        rate,
+        output,
+    }))
+}
+
+/// Extras of a song.
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SongExtras {
+    fade_in_secs: f64,
+    /// The timecode at its beginning.
+    start_tc: Option<String>,
 }
 
 /// Play a sound that was loaded, on the outputs for songs.
@@ -372,25 +433,37 @@ pub fn play_sound(
     from_secs: f64,
     speed: f64,
     repeat_secs: Option<(f64, f64)>,
+    extras: Option<SongExtras>,
 ) -> Result<(), String> {
     let pcm = sounds.get(&name)?;
-    let Outputs { mix, out, to } = outputs(&engine)?;
+    let Outputs { mix, out, to, fps } = outputs(&engine)?;
     let [l, r] = pair(&out, to.songs_pair)?;
+    let extras = extras.unwrap_or_default();
+    let tc = match &extras.start_tc {
+        Some(start) => song_tc(&out, &to, &fps, start)?,
+        None => None,
+    };
     let how = How {
         from_secs,
         speed,
         repeat_secs,
         ways: vec![(0, l), (1, r)],
+        fade_in_secs: extras.fade_in_secs,
+        tc,
     };
     with(&mix, |m| m.play(&name, pcm, how))
 }
 
 /// Without a name: all of them, but no take.
 #[tauri::command(async)]
-pub fn stop_sound(engine: State<'_, SharedEngine>, name: Option<String>) -> Result<(), String> {
+pub fn stop_sound(
+    engine: State<'_, SharedEngine>,
+    name: Option<String>,
+    fade_secs: Option<f64>,
+) -> Result<(), String> {
     let mix = outputs(&engine)?.mix;
     with(&mix, |m| match &name {
-        Some(name) => m.stop(name),
+        Some(name) => m.fade_out(name, fade_secs.unwrap_or(0.0)),
         None => m.stop_sounds(),
     })
 }
@@ -455,7 +528,7 @@ pub fn play_beat(
     thumper_hz: Option<f64>,
     accent: bool,
 ) -> Result<(), String> {
-    let Outputs { mix, out, to } = outputs(&engine)?;
+    let Outputs { mix, out, to, .. } = outputs(&engine)?;
     let own = if thumper_hz.is_some() {
         to.thumper
     } else {

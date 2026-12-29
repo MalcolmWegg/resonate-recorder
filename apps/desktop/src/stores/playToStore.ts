@@ -14,6 +14,8 @@ export interface PlayTo {
   /** 0 = together with the song. */
   click: number;
   thumper: number;
+  /** The timecode of the song. 0 = none. */
+  songTc: number;
 }
 
 interface PlayToDto {

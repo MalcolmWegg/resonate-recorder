@@ -3,6 +3,8 @@ import { isDemo } from '../ipc/demoMode';
 import { createInitialSnapshot, generateLocalPreflight } from '../ipc/virtualSim';
 import { forgetSamplePad, stopAllSamplePads } from '../ipc/playbackAudioEngine';
 import { cueHasAudio, forgetCue, playCue, stopCue } from '../ipc/showPlayer';
+import { onBeat, preRollSecs } from '../components/playback/songGrid';
+import { useSongTools } from './songTools';
 import type { DriveInfo, PowerInfo, PreflightReport, SamplePadItem, ShowCueItem } from '../ipc/types';
 
 /** After a restart the songs are loaded one after the other. */
@@ -54,6 +56,8 @@ interface DiagnosticsStoreState {
   stepAbLoop: () => void;
   tapTempo: () => void;
   setCueBpm: (bpm: number) => void;
+  /** Change the picked song. */
+  editCue: (part: Partial<Pick<ShowCueItem, 'ltcOffset' | 'beatOffsetSec' | 'fadeInSec' | 'fadeOutSec'>>) => void;
   addCue: (cue: ShowCueItem) => void;
   /** Off the list. The number in front of each title is its place there. */
   removeCue: (id: string) => void;
@@ -85,14 +89,24 @@ const EMPTY_PADS: SamplePadItem[] = PAD_COLORS.map((color, i) => ({
 
 type Get = () => DiagnosticsStoreState;
 
+const picked = (s: DiagnosticsStoreState) => s.showCues.find((c) => c.id === s.activeCueId);
+
 function loopOf(s: DiagnosticsStoreState) {
   return s.abLoopEnabled ? { a: s.abLoopStartSec, b: s.abLoopEndSec } : null;
 }
 
 /** (Re)start the player at `posSec` with the current rate/loop; false if the cue has no audio. */
-function restartPlayer(get: Get, posSec: number): boolean {
+function restartPlayer(get: Get, posSec: number, fadeInSec = 0): boolean {
   const s = get();
-  return playCue(s.activeCueId, posSec, s.showVarispeedPct, loopOf(s));
+  const startTc = picked(s)?.ltcOffset || '00:00:00:00';
+  return playCue(s.activeCueId, posSec, s.showVarispeedPct, loopOf(s), { fadeInSec, startTc });
+}
+
+/** Started by hand: with the pre-roll and the fade of the song. */
+function startPlayer(get: Get, posSec: number): boolean {
+  const cue = picked(get());
+  const early = cue ? preRollSecs(useSongTools.getState().preRoll, cue) : 0;
+  return restartPlayer(get, posSec - early, cue?.fadeInSec ?? 0);
 }
 
 export const useDiagnosticsStore = create<DiagnosticsStoreState>((set, get) => ({
@@ -127,19 +141,19 @@ export const useDiagnosticsStore = create<DiagnosticsStoreState>((set, get) => (
   },
   toggleShowPlaying: () => {
     if (get().showPlaying) {
-      stopCue();
+      stopCue(picked(get())?.fadeOutSec ?? 0);
       set({ showPlaying: false });
       return;
     }
     if (!cueHasAudio(get().activeCueId)) return;
-    set({ showPlaying: restartPlayer(get, get().showPositionSec) });
+    set({ showPlaying: startPlayer(get, get().showPositionSec) });
   },
   playShowFrom: (sec) => {
     const s = get();
     if (!cueHasAudio(s.activeCueId)) return;
     // From behind the loop the player would jump back into it.
     if (s.abLoopEnabled && sec >= s.abLoopEndSec) set({ abLoopEnabled: false });
-    set({ showPositionSec: sec, showPlaying: restartPlayer(get, sec) });
+    set({ showPositionSec: sec, showPlaying: startPlayer(get, sec) });
   },
   showEnded: () => set({ showPlaying: false, showPositionSec: 0 }),
   panicCutShow: () => {
@@ -167,7 +181,9 @@ export const useDiagnosticsStore = create<DiagnosticsStoreState>((set, get) => (
   toggleCountInEarwig: () => set((s) => ({ countInEarwig: !s.countInEarwig })),
   stepAbLoop: () => {
     const s = get();
-    const pos = s.showPositionSec;
+    const cue = picked(s);
+    const here = Math.max(0, s.showPositionSec);
+    const pos = cue && useSongTools.getState().snap ? onBeat(cue, here) : here;
     if (s.abLoopEnabled) {
       set({ abLoopEnabled: false, abLoopArmed: false });
     } else if (!s.abLoopArmed || pos <= s.abLoopStartSec) {
@@ -193,9 +209,11 @@ export const useDiagnosticsStore = create<DiagnosticsStoreState>((set, get) => (
   setCueBpm: (bpm) =>
     set((s) => ({
       showCues: s.showCues.map((c) =>
-        c.id === s.activeCueId ? { ...c, bpm: Math.max(40, Math.min(240, Math.round(bpm))) } : c,
+        c.id === s.activeCueId ? { ...c, bpm: Math.max(40, Math.min(240, Number(bpm.toFixed(2)))) } : c,
       ),
     })),
+  editCue: (part) =>
+    set((s) => ({ showCues: s.showCues.map((c) => (c.id === s.activeCueId ? { ...c, ...part } : c)) })),
   addCue: (cue) =>
     set((s) => ({
       showCues: [...s.showCues, cue],

@@ -2,6 +2,28 @@ import { useEffect, useRef } from 'react';
 import type { ShowCueItem } from '../../ipc/types';
 import type { CuePoints } from '../../stores/takeCuesStore';
 import { useDiagnosticsStore } from '../../stores/diagnosticsStore';
+import { useSongTools } from '../../stores/songTools';
+import { useTransportStore } from '../../stores/transportStore';
+import { beatAt, beatSecs, onBeat, songTc } from './songGrid';
+
+/** Beats and numbered bars (4/4), as many as there is room for. Only with a tempo. */
+function drawGrid(ctx: CanvasRenderingContext2D, cue: ShowCueItem, w: number, h: number) {
+  const every = beatSecs(cue);
+  const first = beatAt(cue, 0);
+  if (every === null || first === null) return;
+  const px = (every / Math.max(0.001, cue.durationSec)) * w;
+  const step = [1, 4, 16, 64].find((n) => n * px >= 5) ?? 256;
+  const named = [4, 8, 16, 32, 64].find((n) => n * px >= 26) ?? 256;
+  ctx.font = '9px monospace';
+  for (let beat = Math.ceil(first / step) * step; (beat - first) * px <= w; beat += step) {
+    const x = Math.round((beat - first) * px);
+    ctx.fillStyle = beat % 4 === 0 ? 'rgba(255,255,255,0.22)' : 'rgba(255,255,255,0.08)';
+    ctx.fillRect(x, 0, 1, h);
+    if (beat < 0 || beat % named !== 0) continue;
+    ctx.fillStyle = 'rgba(255,255,255,0.55)';
+    ctx.fillText(String(beat / 4 + 1), x + 3, h - 4);
+  }
+}
 
 interface CueMarkerBarProps {
   cue: ShowCueItem;
@@ -12,6 +34,8 @@ interface CueMarkerBarProps {
 export function CueMarkerBar({ cue, points }: CueMarkerBarProps) {
   const { showPositionSec, seekShow, abLoopEnabled, abLoopStartSec, abLoopEndSec } =
     useDiagnosticsStore();
+  const snap = useSongTools((s) => s.snap);
+  const fps = useTransportStore((s) => s.fps);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const envelope = cue.peaks;
   const dur = Math.max(0.001, cue.durationSec);
@@ -33,14 +57,7 @@ export function CueMarkerBar({ cue, points }: CueMarkerBarProps) {
     ctx.fillStyle = '#0D1015';
     ctx.fillRect(0, 0, w, h);
 
-    // Bar grid (4/4) only when the cue has a detected or entered tempo
-    const secPerBar = cue.bpm ? (60 / Math.max(40, cue.bpm)) * 4 : 0;
-    const totalBars = secPerBar > 0 ? Math.min(200, Math.floor(dur / secPerBar)) : -1;
-    for (let b = 0; b <= totalBars; b += 1) {
-      const bx = Math.round(((b * secPerBar) / dur) * w);
-      ctx.fillStyle = b % 4 === 0 ? 'rgba(255,255,255,0.14)' : 'rgba(255,255,255,0.05)';
-      ctx.fillRect(bx, 0, 1, h);
-    }
+    drawGrid(ctx, cue, w, h);
 
     // Center axis line
     ctx.fillStyle = 'rgba(255,255,255,0.08)';
@@ -102,7 +119,7 @@ export function CueMarkerBar({ cue, points }: CueMarkerBarProps) {
   const handleCanvasClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
     const ratio = rect.width > 0 ? Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width)) : 0;
-    seekShow(ratio * dur);
+    seekShow(snap ? onBeat(cue, ratio * dur) : ratio * dur);
   };
 
   return (
@@ -110,7 +127,8 @@ export function CueMarkerBar({ cue, points }: CueMarkerBarProps) {
       <div className="flex items-center justify-between font-mono text-xs">
         <span className="font-bold text-text-primary">{cue.title}</span>
         <span className="text-text-secondary tabular-nums">
-          POS {showPositionSec.toFixed(1)}s / {cue.durationSec.toFixed(1)}s • {cue.bpm ?? '—'} BPM
+          <span aria-label="Timecode of the song">TC {songTc(cue.ltcOffset, showPositionSec, fps) ?? '—'}</span> • POS{' '}
+          {showPositionSec.toFixed(1)}s / {cue.durationSec.toFixed(1)}s • {cue.bpm ?? '—'} BPM
         </span>
       </div>
 

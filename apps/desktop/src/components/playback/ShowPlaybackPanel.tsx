@@ -1,4 +1,4 @@
-import { detectedTempo } from '../../ipc/showPlayer';
+import { detectedBeat } from '../../ipc/showPlayer';
 import { addCueFiles, formatDur } from './cueFiles';
 import { useRef, useState } from 'react';
 import { useDiagnosticsStore } from '../../stores/diagnosticsStore';
@@ -11,6 +11,7 @@ import { forgetSong } from '../../ipc/songFiles';
 import { RemoveButton } from './RemoveButton';
 import { SamplePadGrid } from './SamplePadGrid';
 import { WhereItPlays } from './WhereItPlays';
+import { SongTools } from './SongTools';
 import { SongStateText } from './SongStateText';
 
 /** Screen 3: Show/Cue Playback (real decoded cues, tempo, Thumper/Click, pads, A-B loop). */
@@ -37,6 +38,7 @@ export function ShowPlaybackPanel() {
     stepAbLoop,
     tapTempo,
     setCueBpm,
+    editCue,
     removeCue,
     songStates,
   } = useDiagnosticsStore();
@@ -51,11 +53,12 @@ export function ShowPlaybackPanel() {
 
   const handleAutoBpm = () => {
     if (!activeCue) return;
-    const bpm = detectedTempo(activeCue.id);
+    const beat = detectedBeat(activeCue.id);
     if (songStates[activeCue.id]) setMessage('This song is not loaded yet.');
-    else if (bpm === null) setMessage('No clear beat detected in this cue — tap or type the BPM.');
+    else if (beat === null) setMessage('No clear beat detected in this cue — tap or type the BPM.');
     else {
-      setCueBpm(bpm);
+      setCueBpm(beat.bpm);
+      editCue({ beatOffsetSec: beat.offsetSec });
       setMessage(null);
     }
   };
@@ -121,6 +124,7 @@ export function ShowPlaybackPanel() {
               value={cueBpm}
               min={40}
               max={240}
+              decimals={2}
               disabled={!activeCue}
               onApply={setCueBpm}
               ariaLabel="Direct BPM Input"
@@ -198,6 +202,7 @@ export function ShowPlaybackPanel() {
       {activeCue ? (
         <>
           <CueMarkerBar cue={activeCue} points={points} />
+          <SongTools cue={activeCue} />
           <CueBar key={activeCue.id} cues={points} disabled={false} onCue={songCue} onClear={clearSongCue} />
         </>
       ) : (

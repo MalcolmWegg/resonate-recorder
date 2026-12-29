@@ -6,33 +6,32 @@
 import { forgetOnCart, give, placeOnCart, playOnCart, stopOnCart } from './cartSound';
 import { getAudioContext } from './playbackAudioEngine';
 import { songsOnCart } from '../stores/playToStore';
+import { measureBeat, type Beat } from './tempo';
 
 export const PEAK_BINS = 160;
-const BPM_MIN = 60;
-const BPM_MAX = 180;
-/** Normalized autocorrelation needed before a tempo is reported (below: "no clear beat"). */
-const MIN_TEMPO_CONFIDENCE = 0.3;
-/** Mean rise in level per frame relative to mean level; a steady tone/drone sits near 0. */
-const MIN_ONSET_STRENGTH = 0.02;
 
 export interface DecodedCue {
   durationSec: number;
   peaks: number[];
   bpm: number | null;
+  beatOffsetSec: number;
 }
 
 const buffers = new Map<string, AudioBuffer>();
-const detected = new Map<string, number | null>();
+const detected = new Map<string, Beat | null>();
 
 interface Voice {
   cueId: string;
   source: AudioBufferSourceNode;
+  gain: GainNode;
   startCtxTime: number;
   startPosSec: number;
   rate: number;
   loop: { a: number; b: number } | null;
 }
 let voice: Voice | null = null;
+/** Stopped, and still getting quieter. */
+let fading: AudioBufferSourceNode | null = null;
 /** The cue that plays on the cart's outputs. */
 let onCart: string | null = null;
 
@@ -64,50 +63,6 @@ export function computePeaks(buf: AudioBuffer, bins = PEAK_BINS): number[] {
   return out;
 }
 
-/** Onset-envelope autocorrelation tempo estimate. Returns null when there is no clear beat. */
-export function estimateTempo(mono: Float32Array, sampleRate: number): number | null {
-  const hop = 512;
-  const frames = Math.floor(Math.min(mono.length, sampleRate * 60) / hop);
-  if (frames < 16) return null;
-  const energy = new Float32Array(frames);
-  for (let f = 0; f < frames; f += 1) {
-    let e = 0;
-    for (let i = f * hop; i < (f + 1) * hop; i += 1) e += mono[i] * mono[i];
-    energy[f] = Math.sqrt(e / hop);
-  }
-  const onset = new Float32Array(frames);
-  let mean = 0;
-  let level = 0;
-  for (let f = 1; f < frames; f += 1) {
-    onset[f] = Math.max(0, energy[f] - energy[f - 1]);
-    mean += onset[f];
-    level += energy[f];
-  }
-  if (level < 1e-9 || mean / level < MIN_ONSET_STRENGTH) return null;
-  mean /= frames;
-  for (let f = 0; f < frames; f += 1) onset[f] = Math.max(0, onset[f] - mean);
-  let r0 = 0;
-  for (let f = 0; f < frames; f += 1) r0 += onset[f] * onset[f];
-  if (r0 < 1e-9) return null;
-  const fps = sampleRate / hop;
-  const minLag = Math.floor((fps * 60) / BPM_MAX);
-  const maxLag = Math.min(frames - 1, Math.ceil((fps * 60) / BPM_MIN));
-  let bestLag = 0;
-  let best = 0;
-  for (let lag = minLag; lag <= maxLag; lag += 1) {
-    let r = 0;
-    for (let f = lag; f < frames; f += 1) r += onset[f] * onset[f - lag];
-    r /= frames - lag;
-    if (r > best) {
-      best = r;
-      bestLag = lag;
-    }
-  }
-  const confidence = best / (r0 / frames);
-  if (bestLag === 0 || confidence < MIN_TEMPO_CONFIDENCE) return null;
-  return Math.round((fps * 60) / bestLag);
-}
-
 function mixToMono(buf: AudioBuffer): Float32Array {
   const out = new Float32Array(buf.length);
   for (let c = 0; c < buf.numberOfChannels; c += 1) {
@@ -123,14 +78,14 @@ export async function loadCueFile(cueId: string, file: Blob): Promise<DecodedCue
   if (!ctx) throw new Error('Audio playback is not available in this window');
   const buf = await ctx.decodeAudioData(await file.arrayBuffer());
   buffers.set(cueId, buf);
-  const bpm = estimateTempo(mixToMono(buf), buf.sampleRate);
-  detected.set(cueId, bpm);
+  const beat = measureBeat(mixToMono(buf), buf.sampleRate);
+  detected.set(cueId, beat);
   if (songsOnCart()) void handOver(cueId, buf).catch(() => undefined);
-  return { durationSec: buf.duration, peaks: computePeaks(buf), bpm };
+  return { durationSec: buf.duration, peaks: computePeaks(buf), bpm: beat?.bpm ?? null, beatOffsetSec: beat?.offsetSec ?? 0 };
 }
 
-/** Tempo measured from the cue's audio when it was loaded (null = no clear beat). */
-export function detectedTempo(cueId: string): number | null {
+/** Tempo and first beat measured from the cue's audio when it was loaded (null = no clear beat). */
+export function detectedBeat(cueId: string): Beat | null {
   return detected.get(cueId) ?? null;
 }
 
@@ -169,11 +124,19 @@ export function forgetCue(cueId: string): void {
   detected.delete(cueId);
 }
 
+export interface SongExtras {
+  fadeInSec: number;
+  /** Timecode at the start of the song, for the cart's outputs. */
+  startTc: string;
+}
+
+/** `fromSec` below 0: so long before the song begins. */
 export function playCue(
   cueId: string,
   fromSec: number,
   ratePct: number,
   loop: { a: number; b: number } | null,
+  { fadeInSec, startTc }: SongExtras,
 ): boolean {
   stopCue();
   const buf = buffers.get(cueId);
@@ -182,7 +145,7 @@ export function playCue(
   const validLoop = loop && loop.b > loop.a ? loop : null;
   if (songsOnCart()) {
     onCart = cueId;
-    playOnCart(nameOf(cueId), handOver(cueId, buf), { from: fromSec, rate, loop: validLoop });
+    playOnCart(nameOf(cueId), handOver(cueId, buf), { from: fromSec, rate, loop: validLoop, fadeInSec, startTc });
     return true;
   }
   const ctx = getAudioContext();
@@ -195,27 +158,47 @@ export function playCue(
     source.loopStart = validLoop.a;
     source.loopEnd = Math.min(buf.duration, validLoop.b);
   }
-  source.connect(ctx.destination);
-  const start = Math.max(0, Math.min(buf.duration, fromSec));
-  const v: Voice = { cueId, source, startCtxTime: ctx.currentTime, startPosSec: start, rate, loop: validLoop };
+  const gain = ctx.createGain();
+  source.connect(gain);
+  gain.connect(ctx.destination);
+  const start = Math.min(buf.duration, fromSec);
+  if (fadeInSec > 0) {
+    gain.gain.setValueCurveAtTime(CURVE, ctx.currentTime + Math.max(0, -start) / rate, fadeInSec);
+  }
+  const v: Voice = { cueId, source, gain, startCtxTime: ctx.currentTime, startPosSec: start, rate, loop: validLoop };
   source.onended = () => {
     // Natural end: cuePositionSec() then reports null and the UI stops.
     if (voice === v) voice = null;
   };
-  source.start(0, start);
+  source.start(start < 0 ? ctx.currentTime - start / rate : 0, Math.max(0, start));
   voice = v;
   return true;
 }
 
-export function stopCue(): void {
-  if (onCart !== null) stopOnCart(nameOf(onCart));
+/** Like the cart's outputs do it: even to the ear. */
+const CURVE = Float32Array.from({ length: 65 }, (_, i) => (i / 64) ** 2);
+
+/** `fadeSec`: it goes on so long, getting quieter. For the screen it has stopped. */
+export function stopCue(fadeSec = 0): void {
+  if (onCart !== null) stopOnCart(nameOf(onCart), fadeSec);
   onCart = null;
   const v = voice;
   voice = null;
-  if (!v) return;
   try {
+    if (!v) {
+      if (fadeSec === 0) fading?.stop();
+      return;
+    }
     v.source.onended = null;
-    v.source.stop();
+    const now = v.gain.context.currentTime;
+    if (fading) fading.stop();
+    fading = fadeSec > 0 ? v.source : null;
+    if (fadeSec > 0) {
+      const level = v.gain.gain.value;
+      v.gain.gain.cancelScheduledValues(now);
+      v.gain.gain.setValueCurveAtTime(CURVE.map((c) => c * level).reverse(), now, fadeSec);
+    }
+    v.source.stop(fadeSec > 0 ? now + fadeSec : 0);
   } catch {
     // already stopped
   }

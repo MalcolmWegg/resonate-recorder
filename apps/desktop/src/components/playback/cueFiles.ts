@@ -15,6 +15,7 @@ export async function addCueFiles(files: File[]): Promise<string | null> {
         id,
         title: `${String(n).padStart(2, '0')} — ${f.name.replace(/\.[^.]+$/, '').toUpperCase()}`,
         bpm: decoded.bpm,
+        beatOffsetSec: decoded.beatOffsetSec,
         ltcOffset: '00:00:00:00',
         durationSec: decoded.durationSec,
         peaks: decoded.peaks,

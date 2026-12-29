@@ -49,11 +49,13 @@ export function PlaybackOutputsCard() {
   const { settings: s, problem } = dto;
 
   // One that was chosen stays on the list, also when this interface does not have it.
-  const count = Math.max(dto.outputs || 32, s.takesPair + 1, s.songsPair + 1, s.firstTrack, s.click, s.thumper);
+  const count = Math.max(dto.outputs || 32, s.takesPair + 1, s.songsPair + 1, s.firstTrack, s.click, s.thumper, s.songTc ?? 0);
   const outs = Array.from({ length: count }, (_, i) => i + 1);
   const singles = outs.map((n): [number, string] => [n, `OUT ${n}`]);
   const pairs = outs.slice(0, -1).map((n): [number, string] => [n, `OUT ${n}/${n + 1}`]);
   const own: Array<[number, string]> = [[0, 'TOGETHER WITH THE SONG'], ...singles];
+
+  const tc: Array<[number, string]> = [[0, 'NOT SENT'], ...singles];
 
   /** What plays would go on at the old place. */
   const moveSongs = (part: Partial<PlayTo>) => {
@@ -90,6 +92,7 @@ export function PlaybackOutputsCard() {
           <Pick label="OUTPUTS FOR SONGS" value={s.songsPair} options={pairs} onChange={(songsPair) => moveSongs({ songsPair })} />
           <Pick label="CLICK" value={s.click} options={own} onChange={(click) => void change({ click })} />
           <Pick label="THUMPER" value={s.thumper} options={own} onChange={(thumper) => void change({ thumper })} />
+          <Pick label="TIMECODE OF THE SONG (LTC)" value={s.songTc ?? 0} options={tc} onChange={(songTc) => moveSongs({ songTc })} />
         </>
       )}
       {(error ?? problem) && (

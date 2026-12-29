@@ -152,3 +152,36 @@ fn click_and_thumper_sound_and_fade_to_nothing() {
         assert!(one.data[len - 1].unsigned_abs() < 100);
     }
 }
+
+#[test]
+fn the_timecode_of_a_song_has_an_output_of_its_own() {
+    let mut out = outputs_on(16);
+    let mut to = PlayTo {
+        songs: true,
+        songs_pair: 9,
+        click: 11,
+        ..PlayTo::default()
+    };
+    assert_eq!(song_tc(&out, &to, "25", "01:00:00:00"), Ok(None));
+    to.song_tc = 12;
+    let tc = song_tc(&out, &to, "25", "01:00:00:00").expect("free");
+    let tc = tc.expect("wanted");
+    assert_eq!((tc.start, tc.output), (90_000.0, 11));
+    assert!(view(&out, to.clone()).problem.is_none());
+    // 29.97 DF has no such number.
+    assert!(song_tc(&out, &to, "29.97 DF", "01:01:00:00").is_err_and(|e| e.contains("START TC")));
+    for taken in [9, 10, 11] {
+        to.song_tc = taken;
+        assert!(song_tc(&out, &to, "25", "01:00:00:00").is_err());
+        assert!(view(&out, to.clone()).problem.is_some());
+    }
+    out.bus_routes[BUS_LTC].physical_channel = 13;
+    out.ltc_out_enabled = true;
+    to.song_tc = 13;
+    let why = song_tc(&out, &to, "25", "01:00:00:00");
+    assert!(why.is_err_and(|e| e.contains("carries timecode")));
+    out.ltc_out_enabled = false;
+    assert!(song_tc(&out, &to, "25", "01:00:00:00").is_ok(), "LTC OUT is off");
+    out.bus_routes[0].physical_channel = 13;
+    assert!(song_tc(&out, &to, "25", "01:00:00:00").is_err(), "the phones");
+}

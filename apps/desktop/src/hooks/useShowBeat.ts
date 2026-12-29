@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { playClickPulse, playThumperPulse } from '../ipc/playbackAudioEngine';
 import { cuePositionSec } from '../ipc/showPlayer';
+import { beatAt, isBeatOne } from '../components/playback/songGrid';
 import { useDiagnosticsStore } from '../stores/diagnosticsStore';
 
 const LOOK_MS = 10;
@@ -18,19 +19,19 @@ export function useShowBeat(): void {
     let lampOff = 0;
     const id = window.setInterval(() => {
       const s = useDiagnosticsStore.getState();
-      const bpm = s.showCues.find((c) => c.id === s.activeCueId)?.bpm ?? null;
+      const cue = s.showCues.find((c) => c.id === s.activeCueId);
       const pos = cuePositionSec();
-      if (bpm === null || pos === null) return;
-      const at = (pos * bpm) / 60;
+      const at = cue && pos !== null ? beatAt(cue, pos) : null;
+      if (at === null) return;
       const beat = Math.floor(at);
       if (beat === last) return;
       // Started, or jumped to, a place between two beats: wait for the next one.
       const midBeat = (last === null || beat !== last + 1) && at - beat > 0.1;
       last = beat;
       if (midBeat) return;
-      const isBeatOne = beat % 4 === 0;
-      if (s.thumperEnabled) playThumperPulse(s.thumperHz, isBeatOne);
-      if (s.countInEarwig || s.countInPa) playClickPulse(isBeatOne);
+      const one = isBeatOne(beat);
+      if (s.thumperEnabled) playThumperPulse(s.thumperHz, one);
+      if (s.countInEarwig || s.countInPa) playClickPulse(one);
       useDiagnosticsStore.setState({ beatLamp: true });
       window.clearTimeout(lampOff);
       lampOff = window.setTimeout(() => useDiagnosticsStore.setState({ beatLamp: false }), LAMP_MS);

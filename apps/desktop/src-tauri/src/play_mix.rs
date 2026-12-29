@@ -7,10 +7,17 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::sync::Arc;
 
+use rr_timecode::{FrameRate, LtcShape};
 use serde::Serialize;
 
 /// Nothing starts or ends with a click.
 const FADE_SECS: f64 = 0.005;
+/// Longest fade that somebody can ask for.
+const MAX_FADE_SECS: f64 = 30.0;
+/// A song can be started this long before its beginning.
+const MAX_LEAD_SECS: f64 = 60.0;
+/// As loud as LTC OUT.
+const TC_LEVEL: f32 = 0.35;
 
 /// A sound that is in memory.
 #[derive(Debug, Default)]
@@ -50,6 +57,7 @@ enum Sound {
         speed: f64,
         repeat: Option<(f64, f64)>,
         ways: Vec<Way>,
+        tc: Option<(SongTc, LtcShape)>,
     },
     /// Frames for all outputs, at their rate. It ends when nobody sends any more.
     Stream {
@@ -64,6 +72,8 @@ struct Voice {
     sound: Sound,
     /// 0..1, and where it is going.
     level: f64,
+    /// How long it takes from nothing to full, or back.
+    fade_secs: f64,
     leaving: bool,
     over: bool,
 }
@@ -74,13 +84,22 @@ impl Voice {
             name: name.to_owned(),
             sound,
             level: 0.0,
+            fade_secs: FADE_SECS,
             leaving: false,
             over: false,
         }
     }
 
+    fn leave(&mut self, secs: f64) {
+        self.fade_secs = if self.leaving { self.fade_secs.min(secs) } else { secs };
+        self.leaving = true;
+    }
+
     fn add_to(&mut self, out: &mut [f32], channels: usize, rate: u32) {
-        let step = 1.0 / (FADE_SECS * f64::from(rate));
+        let step = 1.0 / (self.fade_secs * f64::from(rate));
+        // Of two that change places, only the new one gives timecode.
+        let swift = self.fade_secs <= FADE_SECS;
+        let with_tc = !(self.leaving && swift);
         for frame in out.chunks_exact_mut(channels) {
             let to = if self.leaving { 0.0 } else { 1.0 };
             self.level += (to - self.level).clamp(-step, step);
@@ -88,7 +107,9 @@ impl Voice {
                 self.over = true;
                 return;
             }
-            self.over = !self.sound.add_frame(frame, self.level as f32, rate);
+            // Even to the ear when it takes long.
+            let level = if swift { self.level } else { self.level * self.level };
+            self.over = !self.sound.add_frame(frame, level as f32, rate, with_tc);
         }
     }
 }
@@ -101,7 +122,7 @@ impl Sound {
     }
 
     /// `false` = that was all.
-    fn add_frame(&mut self, frame: &mut [f32], level: f32, rate: u32) -> bool {
+    fn add_frame(&mut self, frame: &mut [f32], level: f32, rate: u32, with_tc: bool) -> bool {
         match self {
             Self::Memory {
                 pcm,
@@ -109,6 +130,7 @@ impl Sound {
                 speed,
                 repeat,
                 ways,
+                tc,
             } => {
                 if let Some((a, b)) = repeat {
                     if *pos >= *b {
@@ -118,12 +140,23 @@ impl Sound {
                 if *pos >= pcm.frames() as f64 {
                     return false;
                 }
+                let step = *speed * f64::from(pcm.rate) / f64::from(rate.max(1));
+                if let Some((tc, shape)) = tc.as_mut().filter(|_| with_tc) {
+                    let fps = tc.rate.exact_fps_f64() / f64::from(pcm.rate.max(1));
+                    if let Some(out) = frame.get_mut(tc.output) {
+                        *out = shape.at(tc.start + *pos * fps, step * fps) * TC_LEVEL;
+                    }
+                }
+                if *pos < 0.0 {
+                    *pos += step;
+                    return true;
+                }
                 for (channel, output) in ways {
                     if let Some(out) = frame.get_mut(*output) {
                         *out = (*out + pcm.at(*channel, *pos) * level).clamp(-1.0, 1.0);
                     }
                 }
-                *pos += *speed * f64::from(pcm.rate) / f64::from(rate.max(1));
+                *pos += step;
                 true
             }
             Self::Stream { rx, waiting, ended } => {
@@ -156,14 +189,27 @@ pub struct Playing {
     pub pos_secs: f64,
 }
 
+/// Timecode that goes with a song.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SongTc {
+    /// At the first sample of the song, in frames since 00:00:00:00.
+    pub start: f64,
+    pub rate: FrameRate,
+    /// From 0. Nothing else goes there.
+    pub output: usize,
+}
+
 /// How a sound in memory is to be played.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct How {
+    /// Less than 0: so long before it begins.
     pub from_secs: f64,
     /// 1 = as it was recorded.
     pub speed: f64,
     pub repeat_secs: Option<(f64, f64)>,
     pub ways: Vec<Way>,
+    pub fade_in_secs: f64,
+    pub tc: Option<SongTc>,
 }
 
 #[derive(Default)]
@@ -181,14 +227,18 @@ impl PlayMix {
             .repeat_secs
             .map(|(a, b)| (a * rate, (b * rate).min(end)));
         let sound = Sound::Memory {
-            pos: (how.from_secs.max(0.0) * rate).min(end),
+            pos: (how.from_secs.max(-MAX_LEAD_SECS) * rate).min(end),
             speed: how.speed.clamp(0.25, 2.0),
             // At least a hundredth of a second: less is no loop.
             repeat: repeat.filter(|(a, b)| b - a > rate / 100.0),
             ways: how.ways,
+            tc: how.tc.map(|tc| (tc, LtcShape::new(tc.rate))),
             pcm,
         };
-        self.voices.push(Voice::new(name, sound));
+        self.voices.push(Voice {
+            fade_secs: how.fade_in_secs.clamp(FADE_SECS, MAX_FADE_SECS),
+            ..Voice::new(name, sound)
+        });
     }
 
     /// Frames for all outputs, as they come. `ended` is set after the last one.
@@ -203,9 +253,15 @@ impl PlayMix {
     }
 
     pub fn stop(&mut self, name: &str) {
+        self.fade_out(name, 0.0);
+    }
+
+    /// One that is fading out already may get faster, never slower.
+    pub fn fade_out(&mut self, name: &str, secs: f64) {
         self.sweep();
+        let secs = secs.clamp(FADE_SECS, MAX_FADE_SECS);
         for v in self.voices.iter_mut().filter(|v| v.name == name) {
-            v.leaving = true;
+            v.leave(secs);
         }
     }
 
@@ -229,7 +285,7 @@ impl PlayMix {
         self.sweep();
         let in_memory = |v: &&mut Voice| matches!(v.sound, Sound::Memory { .. });
         for v in self.voices.iter_mut().filter(in_memory) {
-            v.leaving = true;
+            v.leave(FADE_SECS);
         }
     }
 
@@ -381,6 +437,75 @@ mod tests {
         mix.add_to(&mut out, 1, 48_000);
         mix.stop("song");
         assert!(mix.voices.is_empty());
+    }
+
+    fn level_after(mix: &mut PlayMix, frames: usize) -> f32 {
+        let mut out = vec![0.0_f32; frames];
+        mix.add_to(&mut out, 1, 48_000);
+        out[frames - 1]
+    }
+
+    #[test]
+    fn long_fades_and_a_panic_in_the_middle_of_one() {
+        let mut mix = PlayMix::default();
+        let slow = How {
+            fade_in_secs: 1.0,
+            ..how(&[(0, 0)])
+        };
+        mix.play("song", steady(16384, 480_000), slow);
+        assert!((level_after(&mut mix, 24_000) - 0.125).abs() < 1e-3);
+        assert!((level_after(&mut mix, 24_000) - 0.5).abs() < 1e-3);
+        mix.fade_out("song", 2.0);
+        assert!(mix.playing().is_empty(), "for the screen it has stopped");
+        assert!((level_after(&mut mix, 48_000) - 0.125).abs() < 1e-3);
+        // Pressed again with another fade: it does not take longer now.
+        mix.fade_out("song", 10.0);
+        assert!((level_after(&mut mix, 24_000) - 0.031).abs() < 1e-3);
+        mix.stop_sounds();
+        assert_eq!(level_after(&mut mix, 480), 0.0);
+        mix.stop("song");
+        assert!(mix.voices.is_empty());
+    }
+
+    #[test]
+    fn timecode_goes_with_the_song_from_before_it_begins_and_round_the_loop() {
+        let rate = FrameRate::Fps25;
+        let mut mix = PlayMix::default();
+        let with_tc = How {
+            from_secs: -1.0,
+            speed: 0.8,
+            repeat_secs: Some((0.0, 2.0)),
+            tc: Some(SongTc {
+                start: 90_000.0,
+                rate,
+                output: 2,
+            }),
+            ..how(&[(0, 0), (1, 1)])
+        };
+        mix.play("song", steady(16384, 480_000), with_tc);
+        let mut out = vec![0.0_f32; 3 * 48_000 * 5];
+        mix.add_to(&mut out, 3, 48_000);
+        let song = out.chunks_exact(3).position(|f| f[0] != 0.0);
+        assert!(song.is_some_and(|n| n.abs_diff(60_000) < 3), "{song:?}");
+        let mut dec = rr_timecode::LtcDecoder::new(48_000, rate).expect("decoder");
+        let read = out.chunks_exact(3).filter_map(|f| dec.process_sample(f[2]));
+        let all: Vec<_> = read
+            .map(|f| (f.frame.tc.format(rate), f.frame_start_sample))
+            .collect();
+        let at = |tc: &str| all.iter().find(|(t, _)| t == tc).map(|(_, at)| *at);
+        // One second before the song, at 80 % that is 1.25 s.
+        assert!(all.iter().any(|(tc, _)| tc.starts_with("00:59:59")));
+        assert!(at("01:00:00:00").is_some_and(|n| n.abs_diff(60_000) < 6));
+        // The loop ends at 2 s of the song, and the timecode is back at its start with it.
+        let round = all.iter().filter(|(tc, _)| tc.as_str() == "01:00:00:05");
+        assert_eq!(round.count(), 2);
+        assert!(all.iter().all(|(tc, _)| !tc.starts_with("01:00:02")));
+        // Stopped: quiet at once, no torn frame over the next song.
+        mix.stop("song");
+        let mut out = [1.0_f32; 3 * 10];
+        out.fill(0.0);
+        mix.add_to(&mut out, 3, 48_000);
+        assert!(out.chunks_exact(3).all(|f| f[2] == 0.0 && f[0] > 0.0));
     }
 
     #[test]

@@ -51,7 +51,9 @@ import { cuePositionSec, forgetCue, loadCueFile, playCue, stopCue } from '../ipc
 import { usePlayToStore, type PlayTo } from '../stores/playToStore';
 import { useTransportStore } from '../stores/transportStore';
 
-const HERE: PlayTo = { takes: 'headphones', takesPair: 1, firstTrack: 1, songs: false, songsPair: 1, click: 0, thumper: 0 };
+const HERE: PlayTo = { takes: 'headphones', takesPair: 1, firstTrack: 1, songs: false, songsPair: 1, click: 0, thumper: 0, songTc: 0 };
+const PLAIN = { fadeInSec: 0, startTc: '01:00:00:00' };
+const extras = { fadeInSecs: 0, startTc: '01:00:00:00' };
 const file = { arrayBuffer: async () => new ArrayBuffer(8) } as Blob;
 const sent = (cmd: string) => rec.calls.filter(([c]) => c === cmd);
 const wait = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
@@ -87,10 +89,10 @@ it('hands a song over once, plays it from the place asked for, and stops it', as
   expect(bytes).toBe(10 * RATE * 2 * 2);
   expect([...new Int16Array((pieces[0][1] as Uint8Array).buffer).slice(0, 2)]).toEqual([16384, -32767]);
 
-  expect(playCue('a', 2, 50, null)).toBe(true);
+  expect(playCue('a', 2, 50, null, PLAIN)).toBe(true);
   expect(cuePositionSec()).toBe(2);
   await wait(10);
-  expect(sent('play_sound')[0][1]).toEqual({ name: 'cue-a', fromSecs: 2, speed: 0.5, repeatSecs: null });
+  expect(sent('play_sound')[0][1]).toEqual({ name: 'cue-a', fromSecs: 2, speed: 0.5, repeatSecs: null, extras });
   expect(web.started).toBe(0);
   rec.playing = [{ name: 'cue-a', posSecs: 2.5 }];
   await wait(1000);
@@ -98,13 +100,13 @@ it('hands a song over once, plays it from the place asked for, and stops it', as
   stopCue();
   expect(cuePositionSec()).toBeNull();
   await wait(10);
-  expect(sent('stop_sound')[0][1]).toEqual({ name: 'cue-a' });
+  expect(sent('stop_sound')[0][1]).toEqual({ name: 'cue-a', fadeSecs: 0 });
   expect(sent('load_sound')).toHaveLength(2);
 });
 
 it('a STOP right after PLAY leaves nothing playing', async () => {
   await loadCueFile('a', file);
-  playCue('a', 0, 100, null);
+  playCue('a', 0, 100, null, PLAIN);
   stopCue();
   await wait(50);
   expect(sent('play_sound')).toHaveLength(0);
@@ -112,12 +114,12 @@ it('a STOP right after PLAY leaves nothing playing', async () => {
 
 it('the end of a song is no fault, but outputs that close are told', async () => {
   await loadCueFile('a', file);
-  playCue('a', 9.2, 100, null);
+  playCue('a', 9.2, 100, null, PLAIN);
   await wait(2500);
   expect(cuePositionSec()).toBeNull();
   expect(warned()).toBeUndefined();
 
-  playCue('a', 0, 100, null);
+  playCue('a', 0, 100, null, PLAIN);
   await wait(1100);
   expect(cuePositionSec()).toBeNull();
   expect(warned()).toContain('HW OUT was switched off');
@@ -126,7 +128,7 @@ it('the end of a song is no fault, but outputs that close are told', async () =>
 it('says why a song is not heard', async () => {
   await loadCueFile('a', file);
   rec.fail = 'play_sound';
-  playCue('a', 0, 100, null);
+  playCue('a', 0, 100, null, PLAIN);
   await wait(50);
   expect(cuePositionSec()).toBeNull();
   expect(warned()).toContain('HW OUT is off');
@@ -138,7 +140,7 @@ it('pads, click and thumper go the same way', async () => {
   expect(triggerSamplePadAudio(1, true, ended)).toBe(true);
   await wait(50);
   // To the end of the sound: "for ever" is no number that can be sent.
-  expect(sent('play_sound')[0][1]).toEqual({ name: 'pad-1', fromSecs: 0, speed: 1, repeatSecs: [0, 10] });
+  expect(sent('play_sound')[0][1]).toEqual({ name: 'pad-1', fromSecs: 0, speed: 1, repeatSecs: [0, 10], extras: { fadeInSecs: 0 } });
   expect(triggerSamplePadAudio(1, true, ended)).toBe(false);
   playThumperPulse(45, true);
   playClickPulse(false);
@@ -173,7 +175,9 @@ it('is chosen in the settings, and the playback screen says it', async () => {
   await pick('CLICK', '13');
   expect(rec.settings).toEqual({ ...HERE, takes: 'tracks', firstTrack: 9, songs: true, songsPair: 11, click: 13 });
   expect(screen.getByText('CUE AND PADS PLAY ON OUT 11/12 OF THE CART')).toBeInTheDocument();
-  expect(screen.getByText('CLICK ON OUT 13')).toBeInTheDocument();
+  await pick('TIMECODE OF THE SONG (LTC)', '15');
+  expect(rec.settings).toMatchObject({ songTc: 15 });
+  expect(screen.getByText('CLICK ON OUT 13, SONG TIMECODE ON OUT 15')).toBeInTheDocument();
   rec.fail = 'set_play_to';
   await pick('CLICK', '14');
   expect(screen.getByRole('alert')).toHaveTextContent('NOT CHANGED');

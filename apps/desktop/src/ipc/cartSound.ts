@@ -132,11 +132,14 @@ export interface HowToPlay {
   rate?: number;
   loop?: { a: number; b: number } | null;
   onEnded?: () => void;
+  fadeInSec?: number;
+  /** Timecode at the start of the sound. */
+  startTc?: string;
 }
 
 /** Play a sound that was, or is being, handed over. */
 export function playOnCart(name: string, secs: Promise<number>, how: HowToPlay): void {
-  const { from = 0, rate = 1, loop = null, onEnded } = how;
+  const { from = 0, rate = 1, loop = null, onEnded, fadeInSec = 0, startTc } = how;
   const v: Voice = { from, rate, loop, secs: Infinity, since: null, onEnded };
   voices.set(name, v);
   const wanted = () => voices.get(name) === v;
@@ -147,7 +150,7 @@ export function playOnCart(name: string, secs: Promise<number>, how: HowToPlay):
       return order(() => {
         if (!wanted()) return undefined;
         const repeatSecs = v.loop ? [v.loop.a, v.loop.b] : null;
-        return invoke('play_sound', { name, fromSecs: from, speed: rate, repeatSecs }).then(() => {
+        return invoke('play_sound', { name, fromSecs: from, speed: rate, repeatSecs, extras: { fadeInSecs: fadeInSec, startTc } }).then(() => {
           v.since = performance.now();
           watch();
           useTransportStore.getState().dismissBanner(BANNER);
@@ -163,9 +166,14 @@ export function playOnCart(name: string, secs: Promise<number>, how: HowToPlay):
 
 export const playsOnCart = (name: string): boolean => voices.has(name);
 
-export function stopOnCart(name: string): void {
-  if (!voices.delete(name)) return;
-  void order(() => invoke('stop_sound', { name })).catch(() => undefined);
+/** Those that still get quieter. */
+const fading = new Set<string>();
+
+export function stopOnCart(name: string, fadeSecs = 0): void {
+  if (!voices.delete(name) && !(fadeSecs === 0 && fading.has(name))) return;
+  if (fadeSecs > 0) fading.add(name);
+  else fading.delete(name);
+  void order(() => invoke('stop_sound', { name, fadeSecs })).catch(() => undefined);
 }
 
 /** `null` = it does not play. */

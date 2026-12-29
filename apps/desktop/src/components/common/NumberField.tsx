@@ -4,6 +4,8 @@ interface NumberFieldProps {
   value: number | null;
   min: number;
   max: number;
+  /** Digits after the point. */
+  decimals?: number;
   onApply: (value: number) => void;
   ariaLabel: string;
   className: string;
@@ -14,12 +16,12 @@ interface NumberFieldProps {
  * Applied on Enter or when the field is left, never while typing: "100" passes through 1 and 10.
  * A number out of range is not taken, the field shows the old one again.
  */
-export function NumberField({ value, min, max, onApply, ariaLabel, className, disabled }: NumberFieldProps) {
+export function NumberField({ value, min, max, decimals = 0, onApply, ariaLabel, className, disabled }: NumberFieldProps) {
   const [text, setText] = useState<string | null>(null);
 
   const apply = () => {
-    const n = Math.round(Number(text));
-    if (text !== null && n >= min && n <= max && n !== value) onApply(n);
+    const n = Number(Number(text).toFixed(decimals));
+    if (text?.trim() && n >= min && n <= max && n !== value) onApply(n);
     setText(null);
   };
 
@@ -28,6 +30,7 @@ export function NumberField({ value, min, max, onApply, ariaLabel, className, di
       type="number"
       min={min}
       max={max}
+      step={decimals ? 'any' : 1}
       value={text ?? value ?? ''}
       disabled={disabled}
       placeholder="—"

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { estimateTempo } from '../ipc/showPlayer';
+import { measureBeat } from '../ipc/tempo';
 
 const SR = 48000;
 
@@ -9,27 +9,37 @@ function sine(sec: number, hz: number): Float32Array {
   return out;
 }
 
-function clicks(sec: number, bpm: number): Float32Array {
+/** The first of every four is louder. */
+function clicks(sec: number, bpm: number, from = 0): Float32Array {
   const out = new Float32Array(SR * sec);
-  const every = Math.round((SR * 60) / bpm);
-  for (let start = 0; start < out.length; start += every) {
-    for (let i = 0; i < 960 && start + i < out.length; i += 1) out[start + i] = 0.8 * Math.exp(-i / 200);
+  for (let n = 0; ; n += 1) {
+    const start = Math.round((from + (n * 60) / bpm) * SR);
+    if (start >= out.length) break;
+    const top = n % 4 === 0 ? 0.8 : 0.4;
+    for (let i = 0; i < 960 && start + i < out.length; i += 1) out[start + i] = top * Math.exp(-i / 200);
   }
   return out;
 }
 
 describe('show player tempo detection', () => {
   it('reports no tempo for a steady tone (no invented BPM)', () => {
-    expect(estimateTempo(sine(10, 1000), SR)).toBeNull();
+    expect(measureBeat(sine(10, 1000), SR)).toBeNull();
   });
 
   it('reports no tempo for silence', () => {
-    expect(estimateTempo(new Float32Array(SR * 5), SR)).toBeNull();
+    expect(measureBeat(new Float32Array(SR * 5), SR)).toBeNull();
   });
 
   it('measures a 120 BPM click track', () => {
-    const bpm = estimateTempo(clicks(12, 120), SR);
-    expect(bpm).not.toBeNull();
-    expect(Math.abs((bpm ?? 0) - 120)).toBeLessThanOrEqual(2);
+    expect(measureBeat(clicks(12, 120), SR)?.bpm).toBe(120);
+  });
+
+  it('is exact enough for a grid over a whole song, and finds beat 1', () => {
+    for (const [bpm, from] of [[127.63, 0.35], [93, 1.2], [174.2, 0.01], [68.5, 2.1]]) {
+      const beat = measureBeat(clicks(60, bpm, from), SR);
+      // In four minutes the grid is off by less than a twentieth of a second.
+      expect(Math.abs((beat?.bpm ?? 0) / bpm - 1) * 240, String(bpm)).toBeLessThan(0.05);
+      expect(Math.abs((beat?.offsetSec ?? 9) - from), String(bpm)).toBeLessThan(0.02);
+    }
   });
 });
