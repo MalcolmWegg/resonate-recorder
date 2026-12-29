@@ -1,4 +1,6 @@
 use super::*;
+use rr_bwf::WriterConfig;
+use std::path::Path;
 
 use rr_bwf::{BextChunk, IxmlMetadata, SampleFormat, WavFormat};
 

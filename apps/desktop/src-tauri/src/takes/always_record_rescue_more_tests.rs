@@ -1,6 +1,13 @@
 use super::*;
 use crate::cart::engine_bridge::DesktopEngine;
+use rr_bwf::BwfWriter;
+use rr_bwf::IxmlMetadata;
+use rr_bwf::SampleFormat;
+use rr_bwf::WavFormat;
+use rr_bwf::WriterConfig;
 use rr_bwf::{read_metadata, BextChunk};
+use std::fs;
+use std::path::PathBuf;
 
 fn write_segment(dir: &Path, name: &str, tref: u64, frames: usize, value: f32) {
     let fmt = WavFormat::new(2, 48_000, SampleFormat::Pcm24).expect("fmt");

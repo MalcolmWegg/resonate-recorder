@@ -1,5 +1,9 @@
 use super::*;
 use crate::takes::drive_writer::Memory;
+use crate::takes::recorder_meta::build_bwf_metadata;
+use rr_bwf::SampleFormat;
+use rr_bwf::WavFormat;
+use std::path::Path;
 
 fn params() -> RecordStartParams {
     RecordStartParams {

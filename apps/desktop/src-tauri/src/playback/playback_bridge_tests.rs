@@ -1,4 +1,7 @@
 use super::*;
+use crate::playback::playback_bridge::worker::fold_to_mono;
+use crate::playback::playback_bridge::worker::mix_and_resample;
+use rr_bwf::TrackFunction;
 
 #[test]
 fn a_take_plays_on_out_1_and_2_only() {

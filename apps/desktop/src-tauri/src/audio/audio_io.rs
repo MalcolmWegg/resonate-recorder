@@ -7,6 +7,12 @@
 //! Everything else (pre-roll ring, LTC decode, disk sink, Always-Record, bus monitor) runs
 //! on the worker. Ring overflow is counted in [`CaptureHealth`] — never silently dropped.
 
+mod health;
+pub use health::{CaptureHealth, InputRestarts};
+
+mod meter_tap;
+pub use meter_tap::LiveMeterTap;
+
 #[cfg(all(windows, feature = "asio"))]
 pub(crate) mod asio;
 #[cfg(any(test, all(windows, feature = "asio")))]
@@ -56,17 +62,15 @@ use crate::audio::talkback::{SlateGate, TalkbackInput};
 use crate::takes::always_record_bridge::TapeSink;
 use crate::takes::drive_writer::TakeFeed;
 
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use cpal::traits::{DeviceTrait, StreamTrait};
 
-const DC_BLOCK_R: f32 = 0.995;
 /// Seconds of audio the callback->worker ring can absorb if the worker stalls.
 const CAPTURE_RING_SECS: usize = 4;
-const JITTER_WINDOW: usize = 128;
 /// Frames per chunk when handing the pre-roll buffer to the disk writer.
 const PREROLL_CHUNK_FRAMES: usize = 4096;
 
@@ -86,284 +90,6 @@ pub type BusMonitorSlot = Arc<Mutex<Option<crossbeam_channel::Sender<(Vec<f32>, 
 /// leaves nothing half done. Refusing it from then on would cut off headphones and tape for good.
 fn open_slot<T>(slot: &Mutex<T>) -> MutexGuard<'_, T> {
     slot.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
-/// Lock-free per-channel live peak accumulator with 1-pole DC blocker written by the `cpal`
-/// audio callback and read+cleared at 60fps by the UI meter emitter.
-pub struct LiveMeterTap {
-    peaks: Vec<AtomicU32>,
-    dc_prev_x: Vec<AtomicU32>,
-    dc_prev_y: Vec<AtomicU32>,
-    /// Bitmask of hardware channels summed into the RTA feed (bit `ch` = channel `ch`).
-    rta_mask: AtomicU64,
-    /// Lock-free mono ring of the most recent RTA samples (DC-blocked sum of masked channels).
-    rta_ring: Vec<AtomicU32>,
-    /// Total RTA samples ever written; `rta_written % RTA_RING_LEN` is the next write slot.
-    rta_written: AtomicUsize,
-}
-
-/// Mono RTA history kept by the tap (power of two, >= the largest FFT window used).
-pub const RTA_RING_LEN: usize = 8192;
-
-impl LiveMeterTap {
-    pub fn new(max_channels: usize) -> Self {
-        let zero = 0.0_f32.to_bits();
-        let mk = || {
-            (0..max_channels)
-                .map(|_| AtomicU32::new(zero))
-                .collect::<Vec<_>>()
-        };
-        Self {
-            peaks: mk(),
-            dc_prev_x: mk(),
-            dc_prev_y: mk(),
-            rta_mask: AtomicU64::new(0),
-            rta_ring: (0..RTA_RING_LEN).map(|_| AtomicU32::new(zero)).collect(),
-            rta_written: AtomicUsize::new(0),
-        }
-    }
-
-    /// Select which hardware channels feed the RTA (bit `ch` set = include channel `ch`).
-    pub fn set_rta_mask(&self, mask: u64) {
-        self.rta_mask.store(mask, Ordering::Relaxed);
-    }
-
-    /// Copy the most recent `out.len()` RTA samples (oldest first) into `out`.
-    /// Samples older than the ring (or never written) read as silence.
-    pub fn snapshot_rta(&self, out: &mut [f32]) {
-        let written = self.rta_written.load(Ordering::Acquire);
-        let n = out.len();
-        for (i, slot) in out.iter_mut().enumerate() {
-            let back = n - i; // 1 = newest sample
-            *slot = if back > written || back > RTA_RING_LEN {
-                0.0
-            } else {
-                let idx = (written - back) % RTA_RING_LEN;
-                f32::from_bits(self.rta_ring[idx].load(Ordering::Relaxed))
-            };
-        }
-    }
-
-    /// Reset DC blocker state and stored peaks when opening or closing a stream.
-    pub fn reset(&self) {
-        let zero = 0.0_f32.to_bits();
-        for ch in 0..self.peaks.len() {
-            self.peaks[ch].store(zero, Ordering::Relaxed);
-            self.dc_prev_x[ch].store(zero, Ordering::Relaxed);
-            self.dc_prev_y[ch].store(zero, Ordering::Relaxed);
-        }
-        for slot in &self.rta_ring {
-            slot.store(zero, Ordering::Relaxed);
-        }
-        self.rta_written.store(0, Ordering::Release);
-    }
-
-    /// Called on the real-time `cpal` callback thread — zero allocations, zero locks.
-    pub fn push_interleaved_f32(&self, data: &[f32], channels: usize) {
-        if channels == 0 {
-            return;
-        }
-        let limit = channels.min(self.peaks.len());
-        let mask = self.rta_mask.load(Ordering::Relaxed);
-        let mut written = self.rta_written.load(Ordering::Relaxed);
-        for frame in data.chunks_exact(channels) {
-            let mut rta_sum = 0.0_f32;
-            for (ch, &raw_sample) in frame.iter().take(limit).enumerate() {
-                let x = if raw_sample.is_finite() {
-                    raw_sample
-                } else {
-                    0.0
-                };
-                let prev_x = f32::from_bits(self.dc_prev_x[ch].load(Ordering::Relaxed));
-                let prev_y = f32::from_bits(self.dc_prev_y[ch].load(Ordering::Relaxed));
-                let y_raw = x - prev_x + DC_BLOCK_R * prev_y;
-                let y = if y_raw.is_finite() { y_raw } else { 0.0 };
-                self.dc_prev_x[ch].store(x.to_bits(), Ordering::Relaxed);
-                self.dc_prev_y[ch].store(y.to_bits(), Ordering::Relaxed);
-
-                if ch < 64 && mask & (1_u64 << ch) != 0 {
-                    rta_sum += y;
-                }
-
-                let mag = y.abs();
-                let slot = &self.peaks[ch];
-                let mut cur = slot.load(Ordering::Relaxed);
-                while mag > f32::from_bits(cur) {
-                    match slot.compare_exchange_weak(
-                        cur,
-                        mag.to_bits(),
-                        Ordering::Relaxed,
-                        Ordering::Relaxed,
-                    ) {
-                        Ok(_) => break,
-                        Err(actual) => cur = actual,
-                    }
-                }
-            }
-            self.rta_ring[written % RTA_RING_LEN].store(rta_sum.to_bits(), Ordering::Relaxed);
-            written = written.wrapping_add(1);
-        }
-        self.rta_written.store(written, Ordering::Release);
-    }
-
-    /// Read and reset the peak magnitude for channel `ch` (called at 60fps).
-    pub fn take_channel_peak(&self, ch: usize) -> f32 {
-        self.peaks
-            .get(ch)
-            .map(|slot| f32::from_bits(slot.swap(0.0_f32.to_bits(), Ordering::Relaxed)))
-            .unwrap_or(0.0)
-    }
-}
-
-/// Lock-free measurement of real OS audio callback inter-arrival jitter (DPC proxy).
-pub struct CallbackTiming {
-    origin: Instant,
-    last_ns: AtomicU64,
-    window: Vec<AtomicU32>,
-    idx: AtomicUsize,
-    peak_us: AtomicU32,
-}
-
-impl Default for CallbackTiming {
-    fn default() -> Self {
-        Self {
-            origin: Instant::now(),
-            last_ns: AtomicU64::new(0),
-            window: (0..JITTER_WINDOW).map(|_| AtomicU32::new(0)).collect(),
-            idx: AtomicUsize::new(0),
-            peak_us: AtomicU32::new(0),
-        }
-    }
-}
-
-impl CallbackTiming {
-    /// Real-time safe: atomics only.
-    pub fn on_callback(&self, frames: usize, sample_rate: u32) {
-        let now_ns = (self.origin.elapsed().as_nanos() as u64).max(1);
-        let prev = self.last_ns.swap(now_ns, Ordering::Relaxed);
-        if prev == 0 || frames == 0 || sample_rate == 0 {
-            return;
-        }
-        let elapsed_us = now_ns.saturating_sub(prev) / 1_000;
-        let expected_us = frames as u64 * 1_000_000 / u64::from(sample_rate);
-        let jitter = elapsed_us.abs_diff(expected_us).min(50_000) as u32;
-        let i = self.idx.fetch_add(1, Ordering::Relaxed) % JITTER_WINDOW;
-        self.window[i].store(jitter, Ordering::Relaxed);
-        self.peak_us.fetch_max(jitter, Ordering::Relaxed);
-    }
-
-    pub fn reset(&self) {
-        self.last_ns.store(0, Ordering::Relaxed);
-        self.idx.store(0, Ordering::Relaxed);
-        self.peak_us.store(0, Ordering::Relaxed);
-        for w in &self.window {
-            w.store(0, Ordering::Relaxed);
-        }
-    }
-
-    /// `(peak_us, p99_us)` over the measurement window.
-    pub fn snapshot(&self) -> (u32, u32) {
-        let filled = self.idx.load(Ordering::Relaxed).min(JITTER_WINDOW);
-        if filled == 0 {
-            return (0, 0);
-        }
-        let mut v: Vec<u32> = self.window[..filled]
-            .iter()
-            .map(|a| a.load(Ordering::Relaxed))
-            .collect();
-        v.sort_unstable();
-        let p99 = v[((filled * 99) / 100).min(filled - 1)];
-        (self.peak_us.load(Ordering::Relaxed), p99)
-    }
-}
-
-#[derive(Debug, Clone, Default)]
-pub struct InputRestarts {
-    pub count: u64,
-    pub why: String,
-    pub last: Option<std::time::Instant>,
-}
-
-/// Health counters shared by the callback, the worker, the stream error handler and the UI.
-#[derive(Default)]
-pub struct CaptureHealth {
-    /// Samples lost: thrown away by the system, or because the callback->worker ring was full.
-    pub dropped_samples: AtomicU64,
-    /// Those of them no silence stands in for: the gap was too long.
-    pub left_out: AtomicU64,
-    /// Set when the stream reports an error (device unplugged, driver reset ...).
-    pub stream_failed: AtomicBool,
-    pub stream_error: Mutex<Option<String>>,
-    /// The interface runs at this rate although its driver says another one (0 = all is well).
-    pub runs_at: AtomicU32,
-    /// How often the stream was opened again by itself since the app runs, and the last reason.
-    pub restarts: Mutex<InputRestarts>,
-    /// The stream is over for certain: open it again at once.
-    pub stream_ended: AtomicBool,
-    /// Frames delivered by the driver since the stream was opened (0 = not flowing yet).
-    pub frames_captured: AtomicU64,
-    /// Frames in the most recent driver callback (actual buffer size).
-    pub last_buffer_frames: AtomicU32,
-    pub timing: CallbackTiming,
-    /// Jobs beside the take that had a fault: what the operator misses.
-    side_fault: Mutex<Option<String>>,
-}
-
-impl CaptureHealth {
-    pub fn reset(&self) {
-        self.dropped_samples.store(0, Ordering::Relaxed);
-        self.left_out.store(0, Ordering::Relaxed);
-        self.stream_failed.store(false, Ordering::Relaxed);
-        self.stream_ended.store(false, Ordering::Relaxed);
-        self.runs_at.store(0, Ordering::Relaxed);
-        self.frames_captured.store(0, Ordering::Relaxed);
-        self.last_buffer_frames.store(0, Ordering::Relaxed);
-        if let Ok(mut g) = self.stream_error.lock() {
-            *g = None;
-        }
-        self.tell_side_fault(None);
-        self.timing.reset();
-    }
-
-    /// What does not work beside the take, for as long as it lasts. The take itself goes on.
-    pub fn side_fault(&self) -> Option<String> {
-        open_slot(&self.side_fault).clone()
-    }
-
-    pub(crate) fn tell_side_fault(&self, what: Option<String>) {
-        *open_slot(&self.side_fault) = what;
-    }
-
-    fn clear_stream_error(&self) {
-        self.stream_failed.store(false, Ordering::Relaxed);
-        if let Ok(mut g) = self.stream_error.lock() {
-            *g = None;
-        }
-    }
-
-    /// The last trouble, for as long as it lasts.
-    fn trouble(&self) -> Option<String> {
-        self.stream_error.lock().ok().and_then(|g| g.clone())
-    }
-
-    fn was_restarted(&self, why: Option<String>) {
-        if let Ok(mut g) = self.restarts.lock() {
-            g.count += 1;
-            g.why = why.unwrap_or_else(|| "it had stopped".to_owned());
-            g.last = Some(std::time::Instant::now());
-        }
-    }
-
-    pub fn restarts(&self) -> InputRestarts {
-        self.restarts.lock().map(|g| g.clone()).unwrap_or_default()
-    }
-
-    fn report_stream_error(&self, msg: String) {
-        self.stream_failed.store(true, Ordering::Relaxed);
-        if let Ok(mut g) = self.stream_error.lock() {
-            *g = Some(msg);
-        }
-    }
 }
 
 /// Live telemetry for the meter emitter / banners.

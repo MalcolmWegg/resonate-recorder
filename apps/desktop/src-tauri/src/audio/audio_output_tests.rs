@@ -1,4 +1,7 @@
 use super::*;
+use crate::audio::audio_output::opening::RtRender;
+use std::sync::mpsc;
+use std::time::Duration;
 
 fn opened(name: &str, channels: usize, sample_rate: u32) -> Result<OpenOutput, String> {
     let (stop_tx, _) = mpsc::channel();

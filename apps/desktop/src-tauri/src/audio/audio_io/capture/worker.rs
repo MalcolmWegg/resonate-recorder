@@ -1,0 +1,192 @@
+//! The thread between the driver callback and everything that uses the sound.
+
+use super::super::*;
+use super::callback::Hole;
+use super::sinks::WorkerSinks;
+use std::panic::{catch_unwind, AssertUnwindSafe};
+
+/// Pull every whole frame currently in the ring into `block`. Returns frames moved.
+pub(super) fn drain_ring(cons: &mut rtrb::Consumer<f32>, ch: usize, block: &mut Vec<f32>) -> usize {
+    let avail = cons.slots();
+    let n = avail - avail % ch;
+    block.clear();
+    if n == 0 {
+        return 0;
+    }
+    if let Ok(chunk) = cons.read_chunk(n) {
+        let (a, b) = chunk.as_slices();
+        block.extend_from_slice(a);
+        block.extend_from_slice(b);
+        chunk.commit_all();
+    }
+    block.len() / ch
+}
+
+/// The thread between the driver's callback and everything that uses the sound.
+pub(super) struct Worker {
+    cons: rtrb::Consumer<f32>,
+    holes: rtrb::Consumer<Hole>,
+    ch: usize,
+    sample_rate: u32,
+    live_dsp: Arc<LiveDspTap>,
+    sinks: WorkerSinks,
+    block: Vec<f32>,
+    /// Samples of `block` that are dealt with.
+    at: usize,
+    /// Samples dealt with since the stream began.
+    done: u64,
+    /// Where `live_dsp` stands when what is being worked on is done.
+    due_abs: u64,
+}
+
+pub(super) fn run_capture_worker(mut worker: Worker, cmd_rx: Receiver<WorkerCmd>) {
+    loop {
+        // The thread must outlive any fault: without it there is no take, no timecode, nothing.
+        // A part that failed is never tried again.
+        let run = || while worker.turn(&cmd_rx) {};
+        if catch_unwind(AssertUnwindSafe(run)).is_ok() {
+            break;
+        }
+        worker.after_fault();
+        // Whatever it is, it must not keep a processor busy.
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
+impl Worker {
+    pub(super) fn new(
+        cons: rtrb::Consumer<f32>,
+        holes: rtrb::Consumer<Hole>,
+        (ch, sample_rate): (usize, u32),
+        live_dsp: Arc<LiveDspTap>,
+        sinks: WorkerSinks,
+    ) -> Self {
+        Self {
+            cons,
+            holes,
+            ch,
+            sample_rate,
+            live_dsp,
+            sinks,
+            block: Vec::with_capacity(ch * 8192),
+            at: 0,
+            done: 0,
+            due_abs: 0,
+        }
+    }
+
+    /// Hand on everything that has come in. Returns the frames of it.
+    fn pump(&mut self) -> usize {
+        let (ch, rate) = (self.ch, self.sample_rate);
+        if self.at >= self.block.len() {
+            drain_ring(&mut self.cons, ch, &mut self.block);
+            self.at = 0;
+        }
+        let moved = (self.block.len() - self.at) / ch;
+        self.sinks.behind = Duration::from_secs_f64(moved as f64 / f64::from(rate));
+        loop {
+            let rest = self.block.len() - self.at;
+            let end = self.done + rest as u64;
+            let hole = self.holes.peek().ok().copied().filter(|h| h.at <= end);
+            let n = hole.map_or(rest, |h| h.at.saturating_sub(self.done) as usize);
+            let part = self.at..self.at + n;
+            // Counted first: whatever goes wrong with a part, it is not tried again.
+            self.at += n;
+            self.done += n as u64;
+            self.due_abs = self.live_dsp.abs_frames() + (n / ch) as u64;
+            #[cfg(test)]
+            if n > 0 {
+                self.sinks.breaks.at("worker");
+            }
+            self.sinks
+                .process(&self.live_dsp, &self.block[part], ch, rate);
+            let Some(hole) = hole else { break };
+            let _ = self.holes.pop();
+            self.due_abs = self.live_dsp.abs_frames() + hole.samples / ch as u64;
+            self.sinks.fill(&self.live_dsp, hole.samples, ch, rate);
+        }
+        moved
+    }
+
+    /// One look at what has come in and what is asked for. `false` = the stream is over.
+    fn turn(&mut self, cmd_rx: &Receiver<WorkerCmd>) -> bool {
+        #[cfg(test)]
+        self.sinks.breaks.turns.fetch_add(1, Ordering::AcqRel);
+        let moved = self.pump();
+        while let Ok(cmd) = cmd_rx.try_recv() {
+            match cmd {
+                WorkerCmd::AttachRecord {
+                    feed,
+                    preroll_frames,
+                    reply,
+                } => {
+                    let _ = reply.send(self.attach(feed, preroll_frames));
+                }
+                WorkerCmd::DetachRecord { reply } => {
+                    // Flush everything already captured into the take before detaching.
+                    self.pump();
+                    self.sinks.take = None;
+                    let _ = reply.send(());
+                }
+            }
+        }
+        if moved == 0 {
+            if self.cons.is_abandoned() && self.cons.slots() < self.ch {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        true
+    }
+
+    fn attach(&mut self, mut feed: TakeFeed, wanted: u64) -> RecordAttachInfo {
+        let ch = self.ch;
+        let (pre, now_abs) = self.live_dsp.snapshot_last(wanted);
+        let preroll_frames = (pre.len() / ch) as u64;
+        let start_abs_frame = now_abs.saturating_sub(preroll_frames);
+        for chunk in pre.chunks(ch * PREROLL_CHUNK_FRAMES) {
+            feed.push(chunk.to_vec());
+        }
+        self.sinks.take = Some(feed);
+        self.sinks.jobs.worker_fault = false;
+        RecordAttachInfo {
+            preroll_frames,
+            start_abs_frame,
+            lost_frames: self.sinks.filled.since(start_abs_frame),
+            now_abs_frame: now_abs,
+            sample_rate: self.sample_rate,
+            ltc_anchor: self.live_dsp.ltc_snapshot().anchor,
+        }
+    }
+
+    /// Something nobody thought of went wrong. The part that was being worked on becomes silence
+    /// where it did not arrive, so that what follows still stands at its time.
+    fn after_fault(&mut self) {
+        let sinks = &mut self.sinks;
+        let real = !std::mem::take(&mut sinks.filling);
+        let missing = self.due_abs.saturating_sub(self.live_dsp.abs_frames());
+        self.due_abs = 0;
+        let quiet = vec![0.0; self.ch * 4096];
+        let mut left = missing as usize;
+        if real {
+            let samples = missing * self.ch as u64;
+            sinks
+                .health
+                .dropped_samples
+                .fetch_add(samples, Ordering::Relaxed);
+        }
+        while left > 0 {
+            let n = left.min(4096);
+            let part = Arc::new(quiet[..n * self.ch].to_vec());
+            // Without the count, which is done above.
+            sinks.filling = true;
+            sinks.feed_take(&part, self.ch);
+            sinks.filling = false;
+            self.live_dsp.push_block(&part);
+            left -= n;
+        }
+        sinks.filled.note(self.live_dsp.abs_frames(), missing);
+        sinks.jobs.worker_fault = true;
+        sinks.jobs.tell(&sinks.health);
+    }
+}

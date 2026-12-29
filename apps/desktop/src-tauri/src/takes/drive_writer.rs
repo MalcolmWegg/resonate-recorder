@@ -3,19 +3,23 @@
 //! Every drive has its own thread and its own queue in memory, so a drive that is slow, hung,
 //! full or gone never holds up the other drive, the sound, the timecode or the screen.
 
-use std::collections::HashSet;
-use std::path::{Path, PathBuf};
+#[cfg(test)]
+use std::sync::mpsc;
+#[cfg(test)]
+use std::sync::mpsc::Receiver;
+mod opening;
+use opening::discard;
+pub use opening::{NotOpened, OpeningDrive};
+
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::mpsc::Sender;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
-
-use rr_bwf::{extended_windows_path, PolyBwfWriter, WriterConfig};
 
 use crate::audio::input_route::UNPATCHED_SRC;
 
 mod parts;
-use parts::Home;
 pub use parts::{Part, Trouble};
 #[cfg(test)]
 pub use parts::{Step, FAULT};
@@ -204,170 +208,12 @@ impl Drop for DriveWriter {
     }
 }
 
-/// Why a drive did not open the take's file.
-#[derive(Debug)]
-pub enum NotOpened {
-    /// There is a file of that name, whatever the list of names said. Another name will do.
-    NameTaken(String),
-    Failed(String),
-}
-
-impl From<String> for NotOpened {
-    fn from(why: String) -> Self {
-        Self::Failed(why)
-    }
-}
-
-enum Ask {
-    /// Open a new file of this name. A file opened before is not wanted any more.
-    Open(String),
-    /// The take is in the file that is open.
-    Keep,
-}
-
-/// A drive that is being asked for the file names it already has, and then for a new file.
-pub struct OpeningDrive {
-    dir: PathBuf,
-    names: Receiver<Result<HashSet<String>, String>>,
-    ask: Sender<Ask>,
-    opened: Receiver<Result<(), NotOpened>>,
-    tx: Sender<Msg>,
-    in_ch: usize,
-    status: Arc<DriveStatus>,
-}
-
 const NO_ANSWER: &str = "the drive does not answer";
-
-fn answer<T, E: From<String>>(rx: &Receiver<Result<T, E>>, until: Instant) -> Result<T, E> {
-    match rx.recv_timeout(until.saturating_duration_since(Instant::now())) {
-        Ok(r) => r,
-        Err(RecvTimeoutError::Timeout) => Err(NO_ANSWER.to_owned().into()),
-        Err(RecvTimeoutError::Disconnected) => Err("the disk writer stopped".to_owned().into()),
-    }
-}
-
-impl OpeningDrive {
-    /// Start the drive's thread. Nothing here waits for the drive. `day` = samples from midnight
-    /// to midnight in the take's timecode.
-    pub fn begin(
-        dir: PathBuf,
-        mut config: WriterConfig,
-        map: ChannelMap,
-        day: u64,
-    ) -> Result<Self, String> {
-        config.never_overwrite = true;
-        let (names_tx, names) = mpsc::channel();
-        let (ask, asked) = mpsc::channel();
-        let (opened_tx, opened) = mpsc::channel();
-        let (tx, rx) = mpsc::channel();
-        let status = Arc::new(DriveStatus::default());
-        let (st, in_ch) = (Arc::clone(&status), map.in_ch);
-        let home = Home {
-            folder: dir.clone(),
-            config,
-            map,
-            day,
-            #[cfg(test)]
-            fault: FAULT.with_borrow(Clone::clone),
-        };
-        crate::system::fast_thread::spawn("rr-drive", move || {
-            crate::system::fast_thread::for_disk();
-            let _closed = ClosedAtEnd(Arc::clone(&st));
-            let _ = names_tx.send(names_in(&home.folder).map_err(|e| e.to_string()));
-            if let Some(file) = open_as_asked(&home.folder, &home.config, &asked, &opened_tx) {
-                parts::write_until_end(file, &rx, &home, &st);
-            }
-        })?;
-        Ok(Self {
-            dir,
-            names,
-            ask,
-            opened,
-            tx,
-            in_ch,
-            status,
-        })
-    }
-
-    /// The names already in the folder (upper case).
-    pub fn names(&self, until: Instant) -> Result<HashSet<String>, String> {
-        #[cfg(test)]
-        if BLIND.get() {
-            return answer(&self.names, until).map(|_| HashSet::new());
-        }
-        answer(&self.names, until)
-    }
-
-    /// Ask for a new file, instead of the one asked for before. Does not wait.
-    pub fn open(&self, name: &str) {
-        let _ = self.ask.send(Ask::Open(name.to_owned()));
-    }
-
-    /// Did that work? If this is dropped instead of kept, the new file goes away again.
-    pub fn opened(&self, until: Instant) -> Result<(), NotOpened> {
-        answer(&self.opened, until)
-    }
-
-    /// The take is in the open file `name`.
-    pub fn keep(self, name: &str) -> DriveWriter {
-        let _ = self.ask.send(Ask::Keep);
-        DriveWriter {
-            path: self.dir.join(name),
-            status: self.status,
-            tx: self.tx,
-            in_ch: self.in_ch,
-        }
-    }
-}
 
 #[cfg(test)]
 thread_local! {
     /// The list of names says nothing to callers on this thread.
     pub static BLIND: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-
-/// Opens files until one is kept. `None` = the take rolls without this drive.
-fn open_as_asked(
-    folder: &Path,
-    config: &WriterConfig,
-    asked: &Receiver<Ask>,
-    opened: &Sender<Result<(), NotOpened>>,
-) -> Option<PolyBwfWriter> {
-    let mut file = None;
-    while let Ok(Ask::Open(name)) = asked.recv().inspect_err(|_| discard(&mut file)) {
-        discard(&mut file);
-        let answer = match PolyBwfWriter::create(folder.join(name), config.clone()) {
-            Ok(f) => {
-                file = Some(f);
-                Ok(())
-            }
-            Err(e) if e.is_name_taken() => Err(NotOpened::NameTaken(e.to_string())),
-            Err(e) => Err(NotOpened::Failed(e.to_string())),
-        };
-        if opened.send(answer).is_err() {
-            discard(&mut file); // too late
-            return None;
-        }
-    }
-    file
-}
-
-/// Only ever a file made here a moment ago, with no sound in it.
-fn discard(file: &mut Option<PolyBwfWriter>) {
-    if let Some(f) = file.take() {
-        let path = extended_windows_path(f.path());
-        drop(f);
-        let _ = std::fs::remove_file(path);
-    }
-}
-
-fn names_in(dir: &Path) -> std::io::Result<HashSet<String>> {
-    let dir = extended_windows_path(dir);
-    std::fs::create_dir_all(&dir)?;
-    Ok(std::fs::read_dir(&dir)?
-        .flatten()
-        .map(|e| e.file_name().to_string_lossy().to_uppercase())
-        .collect())
 }
 
 /// What became of one block.

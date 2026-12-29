@@ -1,7 +1,12 @@
 //! The safety tape records what the cart records, and never says it runs when it does not.
 
+use crate::takes::always_record_bridge::segments::open_next_segment;
+use rr_bwf::BwfWriter;
+use std::fs;
 use super::*;
 use crate::cart::engine_bridge::DesktopEngine;
+use crate::takes::always_record_bridge::tape::Recovery;
+use std::path::PathBuf;
 
 fn config(dir: &Path, track_mode: AlwaysRecordTrackMode) -> AlwaysRecordConfigDto {
     AlwaysRecordConfigDto {

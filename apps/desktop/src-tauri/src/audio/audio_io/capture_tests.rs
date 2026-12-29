@@ -1,4 +1,5 @@
 use super::*;
+use std::time::Instant;
 
 #[allow(clippy::type_complexity)]
 fn worker_fixture(

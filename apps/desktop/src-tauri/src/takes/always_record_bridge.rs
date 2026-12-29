@@ -4,105 +4,35 @@
 //! - Selectable channel scope: Mix L/R only, All Armed tracks, or Custom track selection
 //! - 1-click "Rescue Missed Take" stitching into a clean Poly BWF/iXML take.
 
-use std::fs;
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc::{self, Sender};
-use std::sync::{Arc, Mutex};
-use std::time::{SystemTime, UNIX_EPOCH};
+mod segments;
+#[cfg(test)]
+pub use segments::prune_oldest_segments;
+pub use segments::{list_ar_segments_sorted, tape_folder};
+use segments::{measure_segments, TAPE};
 
-use rr_bwf::{
-    BwfWriter, IxmlMetadata, SampleFormat, TrackFunction, TrackInfo, WavFormat, WriterConfig,
-};
-use rr_storage::query_disk_space;
+mod tape_writer;
+use tape_writer::{Anchor, TapeJob};
+
+mod tape;
+pub use tape::TapeSink;
+use tape::{TapeQueue, MAX_WAIT_SAMPLES, MAX_WAIT_SECS};
+
+use std::path::Path;
+use std::sync::atomic::Ordering;
+use std::sync::mpsc::{self};
+use std::sync::{Arc, Mutex};
+
+use rr_bwf::{TrackFunction, TrackInfo};
 use serde::{Deserialize, Serialize};
 
 use crate::audio::audio_io::ArChunk;
+use crate::audio::input_route::UNPATCHED_SRC;
 use crate::cart::types::FullStateDto;
-use crate::takes::recorder_meta::{bext_from, speed_info};
+use crate::takes::drive_writer::ChannelMap;
 use crate::timecode::tc_clock::{parse_frame_rate, tc_day_samples};
 
 const MIN_FREE_GB_SAFETY_FLOOR: f64 = 20.0;
 const SEGMENT_SECS: u64 = 300; // 5-minute rolling safety segments
-
-/// How much sound may wait in memory for a slow drive. A hard disk that wakes up or a card that
-/// tidies itself up needs a few seconds, 20 is well past that. The tape is worth less memory than
-/// a take, which gets 60.
-const MAX_WAIT_SECS: u64 = 20;
-/// … and the same limit in samples (256 MB, like the pre-roll), for very many channels: enough for
-/// the full 20 s of 64 channels at 48 kHz, and 5 s of them at 192 kHz.
-const MAX_WAIT_SAMPLES: u64 = 64 * 1024 * 1024;
-/// Seconds on the tape without a new hole until the operator is no longer told of the last one.
-const WELL_AFTER_SECS: u64 = 10;
-/// Files with the name of a new segment that may be there already.
-const NAMES_TO_TRY: u32 = 100;
-
-/// Sound on its way to the tape, seen from both ends.
-#[derive(Default)]
-struct TapeQueue {
-    /// Samples waiting for the drive.
-    waiting: AtomicU64,
-    /// Frames that never got to the tape. 0 again once it has gone well for a while.
-    lost: AtomicU64,
-}
-
-/// Where the capture worker leaves sound for the tape. Never waits.
-pub struct TapeSink {
-    tx: Sender<ArChunk>,
-    queue: Arc<TapeQueue>,
-    limit: u64,
-}
-
-impl TapeSink {
-    /// `false` = the drive is too far behind, or the tape has ended.
-    pub fn send(&self, chunk: ArChunk) -> bool {
-        let n = chunk.samples.len() as u64;
-        if self.queue.waiting.load(Ordering::Acquire) + n > self.limit {
-            return false;
-        }
-        self.queue.waiting.fetch_add(n, Ordering::AcqRel);
-        self.tx.send(chunk).is_ok()
-    }
-
-    /// Sound that did not get to the tape: the operator is told.
-    pub fn lost(&self, frames: u64) {
-        self.queue.lost.fetch_add(frames, Ordering::AcqRel);
-    }
-
-    #[cfg(test)]
-    pub fn into_memory(limit: u64) -> (Self, mpsc::Receiver<ArChunk>) {
-        let (tx, rx) = mpsc::channel();
-        let queue = Arc::default();
-        (Self { tx, queue, limit }, rx)
-    }
-}
-
-/// Knows when the tape goes well again after a hole.
-struct Recovery {
-    /// With no more samples than this waiting the drive keeps up.
-    kept_up: u64,
-    lost: u64,
-    good: u64,
-}
-
-impl Recovery {
-    /// `frames` more are on the tape. Only time in which the drive keeps up counts.
-    fn wrote(&mut self, frames: u64, rate: u32, queue: &TapeQueue) {
-        let lost = queue.lost.load(Ordering::Acquire);
-        if lost == 0 {
-            return;
-        }
-        if lost != self.lost || queue.waiting.load(Ordering::Acquire) > self.kept_up {
-            (self.lost, self.good) = (lost, 0);
-            return;
-        }
-        self.good += frames;
-        if self.good >= WELL_AFTER_SECS * u64::from(rate) {
-            // Unless more got lost this very moment.
-            let _ = (queue.lost).compare_exchange(lost, 0, Ordering::AcqRel, Ordering::Acquire);
-        }
-    }
-}
 
 /// A tape that ends by a fault must not look as if it ran.
 struct ToldIfItDies(Arc<Mutex<Option<String>>>);
@@ -301,12 +231,15 @@ impl AlwaysRecordEngine {
         let ar_dir = tape_folder(&self.config);
 
         self.layout = self.resolve_layout(state);
-        let (selected_ch, sources): (Vec<usize>, Vec<Option<usize>>) =
-            self.layout.iter().copied().unzip();
+        let sources = self
+            .layout
+            .iter()
+            .map(|(_, src)| src.unwrap_or(UNPATCHED_SRC));
+        let sources: Vec<usize> = sources.collect();
         // Named like the cart, so a rescued take says which mic is on which channel.
         let names: Vec<TrackInfo> = (1u16..)
-            .zip(&selected_ch)
-            .map(|(n, &i)| TrackInfo {
+            .zip(&self.layout)
+            .map(|(n, &(i, _))| TrackInfo {
                 channel_index: n,
                 interleave_index: n,
                 name: state
@@ -319,188 +252,49 @@ impl AlwaysRecordEngine {
                     .map_or(TrackFunction::Iso, |t| TrackFunction::parse(&t.role)),
             })
             .collect();
-        let min_free_gb = self.min_free_gb;
-        let fps = state.fps.clone();
-        let max_bytes = (self.config.max_gb * 1024.0 * 1024.0 * 1024.0) as u64;
         let src_ch = source_channels.max(1);
         let sr = sample_rate.max(8_000);
-        // `tr_anchor` = (absolute capture frame, its TimeReference); every segment's BEXT
-        // TimeReference is derived from it so dropped blocks never shift timecode.
-        let (anchor_abs, anchor_tr) = tr_anchor;
-        let day = i128::from(tc_day_samples(parse_frame_rate(&state.fps), sr));
-        let tr_at = move |abs: u64| -> u64 {
-            (i128::from(anchor_tr) + i128::from(abs) - i128::from(anchor_abs)).rem_euclid(day)
-                as u64
-        };
-
         self.sample_rate = sr;
-        let (tx, audio_rx) = mpsc::channel::<ArChunk>();
-        let sink = TapeSink {
-            tx,
-            queue: Arc::clone(&self.queue),
-            limit: (MAX_WAIT_SECS * u64::from(sr) * src_ch as u64).min(MAX_WAIT_SAMPLES),
-        };
-        let queue = Arc::clone(&self.queue);
-        let (stop_tx, stop_rx) = mpsc::channel::<()>();
-        let paused_flag = Arc::clone(&self.paused_low_space);
-        let status_msg = Arc::clone(&self.status_message);
-        let fault = Arc::clone(&self.fault);
+        // One second of sound.
+        let second = u64::from(sr) * src_ch as u64;
         let armed = format!(
             "ARMED ({}ch, cap {:.0} GB) → {}",
-            selected_ch.len(),
+            names.len(),
             self.config.max_gb,
             ar_dir.display()
         );
-
-        if let Ok(mut m) = status_msg.lock() {
+        if let Ok(mut m) = self.status_message.lock() {
             m.clone_from(&armed);
         }
+        let (abs, time_reference) = tr_anchor;
+        let job = TapeJob {
+            dir: ar_dir,
+            names,
+            map: ChannelMap::new(src_ch, &sources, true),
+            fps: state.fps.clone(),
+            sample_rate: sr,
+            max_bytes: (self.config.max_gb * 1024.0 * 1024.0 * 1024.0) as u64,
+            min_free_gb: self.min_free_gb,
+            anchor: Anchor {
+                abs,
+                time_reference,
+                day: tc_day_samples(parse_frame_rate(&state.fps), sr),
+            },
+            queue: Arc::clone(&self.queue),
+            paused: Arc::clone(&self.paused_low_space),
+            message: Arc::clone(&self.status_message),
+            armed,
+            fault: Arc::clone(&self.fault),
+        };
+        let (tx, sound) = mpsc::channel::<ArChunk>();
+        let sink = TapeSink {
+            tx,
+            queue: Arc::clone(&self.queue),
+            limit: (MAX_WAIT_SECS * second).min(MAX_WAIT_SAMPLES),
+        };
         // The engine is locked here, and a drive that hangs must not hold up REC and STOP.
-        let started = crate::system::fast_thread::spawn("rr-tape", move || {
-            crate::system::fast_thread::for_disk();
-            let _told = ToldIfItDies(Arc::clone(&fault));
-            if let Err(e) = fs::create_dir_all(&ar_dir) {
-                say(&fault, Some(format!("create _AlwaysRecord dir: {e}")));
-            }
-            // Report the real state immediately instead of "ARMED" until the first block arrives.
-            if let Ok(space) = query_disk_space(&ar_dir) {
-                let free_gb = space.0 as f64 / (1024.0 * 1024.0 * 1024.0);
-                if free_gb < min_free_gb {
-                    if let Ok(mut p) = paused_flag.lock() {
-                        *p = true;
-                    }
-                    if let Ok(mut m) = status_msg.lock() {
-                        *m = format!(
-                            "PAUSED — Drive free space {free_gb:.1} GB < {min_free_gb:.0} GB safety floor (protects the take drive)"
-                        );
-                    }
-                }
-            }
-            let mut writer: Option<BwfWriter> = None;
-            let mut seg_frames: u64 = 0;
-            let seg_limit_frames = SEGMENT_SECS * u64::from(sr);
-            let mut out_buf: Vec<f32> = Vec::with_capacity(4096);
-            let mut expected_abs: Option<u64> = None;
-            let mut failing = false;
-            let mut stopping = false;
-            // One second of sound.
-            let mut recovery = Recovery {
-                kept_up: u64::from(sr) * src_ch as u64,
-                lost: 0,
-                good: 0,
-            };
-
-            loop {
-                // Whatever is still queued belongs to this segment: write it before letting go.
-                stopping = stopping || stop_rx.try_recv().is_ok();
-                let next = if stopping {
-                    audio_rx
-                        .try_recv()
-                        .map_err(|_| mpsc::RecvTimeoutError::Disconnected)
-                } else {
-                    audio_rx.recv_timeout(std::time::Duration::from_millis(200))
-                };
-                match next {
-                    Ok(ArChunk {
-                        abs_frame,
-                        samples: chunk,
-                    }) => {
-                        #[cfg(test)]
-                        assert!(chunk[..] != [f32::MAX], "tape: fault on purpose");
-                        let n = chunk.len() as u64;
-                        queue.waiting.fetch_sub(n, Ordering::AcqRel);
-                        // A gap (dropped block or low-space pause) closes the segment so the
-                        // next one starts with a correct TimeReference.
-                        if expected_abs.is_some_and(|e| e != abs_frame) {
-                            if let Some(done) = writer.take() {
-                                let _ = done.finalize();
-                            }
-                        }
-                        expected_abs = None;
-                        if writer.is_none() {
-                            if let Ok(space) = query_disk_space(&ar_dir) {
-                                let free_gb = space.0 as f64 / (1024.0 * 1024.0 * 1024.0);
-                                if free_gb < min_free_gb {
-                                    if let Ok(mut p) = paused_flag.lock() {
-                                        *p = true;
-                                    }
-                                    if let Ok(mut m) = status_msg.lock() {
-                                        *m = format!("PAUSED — Drive free space {free_gb:.1} GB < {min_free_gb:.0} GB safety floor (protects the take drive)");
-                                    }
-                                    continue;
-                                }
-                            }
-                            if let Ok(mut p) = paused_flag.lock() {
-                                if std::mem::take(&mut *p) {
-                                    if let Ok(mut m) = status_msg.lock() {
-                                        m.clone_from(&armed);
-                                    }
-                                }
-                            }
-                            let _ = prune_oldest_segments(&ar_dir, max_bytes);
-                            writer = match open_next_segment(
-                                &ar_dir,
-                                &names,
-                                sr,
-                                &fps,
-                                tr_at(abs_frame),
-                            ) {
-                                Ok(w) => Some(w),
-                                Err(e) => {
-                                    say(&fault, Some(e));
-                                    failing = true;
-                                    None
-                                }
-                            };
-                            seg_frames = 0;
-                        }
-
-                        if let Some(ref mut w) = writer {
-                            out_buf.clear();
-                            for frame in chunk.chunks_exact(src_ch) {
-                                for src in &sources {
-                                    out_buf.push(
-                                        src.and_then(|c| frame.get(c).copied()).unwrap_or(0.0),
-                                    );
-                                }
-                            }
-                            let wrote = w.write_interleaved_f32(&out_buf);
-                            if let Err(e) = wrote {
-                                say(&fault, Some(format!("write to {}: {e}", ar_dir.display())));
-                                failing = true;
-                                if let Some(done) = writer.take() {
-                                    let _ = done.finalize();
-                                }
-                            } else {
-                                let added = (out_buf.len() / selected_ch.len().max(1)) as u64;
-                                seg_frames += added;
-                                recovery.wrote(added, sr, &queue);
-                                expected_abs = Some(abs_frame + added);
-                                if std::mem::take(&mut failing) {
-                                    say(&fault, None);
-                                }
-                            }
-                            if seg_frames >= seg_limit_frames {
-                                if let Some(done) = writer.take() {
-                                    let _ = done.finalize();
-                                }
-                                let _ = prune_oldest_segments(&ar_dir, max_bytes);
-                            }
-                        }
-                    }
-                    Err(mpsc::RecvTimeoutError::Timeout) => continue,
-                    Err(mpsc::RecvTimeoutError::Disconnected) => break,
-                }
-            }
-            if let Some(done) = writer.take() {
-                let _ = done.finalize();
-            }
-        });
-        if let Err(e) = started {
-            say(&self.fault, Some(e.clone()));
-            return Err(e);
-        }
-
+        let stop_tx = tape_writer::start(job, second, sound)
+            .inspect_err(|e| say(&self.fault, Some(e.clone())))?;
         self.stop_tx = Some(stop_tx);
         Ok(Some(sink))
     }
@@ -537,94 +331,6 @@ impl AlwaysRecordStatusDto {
         self.segment_count = count;
         self
     }
-}
-
-const TAPE: &str = "_AlwaysRecord";
-
-/// Where the tape of these settings lies.
-pub fn tape_folder(cfg: &AlwaysRecordConfigDto) -> PathBuf {
-    Path::new(cfg.target_dir.trim()).join(TAPE)
-}
-
-fn open_next_segment(
-    ar_dir: &Path,
-    tracks: &[TrackInfo],
-    sample_rate: u32,
-    fps: &str,
-    time_reference: u64,
-) -> Result<BwfWriter, String> {
-    let ts = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
-    let fmt = WavFormat::new(tracks.len().max(1) as u16, sample_rate, SampleFormat::Pcm24)
-        .map_err(|e| format!("wav fmt: {e}"))?;
-    let ixml = IxmlMetadata {
-        note: "Resonate Always-Record Safety Segment".into(),
-        wild_track: true,
-        tracks: tracks.to_vec(),
-        speed: speed_info(fps, sample_rate),
-        ..IxmlMetadata::default()
-    };
-    let mut cfg = WriterConfig::new(fmt, bext_from(0.0, time_reference), ixml);
-    // Refresh the on-disk frame count every second so a rescue sees the newest audio.
-    cfg.flush_interval_secs = 1;
-    // The tape before this one may still be writing, in the same second.
-    cfg.never_overwrite = true;
-    let mut n = 0;
-    loop {
-        let name = match n {
-            0 => format!("AR_{ts}.WAV"),
-            n => format!("AR_{ts}_{n:02}.WAV"),
-        };
-        match BwfWriter::create(ar_dir.join(name), cfg.clone()) {
-            Err(e) if e.is_name_taken() && n < NAMES_TO_TRY => n += 1,
-            r => return r.map_err(|e| format!("create AR segment: {e}")),
-        }
-    }
-}
-
-pub fn list_ar_segments_sorted(ar_dir: &Path) -> Vec<(PathBuf, u64)> {
-    let Ok(rd) = fs::read_dir(ar_dir) else {
-        return Vec::new();
-    };
-    let mut files: Vec<(PathBuf, u64)> = rd
-        .flatten()
-        .filter_map(|e| {
-            let p = e.path();
-            let name = p.file_name()?.to_string_lossy().to_uppercase();
-            if name.starts_with("AR_") && name.ends_with(".WAV") {
-                let sz = e.metadata().ok()?.len();
-                Some((p, sz))
-            } else {
-                None
-            }
-        })
-        .collect();
-    files.sort_by(|a, b| a.0.cmp(&b.0));
-    files
-}
-
-fn measure_segments(ar_dir: &Path) -> (u64, usize) {
-    let segs = list_ar_segments_sorted(ar_dir);
-    let total: u64 = segs.iter().map(|(_, sz)| *sz).sum();
-    (total, segs.len())
-}
-
-pub fn prune_oldest_segments(ar_dir: &Path, max_bytes: u64) -> usize {
-    let segs = list_ar_segments_sorted(ar_dir);
-    let mut total: u64 = segs.iter().map(|(_, sz)| *sz).sum();
-    let mut removed = 0;
-    for (path, sz) in segs {
-        if total <= max_bytes {
-            break;
-        }
-        if fs::remove_file(&path).is_ok() {
-            total = total.saturating_sub(sz);
-            removed += 1;
-        }
-    }
-    removed
 }
 
 #[cfg(test)]
