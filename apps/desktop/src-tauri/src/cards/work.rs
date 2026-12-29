@@ -556,7 +556,13 @@ impl Worker {
             Err(why) => self.say(shared, false, false, why),
             Ok(()) => {
                 let id = &now.card.volume.id;
-                lock(shared).cards.found.retain(|f| f.volume.id != *id);
+                {
+                    let mut g = lock(shared);
+                    g.cards.ejected += 1;
+                    g.cards.found.retain(|f| f.volume.id != *id);
+                }
+                // It may be in again before anybody has seen that it was out.
+                self.was_in.clear();
                 let label = &now.card.volume.label;
                 let text = format!("{} \"{label}\" can be taken out", self.name());
                 self.say(shared, true, false, text);

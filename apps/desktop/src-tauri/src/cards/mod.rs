@@ -124,6 +124,8 @@ pub struct Set {
 pub struct Cards {
     pub found: Vec<Found>,
     pub sets: [Set; SETS],
+    /// Goes up when a card is ejected. What was found before that is out of date.
+    pub ejected: u64,
     /// The main drive is about to be ejected: nothing may be open on it.
     pub hold: bool,
 }
@@ -131,10 +133,17 @@ pub struct Cards {
 pub fn watch(shared: &Arc<Mutex<DesktopEngine>>) {
     keep_doing("card-finder", Arc::clone(shared), |shared| {
         std::thread::sleep(FIND_EVERY);
-        let used = lock(shared).folders_in_use();
+        let (used, ejected) = {
+            let g = lock(shared);
+            (g.folders_in_use(), g.cards.ejected)
+        };
         // A card that hangs holds up this thread and nothing else.
         let found = find(&used);
-        lock(shared).cards.found = found;
+        let mut g = lock(shared);
+        if g.cards.ejected == ejected {
+            g.cards.found = found;
+        }
+        drop(g);
         ControlFlow::Continue(())
     });
     for set in 0..SETS {
