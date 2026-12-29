@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use super::BUILT_IN;
+use super::{Volume, BUILT_IN};
 
 pub fn mount_of(folder: &Path) -> Option<PathBuf> {
     let folder = folder.canonicalize().ok()?;
@@ -11,6 +11,29 @@ pub fn mount_of(folder: &Path) -> Option<PathBuf> {
     rest.and_then(|r| r.components().next())
         .map(|name| Path::new("/Volumes").join(name))
         .or_else(own)
+}
+
+/// macOS keeps two drives of the same name apart in `/Volumes` by itself, so the name is enough
+/// to see that another one is there. Two cards of one name, one after the other, look the same.
+fn volume(at: PathBuf) -> Option<Volume> {
+    let label = at.file_name()?.to_string_lossy().into_owned();
+    Some(Volume {
+        id: format!("name:{label}"),
+        label,
+        at,
+    })
+}
+
+pub fn volume_of(folder: &Path) -> Option<Volume> {
+    volume(mount_of(folder)?)
+}
+
+pub fn mounted() -> Vec<Volume> {
+    let all = std::fs::read_dir("/Volumes")
+        .into_iter()
+        .flatten()
+        .flatten();
+    all.filter_map(|v| volume(v.path())).collect()
 }
 
 pub fn can_eject(folder: &Path) -> Result<(), String> {

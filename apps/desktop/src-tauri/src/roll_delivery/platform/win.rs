@@ -15,9 +15,10 @@ use windows_sys::Win32::Foundation::{
 };
 use windows_sys::Win32::Storage::FileSystem::{
     BusType1394, BusTypeMmc, BusTypeSd, BusTypeUsb, CreateFileW, FlushFileBuffers, GetDriveTypeW,
-    GetVolumeNameForVolumeMountPointW, GetVolumePathNameW, FILE_SHARE_READ, FILE_SHARE_WRITE,
-    OPEN_EXISTING,
+    GetLogicalDrives, GetVolumeInformationW, GetVolumeNameForVolumeMountPointW, GetVolumePathNameW,
+    FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
 };
+use windows_sys::Win32::System::Diagnostics::Debug::{SetThreadErrorMode, SEM_FAILCRITICALERRORS};
 use windows_sys::Win32::System::Ioctl::{
     PropertyStandardQuery, StorageDeviceProperty, FSCTL_DISMOUNT_VOLUME, FSCTL_LOCK_VOLUME,
     GUID_DEVINTERFACE_DISK, IOCTL_STORAGE_EJECT_MEDIA, IOCTL_STORAGE_GET_DEVICE_NUMBER,
@@ -26,7 +27,7 @@ use windows_sys::Win32::System::Ioctl::{
 };
 use windows_sys::Win32::System::IO::DeviceIoControl;
 
-use super::{BUILT_IN, IN_USE};
+use super::{Volume, BUILT_IN, IN_USE};
 
 const DRIVE_REMOVABLE: u32 = 2;
 const DRIVE_FIXED: u32 = 3;
@@ -137,6 +138,51 @@ fn volume(at: &Path) -> Option<Vec<u16>> {
     };
     let name = (ok != 0).then(|| text(&name))?;
     Some(wide(Path::new(name.trim_end_matches('\\'))))
+}
+
+/// The serial number in the file system. The volume name of Windows would not do: for a card
+/// reader it belongs to the slot, so every card in it has the same.
+fn volume_at(at: PathBuf) -> Option<Volume> {
+    let (mut label, mut serial, mut before) = ([0u16; 64], 0, 0);
+    // SAFETY: the buffers are as long as said, what is not wanted is null.
+    let ok = unsafe {
+        // An empty card reader must not open a window that asks for a card.
+        SetThreadErrorMode(SEM_FAILCRITICALERRORS, &mut before);
+        let ok = GetVolumeInformationW(
+            wide(&at).as_ptr(),
+            label.as_mut_ptr(),
+            label.len() as u32,
+            &mut serial,
+            null_mut(),
+            null_mut(),
+            null_mut(),
+            0,
+        );
+        SetThreadErrorMode(before, null_mut());
+        ok
+    };
+    (ok != 0).then(|| Volume {
+        id: format!("{serial:08X}"),
+        label: text(&label),
+        at,
+    })
+}
+
+pub fn volume_of(folder: &Path) -> Option<Volume> {
+    volume_at(mount_of(folder)?)
+}
+
+/// All drives on this computer with a letter. Network drives may take long and are left out.
+pub fn mounted() -> Vec<Volume> {
+    // SAFETY: gives a number, one bit for each letter.
+    let letters = unsafe { GetLogicalDrives() };
+    (b'A'..=b'Z')
+        .enumerate()
+        .filter(|(i, _)| letters & (1 << i) != 0)
+        .map(|(_, letter)| PathBuf::from(format!("{}:\\", char::from(letter))))
+        .filter(|at| [DRIVE_REMOVABLE, DRIVE_FIXED].contains(&kind(at)))
+        .filter_map(volume_at)
+        .collect()
 }
 
 fn kind(at: &Path) -> u32 {

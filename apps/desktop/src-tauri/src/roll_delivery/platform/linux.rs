@@ -2,20 +2,24 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use super::{BUILT_IN, IN_USE};
+use super::{Volume, BUILT_IN, IN_USE};
 
-/// `(mount point, device)` of the drive `folder` is on.
-fn mount(folder: &Path) -> Option<(PathBuf, String)> {
-    let folder = folder.canonicalize().ok()?;
-    let table = fs::read_to_string("/proc/self/mounts").ok()?;
+/// `(mount point, device)` of all that is mounted.
+fn mounts() -> Vec<(PathBuf, String)> {
+    let table = fs::read_to_string("/proc/self/mounts").unwrap_or_default();
     let line = |l: &str| {
         let mut words = l.split(' ');
         let device = unescape(words.next()?);
         Some((PathBuf::from(unescape(words.next()?)), device))
     };
-    table
-        .lines()
-        .filter_map(line)
+    table.lines().filter_map(line).collect()
+}
+
+/// `(mount point, device)` of the drive `folder` is on.
+fn mount(folder: &Path) -> Option<(PathBuf, String)> {
+    let folder = folder.canonicalize().ok()?;
+    mounts()
+        .into_iter()
         .filter(|(at, _)| folder.starts_with(at))
         // The last of two on the same place lies on top.
         .max_by_key(|(at, _)| at.components().count())
@@ -36,6 +40,33 @@ fn unescape(word: &str) -> String {
 
 pub fn mount_of(folder: &Path) -> Option<PathBuf> {
     mount(folder).map(|(at, _)| at)
+}
+
+/// The name under `/dev/disk/WHAT` that stands for `device`.
+fn name_in(what: &str, device: &Path) -> Option<String> {
+    let names = fs::read_dir(Path::new("/dev/disk").join(what)).ok()?;
+    let mut names = names.flatten().map(|n| n.path());
+    let name = names.find(|n| n.canonicalize().is_ok_and(|to| to == device))?;
+    Some(name.file_name()?.to_string_lossy().replace("\\x20", " "))
+}
+
+fn volume((at, device): (PathBuf, String)) -> Option<Volume> {
+    let device = Path::new(&device)
+        .is_absolute()
+        .then(|| fs::canonicalize(&device).ok())??;
+    Some(Volume {
+        id: name_in("by-uuid", &device)?,
+        label: name_in("by-label", &device).unwrap_or_default(),
+        at,
+    })
+}
+
+pub fn volume_of(folder: &Path) -> Option<Volume> {
+    volume(mount(folder)?)
+}
+
+pub fn mounted() -> Vec<Volume> {
+    mounts().into_iter().filter_map(volume).collect()
 }
 
 pub fn can_eject(folder: &Path) -> Result<(), String> {

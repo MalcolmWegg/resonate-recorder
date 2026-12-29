@@ -10,7 +10,9 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use crate::drive_identity;
 use crate::engine_bridge::DesktopEngine;
+use crate::roll_delivery::{volume_of, Volume};
 use crate::stay_alive::{keep_doing, lock, start};
 use crate::types::DriveDto;
 
@@ -33,6 +35,9 @@ const VERY_LOW_MINUTES: u64 = 5;
 /// Free bytes. `None` = the drive is not there or does not answer.
 pub type Room = Option<u64>;
 
+/// How much room, and which drive it is.
+type Answer = (Room, Option<Volume>);
+
 pub fn room_on(folder: &Path) -> Room {
     rr_storage::query_disk_space(folder)
         .ok()
@@ -42,27 +47,32 @@ pub fn room_on(folder: &Path) -> Room {
 /// Keep asking the recording drives how they are.
 pub fn watch(shared: Arc<Mutex<DesktopEngine>>) {
     // A question to a hung drive stays open. Never ask it a second one.
-    let mut open: HashMap<PathBuf, Receiver<Room>> = HashMap::new();
+    let mut open: HashMap<PathBuf, Receiver<Answer>> = HashMap::new();
+    let mut search = drive_identity::Search::default();
+    lock(&shared).drives_known.load();
     keep_doing("drive-space", shared, move |shared| {
         std::thread::sleep(ASK_EVERY);
         let folders = lock(shared).recorder.folders();
-        let rooms: Option<Vec<_>> = folders
+        let answers: Option<Vec<_>> = folders
             .into_iter()
             .map(|f| {
                 let rx = open.remove(&f).or_else(|| ask(f.clone()))?;
-                let room = match rx.recv_timeout(PATIENCE) {
-                    Ok(room) => room,
+                let answer = match rx.recv_timeout(PATIENCE) {
+                    Ok(answer) => answer,
                     Err(RecvTimeoutError::Timeout) => {
                         open.insert(f.clone(), rx);
-                        None
+                        (None, None)
                     }
-                    Err(RecvTimeoutError::Disconnected) => None,
+                    Err(RecvTimeoutError::Disconnected) => (None, None),
                 };
-                Some((f, room))
+                Some((f, answer))
             })
             .collect();
         // A drive that could not even be asked is not a drive that is gone.
-        if let Some(rooms) = rooms {
+        if let Some(answers) = answers {
+            let split = |(f, (room, volume)): (PathBuf, Answer)| ((f.clone(), room), (f, volume));
+            let (rooms, volumes): (Vec<_>, Vec<_>) = answers.into_iter().map(split).unzip();
+            drive_identity::look(shared, &volumes, &mut search);
             lock(shared).drives_answered(rooms);
         }
         ControlFlow::Continue(())
@@ -70,10 +80,10 @@ pub fn watch(shared: Arc<Mutex<DesktopEngine>>) {
 }
 
 /// `None` = the computer has no thread left to ask with.
-fn ask(folder: PathBuf) -> Option<Receiver<Room>> {
+fn ask(folder: PathBuf) -> Option<Receiver<Answer>> {
     let (tx, rx) = mpsc::channel();
     start("drive-room", move || {
-        let _ = tx.send(room_on(&folder));
+        let _ = tx.send((room_on(&folder), volume_of(&folder)));
     })?;
     Some(rx)
 }
@@ -140,8 +150,9 @@ impl DesktopEngine {
             .map(|(i, (f, _))| {
                 let drive = name(i);
                 format!(
-                    "{drive} DRIVE is not connected or does not answer: {}",
-                    f.display()
+                    "{drive} DRIVE is not connected or does not answer: {}{}",
+                    f.display(),
+                    self.drives_known.where_now(f)
                 )
             })
             .collect();

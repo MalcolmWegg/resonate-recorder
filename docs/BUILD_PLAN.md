@@ -18,7 +18,6 @@ them and they would have to be reworked anyway. They are kept in the history. Th
 | Cloud upload | `crates/rr-storage/src/cloud_rclone.rs` |
 | A third full copy, splitting long takes | `crates/rr-storage/src/` `mirror.rs`, `writer_thread.rs` |
 | Snapshots with Recall Safe, placing files by timecode | `crates/rr-storage/src/` `snapshots.rs`, `conform.rs` |
-| Binding a drive by its volume | `crates/rr-storage/src/volume_guid.rs` |
 | A second ASIO device on its own clock | `crates/rr-core/src/asrc.rs` |
 | Clip finder | `crates/rr-playback/src/clip_finder.rs` |
 | Mix Guardian | `crates/rr-intelligence/src/mix_guardian.rs` |

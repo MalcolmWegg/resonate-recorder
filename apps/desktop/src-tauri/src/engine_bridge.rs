@@ -76,6 +76,7 @@ pub struct DesktopEngine {
     pub(crate) had_mains: bool,
     /// Copies, reports and checksum lists to be made between takes.
     pub(crate) owed: crate::roll_delivery::Owed,
+    pub(crate) drives_known: crate::drive_identity::Known,
     pub(crate) auto_roll: crate::auto_roll::AutoRoll,
     /// A take to be started because a crash cut one off.
     pub(crate) roll_again: Option<crate::roll_again::RollAgain>,
@@ -174,6 +175,7 @@ impl DesktopEngine {
             installing_update: false,
             had_mains: false,
             owed: crate::roll_delivery::Owed::default(),
+            drives_known: crate::drive_identity::Known::default(),
             auto_roll: crate::auto_roll::AutoRoll::default(),
             roll_again: None,
             rec_sample_rate: 48_000,

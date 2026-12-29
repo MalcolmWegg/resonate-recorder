@@ -30,6 +30,8 @@ pub struct AppSettings {
     /// Recording folders (`None` = the default folder / no backup).
     pub primary_dir: Option<String>,
     pub backup_dir: Option<String>,
+    /// Which drive was behind each recording folder (`drive_identity`).
+    pub drives: crate::drive_identity::Drives,
     /// LAN Companion / Stream Deck HTTP server — off unless the operator turns it on.
     pub companion_enabled: bool,
     /// Let devices on the LAN view sides / status and pin cues without the PIN.
@@ -199,6 +201,14 @@ mod tests {
             audio_output_id: Some("default".into()),
             primary_dir: Some("/media/rec".into()),
             backup_dir: None,
+            drives: [(
+                PathBuf::from("/m/a"),
+                crate::drive_identity::Drive {
+                    id: "1A2B".into(),
+                    label: "DIT".into(),
+                },
+            )]
+            .into(),
             companion_enabled: true,
             companion_view_without_pin: true,
             cart: Some(crate::cart_setup::CartSetup::default()),
