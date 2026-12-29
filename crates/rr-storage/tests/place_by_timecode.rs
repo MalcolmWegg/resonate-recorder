@@ -91,7 +91,7 @@ fn every_sample_of_a_pack_is_where_the_take_was_at_that_time() {
 
     let got = read(&out);
     assert_eq!(got.len(), 100_000 * 5);
-    for (f, frame) in got.chunks_exact(5).enumerate() {
+    for (f, frame) in got.as_chunks::<5>().0.iter().enumerate() {
         let t = begin + f as u64;
         assert_eq!(
             frame[..3],

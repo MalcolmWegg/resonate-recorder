@@ -150,13 +150,15 @@ fn names_of(p: &Pack) -> Vec<String> {
     (0..channels).map(|c| named(c).unwrap_or_else(|| own(c))).collect()
 }
 
+/// Folder, tracks as they are named in the file, end.
+type Kept<'a> = (Option<&'a Path>, Option<Vec<String>>, i64);
+
 /// Files that can be one after the other on the same tracks: of one folder, with the same named
 /// tracks, and not at the same time.
 fn lanes_for(packs: &[&Pack], at: impl Fn(&Pack) -> i64, rate: u32) -> Vec<(Lane, String)> {
     let mut sorted: Vec<&&Pack> = packs.iter().collect();
     sorted.sort_by_key(|p| at(p));
-    // Folder, tracks as they are named in the file, end.
-    let mut kept: Vec<(Option<&Path>, Option<Vec<String>>, i64)> = Vec::new();
+    let mut kept: Vec<Kept<'_>> = Vec::new();
     let mut lanes: Vec<(Lane, String)> = Vec::new();
     for p in sorted {
         let tracks = p.meta.ixml.as_ref().map(|x| {

@@ -57,7 +57,7 @@ enum Sound {
         speed: f64,
         repeat: Option<(f64, f64)>,
         ways: Vec<Way>,
-        tc: Option<(SongTc, LtcShape)>,
+        tc: Option<Box<(SongTc, LtcShape)>>,
     },
     /// Frames for all outputs, at their rate. It ends when nobody sends any more.
     Stream {
@@ -141,7 +141,7 @@ impl Sound {
                     return false;
                 }
                 let step = *speed * f64::from(pcm.rate) / f64::from(rate.max(1));
-                if let Some((tc, shape)) = tc.as_mut().filter(|_| with_tc) {
+                if let Some((tc, shape)) = tc.as_deref_mut().filter(|_| with_tc) {
                     let fps = tc.rate.exact_fps_f64() / f64::from(pcm.rate.max(1));
                     if let Some(out) = frame.get_mut(tc.output) {
                         *out = shape.at(tc.start + *pos * fps, step * fps) * TC_LEVEL;
@@ -232,7 +232,7 @@ impl PlayMix {
             // At least a hundredth of a second: less is no loop.
             repeat: repeat.filter(|(a, b)| b - a > rate / 100.0),
             ways: how.ways,
-            tc: how.tc.map(|tc| (tc, LtcShape::new(tc.rate))),
+            tc: how.tc.map(|tc| Box::new((tc, LtcShape::new(tc.rate)))),
             pcm,
         };
         self.voices.push(Voice {
@@ -485,10 +485,10 @@ mod tests {
         mix.play("song", steady(16384, 480_000), with_tc);
         let mut out = vec![0.0_f32; 3 * 48_000 * 5];
         mix.add_to(&mut out, 3, 48_000);
-        let song = out.chunks_exact(3).position(|f| f[0] != 0.0);
+        let song = out.as_chunks::<3>().0.iter().position(|f| f[0] != 0.0);
         assert!(song.is_some_and(|n| n.abs_diff(60_000) < 3), "{song:?}");
         let mut dec = rr_timecode::LtcDecoder::new(48_000, rate).expect("decoder");
-        let read = out.chunks_exact(3).filter_map(|f| dec.process_sample(f[2]));
+        let read = out.as_chunks::<3>().0.iter().filter_map(|f| dec.process_sample(f[2]));
         let all: Vec<_> = read
             .map(|f| (f.frame.tc.format(rate), f.frame_start_sample))
             .collect();
@@ -505,7 +505,7 @@ mod tests {
         let mut out = [1.0_f32; 3 * 10];
         out.fill(0.0);
         mix.add_to(&mut out, 3, 48_000);
-        assert!(out.chunks_exact(3).all(|f| f[2] == 0.0 && f[0] > 0.0));
+        assert!(out.as_chunks::<3>().0.iter().all(|f| f[2] == 0.0 && f[0] > 0.0));
     }
 
     #[test]
