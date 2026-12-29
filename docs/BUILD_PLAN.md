@@ -3,8 +3,7 @@
 This is the single ordered execution map unifying `SPEC.md`, `DESIGN_PHILOSOPHY.md`, `DECISIONS_Q1_Q30.md`, `DECISIONS_Q31_Q60.md` (incl. Q61–Q63), and all technical docs in `docs/`.
 
 > **This is the plan, not a description of the app.** Some of it was built another way, and some is not in the app: timecode over
-> MIDI or Bluetooth, a second ASIO device, a third full copy, cloud upload, splitting long takes, a recorder
-> service of its own, and placing files by timecode. What the app does today is in the
+> Bluetooth, a second ASIO device, cloud upload, splitting long takes and a recorder service of its own. What the app does today is in the
 > `README.md`, `CART_QUICK_START.md` and `RELIABILITY_AND_DPC.md`.
 
 **Where to start when one of these is built.** Early drafts of some parts are no longer in the code, because the app never used
@@ -13,10 +12,9 @@ them and they would have to be reworked anyway. They are kept in the history. Th
 
 | Part | Draft |
 |---|---|
-| Timecode over MIDI, over Bluetooth; warning about drift | `crates/rr-timecode/src/` `mtc.rs`, `ble.rs`, `drift.rs` |
+| Timecode over Bluetooth | `crates/rr-timecode/src/ble.rs` |
 | Cloud upload | `crates/rr-storage/src/cloud_rclone.rs` |
-| A third full copy, splitting long takes | `crates/rr-storage/src/` `mirror.rs`, `writer_thread.rs` |
-| Placing files by timecode | `crates/rr-storage/src/conform.rs` |
+| Splitting long takes | `crates/rr-storage/src/writer_thread.rs` |
 | A second ASIO device on its own clock | `crates/rr-core/src/asrc.rs` |
 
 The files each crate has today are listed in `ARCHITECTURE_MODULARITY.md`.

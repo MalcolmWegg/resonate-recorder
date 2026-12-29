@@ -57,6 +57,8 @@
 - **NEW ROLL** closes the roll and writes the PDF, CSV, ALE and REAPER reports with `.mhl` and `.sha256` checksum lists to every drive.
 - **SD CARDS.** Two sets of cards, one for the DIT and one for you. Every take is copied after STOP, or already while it rolls, and read back. A card is used only after you said so once. A take that doesn't fit goes whole onto the next card. Format, test and eject the cards in the app.
 - **WRAP PACK** puts the takes, reports, transcripts and checksums into one folder for post, with separate mono files if they want them.
+- **A third drive** can hold a full copy of the recording folder. Each take is copied after STOP and read back.
+- **PLACE BY TIMECODE** puts the files of body packs beside the takes they belong to, in new files. The recordings stay as they are.
 - **SAFE EJECT** reads everything back before it lets go of the drive.
 - **TAKE CHECK** listens to each take for clips, dropouts, rumble, mains hum and a mic with reversed polarity. Tap a find to hear it. It can also listen while the take rolls, a few seconds behind.
 - Fix scene, roll, notes, flags or track names on several takes at once. The files change with the list, and the sound in them stays the same to the sample.
@@ -66,6 +68,7 @@
 ![Song playback with cue points, tempo and sample pads](docs/screenshots/playback-view.png)
 
 - Play songs with nine cue points, A-B loop, varispeed and automatic tempo. Songs and sample pads are there again after a restart.
+- Each song can have its own timecode, sent as LTC on an output of its own, with varispeed too. Beat grid, pre-roll and fades.
 - 50 Hz thumper, click and eight sample pads.
 - Takes and songs can go out of the cart's own outputs into your console: the mix on two outputs, or each mic on its own.
 
@@ -73,6 +76,7 @@
 
 ![Daylight mode while recording](docs/screenshots/sun-mode.png)
 
+- Pin the tracks you need to the top, and save how the screen looks under a name.
 - **SUN** switches to high contrast for exteriors.
 - Roll, stop, circle, false take and wild with soft keys of your console, by way of Mixing Station.
 - Control it from a Stream Deck, OSC, MIDI, Mackie Control or a footswitch.
@@ -100,9 +104,8 @@ These are not in the app yet:
 
 - More than 64 tracks
 - Two ASIO devices at once
-- A third drive as a full copy
 - Cloud upload
-- Timecode over MIDI and Bluetooth
+- Timecode over Bluetooth
 - Radio mic status from Sound Devices A20, Wisycom, Lectrosonics and Sennheiser Spectera
 
 ---

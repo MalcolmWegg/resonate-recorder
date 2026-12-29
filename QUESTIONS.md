@@ -263,3 +263,27 @@ When Malcolm answers a question, change `[OPEN]` to `[ANSWERED]`, record the dec
   2. Only warn while recording; the operator presses RESTART DRIVER.
 - **Temporary Action Taken:** Option 1.
 - **Decision (Malcolm, 2026-12-26):** Option 1: restart at once.
+
+### [OPEN] Q-20261229-01 — Place by timecode: files that do not fit exactly
+- **Milestone / Crate:** Delivery (`rr-storage`, `apps/desktop`)
+- **Context:** Some packs write another sample rate than the cart, or no timecode. A file that begins at 00:00:00:00 looks the same as one without timecode.
+- **Options:**
+  1. **(Recommended)** Refuse those files and say why. False takes are left out.
+  2. Convert the sample rate. Changes the sound of the pack a little and needs more tests.
+- **Temporary Action Taken:** Option 1.
+
+### [OPEN] Q-20261229-02 — The third drive: copy while a take rolls?
+- **Milestone / Crate:** Drives (`apps/desktop`)
+- **Context:** The two live drives are written while the take rolls. A third one written live would be one more thing that can slow the others down.
+- **Options:**
+  1. **(Recommended)** Copy after STOP. Copies of earlier takes go on slowly while a take rolls.
+  2. Write it live, as the backup drive.
+- **Temporary Action Taken:** Option 1.
+
+### [OPEN] Q-20261229-03 — Timecode over MIDI: also send it?
+- **Milestone / Crate:** Timecode (`rr-timecode`)
+- **Context:** The recorder reads it. LTC OUT already gives timecode to other machines.
+- **Options:**
+  1. **(Recommended)** Input only.
+  2. Send it as well, for a DAW without LTC.
+- **Temporary Action Taken:** Option 1.

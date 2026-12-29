@@ -209,6 +209,5 @@ Planned earlier and tried as separate code, but never connected to the app. The 
 - A recorder service of its own (`rr-daemon`) with named pipes. Section 1 does that job.
 - Splitting long takes into `_PART2` files. Takes stay one file.
 - Checksums while recording. They are made after STOP.
-- A warning when LTC and the sound card run apart.
 - Two ASIO devices at once.
-- A full third copy, upload to the cloud.
+- Upload to the cloud. (The third copy is made after each take, not while it rolls.)

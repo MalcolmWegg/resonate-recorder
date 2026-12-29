@@ -37,7 +37,9 @@ Record Date, Tester, Windows Build, Laptop/Cart CPU, and Interface Firmware for 
 - [ ] **Auto-Roll + 5s Pre-Roll (Q9):** Trigger recording from camera/TC generator run-start; confirm WAV starts at `TC_start - 5 s` with a valid WAV `cue ` marker at `TC_start`.
 - [ ] **Mid-Take LTC Cable Unplug (Q7):** Pull LTC cable while rolling; verify recording NEVER stops, TC badge turns amber `LTC LOST — FREE-RUN`, clock continues smoothly, and Sound Report logs the event.
 - [ ] **LTC OUT After a Restart:** With LTC OUT on, quit and reopen, then force-kill and reopen; confirm timecode returns by itself on the same output at the right time, and that headphones, mix and IFB stay silent until HW OUT is pressed.
-- [ ] **2-Hour Drift:** Record LTC on a track for 2 hours and compare it at the end with the timecode of the file. The app does not warn about slow drift.
+- [ ] **2-Hour Drift:** Record LTC on a track for 2 hours and compare it at the end with the timecode of the file. If they are half a frame apart, the app must have said so (`TC DRIFT`).
+- [ ] **Timecode Over MIDI:** A real MIDI port and a device or DAW that sends it: locked at the rate of the project. Compare the file with LTC on a track of the same take. Pull the MIDI cable in a take: `MIDI TIMECODE LOST`, and the take goes on.
+- [ ] **Song Timecode:** `TIMECODE OF THE SONG (LTC)` on an output of the interface to a smart slate or camera: right from the start of the song, from a cue point and at another speed.
 
 ---
 
@@ -52,6 +54,9 @@ Record Date, Tester, Windows Build, Laptop/Cart CPU, and Interface Firmware for 
 - [ ] **Radio Mics:** Real Shure or EW-DX receiver: battery and signal at the meter agree with the receiver's display. EW-DX with firmware 4 or newer: first with `3rd party access` off (the app says what to switch), then on `Legacy`. Switch a transmitter off: an alarm within a few seconds. Pull the network cable: an alarm, and the take goes on.
 - [ ] **Console Names:** Mixing Station (desktop) connected to the real dLive or Avantis, `CONSOLE (MIXING STATION)` on: names and colours are at the right tracks. Rename a channel on the console, stopped and in a take (there it waits for STOP). Recall a scene. Close Mixing Station in a take: the take goes on.
 - [ ] **SD Card Full Mid-Day & Safe Eject (Q32/Q35/Q38):** Fill SD card during rolling; verify Primary continues, `SD CARD FULL` alert fires, roll manifest finalizes, and true read-back SHA-256 completes before Safe Eject.
+- [ ] **Third Drive:** A real USB drive and, if there is one, a network folder. Three takes, pull it in the middle of a copy and in a take: a banner, the take has no hole, and after it is back it goes on by itself. `SAFE EJECT THIRD DRIVE`, then compare the folders.
+- [ ] **Place by Timecode:** Files of real body packs, jammed from the cart's timecode. Listen to pack and boom together in the new file: no echo.
+- [ ] **SLATE ON ALL TRACKS and SYNC BEEP:** Both on every armed track, the voice of the actor still under it, `PL` on none.
 - [ ] **SD Cards:** A real reader and a real card. `USE AS CARD 1`, two takes: the pill counts, the takes are on the card. Pull the card in the middle of a copy: an alarm, the rolling take has no hole, and after the card is back it goes on by itself. `FORMAT AS CARD 1` without administrator rights. `COPY WHILE IT ROLLS` in a take of 20 minutes. Both sets at once, in two readers.
 - [ ] **Take Check:** Switch a transmitter off and on in a take: a dropout at that timecode, on that track. Turn the polarity of one lav round on the console: `REVERSED` after a minute of talking. An ordinary dialogue scene: note every find that is none.
 - [ ] **Snapshots:** Save, change names and patch, recall, undo. With the talkback mic on an input of the snapshot: that track keeps its input and says so.

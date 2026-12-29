@@ -139,9 +139,17 @@ This ensures that timestamps remain monotonic while tracking wall-clock time wit
 
 ---
 
-## 3. Timecode Over MIDI and Bluetooth
+## 3. Timecode Over MIDI
 
-Planned, not in the app. LTC is the only timecode input.
+Code: `crates/rr-timecode/src/mtc.rs` (reads the messages), `apps/desktop/src-tauri/src/mtc_in.rs` (makes them look like LTC). Switched on in the timecode panel. While it is on, it replaces the LTC input; follow, jam, auto-roll and the warnings work the same.
+
+- Quarter frames and full-frame messages are read. The recorder does not send timecode over MIDI.
+- MIDI has four rates: 24, 25, 29.97 drop and 30. 23.976 is sent as 24 and 29.97 non-drop as 30, so the rate of the project decides which it is.
+- MIDI messages come late by a varying amount, never early. Of those of the last two seconds, the one that came earliest sets the clock.
+
+**Drift.** The timecode from outside is compared with the samples of the take while it rolls. Half a frame apart gives the banner `TC DRIFT` and a line in the notes of the take, with frames and ppm. The file keeps counting from its first sample; nothing is moved or stretched.
+
+Timecode over Bluetooth is planned, not in the app.
 
 ---
 

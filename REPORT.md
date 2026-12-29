@@ -590,3 +590,30 @@ Found and fixed on the way:
 - Take check on real speech, 15 recordings, 44 minutes: hum put into them was found in all 15, all 177 holes were found, reversed polarity in all 15 and never without cause. Untouched, it reports 60 Hz hum in one recording, one gap of 15 ms and one clip; nobody has listened to whether those are real.
 - All tests of the app (482 and 308) and the six checks of `check-quality.sh`.
 - Not tested: a real card, a real card reader, macOS. Whether a real reader makes Windows stand still when a card is pulled has to be seen on the cart.
+
+## 2026-12-29 — For 0.4: the last eight features
+
+Asked for by Malcolm: "just build this all and we'll release it as 4". Not released yet.
+
+- **Third drive.** A full copy of the recording folder on another drive or a network folder. Copied after STOP and read back; copies of earlier takes go on slowly while a take rolls. Gone, full or faulty is told, and it goes on by itself when the drive is back. Safe eject.
+- **Place by timecode.** Files of body packs beside the takes they belong to, in new files. The recordings are not touched.
+- **Timecode of a song.** LTC on an output of its own that follows the song. Beat grid, snap, pre-roll and fades.
+- **Timecode over MIDI**, input only.
+- **Drift warning.** Half a frame between timecode and sound card is told and noted in the take.
+- **SLATE on all tracks** and a **sync beep**. PRIVATE LINE is on no track.
+- **Pinned tracks** and **saved layouts**.
+
+Found and fixed on the way:
+
+211. Third drive: a renamed take left its old file there after a full compare.
+212. Place by timecode: two very short files at the same time ended on one track.
+213. A take that lost its MIDI timecode said "LTC" in its notes.
+
+**Verified** in the real app, in virtual machines:
+
+- All eight, Linux, final build: 42/42 (script of about 4 minutes). Among them: the timecode sound of placed packs is where their file says, 0 samples off; the timecode of a song is at most 12 samples off; the first sample of a take on MIDI timecode has the time of the press; a MIDI clock 1000 ppm off was told within 45 s; the copy on the third drive is the same to the byte, before and after it was gone in a take.
+- Third drive on a USB disk, place by timecode and sync beep, Windows, no administrator rights: all 13 checks passed, but not all in one run. Two were mistakes in the test. In the second run a pulled disk cost 367 ms of a take.
+- That gap, measured again on Windows, a USB disk pulled in 16 takes of about 7 s: with the third drive on it a gap in 4 of 8 (69 to 247 ms), with the third drive switched off in 3 of 8 (29 to 356 ms). It comes with the pulled disk in this test machine, not with the copy. Whether a real computer does it has to be seen on the cart. The gap is filled with silence and written in the notes.
+- Take check and snapshots again, Linux: 28/28.
+- All tests of the app (504 and 336), of the crates (197) and the six checks of `check-quality.sh`.
+- Not tested: a real MIDI port, a real third drive or network folder, real body packs, a camera or slate on the song timecode, macOS. MIDI timecode, song timecode, SLATE on all tracks, pins and layouts were not tried in the real app on Windows.
