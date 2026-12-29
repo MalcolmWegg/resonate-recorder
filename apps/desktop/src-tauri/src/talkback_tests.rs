@@ -148,7 +148,10 @@ fn slate_on_all_tracks_leaves_timecode_alone_and_lets_no_private_word_through() 
     let [boom, own, ltc] = all_kept(&mic, |n| mic.open((20..60).contains(&n), n >= 60));
     assert!(boom[..20 * 480].iter().all(|s| *s == 0.25));
     assert!(boom[21 * 480..60 * 480].iter().all(|s| *s == 0.75));
-    assert!(boom[60 * 480..].iter().all(|s| *s == 0.25), "not one sample of PRIVATE LINE");
+    assert!(
+        boom[60 * 480..].iter().all(|s| *s == 0.25),
+        "not one sample of PRIVATE LINE"
+    );
     assert!(own.iter().all(|s| *s == 0.0), "no slate track is chosen");
     assert!(ltc.iter().all(|s| *s == 0.125));
     // Not asked for: only the track that is.
@@ -185,11 +188,17 @@ fn the_sync_beep_is_a_frame_long_on_every_track_and_in_every_ear() {
         }
     });
     let first = boom.iter().position(|s| (s - 0.25).abs() > 0.01);
-    assert!(first.is_some_and(|n| (4_800..4_820).contains(&n)), "{first:?}");
+    assert!(
+        first.is_some_and(|n| (4_800..4_820).contains(&n)),
+        "{first:?}"
+    );
     let long = boom[..24_000].iter().filter(|s| **s != 0.25).count();
     assert!((1_800..1_925).contains(&long), "{long} samples");
     assert!(boom[24_000..].iter().any(|s| *s > 0.4), "the second one");
-    let louder = boom.iter().zip(&own).all(|(b, o)| (b - 0.25 - o).abs() < 1e-6);
+    let louder = boom
+        .iter()
+        .zip(&own)
+        .all(|(b, o)| (b - 0.25 - o).abs() < 1e-6);
     assert!(louder, "the same beep, without the mic");
     assert!(ltc.iter().all(|s| *s == 0.125));
 
@@ -197,7 +206,15 @@ fn the_sync_beep_is_a_frame_long_on_every_track_and_in_every_ear() {
     t.beep();
     let all: Vec<_> = (0..4_800).map(|_| t.next(false, false, None, SR)).collect();
     let top = |f: fn(&TalkFrame) -> f32| all.iter().fold(0.0_f32, |t, x| t.max(f(x)));
-    let tops = [top(|f| f.mix), top(|f| f.phones), top(|f| f.ifb1.0), top(|f| f.ifb2.0)];
-    assert!(tops.iter().all(|t| (t - BEEP_LEVEL).abs() < 0.01), "{tops:?}");
+    let tops = [
+        top(|f| f.mix),
+        top(|f| f.phones),
+        top(|f| f.ifb1.0),
+        top(|f| f.ifb2.0),
+    ];
+    assert!(
+        tops.iter().all(|t| (t - BEEP_LEVEL).abs() < 0.01),
+        "{tops:?}"
+    );
     assert!(all[2_000..].iter().all(|f| f.mix == 0.0));
 }

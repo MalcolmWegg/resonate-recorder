@@ -13,6 +13,7 @@ use crate::always_record_bridge::AlwaysRecordEngine;
 use crate::audio_io::{InputRestarts, LiveAudioSession};
 use crate::audio_output::LiveAudioOutput;
 use crate::meter_engine::MeterProcessor;
+use crate::mtc_in::SharedMtc;
 use crate::persistence_bridge::{persist_takes, save_error, save_manifest_to_disk};
 use crate::playback_bridge::AudioPlaybackEngine;
 use crate::recorder_bridge::{build_start_params, bytes_per_sec, DiskRecorder, StoragePathsDto};
@@ -22,7 +23,6 @@ use crate::take_parts::{entries, first_stem};
 use crate::tc_clock::{
     format_duration_hms, is_valid_fps_label, parse_frame_rate, samples_to_tc_str, TimecodeClock,
 };
-use crate::mtc_in::SharedMtc;
 use crate::tc_engine::{TcEngine, LTC_LOST_NOTE};
 use crate::tc_settings::TcSettings;
 use crate::types::{BannerDto, FullStateDto, MeterFrameDto, TakeDto, UiTransportState};
@@ -765,10 +765,15 @@ impl DesktopEngine {
             notes = join_notes(&notes, &msg);
         }
         if self.tc.lost_in_take {
-            notes = join_notes(&notes, &format!("{LTC_LOST_NOTE} (LTC lost during take)"));
+            let note = format!("{LTC_LOST_NOTE} ({} lost during take)", self.tc_name());
+            notes = join_notes(&notes, &note);
         }
         if self.tc.jumped_in_take(0) {
-            notes = join_notes(&notes, "TC JUMP: LTC moved during take, file TC counts on");
+            let note = format!(
+                "TC JUMP: {} moved during take, file TC counts on",
+                self.tc_name()
+            );
+            notes = join_notes(&notes, &note);
         } else if let Some(d) = self.tc.drift_in_take() {
             let note = format!(
                 "TC DRIFT: at the end the timecode was {:.2} frames {} of this file ({:.0} ppm)",

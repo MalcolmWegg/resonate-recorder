@@ -60,16 +60,14 @@ pub fn open_input(
     let is_it = |p: &&_| midi.port_name(p).is_ok_and(|n| lasting(&n) == wanted);
     let port = ports.iter().find(is_it);
     let port = port.ok_or_else(|| format!("{wanted} is not plugged in"))?;
-    let hear = move |_, raw: &[u8], (): &mut ()| {
-        match (&timecode, raw) {
-            (Some(timecode), [0xF1, ..]) => {
-                let now = Instant::now();
-                lock(timecode).message(raw, now);
-            }
-            _ => {
-                if let Some(keys) = &keys {
-                    let _ = keys.send(raw.to_vec());
-                }
+    let hear = move |_, raw: &[u8], (): &mut ()| match (&timecode, raw) {
+        (Some(timecode), [0xF1, ..]) => {
+            let now = Instant::now();
+            lock(timecode).message(raw, now);
+        }
+        _ => {
+            if let Some(keys) = &keys {
+                let _ = keys.send(raw.to_vec());
             }
         }
     };

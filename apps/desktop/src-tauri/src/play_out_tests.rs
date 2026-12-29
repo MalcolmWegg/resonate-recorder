@@ -181,7 +181,13 @@ fn the_timecode_of_a_song_has_an_output_of_its_own() {
     let why = song_tc(&out, &to, "25", "01:00:00:00");
     assert!(why.is_err_and(|e| e.contains("carries timecode")));
     out.ltc_out_enabled = false;
-    assert!(song_tc(&out, &to, "25", "01:00:00:00").is_ok(), "LTC OUT is off");
+    assert!(
+        song_tc(&out, &to, "25", "01:00:00:00").is_ok(),
+        "LTC OUT is off"
+    );
     out.bus_routes[0].physical_channel = 13;
-    assert!(song_tc(&out, &to, "25", "01:00:00:00").is_err(), "the phones");
+    assert!(
+        song_tc(&out, &to, "25", "01:00:00:00").is_err(),
+        "the phones"
+    );
 }

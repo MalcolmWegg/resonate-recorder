@@ -91,7 +91,11 @@ impl Voice {
     }
 
     fn leave(&mut self, secs: f64) {
-        self.fade_secs = if self.leaving { self.fade_secs.min(secs) } else { secs };
+        self.fade_secs = if self.leaving {
+            self.fade_secs.min(secs)
+        } else {
+            secs
+        };
         self.leaving = true;
     }
 
@@ -108,7 +112,11 @@ impl Voice {
                 return;
             }
             // Even to the ear when it takes long.
-            let level = if swift { self.level } else { self.level * self.level };
+            let level = if swift {
+                self.level
+            } else {
+                self.level * self.level
+            };
             self.over = !self.sound.add_frame(frame, level as f32, rate, with_tc);
         }
     }
@@ -488,7 +496,11 @@ mod tests {
         let song = out.as_chunks::<3>().0.iter().position(|f| f[0] != 0.0);
         assert!(song.is_some_and(|n| n.abs_diff(60_000) < 3), "{song:?}");
         let mut dec = rr_timecode::LtcDecoder::new(48_000, rate).expect("decoder");
-        let read = out.as_chunks::<3>().0.iter().filter_map(|f| dec.process_sample(f[2]));
+        let read = out
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .filter_map(|f| dec.process_sample(f[2]));
         let all: Vec<_> = read
             .map(|f| (f.frame.tc.format(rate), f.frame_start_sample))
             .collect();
@@ -505,7 +517,11 @@ mod tests {
         let mut out = [1.0_f32; 3 * 10];
         out.fill(0.0);
         mix.add_to(&mut out, 3, 48_000);
-        assert!(out.as_chunks::<3>().0.iter().all(|f| f[2] == 0.0 && f[0] > 0.0));
+        assert!(out
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .all(|f| f[2] == 0.0 && f[0] > 0.0));
     }
 
     #[test]

@@ -106,7 +106,10 @@ fn song_tc_output(out: &OutputMatrixStateDto, to: &PlayTo) -> Result<Option<usiz
         usize::from(r.physical_channel) == wanted && *i != BUS_LTC
     });
     if let Some((_, bus)) = bus {
-        return Err(format!("OUT {wanted} is {}: the timecode of songs needs an output of its own", bus.bus_label));
+        return Err(format!(
+            "OUT {wanted} is {}: the timecode of songs needs an output of its own",
+            bus.bus_label
+        ));
     }
     usable(out, wanted).map(Some)
 }
@@ -407,7 +410,9 @@ fn song_tc(
     let rate = parse_frame_rate(fps);
     let start = Timecode::parse(start.trim(), rate)
         .and_then(|tc| tc.to_frame_count(rate))
-        .map_err(|_| format!("'{start}' is no timecode at {fps} fps. Change the START TC of the song"))?;
+        .map_err(|_| {
+            format!("'{start}' is no timecode at {fps} fps. Change the START TC of the song")
+        })?;
     Ok(Some(SongTc {
         start: start as f64,
         rate,

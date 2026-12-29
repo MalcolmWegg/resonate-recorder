@@ -11,8 +11,8 @@ use tauri::State;
 use crate::commands::SharedEngine;
 use crate::engine_bridge::{DesktopEngine, BANNER_FPS_MISMATCH, BANNER_LTC_LOST, BANNER_TC_DRIFT};
 use crate::live_dsp_bridge::LiveLtcSnapshot;
-use crate::mtc_in;
 use crate::ltc_out::LtcTarget;
+use crate::mtc_in;
 use crate::tc_clock::{local_date_time_strings, parse_frame_rate, tc_str_to_samples};
 use crate::tc_engine::{TapPos, TcInput, TcReading};
 use crate::tc_settings::{TcMode, TcSettings, UbitsConfig};
@@ -138,7 +138,7 @@ impl DesktopEngine {
     }
 
     /// What the timecode from outside is called.
-    fn tc_name(&self) -> &'static str {
+    pub(crate) fn tc_name(&self) -> &'static str {
         match mtc_in::lock(&self.mtc).is_on() {
             true => "MIDI TIMECODE",
             false => "LTC",
@@ -179,9 +179,15 @@ impl DesktopEngine {
         let warn = if !self.is_recording() {
             None
         } else if self.tc.jumped_in_take(LOST_SOUND_BACK_SECS) {
-            Some(format!("TC JUMPED: the {} moved while rolling. This take keeps the TC it started with", self.tc_name()))
+            Some(format!(
+                "TC JUMPED: the {} moved while rolling. This take keeps the TC it started with",
+                self.tc_name()
+            ))
         } else if self.tc.lost_in_take && !r.locked && !self.auto_roll.ends_the_take() {
-            Some(format!("{} LOST — still rolling, counting on from the last good frame", self.tc_name()))
+            Some(format!(
+                "{} LOST — still rolling, counting on from the last good frame",
+                self.tc_name()
+            ))
         } else {
             None
         };

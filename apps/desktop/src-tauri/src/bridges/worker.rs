@@ -110,7 +110,8 @@ impl Worker {
         // A key that fails, or a controller that sends nonsense, costs only itself.
         let mut round = || {
             let s = &self.settings;
-            let any = s.osc.on || s.midi.on || s.mtc.on || s.serial.on || s.radio.on || s.console.on;
+            let any =
+                s.osc.on || s.midi.on || s.mtc.on || s.serial.on || s.radio.on || s.console.on;
             // Nothing to do while all is off.
             let beat = if any { beats.clone() } else { never() };
             select! {
@@ -250,15 +251,13 @@ impl Worker {
             }
             Some(_) if shares_port(&self.settings) => (self.midi.input.is_some(), None),
             Some(_) if self.mtc_port.is_some() => (true, None),
-            Some(name) => {
-                match midi_port::open_input(name, None, Some(Arc::clone(&self.mtc))) {
-                    Ok(open) => {
-                        self.mtc_port = Some(open);
-                        (true, None)
-                    }
-                    Err(e) => (false, Some(e)),
+            Some(name) => match midi_port::open_input(name, None, Some(Arc::clone(&self.mtc))) {
+                Ok(open) => {
+                    self.mtc_port = Some(open);
+                    (true, None)
                 }
-            }
+                Err(e) => (false, Some(e)),
+            },
         };
         self.tell(
             |s| &mut s.mtc,

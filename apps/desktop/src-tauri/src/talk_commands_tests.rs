@@ -292,7 +292,10 @@ fn slate_on_all_tracks_and_the_beep_need_somebody_who_records_or_hears_them() {
         m.state.slate_on_tracks = true;
     }
     e.state.tracks.iter_mut().for_each(|t| t.armed = false);
-    assert!(e.set_talk(TalkKey::Slate, true).is_err(), "no track is armed");
+    assert!(
+        e.set_talk(TalkKey::Slate, true).is_err(),
+        "no track is armed"
+    );
     e.state.tracks[2].armed = true;
     assert!(e.set_talk(TalkKey::Slate, true).is_ok());
     // Kept for the next start.

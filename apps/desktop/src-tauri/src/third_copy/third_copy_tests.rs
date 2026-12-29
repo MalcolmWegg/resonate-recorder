@@ -105,7 +105,9 @@ fn the_third_drive_gets_all_of_the_folder_and_stays_the_same_as_it() {
     assert_eq!((show.state, show.on_it, show.waiting), ("READY", 1, 0));
     assert_eq!((show.problems.len(), c.banner()), (0, None));
     c.is_the_same();
-    assert!(files(&folder).iter().any(|(f, _)| f.ends_with(".WAV") || f.ends_with(".wav")));
+    assert!(files(&folder)
+        .iter()
+        .any(|(f, _)| f.ends_with(".WAV") || f.ends_with(".wav")));
 
     // The next take, and a report that was written again.
     c.take();
@@ -120,7 +122,12 @@ fn the_third_drive_gets_all_of_the_folder_and_stays_the_same_as_it() {
     assert_eq!(c.order(Order::Off).state, "OFF");
     c.take();
     assert_eq!(c.round().state, "OFF");
-    let wavs = |dir: &str| files(&c.at(dir)).iter().filter(|(f, _)| f.to_lowercase().ends_with(".wav")).count();
+    let wavs = |dir: &str| {
+        files(&c.at(dir))
+            .iter()
+            .filter(|(f, _)| f.to_lowercase().ends_with(".wav"))
+            .count()
+    };
     assert_eq!((wavs("Show"), wavs("nas/Show")), (3, 2));
 }
 
@@ -131,7 +138,10 @@ fn a_take_that_was_edited_or_renamed_is_changed_on_the_third_drive_too() {
     c.use_nas();
     let (id, old) = {
         let g = lock(&c.shared);
-        (g.state.takes[0].id.clone(), g.state.takes[0].filename.clone())
+        (
+            g.state.takes[0].id.clone(),
+            g.state.takes[0].filename.clone(),
+        )
     };
     // As an edit leaves it: another content, another name, another checksum.
     {
@@ -153,7 +163,10 @@ fn a_take_that_was_edited_or_renamed_is_changed_on_the_third_drive_too() {
     assert_eq!((show.on_it, show.problems), (1, vec![]));
     let there = files(&c.at("nas/Show"));
     assert!(there.iter().any(|(f, _)| f.ends_with("EDITED.WAV")));
-    assert!(!there.iter().any(|(f, _)| f.ends_with(&old)), "two of one take");
+    assert!(
+        !there.iter().any(|(f, _)| f.ends_with(&old)),
+        "two of one take"
+    );
 }
 
 #[test]
@@ -167,14 +180,19 @@ fn a_drive_that_is_away_is_said_and_never_made_on_the_computers_own_drive() {
     c.take();
     let show = c.round();
     assert_eq!((show.state, show.on_it, show.waiting), ("AWAY", 1, 1));
-    assert_eq!(c.banner().as_deref(), Some("THIRD DRIVE IS NOT THERE. 1 take is not on it"));
+    assert_eq!(
+        c.banner().as_deref(),
+        Some("THIRD DRIVE IS NOT THERE. 1 take is not on it")
+    );
     assert_eq!(fs::read_dir(c.at("nas")).expect("dir").count(), 0);
 
     // Back again, and somebody has deleted a take there.
     fs::remove_dir(c.at("nas")).expect("empty");
     fs::rename(c.at("unplugged"), c.at("nas")).expect("back");
     let there = files(&c.at("nas/Show"));
-    let wav = there.iter().find(|(f, _)| f.to_lowercase().ends_with(".wav"));
+    let wav = there
+        .iter()
+        .find(|(f, _)| f.to_lowercase().ends_with(".wav"));
     fs::remove_file(c.at("nas/Show").join(&wav.expect("take").0)).expect("deleted");
     let show = c.order(Order::Again);
     assert_eq!((show.state, show.on_it, show.waiting), ("READY", 2, 0));
@@ -192,12 +210,19 @@ fn nothing_of_anybody_else_is_written_over() {
     fs::write(theirs.join("project.json"), "theirs").expect("file");
     let show = c.use_nas();
     assert!(show.at.ends_with("Show (2)"), "{}", show.at);
-    assert_eq!(files(&theirs), [("project.json".to_owned(), b"theirs".to_vec())]);
+    assert_eq!(
+        files(&theirs),
+        [("project.json".to_owned(), b"theirs".to_vec())]
+    );
     assert_eq!(files(&c.at("Show")), files(&c.at("nas/Show (2)")));
     // The same one is found again after a restart, and nothing is copied twice.
     c.worker = Worker::default();
     assert!(c.round().at.ends_with("Show (2)"));
-    assert_eq!(fs::read_dir(c.at("nas")).expect("dir").count(), 3, "two folders and the mark");
+    assert_eq!(
+        fs::read_dir(c.at("nas")).expect("dir").count(),
+        3,
+        "two folders and the mark"
+    );
 }
 
 #[test]
@@ -208,7 +233,11 @@ fn a_folder_that_would_copy_itself_is_refused_and_the_old_one_stays() {
         let dir = c.at(dir).display().to_string();
         let show = c.order(Order::Use { dir });
         let said = show.said.expect("why");
-        assert!(!said.ok && said.text.contains("must not be inside"), "{}", said.text);
+        assert!(
+            !said.ok && said.text.contains("must not be inside"),
+            "{}",
+            said.text
+        );
         assert!(show.dir.ends_with("nas"));
     }
     assert!(!c.at("Show/copy").exists());

@@ -521,7 +521,10 @@ fn drifting(ppm: f64, secs: u64) -> TcEngine {
         let speed = 1.0 + ppm * 1e-6;
         let frames = (r.abs as f64 * speed / SPF as f64).floor();
         let tc = Timecode::from_frame_count(from + frames as u64, R);
-        r.tick(Some(anchor(tc, (frames * SPF as f64 / speed).round() as u64)));
+        r.tick(Some(anchor(
+            tc,
+            (frames * SPF as f64 / speed).round() as u64,
+        )));
     }
     r.e
 }
@@ -536,7 +539,10 @@ fn ltc_that_slowly_runs_away_is_told_with_how_far() {
     assert!((d.frames - 3.45).abs() < 0.02, "{d:?}");
     assert!((d.ppm - 20.0).abs() < 0.1, "{d:?}");
     assert_eq!(d.in_words(), "3 frames ahead");
-    assert!(!e.jumped_in_take(0) && !e.lost_in_take, "one thing, told once");
+    assert!(
+        !e.jumped_in_take(0) && !e.lost_in_take,
+        "one thing, told once"
+    );
     let d = drifting(-20.0, 1_200).drift_in_take().expect("drift");
     assert_eq!(d.in_words(), "½ frame behind");
 }

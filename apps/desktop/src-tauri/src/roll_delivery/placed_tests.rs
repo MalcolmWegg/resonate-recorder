@@ -1,4 +1,3 @@
-
 use rr_bwf::{BextChunk, BwfReader, BwfWriter, IxmlMetadata, SampleFormat, TrackFunction};
 use rr_bwf::{TrackInfo, WavFormat, WriterConfig};
 
@@ -115,7 +114,11 @@ fn files_of_packs_are_found_by_their_time_and_become_tracks_of_the_take() {
     let packs = &plan.takes[0].packs;
     assert_eq!(*packs, [("Anna".to_owned(), 100), ("Ben".to_owned(), 50)]);
     let of = |name: &str| {
-        let f = plan.files.iter().find(|f| f.name.ends_with(name)).expect(name);
+        let f = plan
+            .files
+            .iter()
+            .find(|f| f.name.ends_with(name))
+            .expect(name);
         (f.takes, f.problem.clone().unwrap_or_default())
     };
     assert_eq!(plan.files.len(), 7);
@@ -130,10 +133,17 @@ fn files_of_packs_are_found_by_their_time_and_become_tracks_of_the_take() {
     assert!(text.contains("1 file for 1 take"), "{text}");
     let out = c.base.join("out").join(format!("PLACED_{}", take.roll));
     let (names, n, sound) = read(&out.join(&take.filename));
-    assert_eq!((names.len(), n), (usize::from(meta.format.channels) + 2, names.len()));
+    assert_eq!(
+        (names.len(), n),
+        (usize::from(meta.format.channels) + 2, names.len())
+    );
     assert_eq!(names[n - 2..], ["Anna", "Ben"]);
     for (f, frame) in sound.chunks_exact(n).enumerate() {
-        let ben = if (1_200..3_600).contains(&f) { 0.5 } else { 0.0 };
+        let ben = if (1_200..3_600).contains(&f) {
+            0.5
+        } else {
+            0.0
+        };
         assert_eq!(frame[n - 2..], [0.5, ben], "frame {f}");
     }
     let lists = fs::read_dir(&out).expect("dir").count();

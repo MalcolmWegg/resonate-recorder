@@ -112,7 +112,9 @@ fn wavs(folder: &Path) -> Result<Vec<PathBuf>, String> {
                 found.push(f.path());
             }
             if found.len() > MOST_FILES {
-                return Err(format!("there are more than {MOST_FILES} files in it. Choose a smaller folder"));
+                return Err(format!(
+                    "there are more than {MOST_FILES} files in it. Choose a smaller folder"
+                ));
             }
         }
     }
@@ -131,7 +133,8 @@ fn start_of(m: &BwfMetadata) -> u64 {
 /// 23.976 and 29.97 count time 0.1% slower than the clock on the wall.
 fn is_slow(m: &BwfMetadata) -> Option<bool> {
     let rate = m.ixml.as_ref()?.speed.timecode_rate.clone();
-    (!rate.is_empty()).then(|| rate.contains("1001") || rate.contains("976") || rate.contains(".97"))
+    (!rate.is_empty())
+        .then(|| rate.contains("1001") || rate.contains("976") || rate.contains(".97"))
 }
 
 /// The tracks of a pack, named so that one can tell whose they are.
@@ -147,7 +150,9 @@ fn names_of(p: &Pack) -> Vec<String> {
         1 => stem.to_string(),
         _ => format!("{stem} {}", c + 1),
     };
-    (0..channels).map(|c| named(c).unwrap_or_else(|| own(c))).collect()
+    (0..channels)
+        .map(|c| named(c).unwrap_or_else(|| own(c)))
+        .collect()
 }
 
 /// Folder, tracks as they are named in the file, end.
@@ -180,7 +185,8 @@ fn lanes_for(packs: &[&Pack], at: impl Fn(&Pack) -> i64, rate: u32) -> Vec<(Lane
                 && named.is_some()
                 && *tracks == named
                 && lanes[*n].0.names.len() == channels
-                && begin + touch.min((*until - lanes[*n].0.pieces.last().map_or(0, |p| p.at)) / 4) >= *until
+                && begin + touch.min((*until - lanes[*n].0.pieces.last().map_or(0, |p| p.at)) / 4)
+                    >= *until
         });
         if let Some(n) = fits {
             lanes[n].0.pieces.push(piece);
@@ -269,7 +275,9 @@ fn look(shared: &Shared, wish: &Wish) -> Result<(Vec<Ready>, Plan), String> {
         } else if matches!((is_slow(&meta), slow), (Some(a), Some(b)) if a != b) {
             let x = meta.ixml.as_ref().map(|x| x.speed.timecode_rate.clone());
             let x = x.unwrap_or_default();
-            Some(format!("its frame rate ({x}) counts another time than that of the takes"))
+            Some(format!(
+                "its frame rate ({x}) counts another time than that of the takes"
+            ))
         } else {
             None
         };
@@ -282,13 +290,18 @@ fn look(shared: &Shared, wish: &Wish) -> Result<(Vec<Ready>, Plan), String> {
     }
     let day = tc_day_samples(frames, rate);
     let ahead = (wish.ahead_ms / 1_000.0 * f64::from(rate)).round() as i64;
-    let begins = |p: &Pack, take: &BwfMetadata| from_to(start_of(take), start_of(&p.meta), day) - ahead;
+    let begins =
+        |p: &Pack, take: &BwfMetadata| from_to(start_of(take), start_of(&p.meta), day) - ahead;
     let overlap = |p: &Pack, take: &BwfMetadata| {
         let at = begins(p, take);
         let end = at + i64::try_from(p.meta.frame_count).unwrap_or(0);
         end > 0 && at < i64::try_from(take.frame_count).unwrap_or(0)
     };
-    let good: Vec<&Pack> = packs.iter().flatten().filter(|p| p.problem.is_none()).collect();
+    let good: Vec<&Pack> = packs
+        .iter()
+        .flatten()
+        .filter(|p| p.problem.is_none())
+        .collect();
     let mut all = Vec::new();
     for (n, take, file, meta) in ready.iter().cloned() {
         if meta.format.sample_rate != rate {
@@ -309,7 +322,10 @@ fn look(shared: &Shared, wish: &Wish) -> Result<(Vec<Ready>, Plan), String> {
             // Not 100 if anything is missing.
             (sum * 100 / long).clamp(0, 100) as u8
         };
-        plans[n].packs = lanes.iter().map(|(l, name)| (name.clone(), covers(l))).collect();
+        plans[n].packs = lanes
+            .iter()
+            .map(|(l, name)| (name.clone(), covers(l)))
+            .collect();
         if !lanes.is_empty() {
             let (lanes, names) = lanes.into_iter().unzip();
             all.push(Ready {
@@ -335,12 +351,23 @@ fn look(shared: &Shared, wish: &Wish) -> Result<(Vec<Ready>, Plan), String> {
         },
     });
     let files = files.collect();
-    Ok((all, Plan { files, takes: plans }))
+    Ok((
+        all,
+        Plan {
+            files,
+            takes: plans,
+        },
+    ))
 }
 
 /// `one_file`: the packs become further tracks of the take. If not, each pack gets a file of its
 /// own, as long as the take.
-pub fn place(shared: &Shared, wish: &Wish, one_file: bool, parent: &Path) -> Result<String, String> {
+pub fn place(
+    shared: &Shared,
+    wish: &Wish,
+    one_file: bool,
+    parent: &Path,
+) -> Result<String, String> {
     if !parent.is_dir() {
         return Err(format!("{} is not there", parent.display()));
     }
@@ -351,11 +378,17 @@ pub fn place(shared: &Shared, wish: &Wish, one_file: bool, parent: &Path) -> Res
     }
     let (ready, _) = look(shared, wish)?;
     if ready.is_empty() {
-        return Err(format!("no file in that folder was recorded during a take of roll {}", wish.roll));
+        return Err(format!(
+            "no file in that folder was recorded during a take of roll {}",
+            wish.roll
+        ));
     }
     let need: u64 = ready.iter().map(|r| room(r, one_file)).sum();
     if query_disk_space(parent).is_ok_and(|(free, _)| free < need) {
-        return Err(format!("not enough room there, {} are needed", size_text(need)));
+        return Err(format!(
+            "not enough room there, {} are needed",
+            size_text(need)
+        ));
     }
     let known = lock(shared).owed.known.clone();
     let mut known: MutexGuard<'_, Known> = super::whole(&known);
@@ -365,7 +398,9 @@ pub fn place(shared: &Shared, wish: &Wish, one_file: bool, parent: &Path) -> Res
     let building = PathBuf::from(building);
     // Left by one that was broken off. Only ever copies.
     let _ = fs::remove_dir_all(&building);
-    let done = write_all(shared, &ready, one_file, &building, &wish.roll, &mut known, &mut go);
+    let done = write_all(
+        shared, &ready, one_file, &building, &wish.roll, &mut known, &mut go,
+    );
     let done = done.and_then(|n| {
         fs::rename(&building, &to).map_err(|e| e.to_string())?;
         Ok(n)
@@ -378,13 +413,24 @@ pub fn place(shared: &Shared, wish: &Wish, one_file: bool, parent: &Path) -> Res
         1 => "1 take".to_owned(),
         n => format!("{n} takes"),
     };
-    let files = if files == 1 { "1 file".into() } else { format!("{files} files") };
-    Ok(format!("{}: {files} for {takes}, the recordings are as they were", to.display()))
+    let files = if files == 1 {
+        "1 file".into()
+    } else {
+        format!("{files} files")
+    };
+    Ok(format!(
+        "{}: {files} for {takes}, the recordings are as they were",
+        to.display()
+    ))
 }
 
 /// Never too little: as if all were in 32 bits.
 fn room(r: &Ready, one_file: bool) -> u64 {
-    let own = if one_file { usize::from(r.meta.format.channels) } else { 0 };
+    let own = if one_file {
+        usize::from(r.meta.format.channels)
+    } else {
+        0
+    };
     let tracks = own + r.lanes.iter().map(|l| l.names.len()).sum::<usize>();
     r.meta.frame_count * tracks as u64 * 4 + 65_536
 }
@@ -417,7 +463,11 @@ fn write_all(
     let mut list = RollManifest::begin(roll);
     let mut taken = HashSet::new();
     for (n, r) in (1..).zip(ready) {
-        let text = format!("Place by timecode: take {n} of {}, {}", ready.len(), r.take.filename);
+        let text = format!(
+            "Place by timecode: take {n} of {}, {}",
+            ready.len(),
+            r.take.filename
+        );
         say(shared, Some(text));
         let stem = r.file.file_stem().unwrap_or_default().to_string_lossy();
         let mut write = |lanes: &[Lane], with_take: bool, pack: Option<&str>| {

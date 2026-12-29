@@ -316,9 +316,7 @@ impl Worker {
         let mut problems = Vec::new();
         let mut changed = false;
         for (file, stamp) in there {
-            if of_takes.contains(&file)
-                || self.book.files.get(&file) == Some(&stamp)
-                || tape(&file)
+            if of_takes.contains(&file) || self.book.files.get(&file) == Some(&stamp) || tape(&file)
             {
                 continue;
             }
@@ -362,7 +360,11 @@ impl Worker {
 
     fn eject(&mut self, shared: &Shared, dir: &Path, done: bool) {
         if !done {
-            return self.say(shared, false, "it was interrupted. Try again after the take");
+            return self.say(
+                shared,
+                false,
+                "it was interrupted. Try again after the take",
+            );
         }
         if let Some((_, why)) = self.problems.first() {
             return self.say(shared, false, format!("not everything is on it. {why}"));

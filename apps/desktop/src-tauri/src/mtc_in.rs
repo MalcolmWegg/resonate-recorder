@@ -141,10 +141,13 @@ impl MtcIn {
         }
         let last = self.last.filter(|(_, at)| at.elapsed() < FRESH);
         let pos = pos.filter(|p| p.live);
-        if self.anchor.is_none_or(|(_, stream)| pos.is_none_or(|p| p.generation != stream)) {
-            self.anchor = last
-                .zip(pos)
-                .and_then(|((time, _), pos)| Some((self.place(time, project, &pos)?, pos.generation)));
+        if self
+            .anchor
+            .is_none_or(|(_, stream)| pos.is_none_or(|p| p.generation != stream))
+        {
+            self.anchor = last.zip(pos).and_then(|((time, _), pos)| {
+                Some((self.place(time, project, &pos)?, pos.generation))
+            });
         }
         LiveLtcSnapshot {
             anchor: self.anchor.map(|(a, _)| a).filter(|_| last.is_some()),

@@ -28,12 +28,15 @@ impl Desk {
 
     /// `sets` of eight, the first one `at` seconds after the start. Returns when the next is due.
     fn send(&mut self, tc: &str, at: f64, sets: u64) -> f64 {
-        let from = Timecode::parse(tc, R).and_then(|t| t.to_frame_count(R)).expect("tc");
+        let from = Timecode::parse(tc, R)
+            .and_then(|t| t.to_frame_count(R))
+            .expect("tc");
         for set in 0..sets {
             let tc = Timecode::from_frame_count(from + 2 * set, R);
             for (i, message) in (0u32..).zip(quarter_frames(tc, R)) {
                 let due = at + set as f64 * 0.08 + f64::from(i) * 0.01 + self.late();
-                self.m.message(&message, self.t0 + Duration::from_secs_f64(due));
+                self.m
+                    .message(&message, self.t0 + Duration::from_secs_f64(due));
             }
         }
         at + sets as f64 * 0.08
@@ -86,7 +89,10 @@ fn over_midnight_it_is_the_same_run() {
     assert_eq!(d.m.count, 46);
     assert!(d.m.anchor.is_none());
     assert!(d.zero_at(end).is_some());
-    assert_eq!(d.m.last.map(|(t, _)| t.tc), Some(Timecode::new(0, 0, 0, 22)));
+    assert_eq!(
+        d.m.last.map(|(t, _)| t.tc),
+        Some(Timecode::new(0, 0, 0, 22))
+    );
 }
 
 #[test]
@@ -106,7 +112,10 @@ fn another_rate_is_told_and_silence_is_no_timecode() {
     d.m.as_ltc(FrameRate::Fps23_976, None);
     d.send("10:00:00:06", end, 1);
     let rate = d.m.as_ltc(FrameRate::Fps23_976, None).rate;
-    assert_eq!(rate.and_then(|r| r.other_than(FrameRate::Fps23_976)), Some(R));
+    assert_eq!(
+        rate.and_then(|r| r.other_than(FrameRate::Fps23_976)),
+        Some(R)
+    );
     d.m.switch(false);
     assert!(!d.m.is_on() && d.m.last.is_none());
 }
