@@ -563,3 +563,30 @@ Found and fixed:
 - Linux: playback into the console 27/27, a take with songs 12/12, songs 17/17, headphones 16/16, crash and roll again as two programs 23/23, console through Mixing Station 94/94.
 - Not tested: a real interface, a real USB stick, a real console, macOS, FAT32 files over 4 GB with this.
 - Known: with one program, a key whose background work fails waits until the page is loaded again.
+
+## 2026-12-29 — For 0.4: SD cards, take check, snapshots
+
+Asked for by Malcolm. Not released yet. On top of 0.3.0.
+
+- **SD cards.** Two sets, one for the DIT and one for the mixer. A card is used after it was chosen once and is known again by its number. Every take is copied after STOP, or already while it rolls, and read back. A take goes whole onto one card; a full card asks for the next one. Later edits follow. Format (exFAT, only cards, only after its name was typed), a speed test, a test of the whole card, eject.
+- **Take check.** Clips, dropouts, rumble, mains hum and reversed polarity, with track and timecode. After each take, while it rolls, or when asked. Tap a find to hear it.
+- **Snapshots** of names, inputs, trims, faders and sends, with **Recall Safe** and an undo.
+- A recording folder knows its drive: another one in its place is told.
+
+Found and fixed on the way:
+
+206. A new show in a used folder counts its takes from one again. They were taken for the ones on the card and not copied.
+207. The live copy was never forced onto the card, and a card that was pulled then was not told.
+208. A card that was put back at once kept the message that it can be taken out.
+209. Timecode on a track was called mains hum: its tones fall on 50, 60, 100, 120 or 150 Hz, depending on the frame rate. It is known by its bits now, at all rates.
+210. What the check found while the take rolled had a wrong timecode: the start of the take was read before the recorder had written it.
+
+**Verified** in the real app, in virtual machines:
+
+- Take check and snapshots, Linux: 28/28.
+- SD cards, Windows, a virtual USB card, no administrator rights: 22/22.
+- SD cards, Linux, two virtual cards: 49/50, twice. The miss: 0.9 and 1.3 s of sound lost when a card was pulled in the middle of a copy. The whole virtual machine stands still then, and does so without the recorder too, when another program writes to the card (Linux 0.5 and 0.65 s in two of three pulls; Windows up to 1.1 s in three of four). Pulled in a live copy: no hole.
+- REC right after STOP: the drive of the test machine takes 0.4 to 3.7 s to be ready, in 0.3.0 up to 2.9 s. The take begins with its pre-roll before the press all the same.
+- Take check on real speech, 15 recordings, 44 minutes: hum put into them was found in all 15, all 177 holes were found, reversed polarity in all 15 and never without cause. Untouched, it reports 60 Hz hum in one recording, one gap of 15 ms and one clip; nobody has listened to whether those are real.
+- All tests of the app (482 and 308) and the six checks of `check-quality.sh`.
+- Not tested: a real card, a real card reader, macOS. Whether a real reader makes Windows stand still when a card is pulled has to be seen on the cart.
