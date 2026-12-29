@@ -29,6 +29,8 @@ pub struct MeterProcessor {
     /// The same, but not only down to where a meter ends: is there nothing at all?
     exact: Vec<f32>,
     rta: RtaAnalyzer,
+    /// When a window last asked for the spectrum.
+    spectrum_asked: Option<Instant>,
 }
 
 /// Lowest level shown for an output bus.
@@ -36,6 +38,9 @@ const BUS_FLOOR_DB: f32 = -96.0;
 
 /// Where measuring ends (`linear_to_dbfs`), below the noise of any real input.
 const SILENCE_DB: f32 = -96.0;
+
+/// The spectrum is worked out this long after a window has last asked for it.
+const SPECTRUM_KEPT: Duration = Duration::from_secs(4);
 
 /// FFT window for the live RTA (~85 ms at 48 kHz, ~11.7 Hz bin spacing).
 const RTA_FFT_SIZE: usize = 4096;
@@ -157,7 +162,28 @@ impl MeterProcessor {
             inputs: Vec::new(),
             exact: Vec::new(),
             rta: RtaAnalyzer::new(),
+            spectrum_asked: None,
         }
+    }
+
+    /// A window shows the spectrum. It says so again every second.
+    pub fn spectrum_is_shown(&mut self) {
+        self.spectrum_asked = Some(Instant::now());
+    }
+
+    fn spectrum(&mut self, tracks: &[TrackDto], audio: &LiveAudioSession) -> Vec<f32> {
+        // FFT of the live PFL/mix feed captured by the audio tap. No live input = floor.
+        let mask = rta_source_mask(tracks);
+        audio.tap.set_rta_mask(mask);
+        let asked = self.spectrum_asked;
+        if asked.is_none_or(|at| at.elapsed() > SPECTRUM_KEPT) {
+            return Vec::new();
+        }
+        if !audio.live_active || mask == 0 {
+            return RtaAnalyzer::floor();
+        }
+        audio.tap.snapshot_rta(&mut self.rta.window);
+        self.rta.analyze(audio.active_sample_rate.max(8_000))
     }
 
     /// Of one track, or of all.
@@ -292,15 +318,7 @@ impl MeterProcessor {
             *exact = (*exact - fall_db).max(linear_to_dbfs(peak)).max(SILENCE_DB);
         }
 
-        // Real RTA: FFT of the live PFL/mix feed captured by the audio tap. No live input = floor.
-        let mask = rta_source_mask(tracks);
-        audio.tap.set_rta_mask(mask);
-        let spectrum_bins = if audio.live_active && mask != 0 {
-            audio.tap.snapshot_rta(&mut self.rta.window);
-            self.rta.analyze(audio.active_sample_rate.max(8_000))
-        } else {
-            RtaAnalyzer::floor()
-        };
+        let spectrum_bins = self.spectrum(tracks, audio);
 
         MeterFrameDto {
             timecode: tc,
@@ -427,6 +445,29 @@ mod rta_tests {
             0b1001,
             "unpatched PFL falls back to mix"
         );
+    }
+
+    #[test]
+    fn the_spectrum_is_worked_out_only_for_a_window_that_shows_it() {
+        let audio = LiveAudioSession::new(2);
+        let mut meters = MeterProcessor::new(1);
+        let tracks = [track(Some(0), true, false)];
+        let bins =
+            |m: &mut MeterProcessor| m.tick(&tracks, &audio, String::new()).spectrum_bins;
+        assert!(bins(&mut meters).is_empty());
+        meters.spectrum_is_shown();
+        assert_eq!(bins(&mut meters).len(), RTA_BANDS);
+        meters.spectrum_asked = Instant::now().checked_sub(SPECTRUM_KEPT * 2);
+        assert!(bins(&mut meters).is_empty());
+    }
+
+    #[test]
+    fn levels_go_to_the_screen_in_few_digits() {
+        let audio = LiveAudioSession::new(2);
+        let mut frame = MeterProcessor::new(1).tick(&[], &audio, String::new());
+        frame.peaks_dbfs = vec![-23.456_789, 0.0, -60.0];
+        let sent = serde_json::to_string(&frame).unwrap_or_default();
+        assert!(sent.contains(r#""peaksDbfs":[-23.46,0.0,-60.0]"#), "{sent}");
     }
 
     #[test]

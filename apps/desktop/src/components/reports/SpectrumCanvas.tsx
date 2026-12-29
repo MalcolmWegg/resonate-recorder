@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { cmdWatchSpectrum } from '../../ipc/commands';
 import { getLatestMeterFrame } from '../../ipc/meterBus';
 import { onEveryFrame, writeText } from '../../ipc/paint';
 import { binIndexToHz, formatHz, hzToNote, normXToHz } from './spectrumPalette';
@@ -78,6 +79,7 @@ export function SpectrumCanvas() {
 
   useEffect(() => {
     let lastPeakLabelMs = 0;
+    let askedMs = -Infinity;
     /** What the curves look like now. */
     let shown = '';
 
@@ -87,6 +89,15 @@ export function SpectrumCanvas() {
       const dpr = Math.min(2, window.devicePixelRatio || 1);
       const rawBins = getLatestMeterFrame().spectrumBins;
       const n = rawBins.length;
+      if (now - askedMs >= 1000) {
+        askedMs = now;
+        void cmdWatchSpectrum();
+      }
+      if (n === 0) {
+        // Not worked out yet. What was seen so far stays.
+        if (again) shown = '';
+        return;
+      }
       if (smoothBinsRef.current.length !== n) {
         smoothBinsRef.current = new Float32Array(n).fill(FLOOR_DB);
         peakBinsRef.current = new Float32Array(n).fill(FLOOR_DB);

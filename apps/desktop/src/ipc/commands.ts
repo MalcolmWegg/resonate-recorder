@@ -64,6 +64,8 @@ export const cmdListAudioDevices = () => invokeBridge<AudioDeviceList>('list_aud
 export const cmdSelectAudioDevice = (inputId: string, outputId: string) =>
   invokeBridge<AudioDeviceList>('select_audio_device', { inputId, outputId });
 export const cmdRestartAudioDriver = () => invokeBridge<void>('restart_audio_driver');
+/** The backend works the spectrum out only while a window says about once a second that it shows it. */
+export const cmdWatchSpectrum = () => invokeBridge<void>('watch_spectrum');
 export const cmdSetMeterBallistics = (decayDbPerSec: number, peakHoldSecs: number) =>
   invokeBridge<void>('set_meter_ballistics', { decayDbPerSec, peakHoldSecs });
 

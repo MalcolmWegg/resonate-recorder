@@ -124,6 +124,12 @@ pub struct MonitorDto {
     pub level_pct: u8,
 }
 
+/// Levels to a hundredth of a dB. They go to the screen 60 times a second, and all their digits
+/// made the message twice as long.
+fn short<S: serde::Serializer>(levels: &[f32], to: S) -> Result<S::Ok, S::Error> {
+    to.collect_seq(levels.iter().map(|db| (db * 100.0).round() / 100.0))
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MeterFrameDto {
@@ -131,16 +137,24 @@ pub struct MeterFrameDto {
     pub frames_recorded: u64,
     /// Sample rate of the take. The interface may not run at the project's.
     pub rec_sample_rate: u32,
+    #[serde(serialize_with = "short")]
     pub peaks_dbfs: Vec<f32>,
+    #[serde(serialize_with = "short")]
     pub rms_dbfs: Vec<f32>,
+    #[serde(serialize_with = "short")]
     pub peak_hold_dbfs: Vec<f32>,
     /// The recorded input clipped, wherever the meters are tapped.
     pub clipped: Vec<bool>,
     /// Level on every hardware input of the interface, patched or not.
+    #[serde(serialize_with = "short")]
     pub input_peaks_dbfs: Vec<f32>,
     /// Output buses in the order of the output matrix (-96 = silent or off).
+    #[serde(serialize_with = "short")]
     pub bus_peaks_dbfs: Vec<f32>,
+    #[serde(serialize_with = "short")]
     pub dugan_gr_db: Vec<f32>,
+    /// Empty while no window shows the spectrum.
+    #[serde(serialize_with = "short")]
     pub spectrum_bins: Vec<f32>,
     pub dpc_peak_us: u64,
     pub dpc_p99_us: u64,

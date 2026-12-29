@@ -1,12 +1,12 @@
-use rr_bwf::BwfWriter;
-use std::fs;
 use super::*;
 use crate::cart::engine_bridge::DesktopEngine;
 use rr_bwf::BextChunk;
+use rr_bwf::BwfWriter;
 use rr_bwf::IxmlMetadata;
 use rr_bwf::SampleFormat;
 use rr_bwf::WavFormat;
 use rr_bwf::WriterConfig;
+use std::fs;
 
 #[test]
 fn segments_follow_patching_and_restart_with_exact_tc_after_a_gap() {

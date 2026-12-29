@@ -294,6 +294,7 @@ fn all_commands<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send +
         crate::timecode::tc_commands::tc_action,
         crate::timecode::auto_roll::set_auto_roll,
         crate::cart::commands::set_meter_ballistics,
+        crate::cart::commands::watch_spectrum,
         crate::cart::commands::get_storage_paths,
         crate::system::show_commands::set_storage_paths,
         crate::system::show_commands::get_window_items,

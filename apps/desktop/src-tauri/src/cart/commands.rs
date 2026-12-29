@@ -210,6 +210,13 @@ pub async fn run_preflight_audit(
         .map_err(|e| format!("pre-flight join error: {e}"))
 }
 
+/// A window shows the spectrum.
+#[tauri::command]
+pub fn watch_spectrum(engine: State<'_, SharedEngine>) -> Result<(), String> {
+    lock_engine(&engine)?.meters.spectrum_is_shown();
+    Ok(())
+}
+
 #[tauri::command]
 pub fn set_meter_ballistics(
     engine: State<'_, SharedEngine>,

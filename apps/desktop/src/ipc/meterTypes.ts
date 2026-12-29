@@ -20,6 +20,7 @@ export interface MeterFrame extends TcReadout {
   /** Output buses in the order of the output matrix (-96 = silent or off). */
   busPeaksDbfs?: number[];
   duganGrDb: number[];
+  /** Empty while no window has asked for it (`cmdWatchSpectrum`). */
   spectrumBins: number[];
   dpcPeakUs: number;
   dpcP99Us: number;
