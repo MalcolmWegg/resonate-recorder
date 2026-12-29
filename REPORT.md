@@ -533,3 +533,33 @@ Tests:
 - Playback, real app on Linux, sound measured on two outputs of a virtual card: 27/27 as one program and 27/27 as two. Among them each mic alone on its output at the level it was recorded, a song that plays on without a gap when a take starts (24 s) and is not in the recording, and HW OUT switched off in the middle.
 - Four songs of 5 minutes (58 MB each) loaded and played while takes roll: 12/12, no sound lost in the takes. This test uses up the 2.9 GB of the test machine: twice Linux ended the window for lack of memory at the fourth song, and the input was restarted in the take that rolled; what that take lost was not measured. The window needs about the same without playback on the cart (peak 1.2 GB, with it 1.4 GB).
 - Not tested: a real console, an interface with more than two outputs, Windows.
+
+## 2026-12-28 — 0.3.0: errors in one place no longer reach the take
+
+A review of the whole code, then this. Asked for by Malcolm.
+
+- **A drive error no longer ends the take on that drive.** It goes on in a further file there (`…_PART2.WAV`), from the first frame the drive never confirmed, so nothing is missing between the two. Until the drive is back the sound waits in memory, at most 60 s. Each part is in the take list, marked `PART 1 of 2`. A full drive gets no further file. After STOP a drive has 60 s to come back.
+- **An error log**, `error-log.txt` in the settings folder: what failed, when, and where in the program. No names of shows, scenes or files; in STRICT NDA mode only time and place. Never sent anywhere.
+- **RECORDER AND WINDOW APART** stays off as delivered until it has been tried on a real cart.
+- About 18,500 lines that nothing used are gone, with drafts of planned features among them. `docs/BUILD_PLAN.md` says where those are.
+
+Found and fixed:
+
+197. A fault in one command could end the app or lock its keys. Each is caught now, and what runs in the background starts again by itself.
+198. A fault while drawing left an empty window. The part that fails says so, REC and STOP stay, and if all fails the page loads again.
+199. As two programs, the app closed when its window failed to open five times. It goes on as one program now.
+200. A take could replace a file of the same name if the list of names was out of date. A file is made only if there is none.
+201. A drive error ended the take on that drive, also with only one drive.
+202. A fault in the headphones, the meters or the safety tape could cost the take sound.
+203. The safety tape lost sound after a short stall of its drive. It has 20 s now, and a hole is called a hole and not a stop.
+204. A drive that answered too late at REC could be left with an empty take file.
+205. The window was drawn all the time, also with nothing moving. Without a graphics card, app and window took 292 % of one core when idle, now 118 %. While recording there is hardly a difference (293 and 290 %).
+
+**Verified** in the real app, in virtual machines:
+
+- Linux: the only drive pulled in a take and put back, once and twice, put back only after STOP, and with a good backup: 21/21, no hole, every part in step with its timecode.
+- Windows, a virtual USB stick as the only drive, pulled in a take, and put back in it or after STOP: 10/12. Both parts were there with nothing between them. The two misses are jumps of the recorded timecode elsewhere in the files, with Windows standing still again and again. Most are the test player being late; one of 28 ms fits the virtual cable, which loses sound by itself, and is not proven.
+- Linux, drives that hang, fill up or go: nine cases, of which two failed while the server was overloaded (neither drive answered REC within 4 s, and the app said so; a backup not checked yet when the test looked). Two repeats of both were clean, 32/32.
+- Linux: playback into the console 27/27, a take with songs 12/12, songs 17/17, headphones 16/16, crash and roll again as two programs 23/23, console through Mixing Station 94/94.
+- Not tested: a real interface, a real USB stick, a real console, macOS, FAT32 files over 4 GB with this.
+- Known: with one program, a key whose background work fails waits until the page is loaded again.

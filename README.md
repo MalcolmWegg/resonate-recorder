@@ -82,7 +82,7 @@
 
 ## Status
 
-**Version 0.2.0 is a test build. Don't make it your only recorder on a paid day yet.**
+**Version 0.3.0 is a test build. Don't make it your only recorder on a paid day yet.**
 
 | | |
 | :--- | :--- |
@@ -136,7 +136,7 @@ Also from me: **[TrueKeep](https://truekeepinvoice.com)**, invoicing and time ca
 
 This project was built with AI coding tools, but not from one prompt. A working mixer has directed it through more than 200 prompts and rounds of feedback, and answered [113 design questions](docs/DECISIONS_Q1_Q30.md) about how a sound cart should behave.
 
-So far, 196 faults have been found, fixed and [written up in public](REPORT.md). More than 750 automated tests check the code. The longest test take ran 67 minutes to two drives with 0 samples lost, on a Windows virtual machine.
+So far, 205 faults have been found, fixed and [written up in public](REPORT.md). More than 750 automated tests check the code. The longest test take ran 67 minutes to two drives with 0 samples lost, on a Windows virtual machine.
 
 **Not tested yet:** a real audio interface, a real timecode box, Dante Virtual Soundcard and macOS.
 
