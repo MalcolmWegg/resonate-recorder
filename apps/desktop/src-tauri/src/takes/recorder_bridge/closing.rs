@@ -1,7 +1,7 @@
 //! STOP: close the files, and choose the copy to use.
 
 use super::health::LateFile;
-use super::{DiskRecorder, RecordedTakeSummary, BACKUP_PATIENCE, STOP_PATIENCE};
+use super::{ActiveRecording, DiskRecorder, RecordedTakeSummary, BACKUP_PATIENCE, STOP_PATIENCE};
 use crate::takes::drive_writer::{DriveWriter, Part};
 use crate::takes::take_parts;
 use std::sync::Arc;
@@ -60,6 +60,125 @@ pub(super) fn with_the_rest(
     (!all.is_empty()).then(|| all.join("; "))
 }
 
+/// What one drive has of the take at STOP.
+struct Copy<'a> {
+    drive: Option<&'a DriveWriter>,
+    parts: Vec<Part>,
+    /// Frames the drive has, or still gets.
+    frames: u64,
+    /// All of it in one closed file.
+    whole: bool,
+    /// Closed without an error, in however many files.
+    done: bool,
+}
+
+impl<'a> Copy<'a> {
+    fn of(drive: Option<&'a DriveWriter>, whole: bool) -> Self {
+        let done = drive.is_some_and(|d| d.status.is_closed() && d.status.error().is_none());
+        let (parts, frames) = drive.map(files_of).unwrap_or_default();
+        Self {
+            drive,
+            parts,
+            frames,
+            whole,
+            done,
+        }
+    }
+
+    /// Is this backup the copy to use?
+    fn beats(&self, main: &Self) -> bool {
+        // Sound on a drive that is done is worth more than as much that still waits for one.
+        let surer = self.done && !main.done;
+        !main.whole
+            && (self.whole
+                || self.frames > main.frames
+                || surer && self.frames == main.frames && self.frames > 0)
+    }
+
+    fn has_error(&self) -> bool {
+        self.drive.is_none_or(|d| d.status.error().is_some())
+    }
+}
+
+/// Wait until the take is on the drive in one piece.
+fn is_whole(drive: Option<&DriveWriter>, until: Instant) -> bool {
+    drive.is_some_and(|d| {
+        let left = until.saturating_duration_since(Instant::now());
+        d.status.wait_closed(left) && d.status.error().is_none() && d.status.parts().len() < 2
+    })
+}
+
+impl ActiveRecording {
+    fn secs(&self, frames: u64) -> f64 {
+        frames as f64 / f64::from(self.sample_rate.max(1))
+    }
+
+    /// For the take's notes, if the main drive had a fault.
+    fn what_main_did(&self, main: &Copy<'_>, use_backup: bool) -> Option<String> {
+        let error = self.status.main.error();
+        let trouble = self.status.main.trouble().map(|t| t.why);
+        if !use_backup {
+            let secs = self.secs(main.frames);
+            let early = error.map(|e| format!("RECORDING STOPPED EARLY after {secs:.1} s ({e})"));
+            return early.or(trouble.map(|e| format!("MAIN DRIVE FAILED DURING THE TAKE ({e})")));
+        }
+        let why = error.or(trouble);
+        let why = why.as_deref().unwrap_or("it does not answer");
+        let good = match main.parts.first() {
+            // With parts, the first one is as far as it went well.
+            Some(p) if main.done => p.frames,
+            _ => self.status.main.written(),
+        };
+        let secs = self.secs(good);
+        Some(format!(
+            "MAIN DRIVE FAILED after {secs:.1} s ({why}), this is the backup copy"
+        ))
+    }
+
+    /// `backup_late` = the backup may still finish the one file it has.
+    fn summary(self, main: Copy<'_>, backup: Copy<'_>, backup_late: bool) -> RecordedTakeSummary {
+        let use_backup = backup.beats(&main);
+        let note = self.what_main_did(&main, use_backup);
+        // A whole file is no copy of the first part of another one.
+        let in_one = |d: &DriveWriter| d.status.trouble().is_none();
+        let second = backup.whole || backup_late && main.drive.is_none_or(in_one);
+        let second = second && !use_backup;
+        let backup_path = backup.drive.filter(|_| second);
+        let backup_path = backup_path.map(|b| b.path.display().to_string());
+        let (used, other) = match use_backup {
+            true => (backup, main),
+            false => (main, backup),
+        };
+        let note = with_the_rest(note, used.drive, &other.parts, use_backup, self.sample_rate);
+        // One file with all of it may be a further one, if the first never got any sound.
+        let (path, length, closed) = match used.parts.first() {
+            Some(p) => (p.path.clone(), p.frames, p.whole),
+            None => (self.main_path.clone(), 0, false),
+        };
+        let filename = path.file_name().map(|n| n.to_string_lossy().into_owned());
+        RecordedTakeSummary {
+            file_path: path.display().to_string(),
+            filename: filename.unwrap_or_else(|| self.filename.clone()),
+            frames_written: used.frames,
+            duration_secs: self.secs(length),
+            track_count: self.track_count,
+            sample_rate: self.sample_rate,
+            time_reference: self.time_reference,
+            verified: closed && !used.has_error(),
+            backup_path,
+            backup_failed: self.status.backup.is_some() && !second,
+            primary_error: self.status.primary_error(),
+            backup_error: self.status.backup_error(),
+            note,
+            parts: if used.parts.len() > 1 {
+                used.parts
+            } else {
+                Vec::new()
+            },
+        }
+    }
+}
+
 impl DiskRecorder {
     /// Close the take's files. Caller MUST detach the live capture feed first.
     ///
@@ -67,124 +186,42 @@ impl DiskRecorder {
     /// on its own if it comes back. Write errors do not abort the stop: they are reported in
     /// the summary so the take is still logged and the operator is warned.
     pub fn stop(&mut self) -> Result<Option<RecordedTakeSummary>, String> {
-        let Some(rec) = self.active.take() else {
+        let Some(mut rec) = self.active.take() else {
             return Ok(None);
         };
-        drop(rec.feed);
-        for d in [&rec.main, &rec.backup].into_iter().flatten() {
+        drop(rec.feed.take());
+        let (main, backup) = (rec.main.take(), rec.backup.take());
+        let (main, backup) = (main.as_ref(), backup.as_ref());
+        for d in main.into_iter().chain(backup) {
             d.end();
         }
-        let until = Instant::now() + STOP_PATIENCE;
-        let whole = |d: &Option<DriveWriter>, until: Instant| {
-            d.as_ref().is_some_and(|d| {
-                let left = until.saturating_duration_since(Instant::now());
-                d.status.wait_closed(left)
-                    && d.status.error().is_none()
-                    && d.status.parts().len() < 2
-            })
-        };
-        let main_ok = whole(&rec.main, until);
-        let until = if main_ok {
-            until.min(Instant::now() + BACKUP_PATIENCE)
-        } else {
-            until
-        };
-        let backup_ok = whole(&rec.backup, until);
-
-        // It may still finish the one file it has.
-        let backup_late = rec.backup.as_ref().is_some_and(|d| {
+        let mut until = Instant::now() + STOP_PATIENCE;
+        let main_is_whole = is_whole(main, until);
+        if main_is_whole {
+            until = until.min(Instant::now() + BACKUP_PATIENCE);
+        }
+        let backup_is_whole = is_whole(backup, until);
+        let backup_late = backup.is_some_and(|d| {
             let s = &d.status;
             s.error().is_none() && s.trouble().is_none() && !s.is_closed()
         });
-        for (main, d) in [(true, &rec.main), (false, &rec.backup)] {
-            if let Some(d) = d.as_ref().filter(|d| !d.status.is_closed()) {
-                self.late.push(LateFile {
-                    main,
-                    path: d.path.clone(),
-                    sample_rate: rec.sample_rate,
-                    status: Arc::clone(&d.status),
-                    since: Instant::now(),
-                });
-            }
-        }
+        self.leave_to_finish(main, true, rec.sample_rate);
+        self.leave_to_finish(backup, false, rec.sample_rate);
+        let main = Copy::of(main, main_is_whole);
+        let backup = Copy::of(backup, backup_is_whole);
+        Ok(Some(rec.summary(main, backup, backup_late)))
+    }
 
-        let (main_parts, main_frames) = rec.main.as_ref().map(files_of).unwrap_or_default();
-        let (backup_parts, backup_frames) = rec.backup.as_ref().map(files_of).unwrap_or_default();
-        let secs = |n: u64| n as f64 / f64::from(rec.sample_rate.max(1));
-        let done = |d: &Option<DriveWriter>| {
-            let done = |d: &DriveWriter| d.status.is_closed() && d.status.error().is_none();
-            d.as_ref().is_some_and(done)
-        };
-        // Sound on a drive that is done is worth more than as much that still waits for one.
-        let surer = done(&rec.backup) && !done(&rec.main);
-        let use_backup = !main_ok
-            && (backup_ok
-                || backup_frames > main_frames
-                || surer && backup_frames == main_frames && backup_frames > 0);
-        let (parts, others) = match use_backup {
-            true => (backup_parts, main_parts),
-            false => (main_parts, backup_parts),
-        };
-        let main_error = rec.status.main.error();
-        let main_trouble = rec.status.main.trouble().map(|t| t.why);
-        let why = main_error.as_deref().or(main_trouble.as_deref());
-        let why = why.unwrap_or("it does not answer");
-        let note = if use_backup {
-            Some(format!(
-                "MAIN DRIVE FAILED after {:.1} s ({why}), this is the backup copy",
-                secs(match others.first() {
-                    // With parts, the first one is as far as it went well.
-                    Some(p) if done(&rec.main) => p.frames,
-                    _ => rec.status.main.written(),
-                })
-            ))
-        } else {
-            let early = main_error.as_ref().map(|e| {
-                format!(
-                    "RECORDING STOPPED EARLY after {:.1} s ({e})",
-                    secs(main_frames)
-                )
+    /// The drive is not done yet and goes on by itself.
+    fn leave_to_finish(&mut self, drive: Option<&DriveWriter>, main: bool, sample_rate: u32) {
+        if let Some(d) = drive.filter(|d| !d.status.is_closed()) {
+            self.late.push(LateFile {
+                main,
+                path: d.path.clone(),
+                sample_rate,
+                status: Arc::clone(&d.status),
+                since: Instant::now(),
             });
-            early.or(main_trouble.map(|e| format!("MAIN DRIVE FAILED DURING THE TAKE ({e})")))
-        };
-        let chosen = match use_backup {
-            true => rec.backup.as_ref(),
-            false => rec.main.as_ref(),
-        };
-        let note = with_the_rest(note, chosen, &others, use_backup, rec.sample_rate);
-        let frames_written = if use_backup {
-            backup_frames
-        } else {
-            main_frames
-        };
-        // One file with all of it may be a further one, if the first never got any sound.
-        let (path, length, closed) = match parts.first() {
-            Some(p) => (p.path.clone(), p.frames, p.whole),
-            None => (rec.main_path.clone(), 0, false),
-        };
-        let filename = path.file_name().map(|n| n.to_string_lossy().into_owned());
-        let in_one = |d: &DriveWriter| d.status.trouble().is_none();
-        let second = rec.backup.as_ref().filter(|_| !use_backup);
-        // A whole file is no copy of the first part of another one.
-        let backup_late = backup_late && rec.main.as_ref().is_none_or(in_one);
-        Ok(Some(RecordedTakeSummary {
-            file_path: path.display().to_string(),
-            filename: filename.unwrap_or(rec.filename),
-            frames_written,
-            duration_secs: secs(length),
-            track_count: rec.track_count,
-            sample_rate: rec.sample_rate,
-            time_reference: rec.time_reference,
-            verified: closed && chosen.is_some_and(|d| d.status.error().is_none()),
-            backup_path: second
-                .filter(|_| backup_ok || backup_late)
-                .map(|b| b.path.display().to_string()),
-            backup_failed: rec.status.backup.is_some()
-                && (use_backup || !(backup_ok || backup_late)),
-            primary_error: rec.status.primary_error(),
-            backup_error: rec.status.backup_error(),
-            note,
-            parts: if parts.len() > 1 { parts } else { Vec::new() },
-        }))
+        }
     }
 }

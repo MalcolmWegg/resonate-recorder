@@ -15,7 +15,6 @@ pub(super) use callback::{
     conv_f32, conv_f64, conv_i16, conv_i32, conv_u16, conv_u32, Hole, RtCapture,
 };
 
-use super::device_gap::DeviceGap;
 use super::keep_alive::{keep_alive, start_stream, ToldIfItDies};
 use super::open_gate::{open_timeout, opening};
 use super::*;
@@ -75,26 +74,9 @@ pub fn open_capture(req: OpenRequest) -> Result<OpenedStream, String> {
             rtrb::RingBuffer::<f32>::new(ch * sr as usize * CAPTURE_RING_SECS);
         let (holes, hole_rx) = rtrb::RingBuffer::<Hole>::new(1024);
         let in_use = Arc::new(AtomicBool::new(false));
-        let rt = RtCapture {
-            producer,
-            holes,
-            pushed: 0,
-            missing: 0,
-            scratch: vec![0.0; ch * 16_384],
-            tap: Arc::clone(&tap),
-            health: Arc::clone(&health),
-            in_use: Arc::clone(&in_use),
-            channels: ch,
-            sample_rate: sr,
-            gap: if dev.is_asio() {
-                DeviceGap::for_asio()
-            } else {
-                DeviceGap::default()
-            },
-            started: std::time::Instant::now(),
-            wasapi: cfg!(windows) && !dev.is_asio(),
-            first_packet: None,
-        };
+        let rings = (producer, holes);
+        let mut rt = RtCapture::new(rings, (ch, sr), &tap, &health, dev.is_asio());
+        rt.in_use = Arc::clone(&in_use);
         let (back_tx, back_rx) = mpsc::channel();
         let stream = match start_stream(&dev, &cfg, rt, &health, &back_tx) {
             Ok(s) => s,

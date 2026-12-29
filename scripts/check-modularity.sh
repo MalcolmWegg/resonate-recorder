@@ -12,7 +12,7 @@ while IFS= read -r -d '' f; do
     echo "MODULARITY FAIL: $f has $lines lines (max $MAX_RS). Split into submodules."
     FAIL=1
   fi
-done < <(find crates -type f -name '*.rs' ! -path '*/tests/*' -print0 2>/dev/null || true)
+done < <(find crates apps/desktop/src-tauri/src -type f -name '*.rs' ! -path '*/tests/*' ! -name '*_tests.rs' -print0 2>/dev/null || true)
 
 if [ -d apps/desktop/src ]; then
   while IFS= read -r -d '' f; do

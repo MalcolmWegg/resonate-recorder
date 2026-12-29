@@ -36,7 +36,7 @@
 
 ### 2.1 How Late the Sound Comes
 
-`CallbackTiming` in `src-tauri/src/audio/audio_io.rs`. Every time the sound callback runs, it measures how far it is off the time it was due (block length divided by sample rate). It uses atomics only, so it cannot hold the callback up. The app keeps the last 128 values and the highest one, and needs no extra rights.
+`CallbackTiming` in `src-tauri/src/audio/audio_io/health.rs`. Every time the sound callback runs, it measures how far it is off the time it was due (block length divided by sample rate). It uses atomics only, so it cannot hold the callback up. The app keeps the last 128 values and the highest one, and needs no extra rights.
 
 The pill in the top bar shows the 99th percentile. The input has to be open.
 

@@ -76,6 +76,36 @@ pub(super) fn open_both(
     }
 }
 
+/// The files of this take: their format and texts, and which input goes to which of their tracks.
+fn files_like(
+    params: &RecordStartParams,
+    sample_rate: u32,
+) -> Result<(WriterConfig, ChannelMap), String> {
+    let track_count = params.armed_tracks.len();
+    let sample_fmt = match params.bit_depth {
+        16 => SampleFormat::Pcm16,
+        32 => SampleFormat::Float32,
+        _ => SampleFormat::Pcm24,
+    };
+    let wav_format = WavFormat::new(track_count as u16, sample_rate, sample_fmt)
+        .map_err(|e| format!("Invalid WAV format: {e}"))?;
+    let (bext, ixml) = build_bwf_metadata(params, sample_rate, &wav_format);
+    let mut config = WriterConfig::new(wav_format, bext, ixml);
+    // Forced onto the drive every second, so a power cut costs no more than that. Slow drives
+    // only hold up their own thread.
+    config.flush_interval_secs = 1;
+    // "REC START" where REC was pressed. `set_start` puts it on the exact frame.
+    config.cues = (params.pre_roll_secs > 0)
+        .then(|| CueChunk::pre_roll_marker(u32::from(params.pre_roll_secs) * sample_rate));
+    let sources: Vec<usize> = params.armed_tracks.iter().map(|t| t.3).collect();
+    let map = ChannelMap::new(
+        params.input_channels,
+        &sources,
+        sample_fmt == SampleFormat::Float32,
+    );
+    Ok((config, map))
+}
+
 impl DiskRecorder {
     /// Open the take's file on the main and the backup drive, under one name that is free on
     /// both. Returns the feed for the live sound. One working drive is enough to roll.
@@ -86,31 +116,9 @@ impl DiskRecorder {
         if params.armed_tracks.is_empty() {
             return Err("No tracks armed — arm at least one track before recording".into());
         }
-        let track_count = params.armed_tracks.len();
         let sample_rate = params.sample_rate.max(8_000);
-        let sample_fmt = match params.bit_depth {
-            16 => SampleFormat::Pcm16,
-            32 => SampleFormat::Float32,
-            _ => SampleFormat::Pcm24,
-        };
-        let wav_format = WavFormat::new(track_count as u16, sample_rate, sample_fmt)
-            .map_err(|e| format!("Invalid WAV format: {e}"))?;
-        let (bext, ixml) = build_bwf_metadata(&params, sample_rate, &wav_format);
-        let file_uid = ixml.file_uid.clone();
-        let mut config = WriterConfig::new(wav_format, bext, ixml);
-        // Forced onto the drive every second, so a power cut costs no more than that. Slow drives
-        // only hold up their own thread.
-        config.flush_interval_secs = 1;
-        // "REC START" where REC was pressed. `set_start` puts it on the exact frame.
-        config.cues = (params.pre_roll_secs > 0)
-            .then(|| CueChunk::pre_roll_marker(u32::from(params.pre_roll_secs) * sample_rate));
-        let sources: Vec<usize> = params.armed_tracks.iter().map(|t| t.3).collect();
-        let map = ChannelMap::new(
-            params.input_channels,
-            &sources,
-            sample_fmt == SampleFormat::Float32,
-        );
-
+        let (config, map) = files_like(&params, sample_rate)?;
+        let file_uid = config.ixml.file_uid.clone();
         let roll = sanitize_component(&params.roll);
         let day = tc_day_samples(parse_frame_rate(&params.fps), sample_rate);
         let open =
@@ -163,7 +171,7 @@ impl DiskRecorder {
             feed: None,
             filename,
             sample_rate,
-            track_count,
+            track_count: params.armed_tracks.len(),
             file_uid,
             status: Arc::new(status),
             time_reference: 0,

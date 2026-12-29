@@ -7,9 +7,9 @@ To prevent monolithic "God files" during autonomous overnight builds, **Resonate
 ## 1. Hard File-Size & Responsibility Budgets (CI-Enforced)
 
 Every commit MUST pass `./scripts/check-modularity.sh`:
-- **Rust files (`crates/**/*.rs`):** Target `<= 300` lines; **hard ceiling `450` lines**.
+- **Rust files (`crates/**/*.rs` and `apps/desktop/src-tauri/src/**/*.rs`):** Target `<= 300` lines; **hard ceiling `450` lines**.
   - `lib.rs` MUST stay a thin module declaration & public re-export façade (`<= 80` lines).
-  - Integration tests live in `crates/<crate>/tests/*.rs`, never bloating implementation files.
+  - Integration tests live in `crates/<crate>/tests/*.rs`, never bloating implementation files. Unit tests of the app are in `*_tests.rs` beside the file they test and do not count.
 - **TypeScript / React files (`apps/desktop/src/**/*.{ts,tsx}`):** Target `<= 200` lines; **hard ceiling `300` lines**.
   - Strictly **one React component per file**.
   - Zero direct `invoke()` / Tauri IPC calls inside JSX components (all IPC goes through `src/ipc/` and `src/stores/`).
@@ -31,7 +31,21 @@ Each crate MUST split responsibilities into small, single-purpose submodules:
 - **`crates/rr-intelligence/src/`** (sides, call sheets, transcripts): `callsheet.rs`, `error.rs`, `pdf_extract.rs`, `pdf_fonts.rs`, `pdf_layout.rs`, `pdf_layout_lines.rs`, `script_follow.rs`, `sides_blocks.rs`, `sides_clean.rs`, `sides_fdx.rs`, `sides_fountain.rs`, `sides_model.rs`, `sides_parser.rs`, `sides_text_dual.rs`, `transcript.rs`, `whisper_json.rs`
 - **`crates/rr-playback/src/`** (tempo, spectrum and take check): `bpm_analysis.rs`, `clip_scan.rs`, `drop_watch.rs`, `error.rs`, `low_watch.rs`, `polarity.rs`, `spectrum.rs`, `take_check.rs`
 
-The parts that belong to the running recorder (sound devices, drives, clock, buses, take list on screen) are in `apps/desktop/src-tauri/src/`, one file per job.
+The parts that belong to the running recorder are in `apps/desktop/src-tauri/src/`, in nine folders. A file with parts has them in a folder of its own name (`recorder_bridge.rs` and `recorder_bridge/`). The modules are private, so the compiler reports code nobody uses.
+
+| Folder | What is in it |
+| :--- | :--- |
+| `audio/` | Sound devices in and out, meters, spectrum, monitor mix, talkback |
+| `takes/` | REC and STOP, the writer thread of each drive, take list, Always-Record tape, rescue, take check |
+| `drives/` | Free space, SD cards, third drive, handing over a roll, finding packs |
+| `timecode/` | The clock, LTC and MIDI timecode in, auto-roll, user bits |
+| `playback/` | Takes, songs, clicks and sounds to the outputs |
+| `remote/` | Phone page, consoles, MIDI controllers, OSC, radio mics |
+| `script/` | Sides, live follow, transcripts, reports |
+| `system/` | Settings, error log, the second program for the windows, power |
+| `cart/` | The engine that ties them together, its state for the screen, snapshots |
+
+The way of the sound: `audio/audio_io/capture/callback.rs` (driver thread, never waits) → `capture/worker.rs` → `capture/sinks.rs` → `takes/drive_writer.rs` (one thread per drive) → `rr-bwf`.
 
 ---
 

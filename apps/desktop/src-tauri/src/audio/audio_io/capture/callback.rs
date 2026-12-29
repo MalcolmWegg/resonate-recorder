@@ -59,6 +59,35 @@ pub(in crate::audio::audio_io) fn conv_f64(s: f64) -> f32 {
 }
 
 impl RtCapture {
+    pub(in crate::audio::audio_io) fn new(
+        (producer, holes): (rtrb::Producer<f32>, rtrb::Producer<Hole>),
+        (channels, sample_rate): (usize, u32),
+        tap: &Arc<LiveMeterTap>,
+        health: &Arc<CaptureHealth>,
+        asio: bool,
+    ) -> Self {
+        Self {
+            producer,
+            holes,
+            pushed: 0,
+            missing: 0,
+            scratch: vec![0.0; channels * 16_384],
+            tap: Arc::clone(tap),
+            health: Arc::clone(health),
+            in_use: Arc::default(),
+            channels,
+            sample_rate,
+            gap: if asio {
+                DeviceGap::for_asio()
+            } else {
+                DeviceGap::default()
+            },
+            started: std::time::Instant::now(),
+            wasapi: cfg!(windows) && !asio,
+            first_packet: None,
+        }
+    }
+
     fn lose(&mut self, samples: u64) {
         self.health
             .dropped_samples
