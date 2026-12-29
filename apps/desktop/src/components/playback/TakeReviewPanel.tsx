@@ -6,6 +6,7 @@ import { useTransportStore } from '../../stores/transportStore';
 import { TakeWaveformScrubber } from '../takes/TakeWaveformScrubber';
 import { formatDur } from './cueFiles';
 import { CueBar } from './CueBar';
+import { TakeCheckPanel } from './TakeCheckPanel';
 import { TranscriptPane } from './TranscriptPane';
 
 const label = (t: { scene: string; take: number }) => `${t.scene}_T${String(t.take).padStart(2, '0')}`;
@@ -122,6 +123,15 @@ export function TakeReviewPanel() {
           <TranscriptPane take={take} playheadSec={playheadSec} playing={playing} disabled={recording} onJump={playFrom} />
         </div>
 
+        <TakeCheckPanel
+          key={`check-${take.id}`}
+          takeId={take.id}
+          disabled={recording}
+          onListen={(track, sec) => {
+            useTakesStore.setState({ playbackSoloTrack: track });
+            playFrom(sec);
+          }}
+        />
         <CueBar key={`cues-${take.id}`} cues={cues} disabled={recording} onCue={takeCue} onClear={clearTakeCue} />
         <TakeWaveformScrubber
           key={take.id}

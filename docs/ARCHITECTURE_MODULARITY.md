@@ -29,7 +29,7 @@ Each crate MUST split responsibilities into small, single-purpose submodules:
 - **`crates/rr-control/src/`** (companion page, OSC, MIDI, console, radio mics): `auth.rs`, `command.rs`, `companion/`, `console_key.rs`, `console_signals.rs`, `console_values.rs`, `error.rs`, `gpio_serial.rs`, `http_api.rs`, `http_routes.rs`, `mackie.rs`, `midi.rs`, `mixing_station.rs`, `osc.rs`, `radio.rs`, `remote_key.rs`, `sides_companion.rs`, `web_companion.rs`, `ws.rs`, `ws_client.rs`
 - **`crates/rr-diagnostics/src/`** (computer checks, updates, power): `driver_advice.rs`, `error.rs`, `etw_dpc.rs`, `full_speed.rs`, `host_probe.rs`, `installer.rs`, `power_ups.rs`, `preflight.rs`, `releases.rs`, `semver.rs`, `set_mode.rs`, `updater.rs`
 - **`crates/rr-intelligence/src/`** (sides, call sheets, transcripts): `callsheet.rs`, `error.rs`, `pdf_extract.rs`, `pdf_fonts.rs`, `pdf_layout.rs`, `pdf_layout_lines.rs`, `script_follow.rs`, `sides_blocks.rs`, `sides_clean.rs`, `sides_fdx.rs`, `sides_fountain.rs`, `sides_model.rs`, `sides_parser.rs`, `sides_text_dual.rs`, `transcript.rs`, `whisper_json.rs`
-- **`crates/rr-playback/src/`** (tempo and spectrum): `bpm_analysis.rs`, `error.rs`, `spectrum.rs`
+- **`crates/rr-playback/src/`** (tempo, spectrum and take check): `bpm_analysis.rs`, `clip_scan.rs`, `drop_watch.rs`, `error.rs`, `low_watch.rs`, `polarity.rs`, `spectrum.rs`, `take_check.rs`
 
 The parts that belong to the running recorder (sound devices, drives, clock, buses, take list on screen) are in `apps/desktop/src-tauri/src/`, one file per job.
 

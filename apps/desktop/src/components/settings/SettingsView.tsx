@@ -14,6 +14,7 @@ import { ProfileTransferCard } from './ProfileTransferCard';
 import { TwoProgramsCard } from './TwoProgramsCard';
 import { UpdateRuntimeCard } from './UpdateRuntimeCard';
 import { SpeechPackCard } from './SpeechPackCard';
+import { SnapshotsCard } from './SnapshotsCard';
 import { TemplatesCard } from './TemplatesCard';
 import { WhisperModelsCard } from './WhisperModelsCard';
 
@@ -70,7 +71,7 @@ export function SettingsView() {
 
         {tab === 'drives' && (<div className="flex flex-col gap-3"><StorageTab /><CardsCard /><AlwaysRecordCard /></div>)}
 
-        {tab === 'templates' && <TemplatesCard />}
+        {tab === 'templates' && (<><SnapshotsCard /><TemplatesCard /></>)}
 
         {tab === 'control' && (<><CompanionControlCard /><BridgesCard /></>)}
 

@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use super::book::{Book, Card};
+use super::book::{key, Book, Card};
 use super::care;
 use super::check::{check, words, Speed, QUICK_MB};
 use super::copy::{job_for, on, Failed, Job, INCOMING};
@@ -310,10 +310,10 @@ impl Worker {
         let Some(card) = self.book.cards.iter().find(|c| c.id == *id) else {
             return Vec::new();
         };
-        let wanted = |t: &&TakeDto| match (card.takes.get(&t.id), &t.sha256) {
+        let wanted = |t: &&TakeDto| match (card.takes.get(&key(t)), &t.sha256) {
             (Some(there), Some(sha)) => there.sha256 != *sha || !on_same_path(t, &there.file),
             (Some(_), None) => false,
-            (None, _) => !card.full && (card.all || !self.book.is_elsewhere(&t.id, id)),
+            (None, _) => !card.full && (card.all || !self.book.is_elsewhere(&key(t), id)),
         };
         let takes = now.state.takes.iter().rev().filter(wanted);
         takes
@@ -333,7 +333,7 @@ impl Worker {
             if self.problems.iter().any(|(t, _)| *t == take.id) {
                 continue;
             }
-            let was = (self.book.card(&id)).and_then(|c| c.takes.get(&take.id).cloned());
+            let was = (self.book.card(&id)).and_then(|c| c.takes.get(&key(take)).cloned());
             self.now(
                 shared,
                 format!("Copying {} ({} of {count})", take.filename, n + 1),
@@ -351,7 +351,7 @@ impl Worker {
             match done {
                 Ok(_) => {
                     if let Some(card) = self.book.card(&id) {
-                        card.takes.insert(take.id.clone(), job.want);
+                        card.takes.insert(key(take), job.want);
                     }
                     self.save(shared);
                     free = rr_storage::query_disk_space(at).map_or(free, |(f, _)| f);
@@ -415,7 +415,7 @@ impl Worker {
                 continue;
             }
             let stamp = stamp_of(&now.state, &roll, |t| {
-                card.takes.get(&t.id).map(|e| &*e.file)
+                card.takes.get(&key(t)).map(|e| &*e.file)
             });
             if card.lists.get(&roll) == Some(&stamp) {
                 continue;
@@ -426,7 +426,7 @@ impl Worker {
             );
             let mut there = now.state.clone();
             for t in &mut there.takes {
-                let entry = card.takes.get(&t.id);
+                let entry = card.takes.get(&key(t));
                 t.file_path = entry.map(|e| on(at, &e.file).display().to_string());
                 t.backup_path = None;
                 t.sha256 = entry.map(|e| e.sha256.clone());
@@ -582,9 +582,14 @@ impl Worker {
         });
         let id = here.map(|n| n.card.volume.id.clone()).unwrap_or_default();
         let card = self.book.cards.iter().find(|c| c.id == id);
-        let on_a_card = |t: &TakeDto| self.book.cards.iter().any(|c| c.takes.contains_key(&t.id));
+        let on_a_card = |t: &TakeDto| {
+            self.book
+                .cards
+                .iter()
+                .any(|c| c.takes.contains_key(&key(t)))
+        };
         let old = |c: &Card, t: &TakeDto| {
-            let there = c.takes.get(&t.id);
+            let there = c.takes.get(&key(t));
             there.is_some_and(|e| t.sha256.as_ref().is_some_and(|s| *s != e.sha256))
         };
         let takes = &g.state.takes;
@@ -666,7 +671,7 @@ fn rolls(state: &FullStateDto, card: &Card) -> Vec<String> {
     let of_takes = state
         .takes
         .iter()
-        .filter(|t| card.takes.contains_key(&t.id));
+        .filter(|t| card.takes.contains_key(&key(t)));
     // A roll whose takes went to another one still has its lists here.
     let mut rolls: Vec<String> = of_takes
         .map(|t| t.roll.clone())

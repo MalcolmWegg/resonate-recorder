@@ -22,7 +22,8 @@ use crate::safe_file;
 const SHOW_FILE: &str = "show-settings.json";
 const WINDOW_FILE: &str = "window-items.json";
 /// These belong to the takes and sides of one show and do not go along to an empty drive.
-const OF_ONE_SHOW: [&str; 3] = [
+const OF_ONE_SHOW: [&str; 4] = [
+    "resonate.snapshots.v1",
     "resonate.takeCues.v1",
     "resonate.sides.markup.v1",
     "resonate.songs.v1",

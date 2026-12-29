@@ -4,7 +4,7 @@ This document specifies the **On-Set Production Playback Engine (`rr-playback`)*
 
 > **This is the plan, not a description of the app.** Playback runs in the desktop app (`src-tauri/src/playback_bridge.rs`,
 > `play_out.rs`, `songs.rs`, and `src/ipc/showPlayer.ts`); `rr-playback` finds the tempo and draws the spectrum. Not in the app: timecode out that follows a song,
-> named markers and song sections found by themselves, snapshots with Recall Safe, placing files by
+> named markers and song sections found by themselves, placing files by
 > timecode, joining split takes, Bluetooth timecode, channel names from Dante, the clip and peak finder, sweeps and pink noise.
 
 ---
@@ -53,7 +53,7 @@ Route playback stems and utility signals independently to any ASIO/WASAPI output
 
 ### 4.2 Metadata, Snapshots & Conform (`rr-bwf` / `rr-storage`)
 - **Batch Metadata Editing + Custom Note Banks:** Edit Scene/Roll/Circled/Notes across multiple selected takes at once (in-place BWF/iXML re-tag), plus 1-tap reusable Note Banks (`"Plane overhead"`, `"HVAC hum"`, `"Clothing rustle"`, `"Generator"`).
-- **Snapshots + Recall Safe:** Save/recall partial session snapshots (Cast A / Cast B / Unit 2: track names, routing, metadata, meter layouts) while **Recall Safe** protects live settings from accidental overwrite.
+- **Snapshots + Recall Safe:** Save/recall partial session snapshots (Cast A / Cast B / Unit 2: track names, arm, inputs, trims, faders and sends) while **Recall Safe** protects live settings from accidental overwrite. Scene and roll are left out on purpose: an old snapshot must not bring back a wrong slate.
 - **Timeline / Conform Utility ("Place by Timecode"):** Non-destructively align and merge external body-pack ISOs (e.g., Tentacle Track E, Zoom F2, Zaxcom) with cart poly files by BEXT `TimeReference`, stitch auto-split segments, or split poly → mono before delivery.
 
 ### 4.3 Timecode, Toolkit & Cart UI (`rr-timecode` / `apps/desktop`)

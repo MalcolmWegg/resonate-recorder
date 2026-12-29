@@ -55,6 +55,8 @@ pub struct AppSettings {
     pub bridges: crate::bridges::BridgeSettings,
     /// Where takes, songs, click and thumper are played.
     pub play_to: crate::play_out::PlayTo,
+    /// When takes are listened to for trouble.
+    pub take_check: crate::take_listen::When,
 }
 
 fn read(path: &Path) -> Option<AppSettings> {
@@ -209,6 +211,7 @@ mod tests {
                 },
             )]
             .into(),
+            take_check: crate::take_listen::When::Rolling,
             companion_enabled: true,
             companion_view_without_pin: true,
             cart: Some(crate::cart_setup::CartSetup::default()),

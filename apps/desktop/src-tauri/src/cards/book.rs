@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::safe_file;
+use crate::types::TakeDto;
 
 /// One take on a card, as it was when it was copied.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -22,7 +23,7 @@ pub struct Entry {
 pub struct Card {
     pub id: String,
     pub label: String,
-    /// By the id of the take.
+    /// By [`key`].
     pub takes: BTreeMap<String, Entry>,
     /// Rolls with reports and checksums on it, and for what state of the roll they were written.
     pub lists: BTreeMap<String, String>,
@@ -41,6 +42,12 @@ pub struct Book {
     pub cards: Vec<Card>,
     /// Copy a take already while it rolls.
     pub live: bool,
+}
+
+/// Every show counts its takes from tk-0001. The number alone would take the first take of the
+/// next show for the one that is on the card already. None of these changes with an edit.
+pub fn key(take: &TakeDto) -> String {
+    format!("{} {} {:.2}", take.id, take.tc_start, take.duration_secs)
 }
 
 pub fn path(main: &Path, set: usize) -> PathBuf {

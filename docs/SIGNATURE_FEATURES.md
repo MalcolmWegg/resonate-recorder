@@ -2,7 +2,7 @@
 
 All 5 signature features run strictly **off the real-time audio thread** (background worker threads / async network pollers) so capture reliability is never compromised.
 
-> **This is the plan, not a description of the app.** Not in the app today: the Mix Guardian (2). `SAVE LAST` (3) works from memory
+> **This is the plan, not a description of the app.** The Mix Guardian (2) is called `TAKE CHECK` in the app. It reads the file, not the ring, and reports a mic with reversed polarity instead of phase cancellation, which two mics at different distances always have. RF is noticed as a dropout; squelch noise is not recognised. `SAVE LAST` (3) works from memory
 > and from Always-Record, not from a scratch file of its own. A radio mic status exists for Shure and Sennheiser EW-DX (5).
 
 1. **Offline Take Intelligence (`whisper.cpp` background worker):**

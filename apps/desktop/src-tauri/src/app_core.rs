@@ -55,6 +55,7 @@ impl Core {
             }
             g.restore_tc(settings.tc.clone());
             g.audio_out.play_to = settings.play_to.clone();
+            g.listening.when = settings.take_check;
             // Starts as soon as the interface is open (`reconfigure_always_record`).
             if let Some(tape) = &settings.always_record {
                 g.always_record.config = tape.clone();
@@ -107,6 +108,7 @@ impl Core {
         power_watch::watch(engine());
         roll_delivery::watch(engine());
         crate::cards::watch(&self.engine);
+        crate::take_listen::watch(&self.engine);
         let sound = engine();
         keep_doing("new-names", sound, move |sound| {
             std::thread::sleep(Duration::from_secs(1));
@@ -231,6 +233,8 @@ fn all_commands<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send +
         crate::rescue_commands::rescue_missed_take,
         crate::rescue_commands::rescue_missed_take_by_tc,
         crate::monitor_commands::set_track_dsp,
+        crate::snapshots::get_snapshot,
+        crate::snapshots::recall_snapshot,
         crate::monitor_commands::set_monitor_state,
         crate::audio_output::list_output_devices,
         crate::audio_output::get_output_matrix_state,
@@ -266,6 +270,9 @@ fn all_commands<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send +
         crate::roll_delivery::eject::eject_drive,
         crate::cards::commands::get_cards,
         crate::cards::commands::order_card,
+        crate::take_listen::get_take_check,
+        crate::take_listen::check_take,
+        crate::take_listen::set_take_check,
         crate::roll_delivery::pack::make_wrap_pack,
         crate::roll_delivery::pack::cancel_wrap_pack,
         crate::commands::run_preflight_audit,

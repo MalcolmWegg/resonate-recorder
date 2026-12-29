@@ -45,6 +45,7 @@
 ![The mixer during a take, with IFB sends, automix and timecode output](docs/screenshots/mixer-view.png)
 
 - Faders, pan, low cut, phase and gain for every track, with a Dugan-style automixer for the lavs.
+- **Snapshots** for Cast A, Cast B or the second unit: names, inputs, trims, faders and sends. **RECALL SAFE** keeps the tracks and settings you don't want touched.
 - Two IFB sends, plus solo and PFL to headphones.
 - **SLATE** goes to the mix, and to a track of its own if you want it. **PRIVATE LINE** goes to the boom op only and never gets into a recording.
 - Battery, signal and mute from Shure Axient Digital, ULX-D and SLX-D and Sennheiser EW-DX (from firmware 4 with its access set to `Legacy`), right beside the meters.
@@ -54,8 +55,10 @@
 ![Roll delivery: checksums on both drives, wrap pack and safe eject, below the spectrum analyser](docs/screenshots/reports-dpc.png)
 
 - **NEW ROLL** closes the roll and writes the PDF, CSV, ALE and REAPER reports with `.mhl` and `.sha256` checksum lists to every drive.
+- **SD CARDS.** Two sets of cards, one for the DIT and one for you. Every take is copied after STOP, or already while it rolls, and read back. A card is used only after you said so once. A take that doesn't fit goes whole onto the next card. Format, test and eject the cards in the app.
 - **WRAP PACK** puts the takes, reports, transcripts and checksums into one folder for post, with separate mono files if they want them.
 - **SAFE EJECT** reads everything back before it lets go of the drive.
+- **TAKE CHECK** listens to each take for clips, dropouts, rumble, mains hum and a mic with reversed polarity. Tap a find to hear it. It can also listen while the take rolls, a few seconds behind.
 - Fix scene, roll, notes, flags or track names on several takes at once. The files change with the list, and the sound in them stays the same to the sample.
 
 ## Playback on set

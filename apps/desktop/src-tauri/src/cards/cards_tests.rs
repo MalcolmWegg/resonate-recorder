@@ -461,3 +461,24 @@ fn a_followed_file_ends_up_the_same_whatever_was_changed_at_its_ends() {
     assert!(!card.join(copy::INCOMING).exists());
     let _ = fs::remove_dir_all(&base);
 }
+
+#[test]
+fn the_first_take_of_the_next_show_is_not_taken_for_the_one_on_the_card() {
+    let mut c = cart("next-show");
+    c.insert(&[("A", 1 << 40)]);
+    c.use_card("A");
+    c.take();
+    c.round();
+    assert_eq!(c.wavs("A"), 1);
+    // The same number, another take.
+    {
+        let mut g = lock(&c.shared);
+        let t = &mut g.state.takes[0];
+        t.tc_start = "23:00:00:00".into();
+    }
+    let s = c.round();
+    assert_eq!((s.outdated, s.on_card), (0, 2), "{s:?}");
+    let g = lock(&c.shared);
+    let book = super::book::Book::load(Path::new(&g.recorder_primary_dir()), 0);
+    assert_eq!(book.cards[0].takes.len(), 2);
+}

@@ -211,4 +211,4 @@ Planned earlier and tried as separate code, but never connected to the app. The 
 - Checksums while recording. They are made after STOP.
 - A warning when LTC and the sound card run apart.
 - Two ASIO devices at once.
-- A full third copy, upload to the cloud, formatting SD cards.
+- A full third copy, upload to the cloud.
