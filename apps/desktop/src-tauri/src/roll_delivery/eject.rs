@@ -129,7 +129,9 @@ pub async fn eject_drive(
 ) -> Result<EjectDto, String> {
     let shared = Arc::clone(&engine.0);
     tauri::async_runtime::spawn_blocking(move || {
+        crate::cards::hold(&shared, true);
         let done = safe_eject(&shared, drive == "BACKUP", anyway);
+        crate::cards::hold(&shared, false);
         say(&shared, None);
         done
     })

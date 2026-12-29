@@ -6,10 +6,12 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use rr_bwf::sanitize_component;
-use rr_storage::{hash_file_while, FileChecksums, MhlEntry, RollManifest, StorageError};
+use rr_storage::{
+    hash_file_while, FileChecksums, MhlEntry, RollManifest, StorageError, StreamHasher,
+};
 
 use crate::report_bridge::save_roll_report;
-use crate::types::FullStateDto;
+use crate::types::{FullStateDto, TakeDto};
 
 const REPORTS: [&str; 4] = ["pdf", "csv", "ale", "rpp"];
 /// What is handed over. The rest of the folder is the app's own.
@@ -134,6 +136,58 @@ pub fn write(
         }
     }
     Some(out)
+}
+
+/// The state of a roll that its lists on a card were written for. `file`: what a take is called
+/// there, if it is on the card.
+pub fn stamp_of<'a>(
+    state: &FullStateDto,
+    roll: &str,
+    file: impl Fn(&TakeDto) -> Option<&'a str>,
+) -> String {
+    let mut all = StreamHasher::new();
+    for t in state.takes.iter().filter(|t| t.roll == roll) {
+        let what = (&t.id, &t.sha256, &t.notes, t.circled, t.false_take, file(t));
+        all.update(format!("{what:?}").as_bytes());
+    }
+    all.finalize().sha256_hex
+}
+
+/// Reports and the checksum list of one roll on a card. `there`: the takes as they are on it.
+/// The reports tell of the whole roll, the list only of files this card has. `None` = stopped.
+pub fn write_on_card(
+    state: &FullStateDto,
+    there: &FullStateDto,
+    roll: &str,
+    card: &Path,
+    known: &mut Known,
+    go_on: &mut dyn FnMut() -> bool,
+) -> Option<Vec<String>> {
+    let name = sanitize_component(roll);
+    let on_it = |t: &&TakeDto| t.file_path.is_some() && sanitize_component(&t.roll) == name;
+    if !there.takes.iter().any(|t| on_it(&t)) {
+        set_aside(card, &name);
+        return Some(Vec::new());
+    }
+    let mut problems = Vec::new();
+    for format in REPORTS {
+        if !go_on() {
+            return None;
+        }
+        if let Err(why) = save_roll_report(state, roll, format, &[card.to_path_buf()]) {
+            problems.push(format!("no {format} report on the card: {why}"));
+        }
+    }
+    match write_list(there, roll, card, known, &|_, _| {}, go_on) {
+        Ok(_) => {}
+        Err(StorageError::Stopped) => return None,
+        Err(StorageError::ChecksumMismatch { path, .. }) => problems.push(format!(
+            "{} on the card is not what was recorded. Do not hand it over",
+            path.display()
+        )),
+        Err(e) => problems.push(format!("no checksum list on the card: {e}")),
+    }
+    Some(problems)
 }
 
 /// The roll has no takes any more (deleted, or given to another roll). Its lists and reports

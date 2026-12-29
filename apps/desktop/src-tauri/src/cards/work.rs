@@ -1,0 +1,484 @@
+//! The thread of one set of cards.
+
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use super::book::{Book, Card};
+use super::check::{check, Speed, QUICK_MB};
+use super::copy::{job_for, on, Failed, Job};
+use super::{Found, Order, Said, SetDto};
+use crate::drive_space::BANNER_DRIVE_SLOW;
+use crate::engine_bridge::DesktopEngine;
+use crate::roll_delivery::{has_lists, let_go, stamp_of, write_on_card, KnownFiles};
+use crate::stay_alive::lock;
+use crate::types::{FullStateDto, TakeDto};
+
+type Shared = Arc<Mutex<DesktopEngine>>;
+
+const ASK_EVERY: Duration = Duration::from_millis(50);
+/// A rest after each megabyte while a take rolls: about 7 MB a second, which no drive notices.
+const REST_WHILE_ROLLING: Duration = Duration::from_millis(140);
+const WAIT_FOR_DRIVE: Duration = Duration::from_millis(200);
+
+pub struct Worker {
+    set: usize,
+    /// The recording folder `book` belongs to.
+    main: PathBuf,
+    book: Book,
+    known: KnownFiles,
+    /// The card that has been looked at since it was put in, and what came of it.
+    checked: Option<(String, Result<Speed, String>)>,
+    /// Trouble with single takes on the card that is in, by take.
+    problems: Vec<(String, String)>,
+    /// A copy went wrong, and the card is still there.
+    broke: bool,
+    /// A copy was cut off when the card went away.
+    pulled: bool,
+}
+
+/// What one round works with.
+struct Now {
+    card: Found,
+    state: FullStateDto,
+    recording: bool,
+}
+
+/// May the work go on? Slows it down while a take rolls and stops it for an order.
+fn pace(shared: &Shared, set: usize) -> impl FnMut() -> bool + '_ {
+    let mut asked: Option<Instant> = None;
+    let mut rolling = false;
+    move || loop {
+        if asked.is_none_or(|at| at.elapsed() >= ASK_EVERY) {
+            asked = Some(Instant::now());
+            let g = lock(shared);
+            if g.cards.hold || g.cards.sets[set].order.is_some() {
+                return false;
+            }
+            rolling = g.is_recording();
+            // The recording drive is not keeping up: hands off.
+            let slow = g.state.banners.iter().any(|b| b.code == BANNER_DRIVE_SLOW);
+            drop(g);
+            if rolling && slow {
+                std::thread::sleep(WAIT_FOR_DRIVE);
+                continue;
+            }
+        }
+        if rolling {
+            std::thread::sleep(REST_WHILE_ROLLING);
+        }
+        return true;
+    }
+}
+
+impl Worker {
+    pub fn new(set: usize) -> Self {
+        Self {
+            set,
+            main: PathBuf::new(),
+            book: Book::default(),
+            known: KnownFiles::default(),
+            checked: None,
+            problems: Vec::new(),
+            broke: false,
+            pulled: false,
+        }
+    }
+
+    fn name(&self) -> String {
+        format!("CARD {}", self.set + 1)
+    }
+
+    fn show(&self, shared: &Shared, change: impl FnOnce(&mut SetDto)) {
+        change(&mut lock(shared).cards.sets[self.set].show);
+    }
+
+    fn now(&self, shared: &Shared, text: String) {
+        self.show(shared, |s| (s.state, s.now) = ("BUSY", Some(text)));
+    }
+
+    fn say(&self, shared: &Shared, ok: bool, again: bool, text: String) {
+        self.show(shared, |s| s.said = Some(Said { ok, again, text }));
+    }
+
+    pub fn round(&mut self, shared: &Shared) {
+        let (main, order, held) = {
+            let mut g = lock(shared);
+            let main = PathBuf::from(g.recorder_primary_dir());
+            let held = g.cards.hold;
+            let order = (!held)
+                .then(|| g.cards.sets[self.set].order.take())
+                .flatten();
+            g.cards.sets[self.set].reads = !held;
+            (main, order, held)
+        };
+        if !held {
+            if main != self.main {
+                self.book = Book::load(&main, self.set);
+                self.main = main;
+                self.checked = None;
+                self.problems.clear();
+            }
+            self.work(shared, order);
+        }
+        lock(shared).cards.sets[self.set].reads = false;
+    }
+
+    /// The card of this set that is in. If there are several, the one used last.
+    fn card_in(&self, found: &[Found]) -> Option<Found> {
+        let mut cards = self.book.cards.iter().rev();
+        cards.find_map(|c| found.iter().find(|f| f.volume.id == c.id).cloned())
+    }
+
+    fn work(&mut self, shared: &Shared, order: Option<Order>) {
+        if let Some(Order::Use { id }) = &order {
+            let found = lock(shared).cards.found.clone();
+            if let Some(f) = found.iter().find(|f| f.volume.id == *id) {
+                self.book.take_in(id, &f.volume.label);
+                self.checked = None;
+                self.problems.clear();
+                self.save(shared);
+            }
+        }
+        let now = {
+            let g = lock(shared);
+            self.card_in(&g.cards.found).map(|card| Now {
+                card,
+                state: g.state.clone(),
+                recording: g.is_recording(),
+            })
+        };
+        let Some(now) = now else {
+            self.checked = None;
+            self.problems.clear();
+            // Asked for anything: the operator has seen it.
+            self.pulled = (self.pulled || std::mem::take(&mut self.broke)) && order.is_none();
+            self.finish(shared, None);
+            return;
+        };
+        self.pulled = false;
+        self.broke &= self.checked.is_some();
+        self.follow(shared, &now, order.as_ref());
+        self.finish(shared, Some(&now));
+    }
+
+    fn follow(&mut self, shared: &Shared, now: &Now, order: Option<&Order>) {
+        let id = now.card.volume.id.clone();
+        match order {
+            Some(Order::Forget) => {
+                self.book.cards.retain(|c| c.id != id);
+                self.save(shared);
+                self.say(
+                    shared,
+                    true,
+                    false,
+                    "The app leaves this card alone now".into(),
+                );
+                return;
+            }
+            Some(Order::Eject { anyway }) => return self.eject(shared, now, *anyway),
+            Some(Order::CopyAll) => {
+                if let Some(card) = self.book.card(&id) {
+                    (card.all, card.full) = (true, false);
+                }
+                self.save(shared);
+            }
+            Some(Order::Again) => {
+                self.checked = None;
+                self.broke = false;
+                self.problems.clear();
+            }
+            Some(Order::Use { .. }) | None => {}
+        }
+        if !self.is_fit(shared, now) {
+            return;
+        }
+        if self.copy_takes(shared, now) && !now.recording {
+            let _ = self.write_lists(shared, now, false);
+        }
+    }
+
+    /// Looks at a card that was just put in.
+    fn is_fit(&mut self, shared: &Shared, now: &Now) -> bool {
+        let id = &now.card.volume.id;
+        if self.checked.as_ref().is_none_or(|(c, _)| c != id) {
+            self.now(shared, "Checking the card".into());
+            let result = check(&now.card.volume.at, QUICK_MB, &mut pace(shared, self.set));
+            let result = match result {
+                Ok(None) => return false,
+                Ok(Some(speed)) => Ok(speed),
+                Err(why) => Err(why),
+            };
+            self.checked = Some((id.clone(), result));
+        }
+        matches!(&self.checked, Some((_, Ok(_))))
+    }
+
+    /// The takes that belong onto this card and are not on it as they are now, oldest first.
+    fn due<'a>(&self, now: &'a Now) -> Vec<(&'a TakeDto, Job)> {
+        let id = &now.card.volume.id;
+        let Some(card) = self.book.cards.iter().find(|c| c.id == *id) else {
+            return Vec::new();
+        };
+        let wanted = |t: &&TakeDto| match (card.takes.get(&t.id), &t.sha256) {
+            (Some(there), Some(sha)) => there.sha256 != *sha || !on_same_path(t, &there.file),
+            (Some(_), None) => false,
+            (None, _) => !card.full && (card.all || !self.book.is_elsewhere(&t.id, id)),
+        };
+        let takes = now.state.takes.iter().rev().filter(wanted);
+        takes
+            .filter_map(|t| Some((t, job_for(t, &self.main)?)))
+            .collect()
+    }
+
+    /// False = it was stopped, or the card is not to be used.
+    fn copy_takes(&mut self, shared: &Shared, now: &Now) -> bool {
+        let (id, at) = (now.card.volume.id.clone(), &now.card.volume.at);
+        let mut free = now.card.free;
+        let due = self.due(now);
+        self.problems
+            .retain(|(t, _)| due.iter().any(|(d, _)| d.id == *t));
+        let count = due.len();
+        for (n, (take, job)) in due.into_iter().enumerate() {
+            if self.problems.iter().any(|(t, _)| *t == take.id) {
+                continue;
+            }
+            let was = (self.book.card(&id)).and_then(|c| c.takes.get(&take.id).cloned());
+            self.now(
+                shared,
+                format!("Copying {} ({} of {count})", take.filename, n + 1),
+            );
+            let done = match job.room(free, now.card.total, &now.card.volume.file_system) {
+                Some(why) => Err(why),
+                None => job.run(
+                    at,
+                    was.as_ref(),
+                    &mut self.known,
+                    &mut pace(shared, self.set),
+                ),
+            };
+            match done {
+                Ok(_) => {
+                    if let Some(card) = self.book.card(&id) {
+                        card.takes.insert(take.id.clone(), job.want);
+                    }
+                    self.save(shared);
+                    free = rr_storage::query_disk_space(at).map_or(free, |(f, _)| f);
+                }
+                Err(Failed::Stopped) => return false,
+                Err(Failed::Full) if was.is_some() => {
+                    let why = "it was changed, and there is no room for the new one on this card";
+                    self.problems
+                        .push((take.id.clone(), format!("{}: {why}", take.filename)));
+                }
+                Err(Failed::Full) => {
+                    if let Some(card) = self.book.card(&id) {
+                        card.full = true;
+                    }
+                    self.save(shared);
+                    break;
+                }
+                Err(Failed::Take(why)) => {
+                    // Changed while it was copied: the next round sees it as it is then.
+                    let same = |t: &TakeDto| t.id == take.id && t.sha256 == take.sha256;
+                    if lock(shared).state.takes.iter().any(same) {
+                        self.problems
+                            .push((take.id.clone(), format!("{}: {why}", take.filename)));
+                    }
+                }
+                Err(Failed::Card(why)) => {
+                    self.broke = true;
+                    self.pulled = std::fs::metadata(at).is_err();
+                    self.checked = Some((id, Err(why)));
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
+    /// Reports and checksums for the rolls on the card. `all`: also for rolls that go on.
+    /// `None` = stopped. Returns what went wrong.
+    fn write_lists(&mut self, shared: &Shared, now: &Now, all: bool) -> Option<Vec<String>> {
+        let (id, at) = (now.card.volume.id.clone(), &now.card.volume.at);
+        let card = self.book.card(&id)?.clone();
+        let mut problems = Vec::new();
+        for roll in rolls(&now.state, &card) {
+            let closed = has_lists(std::slice::from_ref(&self.main), &roll);
+            if !(all || card.full || closed || card.lists.contains_key(&roll)) {
+                continue;
+            }
+            let stamp = stamp_of(&now.state, &roll, |t| {
+                card.takes.get(&t.id).map(|e| &*e.file)
+            });
+            if card.lists.get(&roll) == Some(&stamp) {
+                continue;
+            }
+            self.now(
+                shared,
+                format!("Roll {roll}: writing reports and checksums"),
+            );
+            let mut there = now.state.clone();
+            for t in &mut there.takes {
+                let entry = card.takes.get(&t.id);
+                t.file_path = entry.map(|e| on(at, &e.file).display().to_string());
+                t.backup_path = None;
+                t.sha256 = entry.map(|e| e.sha256.clone());
+            }
+            let mut go_on = pace(shared, self.set);
+            let done = write_on_card(&now.state, &there, &roll, at, &mut self.known, &mut go_on)?;
+            if done.is_empty() {
+                if let Some(card) = self.book.card(&id) {
+                    card.lists.insert(roll, stamp);
+                }
+                self.save(shared);
+            }
+            problems.extend(done);
+            // What the app itself needs to open the show from this card. Not worth an alarm.
+            let _ = std::fs::copy(self.main.join("project.json"), at.join("project.json"));
+        }
+        Some(problems)
+    }
+
+    fn eject(&mut self, shared: &Shared, now: &Now, anyway: bool) {
+        if !anyway {
+            // Whatever is not on the card yet is brought there first.
+            let copied = !self.is_fit(shared, now) || self.copy_takes(shared, now);
+            let lists = if copied {
+                self.write_lists(shared, now, true)
+            } else {
+                None
+            };
+            let why = match lists {
+                None => vec!["it was interrupted".to_owned()],
+                Some(mut why) => {
+                    why.extend(self.problems.iter().map(|(_, p)| p.clone()));
+                    if let Some((_, Err(fault))) = &self.checked {
+                        why.push(fault.clone());
+                    }
+                    why
+                }
+            };
+            if !why.is_empty() {
+                return self.say(shared, false, true, why.join(". "));
+            }
+        }
+        self.now(shared, "Letting go of the card".into());
+        match let_go(&now.card.volume.at) {
+            Err(why) => self.say(shared, false, false, why),
+            Ok(()) => {
+                let id = &now.card.volume.id;
+                lock(shared).cards.found.retain(|f| f.volume.id != *id);
+                let label = &now.card.volume.label;
+                let text = format!("{} \"{label}\" can be taken out", self.name());
+                self.say(shared, true, false, text);
+            }
+        }
+    }
+
+    fn save(&mut self, shared: &Shared) {
+        if let Err(why) = self.book.save(&self.main, self.set) {
+            let text = format!("what is on this card cannot be written down: {why}");
+            self.say(shared, false, false, text);
+        }
+    }
+
+    /// Everything the screen shows, after a round.
+    fn finish(&self, shared: &Shared, now: Option<&Now>) {
+        let mut g = lock(shared);
+        let here = now.filter(|n| {
+            g.cards
+                .found
+                .iter()
+                .any(|f| f.volume.id == n.card.volume.id)
+        });
+        let id = here.map(|n| n.card.volume.id.clone()).unwrap_or_default();
+        let card = self.book.cards.iter().find(|c| c.id == id);
+        let on_a_card = |t: &TakeDto| self.book.cards.iter().any(|c| c.takes.contains_key(&t.id));
+        let old = |c: &Card, t: &TakeDto| {
+            let there = c.takes.get(&t.id);
+            there.is_some_and(|e| t.sha256.as_ref().is_some_and(|s| *s != e.sha256))
+        };
+        let takes = &g.state.takes;
+        let waiting = if self.book.cards.is_empty() {
+            0
+        } else {
+            takes.iter().filter(|t| !on_a_card(t)).count()
+        };
+        let out = |t: &&TakeDto| self.book.cards.iter().any(|c| c.id != id && old(c, t));
+        let outdated = takes.iter().filter(out).count();
+        let on_card = card.map_or(0, |c| c.takes.len());
+        let fault = match &self.checked {
+            Some((_, Err(why))) => Some(why.clone()),
+            _ => None,
+        };
+        let full = card.is_some_and(|c| c.full);
+        let state = match card {
+            _ if self.pulled => "FAULT",
+            None => "NONE",
+            Some(_) if fault.is_some() => "FAULT",
+            Some(_) if full => "FULL",
+            Some(_) => "READY",
+        };
+        let dto = here.map(|n| g.card_dto(&n.card, Some(self.set + 1)));
+        let name = self.name();
+        let takes_wait = match waiting {
+            0 => String::new(),
+            1 => ". 1 take is on no card".into(),
+            n => format!(". {n} takes are on no card"),
+        };
+        let code = format!("CARD_{}", self.set + 1);
+        let why = fault.clone().unwrap_or_default();
+        let alarm = match state {
+            "FAULT" if self.pulled => Some(format!(
+                "{name} WAS TAKEN OUT WHILE IT WAS WRITTEN ON{takes_wait}. Put it in again"
+            )),
+            "FAULT" => Some(format!("{name}: {why}{takes_wait}")),
+            "FULL" => Some(format!(
+                "{name} IS FULL{takes_wait}. Eject it and put in the next one"
+            )),
+            _ => None,
+        };
+        match alarm {
+            Some(text) => g.push_banner("WARNING", &code, &text),
+            None => g.clear_banner(&code),
+        }
+        let show = &mut g.cards.sets[self.set].show;
+        *show = SetDto {
+            state,
+            card: dto,
+            now: None,
+            on_card,
+            waiting,
+            outdated,
+            problems: self.problems.iter().map(|(_, p)| p.clone()).collect(),
+            speed: match &self.checked {
+                Some((_, Ok(speed))) if card.is_some() => Some(speed.clone()),
+                _ => None,
+            },
+            said: show.said.take(),
+        };
+    }
+}
+
+/// Is the take still called what it is called on the card?
+fn on_same_path(take: &TakeDto, file: &str) -> bool {
+    let path = take.file_path.as_deref().unwrap_or_default();
+    let end = Path::new(file);
+    Path::new(path).ends_with(end)
+}
+
+fn rolls(state: &FullStateDto, card: &Card) -> Vec<String> {
+    let of_takes = state
+        .takes
+        .iter()
+        .filter(|t| card.takes.contains_key(&t.id));
+    // A roll whose takes went to another one still has its lists here.
+    let mut rolls: Vec<String> = of_takes
+        .map(|t| t.roll.clone())
+        .chain(card.lists.keys().cloned())
+        .collect();
+    rolls.sort();
+    rolls.dedup();
+    rolls
+}

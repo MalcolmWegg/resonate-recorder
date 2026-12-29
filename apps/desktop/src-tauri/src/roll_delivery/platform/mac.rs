@@ -20,6 +20,7 @@ fn volume(at: PathBuf) -> Option<Volume> {
     Some(Volume {
         id: format!("name:{label}"),
         label,
+        file_system: String::new(),
         at,
     })
 }

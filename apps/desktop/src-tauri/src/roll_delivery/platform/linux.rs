@@ -4,25 +4,28 @@ use std::process::Command;
 
 use super::{Volume, BUILT_IN, IN_USE};
 
-/// `(mount point, device)` of all that is mounted.
-fn mounts() -> Vec<(PathBuf, String)> {
+/// Mount point, device and file system.
+type Mount = (PathBuf, String, String);
+
+fn mounts() -> Vec<Mount> {
     let table = fs::read_to_string("/proc/self/mounts").unwrap_or_default();
     let line = |l: &str| {
         let mut words = l.split(' ');
         let device = unescape(words.next()?);
-        Some((PathBuf::from(unescape(words.next()?)), device))
+        let at = PathBuf::from(unescape(words.next()?));
+        Some((at, device, words.next()?.to_owned()))
     };
     table.lines().filter_map(line).collect()
 }
 
-/// `(mount point, device)` of the drive `folder` is on.
-fn mount(folder: &Path) -> Option<(PathBuf, String)> {
+/// The drive `folder` is on.
+fn mount(folder: &Path) -> Option<Mount> {
     let folder = folder.canonicalize().ok()?;
     mounts()
         .into_iter()
-        .filter(|(at, _)| folder.starts_with(at))
+        .filter(|(at, ..)| folder.starts_with(at))
         // The last of two on the same place lies on top.
-        .max_by_key(|(at, _)| at.components().count())
+        .max_by_key(|(at, ..)| at.components().count())
 }
 
 /// The kernel writes a space in a name as `\040`.
@@ -39,7 +42,7 @@ fn unescape(word: &str) -> String {
 }
 
 pub fn mount_of(folder: &Path) -> Option<PathBuf> {
-    mount(folder).map(|(at, _)| at)
+    mount(folder).map(|(at, ..)| at)
 }
 
 /// The name under `/dev/disk/WHAT` that stands for `device`.
@@ -50,13 +53,14 @@ fn name_in(what: &str, device: &Path) -> Option<String> {
     Some(name.file_name()?.to_string_lossy().replace("\\x20", " "))
 }
 
-fn volume((at, device): (PathBuf, String)) -> Option<Volume> {
+fn volume((at, device, file_system): Mount) -> Option<Volume> {
     let device = Path::new(&device)
         .is_absolute()
         .then(|| fs::canonicalize(&device).ok())??;
     Some(Volume {
         id: name_in("by-uuid", &device)?,
         label: name_in("by-label", &device).unwrap_or_default(),
+        file_system,
         at,
     })
 }
@@ -70,7 +74,7 @@ pub fn mounted() -> Vec<Volume> {
 }
 
 pub fn can_eject(folder: &Path) -> Result<(), String> {
-    let (at, device) = mount(folder).ok_or("the drive does not answer")?;
+    let (at, device, _) = mount(folder).ok_or("the drive does not answer")?;
     let name = Path::new(&device).file_name().unwrap_or_default();
     let sys = fs::canonicalize(Path::new("/sys/class/block").join(name));
     let sys = sys.map_err(|_| BUILT_IN)?;
@@ -90,7 +94,7 @@ pub fn can_eject(folder: &Path) -> Result<(), String> {
 }
 
 pub fn eject(folder: &Path) -> Result<(), String> {
-    let (_, device) = mount(folder).ok_or("the drive does not answer")?;
+    let (_, device, _) = mount(folder).ok_or("the drive does not answer")?;
     let udisks = |what: &str| {
         Command::new("udisksctl")
             .args([what, "--no-user-interaction", "-b", &device])

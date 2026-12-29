@@ -11,6 +11,7 @@ pub mod block_clock;
 mod bridges;
 pub mod bus_matrix;
 pub mod bus_matrix_types;
+mod cards;
 pub mod cart_setup;
 pub mod commands;
 pub mod companion_bridge;

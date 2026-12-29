@@ -144,6 +144,7 @@ fn volume(at: &Path) -> Option<Vec<u16>> {
 /// reader it belongs to the slot, so every card in it has the same.
 fn volume_at(at: PathBuf) -> Option<Volume> {
     let (mut label, mut serial, mut before) = ([0u16; 64], 0, 0);
+    let mut file_system = [0u16; 32];
     // SAFETY: the buffers are as long as said, what is not wanted is null.
     let ok = unsafe {
         // An empty card reader must not open a window that asks for a card.
@@ -155,8 +156,8 @@ fn volume_at(at: PathBuf) -> Option<Volume> {
             &mut serial,
             null_mut(),
             null_mut(),
-            null_mut(),
-            0,
+            file_system.as_mut_ptr(),
+            file_system.len() as u32,
         );
         SetThreadErrorMode(before, null_mut());
         ok
@@ -164,6 +165,7 @@ fn volume_at(at: PathBuf) -> Option<Volume> {
     (ok != 0).then(|| Volume {
         id: format!("{serial:08X}"),
         label: text(&label),
+        file_system: text(&file_system),
         at,
     })
 }

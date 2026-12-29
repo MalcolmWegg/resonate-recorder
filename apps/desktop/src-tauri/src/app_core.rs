@@ -106,6 +106,7 @@ impl Core {
         drive_space::watch(engine());
         power_watch::watch(engine());
         roll_delivery::watch(engine());
+        crate::cards::watch(&self.engine);
         let sound = engine();
         keep_doing("new-names", sound, move |sound| {
             std::thread::sleep(Duration::from_secs(1));
@@ -263,6 +264,8 @@ fn all_commands<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send +
         crate::roll_delivery::view::get_roll_delivery,
         crate::roll_delivery::view::write_roll_lists,
         crate::roll_delivery::eject::eject_drive,
+        crate::cards::commands::get_cards,
+        crate::cards::commands::order_card,
         crate::roll_delivery::pack::make_wrap_pack,
         crate::roll_delivery::pack::cancel_wrap_pack,
         crate::commands::run_preflight_audit,

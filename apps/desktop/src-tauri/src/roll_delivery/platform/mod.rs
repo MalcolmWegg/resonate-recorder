@@ -25,6 +25,8 @@ pub struct Volume {
     pub id: String,
     /// The name its owner gave it. Often empty.
     pub label: String,
+    /// As the system calls it. Empty = it does not say.
+    pub file_system: String,
     pub at: PathBuf,
 }
 

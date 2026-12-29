@@ -4,6 +4,7 @@ fn card(id: &str, at: &str) -> Option<Volume> {
     Some(Volume {
         id: id.into(),
         label: format!("CARD {id}"),
+        file_system: String::new(),
         at: at.into(),
     })
 }
@@ -57,16 +58,21 @@ fn a_drive_with_a_new_letter_is_found() {
     assert_eq!(k.where_now(&folder), "");
 }
 
-/// `RR_CARDS=/mount/a=ID=LABEL,/mount/b=ID=LABEL cargo test -- --ignored real_cards`
+/// `RR_CARDS=/mount/a=ID=LABEL=FS cargo test -- --ignored real_cards`
 #[test]
 #[ignore = "needs mounted cards"]
 fn real_cards_are_told_apart() {
     let cards = std::env::var("RR_CARDS").expect("RR_CARDS");
     for card in cards.split(',') {
         let mut words = card.split('=');
-        let mut next = || words.next().expect("three words").to_owned();
-        let (at, id, label) = (PathBuf::from(next()), next(), next());
-        let want = Volume { id, label, at };
+        let mut next = || words.next().expect("four words").to_owned();
+        let (at, id, label, file_system) = (PathBuf::from(next()), next(), next(), next());
+        let want = Volume {
+            id,
+            label,
+            file_system,
+            at,
+        };
         let inside = want.at.join("rec");
         std::fs::create_dir_all(&inside).expect("folder");
         assert_eq!(
