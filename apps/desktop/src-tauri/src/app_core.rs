@@ -279,6 +279,8 @@ fn all_commands<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send +
         crate::take_listen::check_take,
         crate::take_listen::set_take_check,
         crate::roll_delivery::pack::make_wrap_pack,
+        crate::roll_delivery::placed::look_for_packs,
+        crate::roll_delivery::placed::place_packs,
         crate::roll_delivery::pack::cancel_wrap_pack,
         crate::commands::run_preflight_audit,
         crate::driver_watch::measure_drivers,

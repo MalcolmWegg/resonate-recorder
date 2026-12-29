@@ -19,6 +19,7 @@ mod copies;
 pub mod eject;
 mod lists;
 pub mod pack;
+pub mod placed;
 mod platform;
 pub use lists::{has_lists, stamp_of, write_on_card, Known as KnownFiles};
 pub use platform::{can_eject, eject as let_go, format_card, mount_of, mounted, volume_of, Volume};

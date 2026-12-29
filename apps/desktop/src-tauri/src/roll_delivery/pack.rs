@@ -23,7 +23,7 @@ const MONO: &str = "MonoISOs";
 static CANCELLED: AtomicBool = AtomicBool::new(false);
 
 /// Waits while a take rolls. False = cancelled.
-fn go_on(shared: &Arc<Mutex<DesktopEngine>>) -> impl FnMut() -> bool + '_ {
+pub(super) fn go_on(shared: &Arc<Mutex<DesktopEngine>>) -> impl FnMut() -> bool + '_ {
     let mut free = no_take_rolls(shared);
     move || {
         while !CANCELLED.load(Ordering::Relaxed) {
@@ -36,7 +36,12 @@ fn go_on(shared: &Arc<Mutex<DesktopEngine>>) -> impl FnMut() -> bool + '_ {
     }
 }
 
-fn said(e: impl Into<Failed>) -> String {
+/// A new job: what was cancelled was the one before.
+pub(super) fn not_cancelled() {
+    CANCELLED.store(false, Ordering::Relaxed);
+}
+
+pub(super) fn said(e: impl Into<Failed>) -> String {
     match e.into() {
         Failed::Stopped => "cancelled".into(),
         Failed::Because(why) => why,
@@ -44,8 +49,8 @@ fn said(e: impl Into<Failed>) -> String {
 }
 
 /// `DELIVERY_S001`, or the next free name: a pack that was handed over is never touched again.
-fn free_name(parent: &Path, roll: &str) -> PathBuf {
-    let name = format!("DELIVERY_{}", rr_bwf::sanitize_component(roll));
+pub(super) fn free_name(parent: &Path, what: &str, roll: &str) -> PathBuf {
+    let name = format!("{what}_{}", rr_bwf::sanitize_component(roll));
     let first = parent.join(&name);
     let more = (2..).map(|n: u32| parent.join(format!("{name}_{n}")));
     let mut all = std::iter::once(first.clone()).chain(more);
@@ -61,7 +66,7 @@ pub fn wrap_pack(
     if !parent.is_dir() {
         return Err(format!("{} is not there", parent.display()));
     }
-    CANCELLED.store(false, Ordering::Relaxed);
+    not_cancelled();
     let known = lock(shared).owed.known.clone();
     let mut known: MutexGuard<'_, Known> = super::whole(&known);
     let problems = loop {
@@ -81,7 +86,7 @@ pub fn wrap_pack(
     let from = list.as_deref().and_then(Path::parent);
     let from = from.ok_or_else(|| format!("roll {roll} has no files"))?;
 
-    let to = free_name(parent, roll);
+    let to = free_name(parent, "DELIVERY", roll);
     let mut building = to.clone().into_os_string();
     building.push(".incomplete");
     let building = PathBuf::from(building);
@@ -103,7 +108,7 @@ pub fn wrap_pack(
     ))
 }
 
-fn size_text(bytes: u64) -> String {
+pub(super) fn size_text(bytes: u64) -> String {
     let mb = bytes.div_ceil(1_000_000);
     if mb < 1_000 {
         format!("{mb} MB")

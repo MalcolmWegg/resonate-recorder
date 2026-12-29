@@ -1,5 +1,5 @@
 //! `rr-storage`: checked copies to another drive, checksums and `.mhl` lists, the take list of a
-//! project (SQLite), poly to mono, where the app keeps its own files, and the downloads for speech.
+//! project (SQLite), poly to mono, placing files by timecode, where the app keeps its own files, and the downloads for speech.
 
 pub mod catchup;
 pub mod checksum;
@@ -8,6 +8,7 @@ pub mod error;
 pub mod health;
 pub mod live_follow_pack;
 pub mod mhl;
+pub mod place;
 pub mod portable;
 pub mod project_db;
 mod read_back;
@@ -25,6 +26,7 @@ pub use live_follow_pack::{
     LiveFollowPackStatus, SHERPA_ONNX_VERSION,
 };
 pub use mhl::{utc_string, MhlEntry, RollManifest};
+pub use place::{from_to, place_by_timecode, Lane, Piece};
 pub use portable::{
     resolve_current_exe_paths, resolve_runtime_paths, AppDataPaths, RuntimeMode,
     PORTABLE_FLAG_FILENAME,
