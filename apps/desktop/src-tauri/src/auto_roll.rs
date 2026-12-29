@@ -262,7 +262,7 @@ impl DesktopEngine {
     fn show_auto_roll(&mut self) {
         let phase = self
             .auto_roll
-            .phase(self.ltc_input_channel().is_some(), self.is_recording());
+            .phase(self.has_tc_input(), self.is_recording());
         if self.state.auto_roll != phase {
             self.state.auto_roll = phase.to_owned();
             self.bump_state_rev();
@@ -272,8 +272,12 @@ impl DesktopEngine {
     /// Follow the camera. Returns true when a take has been ended by it.
     pub(crate) fn follow_camera(&mut self) -> bool {
         let recording = self.is_recording();
-        let ltc = self.audio.live_dsp.ltc_snapshot();
-        let what = self.audio.live_dsp.position().and_then(|mut pos| {
+        let pos = self.audio.live_dsp.position();
+        let ltc = self.outside_tc(pos.map(|p| TapPos {
+            live: self.audio.live_active,
+            ..p
+        }));
+        let what = pos.and_then(|mut pos| {
             pos.live = self.audio.live_active;
             self.auto_roll.step(&ltc, &pos, recording)
         });

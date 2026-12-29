@@ -23,6 +23,7 @@ use tauri::State;
 use crate::app_settings;
 use crate::commands::SharedEngine;
 use crate::engine_bridge::DesktopEngine;
+use crate::mtc_in::MtcSettings;
 use crate::stay_alive::{caught, lock};
 
 /// Closing must not wait longer for a controller that does not answer.
@@ -87,6 +88,8 @@ impl Default for SerialSettings {
 pub struct BridgeSettings {
     pub osc: OscSettings,
     pub midi: MidiSettings,
+    /// Timecode over MIDI, which may come from another port than the controller.
+    pub mtc: MtcSettings,
     pub serial: SerialSettings,
     pub radio: radio::RadioSettings,
     pub console: console::ConsoleSettings,
@@ -108,6 +111,7 @@ pub struct Health {
 pub struct BridgeStatus {
     pub osc: Health,
     pub midi: Health,
+    pub mtc: Health,
     pub serial: Health,
     /// In the order of the settings.
     pub radio: Vec<radio::ReceiverStatus>,
@@ -162,6 +166,7 @@ impl Bridges {
             let problem = Some(format!("the bridges did not start: {e}"));
             s.osc.problem.clone_from(&problem);
             s.midi.problem.clone_from(&problem);
+            s.mtc.problem.clone_from(&problem);
             s.serial.problem = problem;
         }
         Self { orders, status }
@@ -221,8 +226,13 @@ pub fn take_console_names(bridges: State<'_, SharedBridges>) -> BridgesDto {
 #[tauri::command(async)]
 pub fn set_bridges(
     bridges: State<'_, SharedBridges>,
+    engine: State<'_, SharedEngine>,
     settings: BridgeSettings,
 ) -> Result<BridgesDto, String> {
+    let rolling = lock(&engine.0).is_recording();
+    if rolling && app_settings::load().bridges.mtc != settings.mtc {
+        return Err("Live-Roll Lock: timecode cannot change while recording".into());
+    }
     change(&bridges.0, |s| {
         let keys = std::mem::take(&mut s.midi.keys);
         *s = settings;

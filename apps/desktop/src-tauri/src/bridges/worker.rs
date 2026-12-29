@@ -20,6 +20,7 @@ use crate::bus_matrix_types::TrackMixSendPatchDto;
 use crate::commands::SharedEngine;
 use crate::control_playback_bridge::build_control_status;
 use crate::engine_bridge::DesktopEngine;
+use crate::mtc_in::{self, SharedMtc};
 use crate::stay_alive::{lock, Rounds};
 
 /// How often faders move and lights change.
@@ -38,6 +39,9 @@ pub(super) struct Worker {
     radio: Radio,
     console: Console,
     midi: Midi,
+    mtc: SharedMtc,
+    /// The port of the timecode, if it is not the controller's.
+    mtc_port: Option<MidiInputConnection<()>>,
     serial: Option<serial::Watched>,
     /// Where faders were moved to since the last beat.
     faders: BTreeMap<usize, f32>,
@@ -64,8 +68,11 @@ impl Worker {
         inbox: Receiver<Order>,
         status: Arc<Mutex<BridgeStatus>>,
     ) -> Self {
+        let mtc = Arc::clone(&lock(&engine).mtc);
         Self {
             engine,
+            mtc,
+            mtc_port: None,
             inbox,
             status,
             settings: BridgeSettings::default(),
@@ -103,7 +110,7 @@ impl Worker {
         // A key that fails, or a controller that sends nonsense, costs only itself.
         let mut round = || {
             let s = &self.settings;
-            let any = s.osc.on || s.midi.on || s.serial.on || s.radio.on || s.console.on;
+            let any = s.osc.on || s.midi.on || s.mtc.on || s.serial.on || s.radio.on || s.console.on;
             // Nothing to do while all is off.
             let beat = if any { beats.clone() } else { never() };
             select! {
@@ -113,6 +120,7 @@ impl Worker {
                     Ok(Order::ConsoleNames) => self.console.take_all(&self.engine),
                     Ok(Order::End(done)) => {
                         self.close_midi();
+                        self.mtc_port = None;
                         self.osc.server = None;
                         self.serial = None;
                         let _ = done.send(());
@@ -152,7 +160,12 @@ impl Worker {
             self.tell(|s| &mut s.osc, |h| *h = health);
         }
         let ports = |m: &super::MidiSettings| (m.on, m.input.clone(), m.output.clone(), m.mackie);
-        if first || ports(&old.midi) != ports(&new.midi) {
+        if first || old.mtc != new.mtc {
+            self.mtc_port = None;
+            mtc_in::lock(&self.mtc).switch(new.mtc.on);
+            self.tell(|s| &mut s.mtc, |h| *h = Health::default());
+        }
+        if first || ports(&old.midi) != ports(&new.midi) || shares_port(&old) != shares_port(&new) {
             self.close_midi();
             self.tell(|s| &mut s.midi, |h| *h = Health::default());
         }
@@ -214,16 +227,52 @@ impl Worker {
     /// Open what is not open, and see whether a controller was unplugged.
     fn look(&mut self) {
         self.looked = Some(Instant::now());
-        let s = self.settings.midi.clone();
-        if !s.on {
+        let (midi, mtc) = (self.settings.midi.on, self.settings.mtc.on);
+        if !midi && !mtc {
             return;
         }
         let (inputs, outputs) = midi_port::names();
+        if midi {
+            self.look_for_controller(&inputs, &outputs);
+        }
+        if mtc {
+            self.look_for_timecode(&inputs);
+        }
+    }
+
+    /// Windows opens a MIDI port only once, so a controller that also sends timecode shares it.
+    fn look_for_timecode(&mut self, inputs: &[String]) {
+        let (connected, problem) = match &self.settings.mtc.input {
+            None => (false, Some("choose where it comes from".to_owned())),
+            Some(name) if !inputs.contains(name) => {
+                self.mtc_port = None;
+                (false, Some(format!("{name} is not plugged in")))
+            }
+            Some(_) if shares_port(&self.settings) => (self.midi.input.is_some(), None),
+            Some(_) if self.mtc_port.is_some() => (true, None),
+            Some(name) => {
+                match midi_port::open_input(name, None, Some(Arc::clone(&self.mtc))) {
+                    Ok(open) => {
+                        self.mtc_port = Some(open);
+                        (true, None)
+                    }
+                    Err(e) => (false, Some(e)),
+                }
+            }
+        };
+        self.tell(
+            |s| &mut s.mtc,
+            |h| (h.connected, h.problem) = (connected, problem),
+        );
+    }
+
+    fn look_for_controller(&mut self, inputs: &[String], outputs: &[String]) {
+        let s = self.settings.midi.clone();
         let gone = |name: &Option<String>, open: bool, there: &[String]| {
             open && !name.as_ref().is_some_and(|n| there.contains(n))
         };
-        if gone(&s.input, self.midi.input.is_some(), &inputs)
-            || gone(&s.output, self.midi.output.is_some(), &outputs)
+        if gone(&s.input, self.midi.input.is_some(), inputs)
+            || gone(&s.output, self.midi.output.is_some(), outputs)
         {
             self.close_midi();
         }
@@ -231,7 +280,8 @@ impl Worker {
         match &s.input {
             None => problem = Some("choose the controller".to_owned()),
             Some(name) if self.midi.input.is_none() => {
-                match midi_port::open_input(name, self.midi.raw.0.clone()) {
+                let timecode = shares_port(&self.settings).then(|| Arc::clone(&self.mtc));
+                match midi_port::open_input(name, Some(self.midi.raw.0.clone()), timecode) {
                     Ok(open) => self.midi.input = Some(open),
                     Err(e) => problem = Some(e),
                 }
@@ -328,6 +378,10 @@ impl Worker {
             self.look();
         }
         let (status, shown) = what_to_show(&lock(&self.engine));
+        if self.settings.mtc.on {
+            let heard = mtc_in::lock(&self.mtc).heard(Instant::now());
+            self.tell(|s| &mut s.mtc, |h| h.heard = heard);
+        }
         if let Some(port) = &self.serial {
             if let Ok(mut t) = port.tally.lock() {
                 *t = (
@@ -372,6 +426,11 @@ impl Worker {
             }
         }
     }
+}
+
+/// The controller and the timecode come through the same port.
+fn shares_port(s: &BridgeSettings) -> bool {
+    s.midi.on && s.mtc.on && s.mtc.input.is_some() && s.mtc.input == s.midi.input
 }
 
 fn what_to_show(engine: &DesktopEngine) -> (ControlStatus, SurfaceState) {

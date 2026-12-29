@@ -506,3 +506,46 @@ fn a_gap_that_stays_open_moves_the_time_of_always_record() {
         }
     }
 }
+
+/// Two hours against LTC whose clock is `ppm` faster than the sound card.
+fn drifting(ppm: f64, secs: u64) -> TcEngine {
+    let mut r = Rig::new(TcMode::FollowLtc);
+    let start = Timecode::new(23, 30, 0, 0);
+    r.run(500, Some(anchor(start, 0)));
+    r.e.take_started(r.abs);
+    let from = start.to_frame_count(R).expect("frames");
+    for _ in 0..secs * 2 {
+        r.ms += 500;
+        r.abs += 24_000;
+        // The last frame that has begun, and where in the sound.
+        let speed = 1.0 + ppm * 1e-6;
+        let frames = (r.abs as f64 * speed / SPF as f64).floor();
+        let tc = Timecode::from_frame_count(from + frames as u64, R);
+        r.tick(Some(anchor(tc, (frames * SPF as f64 / speed).round() as u64)));
+    }
+    r.e
+}
+
+#[test]
+fn ltc_that_slowly_runs_away_is_told_with_how_far() {
+    assert_eq!(drifting(0.0, 7_200).drift_in_take(), None);
+    // A good sync box: 2 ppm are a third of a frame in two hours.
+    assert_eq!(drifting(2.0, 3_600).drift_in_take(), None);
+    let e = drifting(20.0, 7_200);
+    let d = e.drift_in_take().expect("drift");
+    assert!((d.frames - 3.45).abs() < 0.02, "{d:?}");
+    assert!((d.ppm - 20.0).abs() < 0.1, "{d:?}");
+    assert_eq!(d.in_words(), "3 frames ahead");
+    assert!(!e.jumped_in_take(0) && !e.lost_in_take, "one thing, told once");
+    let d = drifting(-20.0, 1_200).drift_in_take().expect("drift");
+    assert_eq!(d.in_words(), "½ frame behind");
+}
+
+#[test]
+fn a_new_take_begins_without_the_drift_of_the_last_one() {
+    let mut e = drifting(20.0, 7_200);
+    e.take_ended(0);
+    assert!(e.drift_in_take().is_some(), "for the note");
+    e.take_started(0);
+    assert_eq!(e.drift_in_take(), None);
+}

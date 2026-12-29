@@ -1,7 +1,11 @@
 //! The MIDI ports of the computer.
 
+use std::time::Instant;
+
 use crossbeam_channel::Sender;
 use midir::{MidiInput, MidiInputConnection, MidiOutput, MidiOutputConnection};
+
+use crate::mtc_in::{lock, SharedMtc};
 
 const CLIENT: &str = "Resonate Recorder";
 
@@ -45,14 +49,29 @@ pub fn names() -> (Vec<String>, Vec<String>) {
     )
 }
 
-pub fn open_input(wanted: &str, to: Sender<Vec<u8>>) -> Result<MidiInputConnection<()>, String> {
+/// `keys`: for the controller. `timecode`: read right here, because its time counts.
+pub fn open_input(
+    wanted: &str,
+    keys: Option<Sender<Vec<u8>>>,
+    timecode: Option<SharedMtc>,
+) -> Result<MidiInputConnection<()>, String> {
     let midi = MidiInput::new(CLIENT).map_err(|e| e.to_string())?;
     let ports = midi.ports();
     let is_it = |p: &&_| midi.port_name(p).is_ok_and(|n| lasting(&n) == wanted);
     let port = ports.iter().find(is_it);
     let port = port.ok_or_else(|| format!("{wanted} is not plugged in"))?;
     let hear = move |_, raw: &[u8], (): &mut ()| {
-        let _ = to.send(raw.to_vec());
+        match (&timecode, raw) {
+            (Some(timecode), [0xF1, ..]) => {
+                let now = Instant::now();
+                lock(timecode).message(raw, now);
+            }
+            _ => {
+                if let Some(keys) = &keys {
+                    let _ = keys.send(raw.to_vec());
+                }
+            }
+        }
     };
     midi.connect(port, "control", hear, ())
         .map_err(|e| format!("{wanted} does not open: {e}"))

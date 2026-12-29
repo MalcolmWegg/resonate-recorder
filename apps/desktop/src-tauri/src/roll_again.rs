@@ -105,7 +105,7 @@ impl DesktopEngine {
     pub(crate) fn roll_again_if_owed(&mut self, now: Instant) {
         let ready = self.allow_offline_record
             || self.audio.live_active && !self.audio.opening && self.audio.frames_captured() > 0;
-        let waits_for_tc = self.ltc_input_channel().is_some() && !self.state.tc_locked;
+        let waits_for_tc = self.has_tc_input() && !self.state.tc_locked;
         let recording = self.is_recording();
         let camera_runs = self.auto_roll.hears_timecode();
         let Some(r) = &mut self.roll_again else {

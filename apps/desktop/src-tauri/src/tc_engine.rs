@@ -9,7 +9,9 @@ use std::time::{Duration, Instant};
 use rr_timecode::{FrameRate, Timecode, UserBits};
 
 use crate::live_dsp_bridge::LtcAnchor;
+use crate::mtc_in::MIDI_CHANNEL;
 use crate::tc_clock::{ltc_time_reference_at, tc_day_samples};
+use crate::tc_drift::{Drift, DriftWatch};
 use crate::tc_settings::{SavedTc, TcMode, TcSettings};
 use crate::tod_run::TodRun;
 
@@ -175,6 +177,9 @@ pub struct TcEngine {
     /// How far LTC has moved away from the rolling take (samples), and the capture frame at
     /// which it did. The file cannot follow.
     jump: Option<(f64, u64)>,
+    /// The timecode of the rolling take, by its samples alone, and what it was at the start.
+    take_clock: Option<(RunClock, f64)>,
+    drift: DriftWatch,
     /// The clock jumped (jam, new TC, new mode) since [`Self::take_moved`] was last asked.
     moved: bool,
     /// Runs with the input in every mode, only to notice gaps.
@@ -213,6 +218,8 @@ impl TcEngine {
             lost_in_take: false,
             back_in_take: false,
             jump: None,
+            take_clock: None,
+            drift: DriftWatch::default(),
             moved: false,
             sound: RunClock::new(0.0, pos),
         }
@@ -230,6 +237,11 @@ impl TcEngine {
         self.jump.is_some_and(|(_, since)| {
             self.last_pos.abs.saturating_sub(since) >= secs * u64::from(self.last_pos.sample_rate)
         })
+    }
+
+    /// LTC has slowly run away from the rolling (or just ended) take.
+    pub fn drift_in_take(&self) -> Option<Drift> {
+        self.drift.drift()
     }
 
     /// True once after a jump; held back while a take rolls.
@@ -391,6 +403,9 @@ impl TcEngine {
         if let Some(c) = self.rec_clock.as_mut() {
             c.advance(input.pos);
         }
+        if let Some((c, _)) = self.take_clock.as_mut() {
+            c.advance(input.pos);
+        }
         if sr != self.last_pos.sample_rate {
             self.rec_tr *= f64::from(sr) / f64::from(self.last_pos.sample_rate.max(1));
         }
@@ -401,10 +416,13 @@ impl TcEngine {
 
         let day = tc_day_samples(input.rate, sr) as f64;
         let ltc_name = match input.ltc_channel {
+            Some(MIDI_CHANNEL) => "MIDI TC".to_owned(),
             Some(c) => format!("LTC IN {}", c + 1),
             None => "LTC".to_owned(),
         };
         let running = |c: &RunClock| (self.now_tr(c), self.clock_instant(c));
+        let midi = input.ltc_channel == Some(MIDI_CHANNEL);
+        let say = |ltc: &'static str, over_midi| if midi { over_midi } else { ltc };
         let (tr, at, status, source, locked, runs) = match (self.settings.mode, &self.clock) {
             (TcMode::RecRun, _) => match &self.rec_clock {
                 Some(c) => {
@@ -422,8 +440,8 @@ impl TcEngine {
             },
             (TcMode::TimeOfDay, _) | (_, None) => {
                 let status = match self.settings.mode {
-                    TcMode::JamOnce => "WAITING LTC",
-                    TcMode::FollowLtc => "NO LTC",
+                    TcMode::JamOnce => say("WAITING LTC", "WAITING MIDI TC"),
+                    TcMode::FollowLtc => say("NO LTC", "NO MIDI TC"),
                     _ => "TIME OF DAY",
                 };
                 let source = "TOD (system clock)".to_owned();
@@ -443,12 +461,17 @@ impl TcEngine {
                         "FREE-RUN (after restart — re-jam)".to_owned(),
                         false,
                     ),
-                    TcMode::JamOnce if self.jam_pending => {
-                        ("WAITING LTC", "FREE-RUN until LTC".to_owned(), false)
-                    }
+                    TcMode::JamOnce if self.jam_pending => (
+                        say("WAITING LTC", "WAITING MIDI TC"),
+                        "FREE-RUN until timecode comes".to_owned(),
+                        false,
+                    ),
                     TcMode::JamOnce => ("JAMMED", "JAMMED — FREE-RUN".to_owned(), true),
-                    _ if self.from_ltc => ("LTC LOST", "LTC LOST — FREE-RUN".to_owned(), false),
-                    _ => ("NO LTC", "FREE-RUN".to_owned(), false),
+                    _ if self.from_ltc => {
+                        let lost = say("LTC LOST", "MIDI TC LOST");
+                        (lost, format!("{lost} — FREE-RUN"), false)
+                    }
+                    _ => (say("NO LTC", "NO MIDI TC"), "FREE-RUN".to_owned(), false),
                 };
                 (tr, at, status, source, locked, true)
             }
@@ -502,6 +525,12 @@ impl TcEngine {
                     self.jump = (far.abs() > spf).then_some((far, since));
                 }
             }
+            // A jump is told as one.
+            if let Some((c, start)) = self.take_clock.filter(|_| self.jump.is_none()) {
+                let off = (tr as f64 - c.tr + day / 2.0).rem_euclid(day) - day / 2.0;
+                let (abs, sr) = (input.pos.abs, input.pos.sample_rate);
+                self.drift.look(off, c.tr - start, spf, abs, sr);
+            }
             self.clock = Some(RunClock::new(tr as f64, input.pos));
             self.ltc_bits = Some(anchor.user_bits).filter(|b| *b != UserBits::ZERO);
             self.from_ltc = true;
@@ -534,6 +563,9 @@ impl TcEngine {
         self.lost_in_take = false;
         self.back_in_take = false;
         self.jump = None;
+        self.drift = DriftWatch::default();
+        let own = self.clock.filter(|_| self.following);
+        self.take_clock = own.map(|c| (c, c.tr));
         if self.settings.mode != TcMode::RecRun {
             return self.position_at(abs);
         }
@@ -546,6 +578,7 @@ impl TcEngine {
     /// End of a take of `frames` samples. Record Run stops on the next whole TC frame.
     pub fn take_ended(&mut self, frames: u64) {
         self.rolling = false;
+        self.take_clock = None;
         if self.rec_clock.take().is_some() {
             let sr = self.last_pos.sample_rate;
             let day = tc_day_samples(self.rate, sr) as f64;

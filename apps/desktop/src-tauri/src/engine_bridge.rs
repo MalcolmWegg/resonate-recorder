@@ -22,6 +22,7 @@ use crate::take_parts::{entries, first_stem};
 use crate::tc_clock::{
     format_duration_hms, is_valid_fps_label, parse_frame_rate, samples_to_tc_str, TimecodeClock,
 };
+use crate::mtc_in::SharedMtc;
 use crate::tc_engine::{TcEngine, LTC_LOST_NOTE};
 use crate::tc_settings::TcSettings;
 use crate::types::{BannerDto, FullStateDto, MeterFrameDto, TakeDto, UiTransportState};
@@ -39,6 +40,8 @@ pub const BANNER_AUDIO_RATE: &str = "AUDIO_RATE";
 pub const BANNER_NO_INPUT: &str = "NO_INPUT";
 pub const BANNER_PREROLL_SHORT: &str = "PREROLL_SHORT";
 pub const BANNER_LTC_LOST: &str = "LTC_LOST";
+/// Timecode slowly runs away from the sound card in a take.
+pub const BANNER_TC_DRIFT: &str = "TC_DRIFT";
 /// The incoming LTC runs at another frame rate than the project (Q8).
 pub const BANNER_FPS_MISMATCH: &str = "FPS_MISMATCH";
 pub const BANNER_TAKE_LOG: &str = "TAKE_LOG";
@@ -59,6 +62,8 @@ pub struct DesktopEngine {
     tone: ToneGenerator,
     pub(crate) clock: TimecodeClock,
     pub(crate) tc: TcEngine,
+    /// Timecode over MIDI. The bridges open its port.
+    pub(crate) mtc: SharedMtc,
     /// Write the running clock to the settings file (off in tests).
     pub(crate) persist_tc: bool,
     /// When the clock was saved, and what it ran on then (`TcEngine::source`).
@@ -168,6 +173,7 @@ impl DesktopEngine {
             tone: ToneGenerator::new(48_000, ToneConfig::default()),
             clock,
             tc,
+            mtc: SharedMtc::default(),
             persist_tc: false,
             tc_saved_at: None,
             frame_counter: 0,
@@ -713,6 +719,7 @@ impl DesktopEngine {
         self.tc.take_ended(recorded);
         self.tc_saved_at = None;
         self.clear_banner(BANNER_LTC_LOST);
+        self.clear_banner(BANNER_TC_DRIFT);
         self.clear_banner(BANNER_UNPATCHED);
         self.state.transport = UiTransportState::Idle;
         self.bump_state_rev();
@@ -760,6 +767,14 @@ impl DesktopEngine {
         }
         if self.tc.jumped_in_take(0) {
             notes = join_notes(&notes, "TC JUMP: LTC moved during take, file TC counts on");
+        } else if let Some(d) = self.tc.drift_in_take() {
+            let note = format!(
+                "TC DRIFT: at the end the timecode was {:.2} frames {} of this file ({:.0} ppm)",
+                d.frames.abs(),
+                if d.frames > 0.0 { "ahead" } else { "behind" },
+                d.ppm.abs()
+            );
+            notes = join_notes(&notes, &note);
         }
         if let Some(ref e) = summary.primary_error {
             self.push_banner("CRITICAL", BANNER_REC_FAIL, e);

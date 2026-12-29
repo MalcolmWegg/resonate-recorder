@@ -9,7 +9,9 @@ use serde::Deserialize;
 use tauri::State;
 
 use crate::commands::SharedEngine;
-use crate::engine_bridge::{DesktopEngine, BANNER_FPS_MISMATCH, BANNER_LTC_LOST};
+use crate::engine_bridge::{DesktopEngine, BANNER_FPS_MISMATCH, BANNER_LTC_LOST, BANNER_TC_DRIFT};
+use crate::live_dsp_bridge::LiveLtcSnapshot;
+use crate::mtc_in;
 use crate::ltc_out::LtcTarget;
 use crate::tc_clock::{local_date_time_strings, parse_frame_rate, tc_str_to_samples};
 use crate::tc_engine::{TapPos, TcInput, TcReading};
@@ -84,9 +86,9 @@ impl DesktopEngine {
                 .live_dsp
                 .set_ltc_channel(self.ltc_input_channel());
         }
-        let ltc = live.then(|| self.audio.live_dsp.ltc_snapshot());
-        self.warn_about_ltc_rate(ltc.as_ref().and_then(|l| l.rate?.other_than(rate)));
         let tap = live.then(|| self.audio.live_dsp.position()).flatten();
+        let ltc = live.then(|| self.outside_tc(tap));
+        self.warn_about_ltc_rate(ltc.as_ref().and_then(|l| l.rate?.other_than(rate)));
         let tod = self.clock.tod_samples_since_midnight(sample_rate);
         // Read after the tap, so the capture position is never "in the future".
         let now = Instant::now();
@@ -119,6 +121,28 @@ impl DesktopEngine {
         reading
     }
 
+    /// The timecode from outside: over MIDI if that is chosen, else from the LTC input.
+    pub(crate) fn outside_tc(&self, pos: Option<TapPos>) -> LiveLtcSnapshot {
+        let mut midi = mtc_in::lock(&self.mtc);
+        if midi.is_on() {
+            return midi.as_ltc(parse_frame_rate(&self.state.fps), pos);
+        }
+        self.audio.live_dsp.ltc_snapshot()
+    }
+
+    /// There is somewhere for timecode to come in.
+    pub(crate) fn has_tc_input(&self) -> bool {
+        self.ltc_input_channel().is_some() || mtc_in::lock(&self.mtc).is_on()
+    }
+
+    /// What the timecode from outside is called.
+    fn tc_name(&self) -> &'static str {
+        match mtc_in::lock(&self.mtc).is_on() {
+            true => "MIDI TIMECODE",
+            false => "LTC",
+        }
+    }
+
     /// Q8: never change the project's rate, but never call a wrong one locked without a word.
     pub(crate) fn warn_about_ltc_rate(&mut self, other: Option<FrameRate>) {
         let follows = matches!(self.tc.settings.mode, TcMode::FollowLtc | TcMode::JamOnce);
@@ -127,7 +151,8 @@ impl DesktopEngine {
                 "WARNING",
                 BANNER_FPS_MISMATCH,
                 &format!(
-                    "FPS MISMATCH: the LTC runs at {}, the project at {}. Change one of them before you roll",
+                    "FPS MISMATCH: the {} runs at {}, the project at {}. Change one of them before you roll",
+                    self.tc_name(),
                     ltc.label(),
                     self.state.fps
                 ),
@@ -152,15 +177,26 @@ impl DesktopEngine {
         let warn = if !self.is_recording() {
             None
         } else if self.tc.jumped_in_take(LOST_SOUND_BACK_SECS) {
-            Some("TC JUMPED: the LTC moved while rolling. This take keeps the TC it started with")
+            Some(format!("TC JUMPED: the {} moved while rolling. This take keeps the TC it started with", self.tc_name()))
         } else if self.tc.lost_in_take && !r.locked && !self.auto_roll.ends_the_take() {
-            Some("LTC LOST — still rolling, counting on from the last good frame")
+            Some(format!("{} LOST — still rolling, counting on from the last good frame", self.tc_name()))
         } else {
             None
         };
         match warn {
-            Some(text) => self.push_banner("WARNING", BANNER_LTC_LOST, text),
+            Some(text) => self.push_banner("WARNING", BANNER_LTC_LOST, &text),
             None => self.clear_banner(BANNER_LTC_LOST),
+        }
+        match self.tc.drift_in_take().filter(|_| self.is_recording()) {
+            Some(d) => {
+                let text = format!(
+                    "TC DRIFT: the {} is {} of this take. Give both the same word clock, or make shorter takes",
+                    self.tc_name(),
+                    d.in_words()
+                );
+                self.push_banner("WARNING", BANNER_TC_DRIFT, &text);
+            }
+            None => self.clear_banner(BANNER_TC_DRIFT),
         }
         if self.persist_tc && self.tc_save_due() {
             self.save_tc();

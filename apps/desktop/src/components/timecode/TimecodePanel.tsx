@@ -6,6 +6,7 @@ import { useTcStore } from '../../stores/tcStore';
 import { useTransportStore } from '../../stores/transportStore';
 import { AutoRollRow } from './AutoRollRow';
 import { DigitField } from './DigitField';
+import { MidiTimecodeRow } from './MidiTimecodeRow';
 import { formatTc } from './tcEntry';
 import { UserBitsSection } from './UserBitsSection';
 
@@ -13,12 +14,12 @@ const MODES: { id: TcMode; label: string; help: string }[] = [
   {
     id: 'follow_ltc',
     label: 'FOLLOW LTC',
-    help: 'Follows the LTC input. If it drops out, TC keeps counting from the last good frame.',
+    help: 'Follows the timecode input. If it drops out, TC keeps counting from the last good frame.',
   },
   {
     id: 'jam_once',
     label: 'JAM ONCE',
-    help: 'Takes TC from the LTC input once, then free-runs. You can unplug the cable after the jam.',
+    help: 'Takes TC from the timecode input once, then free-runs. You can unplug the cable after the jam.',
   },
   { id: 'time_of_day', label: 'TIME OF DAY', help: "Uses this computer's clock." },
   { id: 'free_run', label: 'FREE RUN', help: 'Runs non-stop from the TC you set below.' },
@@ -171,6 +172,7 @@ export function TimecodePanel() {
             </section>
             <UserBitsSection />
           </div>
+          <MidiTimecodeRow />
         </fieldset>
       </div>
     </div>

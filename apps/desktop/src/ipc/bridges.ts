@@ -96,6 +96,8 @@ export interface BridgeSettings {
   radio: { on: boolean; receivers: ReceiverSettings[] };
   osc: OscSettings;
   midi: MidiSettings;
+  /** Timecode over MIDI, instead of the LTC input. */
+  mtc: { on: boolean; input: string | null };
   serial: SerialSettings;
 }
 export interface Health {
@@ -108,6 +110,7 @@ export interface Bridges {
   status: {
     osc: Health;
     midi: Health;
+    mtc: Health;
     serial: Health;
     radio: Array<{ health: Health; channels: Record<string, RadioChannel> }>;
     console: {
