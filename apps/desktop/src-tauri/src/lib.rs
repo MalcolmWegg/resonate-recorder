@@ -67,6 +67,7 @@ pub mod take_ops_bridge;
 pub mod take_parts;
 pub mod take_speech;
 mod take_verify;
+mod third_copy;
 pub mod talk_commands;
 pub mod talkback;
 pub mod tc_clock;

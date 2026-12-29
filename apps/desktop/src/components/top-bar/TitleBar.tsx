@@ -7,6 +7,7 @@ import { useSlateStore } from '../../stores/slateStore';
 import { useTransportStore } from '../../stores/transportStore';
 import { DpcTelemetryPill } from './DpcTelemetryPill';
 import { CardPills } from './CardPills';
+import { ThirdPill } from './ThirdPill';
 import { CheckPill } from './CheckPill';
 import { DriveStatusPills } from './DriveStatusPills';
 import { PowerPill } from './PowerPill';
@@ -109,6 +110,7 @@ export function TitleBar() {
         <DpcTelemetryPill compact={compact} />
         <DriveStatusPills compact={compact} />
         <CardPills />
+        <ThirdPill />
         <CheckPill />
         <PowerPill />
         <button

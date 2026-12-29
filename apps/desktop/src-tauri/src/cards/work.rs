@@ -55,14 +55,17 @@ struct Now {
 }
 
 /// May the work go on? Slows it down while a take rolls and stops it for an order.
-fn pace(shared: &Shared, set: usize) -> impl FnMut() -> bool + '_ {
+pub(crate) fn pace<'a>(
+    shared: &'a Shared,
+    order: impl Fn(&DesktopEngine) -> bool + 'a,
+) -> impl FnMut() -> bool + 'a {
     let mut asked: Option<Instant> = None;
     let mut rolling = false;
     move || loop {
         if asked.is_none_or(|at| at.elapsed() >= ASK_EVERY) {
             asked = Some(Instant::now());
             let g = lock(shared);
-            if g.cards.hold || g.cards.sets[set].order.is_some() {
+            if g.cards.hold || order(&g) {
                 return false;
             }
             rolling = g.is_recording();
@@ -79,6 +82,10 @@ fn pace(shared: &Shared, set: usize) -> impl FnMut() -> bool + '_ {
         }
         return true;
     }
+}
+
+fn go_on(shared: &Shared, set: usize) -> impl FnMut() -> bool + '_ {
+    pace(shared, move |g| g.cards.sets[set].order.is_some())
 }
 
 impl Worker {
@@ -275,7 +282,7 @@ impl Worker {
         };
         let done = done.and_then(|mut f| {
             let free = rr_storage::query_disk_space(at).map_or(0, |(free, _)| free);
-            let on = f.catch_up(free, &mut pace(shared, self.set))?;
+            let on = f.catch_up(free, &mut go_on(shared, self.set))?;
             Ok((f, on))
         });
         match done {
@@ -305,7 +312,7 @@ impl Worker {
         let id = &now.card.volume.id;
         if self.checked.as_ref().is_none_or(|(c, _)| c != id) {
             self.now(shared, "Checking the card".into());
-            let result = check(&now.card.volume.at, QUICK_MB, &mut pace(shared, self.set));
+            let result = check(&now.card.volume.at, QUICK_MB, &mut go_on(shared, self.set));
             let result = match result {
                 Ok(None) => return false,
                 Ok(Some(speed)) => Ok(speed),
@@ -357,7 +364,7 @@ impl Worker {
                     at,
                     was.as_ref(),
                     &mut self.known,
-                    &mut pace(shared, self.set),
+                    &mut go_on(shared, self.set),
                 ),
             };
             match done {
@@ -410,7 +417,7 @@ impl Worker {
         let to = follower
             .to
             .with_file_name(job.from.file_name().unwrap_or_default());
-        let _ = follower.finish(&job.from, free, &mut pace(shared, self.set));
+        let _ = follower.finish(&job.from, free, &mut go_on(shared, self.set));
         // Whatever went wrong: the copy is compared now, and made again if it is not the same.
         to.metadata().map_or(0, |m| m.len())
     }
@@ -443,7 +450,7 @@ impl Worker {
                 t.backup_path = None;
                 t.sha256 = entry.map(|e| e.sha256.clone());
             }
-            let mut go_on = pace(shared, self.set);
+            let mut go_on = go_on(shared, self.set);
             let done = write_on_card(&now.state, &there, &roll, at, &mut self.known, &mut go_on)?;
             if done.is_empty() {
                 if let Some(card) = self.book.card(&id) {
@@ -502,7 +509,7 @@ impl Worker {
 
     fn speed(&mut self, shared: &Shared, now: &Now) {
         self.now(shared, "Testing how fast the card is".into());
-        let done = check(&now.card.volume.at, SPEED_MB, &mut pace(shared, self.set));
+        let done = check(&now.card.volume.at, SPEED_MB, &mut go_on(shared, self.set));
         let needs = {
             let g = lock(shared);
             g.recording_bytes_per_sec() as f64 / (1024.0 * 1024.0)
@@ -522,7 +529,7 @@ impl Worker {
 
     fn full_test(&mut self, shared: &Shared, now: &Now) {
         let tell = |text: String| self.now(shared, text);
-        let mut go_on = pace(shared, self.set);
+        let mut go_on = go_on(shared, self.set);
         match care::full_test(&now.card.volume.at, &tell, &mut go_on) {
             Ok(Some(mb)) => {
                 let gb = mb as f64 / 1024.0;

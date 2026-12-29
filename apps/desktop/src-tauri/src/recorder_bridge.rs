@@ -761,7 +761,7 @@ fn open_both(
 /// say how much room is left.
 const LONGEST_FOLDER: usize = 230;
 
-fn fits_windows(folder: &str) -> Result<(), String> {
+pub(crate) fn fits_windows(folder: &str) -> Result<(), String> {
     let n = folder.encode_utf16().count();
     if cfg!(windows) && n > LONGEST_FOLDER {
         return Err(format!(

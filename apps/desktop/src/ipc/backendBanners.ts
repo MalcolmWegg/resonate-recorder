@@ -33,6 +33,7 @@ export const BACKEND_BANNER_CODES = [
   'TAKE_LOG',
   'CARD_1',
   'CARD_2',
+  'THIRD_DRIVE',
   'CATCH_UP',
   'ROLL_LISTS',
   'AUTO_ROLL',

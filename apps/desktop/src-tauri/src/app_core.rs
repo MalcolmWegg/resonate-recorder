@@ -56,6 +56,7 @@ impl Core {
             g.restore_tc(settings.tc.clone());
             g.audio_out.play_to = settings.play_to.clone();
             g.listening.when = settings.take_check;
+            g.third.place = settings.third.clone();
             // Starts as soon as the interface is open (`reconfigure_always_record`).
             if let Some(tape) = &settings.always_record {
                 g.always_record.config = tape.clone();
@@ -108,6 +109,7 @@ impl Core {
         power_watch::watch(engine());
         roll_delivery::watch(engine());
         crate::cards::watch(&self.engine);
+        crate::third_copy::watch(&self.engine);
         crate::take_listen::watch(&self.engine);
         let sound = engine();
         keep_doing("new-names", sound, move |sound| {
@@ -271,6 +273,8 @@ fn all_commands<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send +
         crate::roll_delivery::eject::eject_drive,
         crate::cards::commands::get_cards,
         crate::cards::commands::order_card,
+        crate::third_copy::get_third,
+        crate::third_copy::order_third,
         crate::take_listen::get_take_check,
         crate::take_listen::check_take,
         crate::take_listen::set_take_check,

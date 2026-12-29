@@ -10,6 +10,7 @@ import { AlwaysRecordCard } from './AlwaysRecordCard';
 import { MixingStationTab } from './MixingStationTab';
 import { CardsCard } from './CardsCard';
 import { StorageTab } from './StorageTab';
+import { ThirdDriveCard } from './ThirdDriveCard';
 import { ProfileTransferCard } from './ProfileTransferCard';
 import { TwoProgramsCard } from './TwoProgramsCard';
 import { UpdateRuntimeCard } from './UpdateRuntimeCard';
@@ -69,7 +70,7 @@ export function SettingsView() {
           </>
         )}
 
-        {tab === 'drives' && (<div className="flex flex-col gap-3"><StorageTab /><CardsCard /><AlwaysRecordCard /></div>)}
+        {tab === 'drives' && (<div className="flex flex-col gap-3"><StorageTab /><ThirdDriveCard /><CardsCard /><AlwaysRecordCard /></div>)}
 
         {tab === 'templates' && (<><SnapshotsCard /><TemplatesCard /></>)}
 

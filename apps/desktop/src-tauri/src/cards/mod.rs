@@ -25,6 +25,12 @@ mod copy;
 mod follow;
 mod work;
 
+// The third drive (`third_copy`) is copied to in the same way.
+pub(crate) use book::{key, Entry};
+pub(crate) use check::words;
+pub(crate) use copy::{job_for, on, Failed, Job, INCOMING, SPARE};
+pub(crate) use work::pace;
+
 pub const SETS: usize = 2;
 const LOOK_EVERY: Duration = Duration::from_secs(1);
 /// A card may hang. The drive says itself then that a file is open on it.
@@ -161,9 +167,11 @@ pub fn hold(shared: &Arc<Mutex<DesktopEngine>>, on: bool) {
     lock(shared).cards.hold = on;
     let begun = Instant::now();
     while on && begun.elapsed() < LONGEST_HOLD {
-        if lock(shared).cards.sets.iter().all(|s| !s.reads) {
+        let g = lock(shared);
+        if g.cards.sets.iter().all(|s| !s.reads) && !g.third.reads {
             return;
         }
+        drop(g);
         std::thread::sleep(Duration::from_millis(50));
     }
 }
@@ -195,6 +203,9 @@ impl DesktopEngine {
         let tape = &self.always_record.config;
         if tape.enabled {
             used.push(PathBuf::from(tape.target_dir.trim()));
+        }
+        if !self.third.place.dir.is_empty() {
+            used.push(PathBuf::from(&self.third.place.dir));
         }
         used
     }

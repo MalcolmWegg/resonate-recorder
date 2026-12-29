@@ -57,6 +57,8 @@ pub struct AppSettings {
     pub play_to: crate::play_out::PlayTo,
     /// When takes are listened to for trouble.
     pub take_check: crate::take_listen::When,
+    /// A full copy after each take.
+    pub third: crate::third_copy::Place,
 }
 
 fn read(path: &Path) -> Option<AppSettings> {
@@ -212,6 +214,10 @@ mod tests {
             )]
             .into(),
             take_check: crate::take_listen::When::Rolling,
+            third: crate::third_copy::Place {
+                dir: "/media/nas".into(),
+                id: "abc".into(),
+            },
             companion_enabled: true,
             companion_view_without_pin: true,
             cart: Some(crate::cart_setup::CartSetup::default()),

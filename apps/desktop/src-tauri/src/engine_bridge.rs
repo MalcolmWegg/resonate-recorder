@@ -82,6 +82,7 @@ pub struct DesktopEngine {
     /// Copies, reports and checksum lists to be made between takes.
     pub(crate) owed: crate::roll_delivery::Owed,
     pub(crate) cards: crate::cards::Cards,
+    pub(crate) third: crate::third_copy::Third,
     pub(crate) listening: crate::take_listen::Listening,
     pub(crate) drives_known: crate::drive_identity::Known,
     pub(crate) auto_roll: crate::auto_roll::AutoRoll,
@@ -184,6 +185,7 @@ impl DesktopEngine {
             had_mains: false,
             owed: crate::roll_delivery::Owed::default(),
             cards: crate::cards::Cards::default(),
+            third: crate::third_copy::Third::default(),
             listening: crate::take_listen::Listening::default(),
             drives_known: crate::drive_identity::Known::default(),
             auto_roll: crate::auto_roll::AutoRoll::default(),
