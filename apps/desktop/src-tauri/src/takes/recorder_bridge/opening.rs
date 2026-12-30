@@ -77,7 +77,7 @@ pub(super) fn open_both(
 }
 
 /// The files of this take: their format and texts, and which input goes to which of their tracks.
-fn files_like(
+pub(in crate::takes) fn files_like(
     params: &RecordStartParams,
     sample_rate: u32,
 ) -> Result<(WriterConfig, ChannelMap), String> {

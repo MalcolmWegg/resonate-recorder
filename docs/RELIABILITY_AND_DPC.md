@@ -81,6 +81,24 @@ Runs when you press its key under REPORTS & DPC. Each check gives PASS, WARN, FA
 | Write speed | 16 MB test file on each drive, deleted afterwards | WARN below three times what the armed tracks need, and never less than 30 MB/s |
 | Buffer | Buffer size of the open interface, and 2.1 | Advises 512 samples from 1 ms on, 1024 from 3 ms on |
 
+**RUN ONE-MINUTE TEST**, on the same page (`takes/test_minute/`), is the stronger check: for 60 s the
+recorder writes generated sound with as many tracks, at the rate and depth of the next take, to the
+main and the backup drive at the same time, by the same writers. The open input keeps running and is
+watched as well. The end is READY, READY BUT LOOK AT, or NOT READY with the names of what failed:
+
+| Measured | WARN | FAIL |
+|---|---|---|
+| Sound input | | Anything lost, a restart, an error, or less than 98 % of the sound came |
+| Pauses of the computer | From 100 ms; the buffer covers it | From 700 ms |
+| Each drive | Sound waited, or closing took, 3 s | 15 s, an error, no answer, or a frame missing |
+| Backup | There is none | |
+| Free memory | Below 1 GB | Below 300 MB |
+| Recorder's memory (2.5) | It may go to the swap file | |
+
+The files are in a folder `.resonate-test` on each drive and are deleted at the end; what a crash
+left behind goes at the next test. Copies leave that folder out. REC ends the test at once. Third
+drive and SD cards are not part of it: they are copies of the finished file.
+
 ### 2.4 FIND WHAT STUTTERS: Which Driver Blocks the Computer
 
 **Where:** REPORTS & DPC, Windows only (`apps/desktop/src-tauri/src/audio/driver_watch/`, arithmetic in `rr-diagnostics`: `etw_dpc.rs`, `driver_advice.rs`).
@@ -104,6 +122,22 @@ $d = "$env:TEMP\rr-dpc-" + [guid]::NewGuid().ToString("N"); mkdir $d
 Start-Process -Wait .\resonate-desktop.exe "--measure-drivers 0 60 `"$d`""
 Get-Content $d\result.json
 ```
+
+### 2.5 When the Computer Stands Still
+
+- **Sound:** The system keeps 1 s of sound for the recorder (`STALL` in `audio_io/keep_alive.rs`), in
+  WASAPI and ALSA alike; the default would be 20 or 100 ms. Sound still comes every 10 or 25 ms, so
+  nothing is heard later. An interface with less room gives what it has. ASIO drivers have their own
+  way (section 6).
+- **Longer than that (Linux):** the input goes on by itself at once. `cpal` took such an overrun for a
+  broken stream; the changed copy in `apps/desktop/src-tauri/vendor/cpal` does not (`CHANGES.md`
+  there). What is missing becomes silence of the same length, at the place where it is missing, and
+  is written in the notes of the take.
+- **Memory** (`system/hold_memory.rs`): if the computer moves a part of the recorder to the swap file,
+  the sound may wait for a disk. Windows is asked to always leave the recorder an eighth of the
+  memory (128 to 768 MB). Linux locks all of it if the user may (`memlock` unlimited), or takes the
+  recorder's own group of processes out of the swap file. If neither works, the one-minute test says
+  so. macOS offers nothing for this.
 
 ---
 

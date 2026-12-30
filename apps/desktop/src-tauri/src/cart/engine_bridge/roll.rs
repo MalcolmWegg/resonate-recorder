@@ -45,6 +45,7 @@ impl DesktopEngine {
         if from.is_none() {
             self.auto_roll.begun_by_hand();
         }
+        self.test_minute.stop();
         self.be_quiet();
 
         let live = self

@@ -15,3 +15,4 @@ pub mod take_move;
 pub mod take_ops_bridge;
 pub mod take_parts;
 pub mod take_verify;
+pub mod test_minute;

@@ -76,6 +76,7 @@ pub struct DesktopEngine {
     pub(crate) had_mains: bool,
     pub(crate) listening: crate::takes::take_listen::Listening,
     pub(crate) auto_roll: crate::timecode::auto_roll::AutoRoll,
+    pub(crate) test_minute: crate::takes::test_minute::TestMinute,
     /// A take to be started because a crash cut one off.
     pub(crate) roll_again: Option<crate::takes::roll_again::RollAgain>,
     pub(crate) last_take_seq: u64,
@@ -166,6 +167,7 @@ impl DesktopEngine {
             had_mains: false,
             listening: crate::takes::take_listen::Listening::default(),
             auto_roll: crate::timecode::auto_roll::AutoRoll::default(),
+            test_minute: crate::takes::test_minute::TestMinute::default(),
             roll_again: None,
             last_take_seq: 0,
             recovered_takes: Vec::new(),

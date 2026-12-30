@@ -8,6 +8,7 @@
 mod closing;
 
 mod opening;
+pub(super) use opening::files_like;
 
 mod health;
 use health::LateFile;

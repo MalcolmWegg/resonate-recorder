@@ -6,6 +6,7 @@ import type {
   StoragePaths,
   FullStateSnapshot,
   PreflightReport,
+  TestMinuteState,
   ReportExportResult,
   ReportFormat,
   RuntimeEnvInfo,
@@ -44,6 +45,9 @@ export const cmdRequestUiClose = () => invokeBridge<boolean>('request_ui_close')
 export const cmdExportReport = (format: ReportFormat, roll: string) =>
   invokeBridge<ReportExportResult>('export_report', { format: format.toLowerCase(), roll });
 export const cmdRunPreflight = () => invokeBridge<PreflightReport>('run_preflight_audit');
+export const cmdStartTestMinute = () => invokeBridge<TestMinuteState>('start_test_minute');
+export const cmdGetTestMinute = () => invokeBridge<TestMinuteState>('get_test_minute');
+export const cmdStopTestMinute = () => invokeBridge<TestMinuteState>('stop_test_minute');
 
 export const cmdGetRuntimeEnv = () => invokeBridge<RuntimeEnvInfo>('get_runtime_env');
 export const cmdCheckForUpdates = (enabled: boolean, endpointUrl?: string) =>

@@ -3,6 +3,7 @@
 pub mod app_settings;
 pub mod error_log;
 pub mod fast_thread;
+pub mod hold_memory;
 pub mod keep_awake;
 pub mod power_watch;
 pub mod runtime_bridge;

@@ -168,6 +168,16 @@ export interface PreflightReport {
   items: PreflightItem[];
 }
 
+/** The one-minute test before the first take. */
+export interface TestMinuteState {
+  running: boolean;
+  secs: number;
+  ofSecs: number;
+  /** Why there is no result. */
+  ended: string | null;
+  report: PreflightReport | null;
+}
+
 export type { SamplePadItem, ShowCueItem } from './cueTypes';
 
 export interface ResonateProfile {

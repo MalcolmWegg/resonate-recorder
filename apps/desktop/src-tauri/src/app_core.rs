@@ -17,7 +17,8 @@ use crate::system::stay_alive::{self, caught, keep_doing, lock, Rounds};
 use crate::{
     audio::audio_io, audio::output_resume, cart::cart_setup, cart::commands, drives::drive_space,
     drives::roll_delivery, script::live_follow, system::app_settings, system::error_log,
-    system::power_watch, system::screen, takes::persistence_bridge, takes::take_verify,
+    system::hold_memory, system::power_watch, system::screen, takes::persistence_bridge,
+    takes::take_verify,
 };
 
 /// Time between two looks at the meters.
@@ -39,6 +40,7 @@ impl Core {
         if cfg!(windows) {
             error_log::note(&format!("{speed:?}"));
         }
+        error_log::note(&format!("memory: {:?}", hold_memory::hold()));
         let settings_problem = app_settings::problem();
         let settings = app_settings::load();
         app_settings::mend();
@@ -145,6 +147,7 @@ impl Core {
     pub fn finish(&self) {
         // A fault in one of these must not keep the others from being done.
         let _ = caught(|| self.bridges.end());
+        lock(&self.engine).test_minute.stop();
         let engine = Arc::clone(&self.engine);
         persistence_bridge::save_later(move || cart_setup::save_now(&engine));
         persistence_bridge::finish_saving(Duration::from_secs(10));
@@ -284,6 +287,9 @@ fn all_commands<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send +
         crate::drives::roll_delivery::placed::place_packs,
         crate::drives::roll_delivery::pack::cancel_wrap_pack,
         crate::cart::commands::run_preflight_audit,
+        crate::takes::test_minute::start_test_minute,
+        crate::takes::test_minute::get_test_minute,
+        crate::takes::test_minute::stop_test_minute,
         crate::audio::driver_watch::measure_drivers,
         crate::audio::driver_watch::stop_measuring_drivers,
         crate::cart::commands::devices::list_audio_devices,
