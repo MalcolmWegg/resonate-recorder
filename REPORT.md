@@ -617,3 +617,34 @@ Found and fixed on the way:
 - Take check and snapshots again, Linux: 28/28.
 - All tests of the app (504 and 336), of the crates (197) and the six checks of `check-quality.sh`.
 - Not tested: a real MIDI port, a real third drive or network folder, real body packs, a camera or slate on the song timecode, macOS. MIDI timecode, song timecode, SLATE on all tracks, pins and layouts were not tried in the real app on Windows.
+
+## 2026-12-29 — For 0.4: refactor, and three things for a safer take
+
+Asked for by Malcolm: "a refactoring checking for efficiency and optimal code is the most important thing", and yes to the three additions. Not released yet.
+
+**Refactor.** The app backend is in folders by subject, every file at most 450 lines, REC and STOP in named steps. Efficiency, share of one core, Linux, 16 tracks: idle 14.2 % (before 15.2), rolling 18.2 % (before 17.6, within the scatter), meters on the screen 0.7 % (before 1.8).
+
+Found and fixed on the way:
+
+214. A call sheet with accents could end the reader with a fault.
+215. A PDF with long runs of spaces took the reader minutes.
+
+**The computer stands still.** The system kept only 0.1 s of sound for the recorder on Linux, and a longer stall closed the input for a further 0.3 s. Windows kept 0.5 s. Now both keep 2 s, and Linux goes on in place (a copy of `cpal` with marked changes, `vendor/cpal/CHANGES.md`).
+
+216. The silence for lost sound came 0.18 s after the hole when the input went on by itself. It is at the exact place now, on both systems.
+
+The recorder was stopped in the middle of a take, once per length, one take per build and system:
+
+| Stalls | Linux before | Linux now | Windows before | Windows now |
+|---|---|---|---|---|
+| 60, 150, 400, 800 and 1500 ms together | 3789 ms lost | nothing* | 1350 ms lost | nothing* |
+| 3000 ms | not measured | 1272 ms lost | not measured | 1170 ms lost |
+
+\* Measured with 60, 400, 800 and 1500 ms, on Linux also with 1900 ms twice. After the loss the rest of the take is in step within 0.3 ms.
+
+217. While this was built: some Linux devices say that no sound is waiting when there is. After a long stall 1.4 s too much silence was put in. Never in a released build.
+
+**Memory.** The recorder keeps out of the swap file (`system/hold_memory.rs`). Linux, another program needing more than all the memory: before, 39 MB of the recorder went to the disk; now 0 MB if the user may lock memory or the app was started from the desktop. If neither, 41 MB, and the one-minute test says so. Windows: the memory it never goes below is 507 MB on a computer with 4 GB, before 36 MB and only as a wish.
+
+**One-minute test** (REPORTS & DPC). See `docs/RELIABILITY_AND_DPC.md` 2.3.
+
