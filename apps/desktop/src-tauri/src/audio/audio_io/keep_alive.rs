@@ -13,7 +13,7 @@ use std::thread::JoinHandle;
 /// Sound the system keeps for us while the computer stalls. By default that is 20 ms (WASAPI)
 /// or 100 ms (ALSA), and what comes later is lost. A larger buffer costs nothing: packets still
 /// arrive every 10 or 25 ms.
-pub const STALL: Duration = Duration::from_secs(1);
+pub const STALL: Duration = Duration::from_secs(2);
 pub(crate) const WATCH_EVERY: Duration = Duration::from_millis(100);
 /// Looks in a row without any audio before a stream counts as stopped.
 const QUIET_LOOKS: u32 = 8;
@@ -136,6 +136,9 @@ where
                 .as_mut()
                 .filter(|rt| rt.in_use.load(Ordering::Acquire))
             {
+                if info.after_gap() {
+                    rt.resumed();
+                }
                 rt.check_gap(data.len(), info.timestamp());
                 rt.process(data, conv);
             }
@@ -234,10 +237,7 @@ fn restart(
     let mut rt = back_rx
         .recv_timeout(Duration::from_secs(1))
         .map_err(|_| "select it again".to_owned())?;
-    if dev.is_asio() {
-        // Its times are exact. Other systems are measured until it is certain.
-        rt.resumed();
-    }
+    rt.resumed();
     start_stream(dev, &cfg, rt, health, back_tx)
 }
 

@@ -5,13 +5,14 @@ use std::time::Duration;
 use rr_diagnostics::{CheckStatus, PreflightItem, PreflightReport};
 
 use super::work::{DriveSeen, InputSeen, Seen, PAUSE};
-use crate::audio::audio_io::keep_alive::STALL;
 use crate::system::hold_memory::Held;
 
 /// Sound that waits for a drive this long is a warning, and this long a refusal: a take gives a
 /// drive up after a minute.
 const SLOW_SECS: f64 = 3.0;
 const TOO_SLOW_SECS: f64 = 15.0;
+/// Interfaces with many channels have less room than `keep_alive::STALL`.
+const TOO_LONG: Duration = Duration::from_millis(700);
 const LITTLE_MB: u64 = 1_000;
 const TOO_LITTLE_MB: u64 = 300;
 
@@ -69,7 +70,7 @@ fn stalls(longest: Duration, how_many: u32) -> Verdict {
         return pass(format!("Longest pause {ms} ms"));
     }
     let text = format!("The computer stood still {how_many} times, at most {ms} ms");
-    if longest < STALL * 7 / 10 {
+    if longest < TOO_LONG {
         let safe = format!("{text}. The buffer covers that");
         return warn(safe, what);
     }

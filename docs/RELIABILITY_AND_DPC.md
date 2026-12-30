@@ -125,14 +125,14 @@ Get-Content $d\result.json
 
 ### 2.5 When the Computer Stands Still
 
-- **Sound:** The system keeps 1 s of sound for the recorder (`STALL` in `audio_io/keep_alive.rs`), in
+- **Sound:** The system keeps 2 s of sound for the recorder (`STALL` in `audio_io/keep_alive.rs`), in
   WASAPI and ALSA alike; the default would be 20 or 100 ms. Sound still comes every 10 or 25 ms, so
   nothing is heard later. An interface with less room gives what it has. ASIO drivers have their own
   way (section 6).
-- **Longer than that (Linux):** the input goes on by itself at once. `cpal` took such an overrun for a
-  broken stream; the changed copy in `apps/desktop/src-tauri/vendor/cpal` does not (`CHANGES.md`
-  there). What is missing becomes silence of the same length, at the place where it is missing, and
-  is written in the notes of the take.
+- **Longer than that:** what fits into those 2 s is kept, the rest is lost. Linux would throw all of
+  it away and stop the input; the changed copy of `cpal` in `apps/desktop/src-tauri/vendor/cpal` does
+  not let it (`CHANGES.md` there). What is missing becomes silence of the same length, at the place
+  where it is missing (both systems say where), and is written in the notes of the take.
 - **Memory** (`system/hold_memory.rs`): if the computer moves a part of the recorder to the swap file,
   the sound may wait for a disk. Windows is asked to always leave the recorder an eighth of the
   memory (128 to 768 MB). Linux locks all of it if the user may (`memlock` unlimited), or takes the

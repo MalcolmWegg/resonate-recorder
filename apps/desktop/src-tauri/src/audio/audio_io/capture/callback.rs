@@ -32,8 +32,6 @@ pub(in crate::audio::audio_io) struct RtCapture {
     /// WASAPI stamps every packet with the computer's clock.
     pub(super) wasapi: bool,
     pub(super) first_packet: Option<cpal::StreamInstant>,
-    /// When the last packet came, by the clock of the stream.
-    pub(super) last_packet: Option<cpal::StreamInstant>,
 }
 
 pub(in crate::audio::audio_io) fn conv_f32(s: f32) -> f32 {
@@ -87,7 +85,6 @@ impl RtCapture {
             started: std::time::Instant::now(),
             wasapi: cfg!(windows) && !asio,
             first_packet: None,
-            last_packet: None,
         }
     }
 
@@ -116,7 +113,7 @@ impl RtCapture {
         self.process(b.samples, conv_f32);
     }
 
-    /// The same stream goes on after a pause.
+    /// Sound is missing in front of the next block.
     pub(in crate::audio::audio_io) fn resumed(&mut self) {
         self.gap.resumed();
     }
@@ -133,16 +130,8 @@ impl RtCapture {
             let at = ts.capture.duration_since(first).unwrap_or_default();
             at.as_secs_f64()
         } else {
-            // Elsewhere stamps start over when the input was started again: what is missing is
-            // missing right here. A packet holds everything up to now, unless the sound system
-            // says its audio is older still.
-            let last = self.last_packet.replace(ts.callback);
-            if last.is_some_and(|last| {
-                last.duration_since(&ts.callback)
-                    .is_some_and(|d| !d.is_zero())
-            }) {
-                self.gap.resumed();
-            }
+            // A packet holds everything up to now, unless the sound system says its audio is
+            // older still.
             let age = ts.callback.duration_since(&ts.capture).unwrap_or_default();
             let len = (samples / ch) as f64 / f64::from(self.sample_rate.max(1));
             self.started.elapsed().as_secs_f64() - age.as_secs_f64().max(len)

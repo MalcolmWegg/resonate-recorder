@@ -167,7 +167,6 @@ fn sound_from_a_driver_that_was_started_again_goes_on_in_the_right_place() {
             .expect("on for a minute"),
         wasapi: false,
         first_packet: None,
-        last_packet: None,
     };
     let samples = [0.25_f32; 960];
     let block = |rt: &mut RtCapture, at_ms: u64, skipped: u64| {

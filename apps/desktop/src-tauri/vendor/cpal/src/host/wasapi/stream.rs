@@ -424,7 +424,11 @@ fn process_input(
                     return ControlFlow::Break;
                 }
             };
-            let info = InputCallbackInfo { timestamp };
+            let info = InputCallbackInfo::new(
+                timestamp,
+                // PATCHED: Windows says when it had to throw sound away.
+                flags.assume_init() & Audio::AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY.0 as u32 != 0,
+            );
             data_callback(&data, &info);
 
             // Release the buffer.

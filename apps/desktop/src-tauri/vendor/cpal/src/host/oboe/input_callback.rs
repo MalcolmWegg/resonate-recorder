@@ -38,6 +38,7 @@ impl<I, C> CpalInputCallback<I, C> {
                 callback: to_stream_instant(self.created.elapsed()),
                 capture: stream_instant(audio_stream),
             },
+            after_gap: false,
         }
     }
 }

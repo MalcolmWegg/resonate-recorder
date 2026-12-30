@@ -364,6 +364,7 @@ pub struct OutputStreamTimestamp {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InputCallbackInfo {
     timestamp: InputStreamTimestamp,
+    after_gap: bool,
 }
 
 /// Information relevant to a single call to the user's output stream data callback.
@@ -485,6 +486,20 @@ impl StreamInstant {
 }
 
 impl InputCallbackInfo {
+    // PATCHED: together with `after_gap`.
+    #[allow(dead_code)]
+    fn new(timestamp: InputStreamTimestamp, after_gap: bool) -> Self {
+        Self {
+            timestamp,
+            after_gap,
+        }
+    }
+
+    /// PATCHED: the system says that sound was lost right before this.
+    pub fn after_gap(&self) -> bool {
+        self.after_gap
+    }
+
     /// The timestamp associated with the call to an input stream's data callback.
     pub fn timestamp(&self) -> InputStreamTimestamp {
         self.timestamp

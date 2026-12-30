@@ -583,8 +583,8 @@ fn input_stream_worker(
     timeout: Option<Duration>,
 ) {
     let mut ctxt = StreamWorkerContext::new(&timeout);
-    // PATCHED: the time stamps start over with the input, as those of ALSA itself do.
-    let mut started = stream.creation_instant;
+    // PATCHED: sound is missing in front of the next one.
+    let mut after_gap = false;
     loop {
         let flow =
             poll_descriptors_and_prepare_buffer(&rx, stream, &mut ctxt, true).unwrap_or_else(|err| {
@@ -597,10 +597,17 @@ fn input_stream_worker(
                 continue;
             }
             PollDescriptorsFlow::XRun => {
-                started = started.map(|_| std::time::Instant::now());
+                after_gap = true;
                 // PATCHED: "prepared" alone never delivers sound again.
                 let again = stream.channel.prepare();
                 if let Err(err) = again.and_then(|()| stream.channel.start()) {
+                    error_callback(err.into());
+                }
+                continue;
+            }
+            PollDescriptorsFlow::Behind(frames) => {
+                after_gap = true;
+                if let Err(err) = skip_input(stream, &mut ctxt.buffer, frames) {
                     error_callback(err.into());
                 }
                 continue;
@@ -622,7 +629,7 @@ fn input_stream_worker(
                     &mut ctxt.buffer,
                     status,
                     delay_frames,
-                    started,
+                    std::mem::take(&mut after_gap),
                     data_callback,
                 ) {
                     error_callback(err.into());
@@ -648,7 +655,7 @@ fn output_stream_worker(
             });
 
         match flow {
-            PollDescriptorsFlow::Continue => continue,
+            PollDescriptorsFlow::Continue | PollDescriptorsFlow::Behind(_) => continue,
             PollDescriptorsFlow::XRun => {
                 if let Err(err) = stream.channel.prepare() {
                     error_callback(err.into());
@@ -693,6 +700,8 @@ enum PollDescriptorsFlow {
         delay_frames: usize,
     },
     XRun,
+    /// PATCHED: the first of these frames of the input have been written over.
+    Behind(usize),
 }
 
 /// PATCHED: the most frames an input hands over at once (one period, if that is longer).
@@ -774,11 +783,26 @@ fn poll_descriptors_and_prepare_buffer(
         d if d < 0 => 0,
         d => d as usize,
     };
+    // PATCHED: some report no delay at all. The oldest sound is as old as all that waits.
+    let delay_frames = if capture {
+        delay_frames.max(avail_frames)
+    } else {
+        delay_frames
+    };
     let available_samples = avail_frames * stream.conf.channels as usize;
 
     // Only go on if there is at least `stream.period_len` samples.
     if available_samples < stream.period_len {
         return Ok(PollDescriptorsFlow::Continue);
+    }
+
+    // PATCHED: the input never stops by itself (`never_stop`). What is still whole after a long
+    // stall is kept; the part that is written over next goes as well.
+    if capture && available_samples > stream.period_len {
+        let room = stream.channel.get_params()?.0 as usize;
+        if avail_frames > room {
+            return Ok(PollDescriptorsFlow::Behind(avail_frames - room + room / 8));
+        }
     }
 
     // PATCHED: after a stall there may be a second of sound. Hand it over in pieces, so that
@@ -802,13 +826,31 @@ fn poll_descriptors_and_prepare_buffer(
     })
 }
 
+/// PATCHED: read past `frames` that are no use any more.
+fn skip_input(
+    stream: &StreamInner,
+    buffer: &mut Vec<u8>,
+    mut frames: usize,
+) -> Result<(), BackendSpecificError> {
+    let frame = stream.sample_format.sample_size() * stream.conf.channels as usize;
+    while frames > 0 {
+        let now = frames.min(MAX_INPUT_FRAMES);
+        buffer.resize(now * frame, 0u8);
+        match stream.channel.io_bytes().readi(buffer) {
+            Err(err) if err.errno() == libc::EPIPE => return Ok(()),
+            read => frames -= read?.clamp(1, now),
+        }
+    }
+    Ok(())
+}
+
 // Read input data from ALSA and deliver it to the user.
 fn process_input(
     stream: &StreamInner,
     buffer: &mut [u8],
     status: alsa::pcm::Status,
     delay_frames: usize,
-    started: Option<std::time::Instant>,
+    after_gap: bool,
     data_callback: &mut (dyn FnMut(&Data, &InputCallbackInfo) + Send + 'static),
 ) -> Result<(), BackendSpecificError> {
     // PATCHED: an overrun can also happen between the look and the reading. The next look
@@ -821,13 +863,13 @@ fn process_input(
     let data = buffer.as_mut_ptr() as *mut ();
     let len = buffer.len() / sample_format.sample_size();
     let data = unsafe { Data::from_parts(data, len, sample_format) };
-    let callback = stream_timestamp(&status, started)?;
+    let callback = stream_timestamp(&status, stream.creation_instant)?;
     let delay_duration = frames_to_duration(delay_frames, stream.conf.sample_rate);
     let capture = callback
         .sub(delay_duration)
         .expect("`capture` is earlier than representation supported by `StreamInstant`");
     let timestamp = crate::InputStreamTimestamp { callback, capture };
-    let info = crate::InputCallbackInfo { timestamp };
+    let info = crate::InputCallbackInfo::new(timestamp, after_gap);
     data_callback(&data, &info);
 
     Ok(())
@@ -1137,6 +1179,12 @@ fn set_sw_params_from_format(
         period as usize * config.channels as usize
     };
 
+    // PATCHED: an input that is not read in time goes on and writes over its oldest sound. By
+    // default ALSA stops it and throws all of it away. Not every plugin allows this.
+    if stream_type == alsa::Direction::Capture {
+        never_stop(pcm_handle, &sw_params)?;
+    }
+
     sw_params.set_tstamp_mode(true)?;
     sw_params.set_tstamp_type(alsa::pcm::TstampType::MonotonicRaw)?;
 
@@ -1149,6 +1197,21 @@ fn set_sw_params_from_format(
     }
 
     Ok(period_len)
+}
+
+/// PATCHED: see above.
+fn never_stop(
+    pcm_handle: &alsa::pcm::PCM,
+    sw_params: &alsa::pcm::SwParams,
+) -> Result<(), BackendSpecificError> {
+    let usual = sw_params.get_stop_threshold()?;
+    let set = sw_params
+        .get_boundary()
+        .and_then(|never| sw_params.set_stop_threshold(never));
+    if set.and_then(|()| pcm_handle.sw_params(sw_params)).is_err() {
+        sw_params.set_stop_threshold(usual)?;
+    }
+    Ok(())
 }
 
 impl From<alsa::Error> for BackendSpecificError {
