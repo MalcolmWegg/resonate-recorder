@@ -16,7 +16,7 @@ struct Rig {
     breaks: Arc<Faults>,
     tape: Receiver<ArChunk>,
     ar_sink: RecordSinkSlot,
-    phones: crossbeam_channel::Receiver<(Vec<f32>, usize, u32)>,
+    phones: crossbeam_channel::Receiver<LiveSound>,
     worker: std::thread::JoinHandle<()>,
     pushed: u64,
 }
@@ -41,6 +41,7 @@ impl Rig {
         let health = Arc::<CaptureHealth>::default();
         let ar_sink = Arc::new(Mutex::new(Some(tape_tx)));
         let sinks = WorkerSinks::new(
+            (CH, 48_000),
             Arc::clone(&ar_sink),
             Arc::new(Mutex::new(Some(phones_tx))),
             Arc::clone(&health),
@@ -211,7 +212,7 @@ fn a_fault_in_the_talkback_silences_the_mic() {
         check("tape", &taped(&rig), 0);
         check("pre-roll", &rig.dsp.snapshot_last(150 * 480).0, 0);
         // The mixer is still heard.
-        let mut heard = rig.phones.try_iter().flat_map(|(b, _, _)| b);
+        let mut heard = rig.phones.try_iter().flat_map(|(b, _, _)| b.to_vec());
         assert!(heard.nth(MIC) == Some(0.9));
     }
 }

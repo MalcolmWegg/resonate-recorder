@@ -22,7 +22,7 @@ use crate::playback::play_mix::PlayMix;
 use crate::playback::play_out::PlayTo;
 
 /// Live input blocks for the bus mixer: `(interleaved samples, channels, sample rate)`.
-pub type LiveBusRx = crossbeam_channel::Receiver<(Vec<f32>, usize, u32)>;
+pub type LiveBusRx = crossbeam_channel::Receiver<crate::audio::audio_io::LiveSound>;
 
 pub struct LiveAudioOutput {
     pub mixer: Arc<Mutex<OutputBusMixer>>,

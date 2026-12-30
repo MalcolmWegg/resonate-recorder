@@ -112,7 +112,7 @@ fn timecode(fps: f64, secs: usize, hour: u32, user: u64) -> Vec<f32> {
     (0..secs * RATE as usize)
         .map(|i| {
             let half = (i as f64 / rate * fps * 160.0) as u64;
-            if half != last && (half % 2 == 0 || bit(half / 2)) {
+            if half != last && (half.is_multiple_of(2) || bit(half / 2)) {
                 level = -level;
             }
             last = half;

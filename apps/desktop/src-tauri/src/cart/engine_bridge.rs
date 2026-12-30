@@ -101,7 +101,7 @@ impl DesktopEngine {
 
     /// Start in the given recording folders (`None` = the default folder / no backup).
     pub fn with_folders(primary: Option<&str>, backup: Option<&str>) -> Self {
-        let (bus_tx, bus_rx) = crossbeam_channel::bounded::<(Vec<f32>, usize, u32)>(16);
+        let (bus_tx, bus_rx) = crossbeam_channel::bounded(16);
         let recorder = DiskRecorder::new();
         let clock = TimecodeClock::default();
         let fps = "23.976".to_owned();

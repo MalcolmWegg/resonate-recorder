@@ -186,7 +186,7 @@ pub struct LiveDspTap {
 /// Memory that is really there, not only promised. With the memory of the computer full, a page
 /// used for the first time can take as long as other programs need to be moved to the disk.
 /// That time must never be spent by the sound worker, or by anyone it waits for.
-fn room(samples: usize) -> Vec<f32> {
+pub(crate) fn room(samples: usize) -> Vec<f32> {
     let mut room = Vec::with_capacity(samples);
     room.resize(samples, 0.0);
     room.clear();

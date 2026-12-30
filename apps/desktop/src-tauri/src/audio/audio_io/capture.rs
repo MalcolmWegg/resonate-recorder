@@ -5,6 +5,7 @@
 mod worker;
 use worker::{run_capture_worker, Worker};
 
+mod blocks;
 mod sinks;
 mod slowest;
 #[cfg(test)]
@@ -102,7 +103,7 @@ pub fn open_capture(req: OpenRequest) -> Result<OpenedStream, String> {
         let worker_dsp = Arc::clone(&live_dsp);
         let worker_health = Arc::clone(&health);
         let worker = opener.in_time(|| {
-            let sinks = WorkerSinks::new(ar_sink, bus_slot, worker_health, talkback);
+            let sinks = WorkerSinks::new((ch, sr), ar_sink, bus_slot, worker_health, talkback);
             let worker = Worker::new(consumer, hole_rx, (ch, sr), worker_dsp, sinks);
             let started = fast_thread::spawn("rr-sound", move || {
                 fast_thread::for_disk();

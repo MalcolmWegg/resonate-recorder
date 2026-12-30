@@ -86,7 +86,9 @@ pub struct ArChunk {
 
 /// Shared non-blocking sink slot (Always-Record safety tape).
 pub type RecordSinkSlot = Arc<Mutex<Option<TapeSink>>>;
-pub type BusMonitorSlot = Arc<Mutex<Option<crossbeam_channel::Sender<(Vec<f32>, usize, u32)>>>>;
+/// Live sound for headphones and outputs, with its channels and sample rate.
+pub type LiveSound = (Arc<Vec<f32>>, usize, u32);
+pub type BusMonitorSlot = Arc<Mutex<Option<crossbeam_channel::Sender<LiveSound>>>>;
 
 /// These slots only hold a value that is put in whole, so a fault elsewhere while one was locked
 /// leaves nothing half done. Refusing it from then on would cut off headphones and tape for good.
@@ -207,10 +209,7 @@ impl LiveAudioSession {
         }
     }
 
-    pub fn set_bus_monitor_tx(
-        &self,
-        tx: Option<crossbeam_channel::Sender<(Vec<f32>, usize, u32)>>,
-    ) {
+    pub fn set_bus_monitor_tx(&self, tx: Option<crossbeam_channel::Sender<LiveSound>>) {
         *open_slot(&self.bus_monitor_tx) = tx;
     }
 

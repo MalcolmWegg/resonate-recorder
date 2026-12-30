@@ -12,8 +12,9 @@ fn settled(t: &mut Talkback, slate: bool, private: bool, mic: Option<f32>) -> Ta
 
 fn keep(mic: &TalkbackInput, block: &[f32], ch: usize) -> Vec<f32> {
     let mut gate = SlateGate::default();
-    mic.kept(block, ch, 48_000, Duration::ZERO, &mut gate)
-        .into_owned()
+    let mut kept = block.to_vec();
+    mic.clean(&mut kept, ch, 48_000, Duration::ZERO, &mut gate);
+    kept
 }
 
 #[test]
@@ -39,7 +40,8 @@ fn spoken(mic: &TalkbackInput, behind: Duration, keys: impl Fn(usize)) -> Vec<f3
     let mut out = Vec::new();
     for n in 0..100 {
         keys(n);
-        let kept = mic.kept(&block, 2, 48_000, behind, &mut gate);
+        let mut kept = block.clone();
+        mic.clean(&mut kept, 2, 48_000, behind, &mut gate);
         assert!(kept.iter().step_by(2).all(|s| *s == 0.5), "the other input");
         out.extend(kept.iter().skip(1).step_by(2));
     }
@@ -129,7 +131,8 @@ fn all_kept(mic: &TalkbackInput, keys: impl Fn(usize)) -> [Vec<f32>; 3] {
     let mut out: [Vec<f32>; 3] = Default::default();
     for n in 0..100 {
         keys(n);
-        let kept = mic.kept(&block, 3, 48_000, Duration::ZERO, &mut gate);
+        let mut kept = block.to_vec();
+        mic.clean(&mut kept, 3, 48_000, Duration::ZERO, &mut gate);
         for frame in kept.as_chunks::<3>().0 {
             for (all, s) in out.iter_mut().zip(frame) {
                 all.push(*s);

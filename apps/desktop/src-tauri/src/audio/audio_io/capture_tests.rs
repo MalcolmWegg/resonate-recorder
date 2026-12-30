@@ -15,6 +15,7 @@ fn worker_fixture(
     worker_with(
         ch,
         WorkerSinks::new(
+            (ch, 48_000),
             Arc::default(),
             Arc::default(),
             Arc::default(),
@@ -274,6 +275,7 @@ fn the_talkback_mic_reaches_the_output_mixer_and_no_recording() {
     let (mut prod, _holes, cmd_tx, dsp, h) = worker_with(
         4,
         WorkerSinks::new(
+            (4, 48_000),
             Arc::new(Mutex::new(Some(ar_tx))),
             Arc::new(Mutex::new(Some(bus_tx))),
             Arc::default(),
@@ -321,7 +323,7 @@ fn the_talkback_mic_reaches_the_output_mixer_and_no_recording() {
             .all(|f| *f == [0.1, 0.2, 0.0, 0.4]);
         assert!(clean, "{what}: the mic is silent, the rest untouched");
     }
-    let heard: Vec<f32> = bus_rx.try_iter().flat_map(|(b, _, _)| b).collect();
+    let heard: Vec<f32> = bus_rx.try_iter().flat_map(|(b, _, _)| b.to_vec()).collect();
     assert!(!heard.is_empty() && heard.as_chunks::<4>().0.iter().all(|f| *f == frame));
     drop((prod, cmd_tx));
     let _ = h.join();

@@ -12,7 +12,6 @@
 //! If it is asked for, SLATE is also added to all other tracks, but never to the timecode. The
 //! sync beep always is.
 
-use std::borrow::Cow;
 use std::f32::consts::TAU;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::sync::Mutex;
@@ -156,16 +155,17 @@ impl TalkbackInput {
             })
     }
 
-    /// `block` as it may be kept: the talkback mic is silence in it, except for SLATE when a
-    /// track is chosen for that. SLATE and the beep are added to the others. `behind` = how long ago its first sample may have been captured.
-    pub fn kept<'a>(
+    /// Make of `kept` what may be kept: the talkback mic is silence in it, except for SLATE when
+    /// a track is chosen for that. SLATE and the beep are added to the others. `behind` = how
+    /// long ago its first sample may have been captured.
+    pub fn clean(
         &self,
-        block: &'a [f32],
+        kept: &mut [f32],
         channels: usize,
         rate: u32,
         behind: Duration,
         gate: &mut SlateGate,
-    ) -> Cow<'a, [f32]> {
+    ) {
         let mic = self.get().filter(|c| *c < channels);
         let on = |b: &AtomicBool| b.load(Ordering::SeqCst);
         let beeps = self.beeps.load(Ordering::Acquire);
@@ -181,7 +181,7 @@ impl TalkbackInput {
         let (to_track, to_all) = (open && on(&self.slate_track), open && on(&self.all_tracks));
         let adds = to_all || gate.all > 0.0 || gate.beep.at.is_some();
         if mic.is_none() && !adds {
-            return Cow::Borrowed(block);
+            return;
         }
         if on(&self.private) {
             // At once, without the fade.
@@ -190,7 +190,6 @@ impl TalkbackInput {
         let hz = rate.max(8_000) as f32;
         let step = 1.0 / (FADE_SECS * hz);
         let timecode = self.timecode.load(Ordering::Acquire);
-        let mut kept = block.to_vec();
         for frame in kept.chunks_exact_mut(channels.max(1)) {
             let mut said = 0.0;
             if let Some(s) = mic.and_then(|m| frame.get_mut(m)) {
@@ -214,7 +213,6 @@ impl TalkbackInput {
                 }
             }
         }
-        Cow::Owned(kept)
     }
 }
 

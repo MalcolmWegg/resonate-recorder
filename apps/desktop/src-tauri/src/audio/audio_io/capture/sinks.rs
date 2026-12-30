@@ -2,6 +2,7 @@
 
 use super::super::side_job::SideJob;
 use super::super::*;
+use super::blocks::{fill, Blocks};
 use super::slowest::Slowest;
 #[cfg(test)]
 use std::sync::atomic::AtomicU64;
@@ -36,13 +37,15 @@ pub(super) struct WorkerSinks {
     pub(super) filling: bool,
     pub(super) jobs: SideJobs,
     pub(super) slowest: Slowest,
+    pub(super) blocks: Blocks,
+    /// Silence of 4096 frames.
+    pub(super) quiet: Arc<[f32]>,
     #[cfg(test)]
     pub(super) breaks: Arc<Faults>,
 }
 
-/// The block without the talkback mic, whatever state the talkback is in.
-pub(super) fn without_mic(block: &[f32], ch: usize, mic: Option<usize>) -> Vec<f32> {
-    let mut kept = block.to_vec();
+/// Silence for the talkback mic, whatever state the talkback is in.
+fn silence_mic(kept: &mut [f32], ch: usize, mic: Option<usize>) {
     if let Some(mic) = mic.filter(|m| *m < ch) {
         for frame in kept.chunks_mut(ch) {
             if let Some(s) = frame.get_mut(mic) {
@@ -50,7 +53,6 @@ pub(super) fn without_mic(block: &[f32], ch: usize, mic: Option<usize>) -> Vec<f
             }
         }
     }
-    kept
 }
 
 /// Where silence stands in for lost sound: a take that begins with sound from before REC has to
@@ -96,6 +98,7 @@ impl SideJobs {
 
 impl WorkerSinks {
     pub(super) fn new(
+        (ch, sr): (usize, u32),
         ar_sink: RecordSinkSlot,
         bus_slot: BusMonitorSlot,
         health: Arc<CaptureHealth>,
@@ -113,6 +116,8 @@ impl WorkerSinks {
             filling: false,
             jobs: SideJobs::default(),
             slowest: Slowest::default(),
+            blocks: Blocks::new(ch, sr),
+            quiet: vec![0.0; ch * 4096].into(),
             #[cfg(test)]
             breaks: Arc::default(),
         }
@@ -126,12 +131,12 @@ impl WorkerSinks {
             self.health.left_out.fetch_add(samples, Ordering::Relaxed);
             return;
         }
-        let block = vec![0.0; ch * 4096];
+        let quiet = Arc::clone(&self.quiet);
         let mut left = samples as usize - samples as usize % ch;
         self.filling = true;
         while left > 0 {
-            let n = left.min(block.len());
-            self.process(live_dsp, &block[..n], ch, sr);
+            let n = left.min(quiet.len()).min(self.blocks.at_once());
+            self.process(live_dsp, &quiet[..n], ch, sr);
             left -= n;
         }
         self.filling = false;
@@ -150,17 +155,21 @@ impl WorkerSinks {
         // PRIVATE LINE must never be recorded (Q62): in all that is kept the talkback mic is
         // silence. Only SLATE gets through, if a track is chosen for it. If that decision
         // fails, nothing of the mic gets through.
-        let kept = self.jobs.talkback.run(frames, sr, || {
+        let mut kept = self.blocks.with(block);
+        let clean = self.jobs.talkback.run(frames, sr, || {
             #[cfg(test)]
             breaks.at("talkback");
-            (self.talkback)
-                .kept(block, ch, sr, self.behind, &mut self.slate_gate)
-                .into_owned()
+            let kept = Arc::make_mut(&mut kept);
+            let gate = &mut self.slate_gate;
+            self.talkback.clean(kept, ch, sr, self.behind, gate);
         });
-        let kept = Arc::new(kept.unwrap_or_else(|| {
+        if clean.is_none() {
             self.slate_gate = SlateGate::default();
-            without_mic(block, ch, self.talkback.get())
-        }));
+            fill(&mut kept, block);
+            let kept = Arc::make_mut(&mut kept).as_mut_slice();
+            silence_mic(kept, ch, self.talkback.get());
+        }
+        self.blocks.lend(&kept);
         self.slowest.did("talkback");
         self.feed_take(&kept, ch);
         self.slowest.did("the take");
@@ -198,7 +207,9 @@ impl WorkerSinks {
                 #[cfg(test)]
                 breaks.at("phones");
                 if let Some(tx) = slot.as_ref().filter(|tx| !tx.is_full()) {
-                    let _ = tx.try_send((block.to_vec(), ch, sr));
+                    let heard = self.blocks.with(block);
+                    self.blocks.lend(&heard);
+                    let _ = tx.try_send((heard, ch, sr));
                 }
             });
         }

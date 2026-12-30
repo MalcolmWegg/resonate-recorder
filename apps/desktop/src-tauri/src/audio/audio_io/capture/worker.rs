@@ -3,6 +3,7 @@
 use super::super::*;
 use super::callback::Hole;
 use super::sinks::WorkerSinks;
+use crate::audio::live_dsp_bridge::room;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
 /// Pull the whole frames that are in the ring into `block`, `most` samples of them. Returns
@@ -74,7 +75,7 @@ impl Worker {
             sample_rate,
             live_dsp,
             sinks,
-            block: Vec::with_capacity(ch * 8192),
+            block: room(ch * (sample_rate as usize / 4).max(1)),
             at: 0,
             done: 0,
             due_abs: 0,
@@ -93,18 +94,22 @@ impl Worker {
         }
     }
 
-    /// Hand on what has come in, a quarter of a second at a time: after a long wait nobody is
-    /// to need the memory for all of it at once. Returns the frames of it.
+    /// Hand on what has come in, one block at a time ([`Blocks::at_once`]). Returns the frames
+    /// of it.
+    ///
+    /// [`Blocks::at_once`]: super::blocks::Blocks::at_once
     fn pump(&mut self) -> usize {
         let (ch, rate) = (self.ch, self.sample_rate);
         let mut behind = 0;
         if self.at >= self.block.len() {
             behind += self.cons.slots();
-            drain_ring(&mut self.cons, ch, ch * rate as usize / 4, &mut self.block);
+            let most = self.sinks.blocks.at_once();
+            drain_ring(&mut self.cons, ch, most, &mut self.block);
             self.at = 0;
         }
         self.sinks.slowest.did("the ring");
         let moved = (self.block.len() - self.at) / ch;
+        self.sinks.blocks.learn(behind.max(moved * ch) / ch);
         let behind = moved.max(behind / ch);
         self.sinks.behind = Duration::from_secs_f64(behind as f64 / f64::from(rate));
         loop {
@@ -202,7 +207,8 @@ impl Worker {
         let real = !std::mem::take(&mut sinks.filling);
         let missing = self.due_abs.saturating_sub(self.live_dsp.abs_frames());
         self.due_abs = 0;
-        let quiet = vec![0.0; self.ch * 4096];
+        let quiet = Arc::clone(&sinks.quiet);
+        let most = (sinks.blocks.at_once() / self.ch).clamp(1, 4096);
         let mut left = missing as usize;
         if real {
             let samples = missing * self.ch as u64;
@@ -212,8 +218,9 @@ impl Worker {
                 .fetch_add(samples, Ordering::Relaxed);
         }
         while left > 0 {
-            let n = left.min(4096);
-            let part = Arc::new(quiet[..n * self.ch].to_vec());
+            let n = left.min(most);
+            let part = sinks.blocks.with(&quiet[..n * self.ch]);
+            sinks.blocks.lend(&part);
             // Without the count, which is done above.
             sinks.filling = true;
             sinks.feed_take(&part, self.ch);
