@@ -566,7 +566,7 @@ Found and fixed:
 
 ## 2026-12-29 — For 0.4: SD cards, take check, snapshots
 
-Asked for by Malcolm. Not released yet. On top of 0.3.0.
+Asked for by Malcolm. Released as a test build with 0.4.0. On top of 0.3.0.
 
 - **SD cards.** Two sets, one for the DIT and one for the mixer. A card is used after it was chosen once and is known again by its number. Every take is copied after STOP, or already while it rolls, and read back. A take goes whole onto one card; a full card asks for the next one. Later edits follow. Format (exFAT, only cards, only after its name was typed), a speed test, a test of the whole card, eject.
 - **Take check.** Clips, dropouts, rumble, mains hum and reversed polarity, with track and timecode. After each take, while it rolls, or when asked. Tap a find to hear it.
@@ -593,7 +593,7 @@ Found and fixed on the way:
 
 ## 2026-12-29 — For 0.4: the last eight features
 
-Asked for by Malcolm: "just build this all and we'll release it as 4". Not released yet.
+Asked for by Malcolm: "just build this all and we'll release it as 4". Released as a test build with 0.4.0.
 
 - **Third drive.** A full copy of the recording folder on another drive or a network folder. Copied after STOP and read back; copies of earlier takes go on slowly while a take rolls. Gone, full or faulty is told, and it goes on by itself when the drive is back. Safe eject.
 - **Place by timecode.** Files of body packs beside the takes they belong to, in new files. The recordings are not touched.
@@ -620,7 +620,7 @@ Found and fixed on the way:
 
 ## 2026-12-29 — For 0.4: refactor, and three things for a safer take
 
-Asked for by Malcolm: "a refactoring checking for efficiency and optimal code is the most important thing", and yes to the three additions. Not released yet.
+Asked for by Malcolm: "a refactoring checking for efficiency and optimal code is the most important thing", and yes to the three additions. Released as a test build with 0.4.0.
 
 **Refactor.** The app backend is in folders by subject, every file at most 450 lines, REC and STOP in named steps. Efficiency, share of one core, Linux, 16 tracks: idle 14.2 % (before 15.2), rolling 18.2 % (before 17.6, within the scatter), meters on the screen 0.7 % (before 1.8).
 
@@ -644,7 +644,29 @@ The recorder was stopped in the middle of a take, once per length, one take per 
 
 217. While this was built: some Linux devices say that no sound is waiting when there is. After a long stall 1.4 s too much silence was put in. Never in a released build.
 
-**Memory.** The recorder keeps out of the swap file (`system/hold_memory.rs`). Linux, another program needing more than all the memory: before, 39 MB of the recorder went to the disk; now 0 MB if the user may lock memory or the app was started from the desktop. If neither, 41 MB, and the one-minute test says so. Windows: the memory it never goes below is 507 MB on a computer with 4 GB, before 36 MB and only as a wish.
+**Memory.** The recorder keeps out of the swap file (`system/hold_memory.rs`). Linux, another program needing more than all the memory: before, 39 MB of the recorder went to the disk; now 0 MB if the user may lock memory or the app was started from the desktop. If neither, 41 MB, and the one-minute test says so. Windows: see 218 below.
 
 **One-minute test** (REPORTS & DPC). See `docs/RELIABILITY_AND_DPC.md` 2.3.
 
+## 2026-12-30 — 0.4.0: what eight hours showed
+
+A take of eight hours at 48 kHz, 24 bit, 4 tracks, to two drives, a third drive and a card, with Always-Record, on both systems, in virtual machines that share one slow hard disk.
+
+- **Linux:** 8.0 hours, all 1,382,655,600 samples in order, every timecode frame, all copies the same to the byte. An earlier try was stopped after 117 minutes: one break when the virtual machine stood still for 0.7 s, before the longer buffer.
+- **Windows: failed.** 3.8 s reported as lost, while the backup of the host kept the disk busy. For 1.7 s of it the file shows that the sound had arrived in the computer and the recorder lost it. The other 2 s were not found again in the file, so their cause is not known for certain. An earlier try was stopped after 85 minutes without a break.
+
+Found and fixed:
+
+218. Windows grants a hard minimum of memory and does not keep to it: of 211 MB, 78 were left. The rest was on the busy disk. The pages in use are locked now, again every few seconds, also in the process of an ASIO driver.
+219. The thread behind the sound input waited for the pre-roll memory, in the test for up to 121 s. Others held its lock while they asked for memory. That memory is now taken before the lock or when the input is opened, and up to 20 s of sound can wait (before 4 s).
+220. SETTINGS and MIXER tried out every ASIO driver when they were opened, also in a take. Not in a take any more.
+
+With the memory full and the system drive standing still for 9 s, three times in a take: before, about 38 s lost in 2 minutes; now nothing lost by the recorder in 3 of 3 takes of 1 to 2 minutes. What still broke was heard by a second program on the same virtual cable.
+
+**ASIO** keeps up to ten seconds, not two: recorder frozen for 1.5, 3 and 8 s, nothing lost (before, 440 ms at 3 s). A driver that is held up itself loses what its interface does not keep; nothing here can change that.
+
+The error log says what the recorder waited for when sound is missing.
+
+**Verified:** 515 tests of the app. Before the ASIO buffer, the whole series in the real app: Windows all passed; Linux two misses in a busy machine, a slow start and a key the test pressed late, both passed when repeated. After it: the tests of the app, the freeze test on Windows, slate 10/10 and round 22/22 on Linux.
+
+**Open:** the eight hours again on both systems with this build, running now. A real interface, real drives, macOS.

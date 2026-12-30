@@ -133,11 +133,16 @@ Get-Content $d\result.json
   it away and stop the input; the changed copy of `cpal` in `apps/desktop/src-tauri/vendor/cpal` does
   not let it (`CHANGES.md` there). What is missing becomes silence of the same length, at the place
   where it is missing (both systems say where), and is written in the notes of the take.
+- **The recorder itself is held up:** 4 to 20 s of sound (less with many tracks at high rates) wait
+  between the driver and the thread that works on it; with ASIO also up to 10 s between the driver's
+  process and the app. If sound is missing all the same, the error log names the step the thread
+  waited for (`audio_io/capture/slowest.rs`).
 - **Memory** (`system/hold_memory.rs`): if the computer moves a part of the recorder to the swap file,
-  the sound may wait for a disk. Windows is asked to always leave the recorder an eighth of the
-  memory (128 to 768 MB). Linux locks all of it if the user may (`memlock` unlimited), or takes the
-  recorder's own group of processes out of the swap file. If neither works, the one-minute test says
-  so. macOS offers nothing for this.
+  the sound may wait for a disk. Windows does not keep to the minimum a program asks for, so the
+  pages the recorder uses are locked, and new ones again every few seconds (`system/used_pages.rs`);
+  the process of an ASIO driver does the same. Linux locks all of it if the user may (`memlock`
+  unlimited), or takes the recorder's own group of processes out of the swap file. If neither works,
+  the one-minute test says so. macOS offers nothing for this.
 
 ---
 

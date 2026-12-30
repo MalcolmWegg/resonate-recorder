@@ -603,7 +603,7 @@ checksum = "29c02dfcabcb2d496f41c9cdf9d5a33e115455225c68012e1a98f589e04dbffd"
 
 [[package]]
 name = "rr-bwf"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "quick-xml",
  "serde",
@@ -613,7 +613,7 @@ dependencies = [
 
 [[package]]
 name = "rr-control"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "crossbeam-channel",
  "serde",
@@ -624,14 +624,14 @@ dependencies = [
 
 [[package]]
 name = "rr-core"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "rr-diagnostics"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -640,7 +640,7 @@ dependencies = [
 
 [[package]]
 name = "rr-intelligence"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "flate2",
  "pdf-extract",
@@ -653,14 +653,14 @@ dependencies = [
 
 [[package]]
 name = "rr-playback"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "rr-reports"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "rr-timecode",
  "serde",
@@ -668,7 +668,7 @@ dependencies = [
 
 [[package]]
 name = "rr-storage"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "bzip2",
  "quick-xml",
@@ -683,7 +683,7 @@ dependencies = [
 
 [[package]]
 name = "rr-timecode"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "serde",
 ]

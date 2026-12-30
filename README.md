@@ -89,11 +89,11 @@
 
 ## Status
 
-**Version 0.3.0 is a test build. Don't make it your only recorder on a paid day yet.**
+**Version 0.4.0 is a test build. Don't make it your only recorder on a paid day yet.**
 
 | | |
 | :--- | :--- |
-| **Tested** | The real app on Windows 11 and Linux, in virtual machines with virtual sound cards. Longest take: 67 minutes to two drives on Windows, 0 samples lost. In the middle of takes we have killed the app's window, pulled drives and crashed audio drivers. |
+| **Tested** | The real app on Windows 11 and Linux, in virtual machines with virtual sound cards. Longest take on Linux: 8 hours to two drives, a third drive and a card, 0 samples lost. The same take on Windows lost sound while its drive was overloaded. We fixed what caused it, and are running the 8 hours again. In the middle of takes we have killed the app's window, pulled drives and crashed audio drivers. |
 | **Not tested yet** | A real audio interface, a real timecode box, Dante Virtual Soundcard, and macOS. |
 
 Version 1.0 comes only after I have [tested it extensively myself](docs/WINDOWS_FIELD_TEST_CHECKLIST.md), on real gear. Those tests start in January 2027. If you try it on yours, [tell us how it went](https://github.com/MalcolmWegg/resonate-recorder/issues).
@@ -142,7 +142,7 @@ Also from me: **[TrueKeep](https://truekeepinvoice.com)**, invoicing and time ca
 
 This project was built with AI coding tools, but not from one prompt. A working mixer has directed it through more than 200 prompts and rounds of feedback, and answered [113 design questions](docs/DECISIONS_Q1_Q30.md) about how a sound cart should behave.
 
-So far, 205 faults have been found, fixed and [written up in public](REPORT.md). More than 750 automated tests check the code. The longest test take ran 67 minutes to two drives with 0 samples lost, on a Windows virtual machine.
+So far, 220 faults have been found, fixed and [written up in public](REPORT.md). More than 1,000 automated tests check the code. The longest test take ran 8 hours with 0 samples lost, on a Linux virtual machine; the same take on Windows found two of those faults and is being run again.
 
 **Not tested yet:** a real audio interface, a real timecode box, Dante Virtual Soundcard and macOS.
 

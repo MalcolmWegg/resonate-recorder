@@ -146,5 +146,5 @@ pub fn stop_test_minute(engine: State<'_, SharedEngine>) -> Result<TestDto, Stri
 }
 
 #[cfg(test)]
-#[path = "tests.rs"]
+#[path = "minute_tests.rs"]
 mod tests;
