@@ -64,7 +64,13 @@ fn every_block_comes_through_in_order_and_a_full_ring_says_how_much_is_missing()
     let (_, mut d, mut r) = both(FMT);
     let mut buf = vec![0.0; FMT.in_len()];
     let slots = FMT.in_slots();
-    assert!(slots >= 200, "two seconds of 10 ms");
+    assert!(slots >= 1_000, "ten seconds of 10 ms");
+    let many = Format {
+        ins: 128,
+        rate: 192_000,
+        ..FMT
+    };
+    assert!((800..1_600).contains(&many.in_slots()), "two are enough");
     assert_eq!(r.take(&mut buf), Ok(None));
     // The recorder is held up: 7 blocks more than there is room for.
     for n in 0..slots + 7 {

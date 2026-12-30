@@ -10,8 +10,10 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-/// Sound the driver can deliver while the recorder is held up.
-const IN_SECS: u32 = 2;
+/// Seconds of sound the driver can deliver while the recorder is held up: as many as fit in
+/// this many samples (96 MB).
+const IN_SECS: std::ops::RangeInclusive<u32> = 2..=10;
+const IN_SAMPLES: u32 = 24_000_000;
 /// Every counter has a stretch of memory of its own, so the two processors do not disturb
 /// each other.
 const APART: usize = 16;
@@ -52,7 +54,8 @@ impl Format {
 
     // Powers of two: the counters may run over.
     fn in_slots(&self) -> u32 {
-        (self.rate * IN_SECS / self.block)
+        let secs = IN_SAMPLES / (self.rate * u32::from(self.ins)).max(1);
+        (self.rate * secs.clamp(*IN_SECS.start(), *IN_SECS.end()) / self.block)
             .max(8)
             .next_power_of_two()
     }

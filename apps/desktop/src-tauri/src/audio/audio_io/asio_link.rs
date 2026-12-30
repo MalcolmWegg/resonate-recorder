@@ -128,7 +128,12 @@ impl Mapping {
             let e = std::io::Error::last_os_error();
             return Err(format!("shared memory: {e}"));
         }
-        Ok(Self { at, words, handle })
+        let view = Self { at, words, handle };
+        // Every page is used once, so that it is really there when the sound comes.
+        for w in view.words().iter().step_by(1024) {
+            w.fetch_or(0, std::sync::atomic::Ordering::Relaxed);
+        }
+        Ok(view)
     }
 }
 

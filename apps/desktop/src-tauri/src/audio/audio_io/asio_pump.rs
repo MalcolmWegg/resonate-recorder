@@ -14,7 +14,7 @@ const AHEAD: Duration = Duration::from_millis(12);
 /// or four blocks.
 const FAR_AHEAD: Duration = Duration::from_millis(50);
 /// No block waits longer than the memory lasts. More comes from a wrong time.
-const OLDEST: Duration = Duration::from_secs(3);
+const OLDEST: Duration = Duration::from_secs(25);
 
 /// Sound from the driver.
 pub struct Block<'a> {
