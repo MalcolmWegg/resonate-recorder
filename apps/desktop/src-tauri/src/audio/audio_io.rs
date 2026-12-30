@@ -88,7 +88,7 @@ pub type BusMonitorSlot = Arc<Mutex<Option<crossbeam_channel::Sender<(Vec<f32>, 
 
 /// These slots only hold a value that is put in whole, so a fault elsewhere while one was locked
 /// leaves nothing half done. Refusing it from then on would cut off headphones and tape for good.
-fn open_slot<T>(slot: &Mutex<T>) -> MutexGuard<'_, T> {
+pub(crate) fn open_slot<T>(slot: &Mutex<T>) -> MutexGuard<'_, T> {
     slot.lock().unwrap_or_else(PoisonError::into_inner)
 }
 

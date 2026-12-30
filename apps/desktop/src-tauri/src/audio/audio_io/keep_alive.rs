@@ -10,9 +10,10 @@ use super::*;
 use std::sync::mpsc::{RecvTimeoutError, TryRecvError};
 use std::thread::JoinHandle;
 
-/// WASAPI keeps only about 20 ms by default and silently discards audio when the computer
-/// stalls longer than that. A larger buffer costs nothing: packets still arrive every 10 ms.
-const WASAPI_BUFFER_SECS: f64 = 0.5;
+/// Sound the system keeps for us while the computer stalls. By default that is 20 ms (WASAPI)
+/// or 100 ms (ALSA), and what comes later is lost. A larger buffer costs nothing: packets still
+/// arrive every 10 or 25 ms.
+pub const STALL: Duration = Duration::from_secs(1);
 pub(crate) const WATCH_EVERY: Duration = Duration::from_millis(100);
 /// Looks in a row without any audio before a stream counts as stopped.
 const QUIET_LOOKS: u32 = 8;
@@ -174,8 +175,8 @@ pub(super) fn start_stream(
         Kind::Asio(_, lease) => return Ok(record_asio(lease, loan, h)),
     };
     let mut sc: cpal::StreamConfig = cfg.clone().into();
-    if cfg!(windows) {
-        let frames = (f64::from(sc.sample_rate.0) * WASAPI_BUFFER_SECS) as u32;
+    if cfg!(any(windows, target_os = "linux")) {
+        let frames = (f64::from(sc.sample_rate.0) * STALL.as_secs_f64()) as u32;
         sc.buffer_size = cpal::BufferSize::Fixed(frames);
     }
     let stream = match cfg.sample_format() {

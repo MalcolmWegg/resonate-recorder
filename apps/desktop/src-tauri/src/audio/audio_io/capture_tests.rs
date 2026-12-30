@@ -167,6 +167,7 @@ fn sound_from_a_driver_that_was_started_again_goes_on_in_the_right_place() {
             .expect("on for a minute"),
         wasapi: false,
         first_packet: None,
+        last_packet: None,
     };
     let samples = [0.25_f32; 960];
     let block = |rt: &mut RtCapture, at_ms: u64, skipped: u64| {
@@ -194,6 +195,38 @@ fn sound_from_a_driver_that_was_started_again_goes_on_in_the_right_place() {
     assert!(sound.pop().is_ok_and(|s| s == 0.25));
     let lost = health.dropped_samples.load(Ordering::Relaxed);
     assert_eq!(lost, 2 * (found[0].1 + 1_440));
+}
+
+/// Linux: the input was started again by itself after the computer stood still. The silence goes
+/// exactly where the sound is missing.
+#[test]
+fn the_silence_is_where_an_input_started_again() {
+    let (producer, _sound) = rtrb::RingBuffer::<f32>::new(48_000 * 2 * 4);
+    let (holes, mut hole_rx) = rtrb::RingBuffer::<Hole>::new(16);
+    let health = Arc::new(CaptureHealth::default());
+    let mut rt = RtCapture::new(
+        (producer, holes),
+        (2, 48_000),
+        &Arc::new(LiveMeterTap::new(2)),
+        &health,
+        false,
+    );
+    let samples = [0.25_f32; 960];
+    let packet = |rt: &mut RtCapture, ms: u64| {
+        rt.place(ms as f64 / 1_000.0, 480);
+        rt.process(&samples, conv_f32);
+    };
+    (0..100).for_each(|i| packet(&mut rt, i * 10));
+    rt.resumed();
+    (0..100).for_each(|i| packet(&mut rt, 1_700 + i * 10));
+    let hole = hole_rx.pop().expect("found");
+    assert_eq!(hole.at, 100 * 960, "in front of the first new packet");
+    assert!(
+        (hole.samples / 2).abs_diff(700 * 48) < 48,
+        "{}",
+        hole.samples
+    );
+    assert!(hole_rx.pop().is_err(), "only once");
 }
 
 /// Q62: whatever the mixer says into the talkback mic reaches the output mixer, and is digital

@@ -134,7 +134,7 @@ impl CaptureHealth {
     }
 
     /// The last trouble, for as long as it lasts.
-    pub(super) fn trouble(&self) -> Option<String> {
+    pub fn trouble(&self) -> Option<String> {
         self.stream_error.lock().ok().and_then(|g| g.clone())
     }
 

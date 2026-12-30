@@ -53,6 +53,10 @@ webview2-com = "0.39"
 # Only the raw functions of Steinberg; `audio_io::asio_driver` calls them.
 asio-sys = { version = "0.2", optional = true }
 
+# Linux: an input that was held up goes on by itself, and has a long buffer (its CHANGES.md).
+[patch.crates-io]
+cpal = { path = "vendor/cpal" }
+
 [features]
 custom-protocol = ["tauri/custom-protocol"]
 asio = ["dep:asio-sys"]
