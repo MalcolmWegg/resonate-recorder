@@ -10,16 +10,20 @@ use tauri::State;
 pub async fn list_audio_devices(
     engine: State<'_, SharedEngine>,
 ) -> Result<crate::audio::audio_io::AudioDeviceListDto, String> {
-    let now = lock_engine(&engine)?.audio.device_status_tuple();
-    scan_devices(now).await
+    let (now, rolling) = {
+        let g = lock_engine(&engine)?;
+        (g.audio.device_status_tuple(), g.is_recording())
+    };
+    scan_devices(now, rolling).await
 }
 
 /// The devices of this computer, with what is in use `now` (input, output, live, message).
 pub(super) async fn scan_devices(
     now: (String, String, bool, String),
+    rolling: bool,
 ) -> Result<crate::audio::audio_io::AudioDeviceListDto, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        crate::audio::audio_io::enumerate_cpal_devices(now.0, now.1, now.2, now.3)
+        crate::audio::audio_io::enumerate_cpal_devices(now, rolling)
     })
     .await
     .map_err(|e| format!("audio device scan failed: {e}"))
@@ -54,7 +58,7 @@ pub(crate) async fn reopen_audio_device(
     };
     let req = match plan {
         Ok(req) => req,
-        Err(unchanged) => return scan_devices(unchanged).await,
+        Err(unchanged) => return scan_devices(unchanged, false).await,
     };
     let opened = match req {
         Some(req) => Some(
@@ -81,7 +85,7 @@ pub(crate) async fn reopen_audio_device(
     if now.2 {
         wait_for_first_audio(Arc::clone(&shared)).await;
     }
-    scan_devices(now).await
+    scan_devices(now, false).await
 }
 
 /// Drivers (PulseAudio/PipeWire especially) can take a second or two to deliver the first

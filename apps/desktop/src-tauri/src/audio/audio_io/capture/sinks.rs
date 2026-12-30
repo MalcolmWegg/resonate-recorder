@@ -2,6 +2,7 @@
 
 use super::super::side_job::SideJob;
 use super::super::*;
+use super::slowest::Slowest;
 #[cfg(test)]
 use std::sync::atomic::AtomicU64;
 
@@ -34,6 +35,7 @@ pub(super) struct WorkerSinks {
     /// Silence is being put in for sound that is counted as lost already.
     pub(super) filling: bool,
     pub(super) jobs: SideJobs,
+    pub(super) slowest: Slowest,
     #[cfg(test)]
     pub(super) breaks: Arc<Faults>,
 }
@@ -110,6 +112,7 @@ impl WorkerSinks {
             filled: Filled::default(),
             filling: false,
             jobs: SideJobs::default(),
+            slowest: Slowest::default(),
             #[cfg(test)]
             breaks: Arc::default(),
         }
@@ -158,10 +161,13 @@ impl WorkerSinks {
             self.slate_gate = SlateGate::default();
             without_mic(block, ch, self.talkback.get())
         }));
+        self.slowest.did("talkback");
         self.feed_take(&kept, ch);
+        self.slowest.did("the take");
 
         let (start_abs, ltc_works) = live_dsp.push_block(&kept);
         self.jobs.ltc_fails = !ltc_works;
+        self.slowest.did("timecode and pre-roll");
 
         let real = !self.filling;
         let taped = self.jobs.tape.run(frames, sr, || {
@@ -185,6 +191,7 @@ impl WorkerSinks {
                 tape.lost(frames);
             }
         }
+        self.slowest.did("the tape");
         if real {
             self.jobs.phones.run(frames, sr, || {
                 let slot = open_slot(&self.bus_slot);
@@ -196,6 +203,7 @@ impl WorkerSinks {
             });
         }
         self.jobs.tell(&self.health);
+        self.slowest.did("headphones");
     }
 
     /// Never waits for a drive, so a bad one cannot hold up timecode or headphones.

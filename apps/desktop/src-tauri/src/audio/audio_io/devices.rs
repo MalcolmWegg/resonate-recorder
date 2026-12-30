@@ -273,7 +273,12 @@ fn describe_device(
 }
 
 /// List input (or output) devices with unique IDs, ASIO ones last.
-pub fn enumerate_devices(input: bool, id_prefix: &str) -> Vec<AudioDeviceDto> {
+///
+/// `rolling`: during a take no ASIO driver is tried out. That starts a process for each, which
+/// is no time for a surprise.
+pub fn enumerate_devices(input: bool, id_prefix: &str, rolling: bool) -> Vec<AudioDeviceDto> {
+    #[cfg(not(all(windows, feature = "asio")))]
+    let _ = rolling;
     let _turn = one_at_a_time();
     let host = cpal::default_host();
     let backend = format!("{:?}", host.id());
@@ -295,7 +300,7 @@ pub fn enumerate_devices(input: bool, id_prefix: &str) -> Vec<AudioDeviceDto> {
         })
         .collect();
     #[cfg(all(windows, feature = "asio"))]
-    list.extend(super::asio::list(input));
+    list.extend(super::asio::list(input, !rolling));
     for d in &mut list {
         d.id = format!("{id_prefix}{}", d.id);
     }
@@ -304,13 +309,11 @@ pub fn enumerate_devices(input: bool, id_prefix: &str) -> Vec<AudioDeviceDto> {
 
 /// Enumerate OS audio interfaces without holding `SharedEngine` mutex (safe off UI thread).
 pub fn enumerate_cpal_devices(
-    active_input: String,
-    active_output: String,
-    live_active: bool,
-    status_message: String,
+    (active_input, active_output, live_active, status_message): (String, String, bool, String),
+    rolling: bool,
 ) -> AudioDeviceListDto {
-    let inputs = enumerate_devices(true, "");
-    let outputs = enumerate_devices(false, "");
+    let inputs = enumerate_devices(true, "", rolling);
+    let outputs = enumerate_devices(false, "", rolling);
     AudioDeviceListDto {
         inputs,
         outputs,

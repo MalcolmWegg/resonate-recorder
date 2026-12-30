@@ -278,9 +278,12 @@ impl Drop for Lease {
     }
 }
 
-pub fn list(input: bool) -> Vec<AudioDeviceDto> {
+/// `try_them`: find out first how they are now.
+pub fn list(input: bool, try_them: bool) -> Vec<AudioDeviceDto> {
     let mut state = state();
-    state.refresh();
+    if try_them {
+        state.refresh();
+    }
     let ready = state.drivers.iter().filter_map(|(name, trial)| {
         let Trial::Works(f) = trial else { return None };
         let channels = if input { f.inputs } else { f.outputs };

@@ -6,6 +6,7 @@ mod worker;
 use worker::{run_capture_worker, Worker};
 
 mod sinks;
+mod slowest;
 #[cfg(test)]
 use sinks::Faults;
 use sinks::WorkerSinks;
@@ -19,6 +20,20 @@ use super::keep_alive::{keep_alive, start_stream, ToldIfItDies};
 use super::open_gate::{open_timeout, opening};
 use super::*;
 use crate::system::fast_thread;
+
+/// For `per_sec` samples a second. All of its memory is used once, so that it is really there.
+fn capture_ring(per_sec: usize) -> (rtrb::Producer<f32>, rtrb::Consumer<f32>) {
+    let secs = CAPTURE_RING_SAMPLES / per_sec.max(1);
+    let samples = per_sec * secs.clamp(*CAPTURE_RING_SECS.start(), *CAPTURE_RING_SECS.end());
+    let (mut to, mut from) = rtrb::RingBuffer::new(samples);
+    if let Ok(all) = to.write_chunk(samples) {
+        all.commit_all();
+    }
+    if let Ok(all) = from.read_chunk(samples) {
+        all.commit_all();
+    }
+    (to, from)
+}
 
 /// Open a capture stream (blocks for up to [`open_timeout`]). Must NOT be called with the engine lock held.
 pub fn open_capture(req: OpenRequest) -> Result<OpenedStream, String> {
@@ -70,8 +85,7 @@ pub fn open_capture(req: OpenRequest) -> Result<OpenedStream, String> {
         if in_time.is_none() {
             return;
         }
-        let (producer, consumer) =
-            rtrb::RingBuffer::<f32>::new(ch * sr as usize * CAPTURE_RING_SECS);
+        let (producer, consumer) = capture_ring(ch * sr as usize);
         let (holes, hole_rx) = rtrb::RingBuffer::<Hole>::new(1024);
         let in_use = Arc::new(AtomicBool::new(false));
         let rings = (producer, holes);

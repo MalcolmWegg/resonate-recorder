@@ -11,8 +11,11 @@ use std::sync::Arc;
 use tauri::State;
 
 #[tauri::command]
-pub async fn list_output_devices() -> Result<Vec<AudioDeviceDto>, String> {
-    tauri::async_runtime::spawn_blocking(|| enumerate_devices(false, "out:"))
+pub async fn list_output_devices(
+    engine: State<'_, SharedEngine>,
+) -> Result<Vec<AudioDeviceDto>, String> {
+    let rolling = crate::system::stay_alive::lock(&engine.0).is_recording();
+    tauri::async_runtime::spawn_blocking(move || enumerate_devices(false, "out:", rolling))
         .await
         .map_err(|e| format!("list_output_devices join error: {e}"))
 }

@@ -179,6 +179,7 @@ fn listen() -> Receiver<Share> {
 pub fn run(wish: &str) {
     crash_quietly();
     rr_diagnostics::keep_this_process_fast();
+    crate::system::hold_memory::hold_for_a_driver();
     let done = serde_json::from_str::<Wish>(wish)
         .map_err(|e| e.to_string())
         .and_then(|wish| work(&wish));

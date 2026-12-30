@@ -80,6 +80,38 @@ fn a_hole_in_the_preroll_is_told() {
     h.join().expect("worker");
 }
 
+/// Something keeps the sound worker waiting. What came in meanwhile is worked off in parts, all
+/// of it, and a REC pressed in that moment has it in its pre-roll.
+#[test]
+fn after_a_long_wait_everything_is_there_and_rec_begins_behind_it() {
+    let (mut prod, _holes, cmd_tx, dsp, h) = worker_fixture(2);
+    let sound: Vec<f32> = (0..90_000).map(|i| i as f32).collect();
+    let (feed, rx) = TakeFeed::into_memory(2);
+    let (reply, info) = mpsc::channel();
+    dsp.while_held(|| {
+        prod.push_entire_slice(&sound).expect("fits");
+        let attach = WorkerCmd::AttachRecord {
+            feed,
+            preroll_frames: 45_000,
+            reply,
+        };
+        cmd_tx.send(attach).expect("attach");
+        std::thread::sleep(Duration::from_millis(100));
+    });
+    let info = info.recv().expect("reply");
+    assert_eq!((info.preroll_frames, info.now_abs_frame), (45_000, 45_000));
+    drop((prod, cmd_tx));
+    h.join().expect("worker");
+    assert!(rx.samples(2) == sound, "every sample, in order");
+}
+
+#[test]
+fn the_ring_is_long_but_never_huge() {
+    let secs = |ch: usize, rate: usize| capture_ring(ch * rate).0.slots() / (ch * rate);
+    assert_eq!((secs(2, 48_000), secs(8, 48_000)), (20, 20));
+    assert_eq!((secs(32, 48_000), secs(64, 96_000)), (15, 4));
+}
+
 /// Pre-roll + live audio must arrive as one contiguous, frame-aligned stream for
 /// channel counts that do not divide the chunk size (regression: channel rotation).
 #[test]

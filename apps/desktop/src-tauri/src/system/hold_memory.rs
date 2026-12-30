@@ -18,7 +18,13 @@ static HELD: OnceLock<Held> = OnceLock::new();
 
 /// Call once at the start of the program that records.
 pub fn hold() -> &'static Held {
-    HELD.get_or_init(system::hold)
+    HELD.get_or_init(|| system::hold(false))
+}
+
+/// The same for the small process that runs an ASIO driver.
+#[cfg(all(windows, feature = "asio"))]
+pub fn hold_for_a_driver() -> &'static Held {
+    HELD.get_or_init(|| system::hold(true))
 }
 
 pub fn held() -> &'static Held {
@@ -34,7 +40,7 @@ pub fn free_mb() -> Option<u64> {
 mod system {
     use super::Held;
 
-    pub fn hold() -> Held {
+    pub fn hold(_small: bool) -> Held {
         if may_hold_everything() {
             // Only what is really used, also later. Without `ONFAULT` every thread would take
             // its whole stack at once.
@@ -92,6 +98,7 @@ mod system {
 #[cfg(windows)]
 mod system {
     use super::Held;
+    use crate::system::used_pages;
     use windows_sys::Win32::System::Memory::SetProcessWorkingSetSizeEx;
     use windows_sys::Win32::System::ProcessStatus::{
         K32GetPerformanceInfo, PERFORMANCE_INFORMATION,
@@ -111,10 +118,15 @@ mod system {
         }
     }
 
-    /// Windows then never takes the program below this much of real memory.
-    pub fn hold() -> Held {
+    /// Not more than the minimum can be locked. The minimum alone does not hold anything
+    /// ([`used_pages`]).
+    pub fn hold(small: bool) -> Held {
         let all = memory().map_or(0, |m| m.PhysicalTotal * m.PageSize);
-        let most = (all / 8).clamp(128 * MB, 768 * MB);
+        let most = if small {
+            128 * MB
+        } else {
+            (all / 8).clamp(128 * MB, 768 * MB)
+        };
         for part in [1, 2, 4] {
             let least = most / part;
             let how = MINIMUM_IS_HARD | MAXIMUM_IS_SOFT;
@@ -123,7 +135,12 @@ mod system {
                 SetProcessWorkingSetSizeEx(GetCurrentProcess(), least, 4 * most, how) != 0
             };
             if done {
-                return Held::Yes("Windows leaves it in the memory");
+                let most = least - least / 8;
+                if used_pages::lock(most).locked == 0 {
+                    return Held::No;
+                }
+                used_pages::keep_locked(most);
+                return Held::Yes("what it uses is locked");
             }
         }
         Held::No
@@ -136,7 +153,7 @@ mod system {
 
 #[cfg(not(any(target_os = "linux", windows)))]
 mod system {
-    pub fn hold() -> super::Held {
+    pub fn hold(_small: bool) -> super::Held {
         super::Held::Unknown
     }
     pub fn free_mb() -> Option<u64> {

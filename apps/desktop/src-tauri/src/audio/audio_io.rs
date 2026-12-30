@@ -69,8 +69,10 @@ use std::time::Duration;
 
 use cpal::traits::{DeviceTrait, StreamTrait};
 
-/// Seconds of audio the callback->worker ring can absorb if the worker stalls.
-const CAPTURE_RING_SECS: usize = 4;
+/// Seconds of audio the callback->worker ring can absorb if the worker stalls: more if that
+/// takes no more than this many samples (96 MB).
+const CAPTURE_RING_SECS: std::ops::RangeInclusive<usize> = 4..=20;
+const CAPTURE_RING_SAMPLES: usize = 24_000_000;
 /// Frames per chunk when handing the pre-roll buffer to the disk writer.
 const PREROLL_CHUNK_FRAMES: usize = 4096;
 
@@ -415,8 +417,7 @@ impl LiveAudioSession {
     }
 
     pub fn list_devices(&self) -> AudioDeviceListDto {
-        let (a_in, a_out, live, msg) = self.device_status_tuple();
-        enumerate_cpal_devices(a_in, a_out, live, msg)
+        enumerate_cpal_devices(self.device_status_tuple(), false)
     }
 }
 

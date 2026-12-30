@@ -5,9 +5,15 @@ use super::callback::Hole;
 use super::sinks::WorkerSinks;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
-/// Pull every whole frame currently in the ring into `block`. Returns frames moved.
-pub(super) fn drain_ring(cons: &mut rtrb::Consumer<f32>, ch: usize, block: &mut Vec<f32>) -> usize {
-    let avail = cons.slots();
+/// Pull the whole frames that are in the ring into `block`, `most` samples of them. Returns
+/// frames moved.
+pub(super) fn drain_ring(
+    cons: &mut rtrb::Consumer<f32>,
+    ch: usize,
+    most: usize,
+    block: &mut Vec<f32>,
+) -> usize {
+    let avail = cons.slots().min(most);
     let n = avail - avail % ch;
     block.clear();
     if n == 0 {
@@ -75,15 +81,32 @@ impl Worker {
         }
     }
 
-    /// Hand on everything that has come in. Returns the frames of it.
+    /// Hand on everything that is in the ring now.
+    fn flush(&mut self) {
+        let mut due = self.cons.slots() + self.block.len() - self.at;
+        while due > 0 {
+            let moved = self.pump() * self.ch;
+            if moved == 0 {
+                break;
+            }
+            due = due.saturating_sub(moved);
+        }
+    }
+
+    /// Hand on what has come in, a quarter of a second at a time: after a long wait nobody is
+    /// to need the memory for all of it at once. Returns the frames of it.
     fn pump(&mut self) -> usize {
         let (ch, rate) = (self.ch, self.sample_rate);
+        let mut behind = 0;
         if self.at >= self.block.len() {
-            drain_ring(&mut self.cons, ch, &mut self.block);
+            behind += self.cons.slots();
+            drain_ring(&mut self.cons, ch, ch * rate as usize / 4, &mut self.block);
             self.at = 0;
         }
+        self.sinks.slowest.did("the ring");
         let moved = (self.block.len() - self.at) / ch;
-        self.sinks.behind = Duration::from_secs_f64(moved as f64 / f64::from(rate));
+        let behind = moved.max(behind / ch);
+        self.sinks.behind = Duration::from_secs_f64(behind as f64 / f64::from(rate));
         loop {
             let rest = self.block.len() - self.at;
             let end = self.done + rest as u64;
@@ -102,16 +125,28 @@ impl Worker {
                 .process(&self.live_dsp, &self.block[part], ch, rate);
             let Some(hole) = hole else { break };
             let _ = self.holes.pop();
+            self.note_hole(hole.samples / ch as u64);
             self.due_abs = self.live_dsp.abs_frames() + hole.samples / ch as u64;
             self.sinks.fill(&self.live_dsp, hole.samples, ch, rate);
         }
         moved
     }
 
+    /// For whoever looks for the cause: if this thread stood still for longer than the ring
+    /// lasts, the sound was lost here. If not, it never got as far as the ring.
+    fn note_hole(&mut self, frames: u64) {
+        let ms = frames * 1_000 / u64::from(self.sample_rate.max(1));
+        let longest = self.sinks.slowest.tell();
+        crate::system::error_log::note(&format!(
+            "{ms} ms of sound are missing; the sound worker had waited {longest}"
+        ));
+    }
+
     /// One look at what has come in and what is asked for. `false` = the stream is over.
     fn turn(&mut self, cmd_rx: &Receiver<WorkerCmd>) -> bool {
         #[cfg(test)]
         self.sinks.breaks.turns.fetch_add(1, Ordering::AcqRel);
+        self.sinks.slowest.did("the commands and its sleep");
         let moved = self.pump();
         while let Ok(cmd) = cmd_rx.try_recv() {
             match cmd {
@@ -120,11 +155,12 @@ impl Worker {
                     preroll_frames,
                     reply,
                 } => {
+                    self.flush();
                     let _ = reply.send(self.attach(feed, preroll_frames));
                 }
                 WorkerCmd::DetachRecord { reply } => {
                     // Flush everything already captured into the take before detaching.
-                    self.pump();
+                    self.flush();
                     self.sinks.take = None;
                     let _ = reply.send(());
                 }

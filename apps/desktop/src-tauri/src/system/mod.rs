@@ -15,6 +15,8 @@ pub mod single_instance;
 pub mod stay_alive;
 pub mod two_programs;
 pub mod update_install;
+#[cfg(windows)]
+mod used_pages;
 pub mod waveform_popout_bridge;
 pub mod web_guard;
 pub mod window_data;

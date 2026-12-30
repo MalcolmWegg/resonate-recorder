@@ -183,6 +183,16 @@ pub struct LiveDspTap {
     inner: Mutex<LiveDspInner>,
 }
 
+/// Memory that is really there, not only promised. With the memory of the computer full, a page
+/// used for the first time can take as long as other programs need to be moved to the disk.
+/// That time must never be spent by the sound worker, or by anyone it waits for.
+fn room(samples: usize) -> Vec<f32> {
+    let mut room = Vec::with_capacity(samples);
+    room.resize(samples, 0.0);
+    room.clear();
+    room
+}
+
 fn ring_capacity(sample_rate: u32, channels: usize) -> usize {
     (sample_rate as usize)
         .saturating_mul(channels.max(1))
@@ -220,11 +230,12 @@ impl LiveDspTap {
 
     /// Reset ring & LTC decoder when opening a new audio stream.
     pub fn configure_stream(&self, channels: usize, sample_rate: u32) {
+        let (channels, sample_rate) = (channels.max(1), sample_rate.max(8_000));
+        let ring_cap = ring_capacity(sample_rate, channels);
+        let ring = VecDeque::from(room(ring_cap));
         let mut g = self.open();
-        g.channels = channels.max(1);
-        g.sample_rate = sample_rate.max(8_000);
-        g.ring_cap = ring_capacity(g.sample_rate, g.channels);
-        g.ring = VecDeque::with_capacity(g.ring_cap);
+        (g.channels, g.sample_rate, g.ring_cap) = (channels, sample_rate, ring_cap);
+        g.ring = ring;
         g.abs_frames = 0;
         g.generation = g.generation.wrapping_add(1);
         g.clock = BlockClock::default();
@@ -324,35 +335,41 @@ impl LiveDspTap {
     }
 
     fn tail(&self, frames: impl Fn(u32) -> u64) -> (Vec<f32>, usize, u32, u64) {
-        let g = self.open();
-        let ch = g.channels.max(1);
-        let want = usize::try_from(frames(g.sample_rate)).unwrap_or(usize::MAX);
-        let want = want.saturating_mul(ch);
-        let take = want.min(g.ring.len());
-        let take = take - take % ch;
-        let start = g.ring.len() - take;
-        let data = g.ring.range(start..).copied().collect();
-        (data, ch, g.sample_rate, g.abs_frames)
+        self.copy(|g| usize::try_from(frames(g.sample_rate)).unwrap_or(usize::MAX))
+    }
+
+    /// The last frames, as many as `wanted` says. The sound worker waits for the lock, so the
+    /// memory for them is made ready without it. What came in meanwhile is in it too, as far as
+    /// there is room.
+    fn copy(&self, wanted: impl Fn(&LiveDspInner) -> usize) -> (Vec<f32>, usize, u32, u64) {
+        let samples = |g: &LiveDspInner| {
+            let ch = g.channels.max(1);
+            let all = g.ring.len() - g.ring.len() % ch;
+            wanted(g).saturating_mul(ch).min(all)
+        };
+        let mut data = Vec::new();
+        loop {
+            let g = self.open();
+            let take = samples(&g);
+            if take <= data.capacity() {
+                data.extend(g.ring.range(g.ring.len() - take..).copied());
+                return (data, g.channels.max(1), g.sample_rate, g.abs_frames);
+            }
+            // A second more than now.
+            let more = g.sample_rate as usize * g.channels.max(1);
+            drop(g);
+            data = room(take + more);
+        }
     }
 
     /// Frames captured after absolute frame `since_abs` (at most `max_frames`), plus channel
     /// count, sample rate and the absolute frame just past the data. Copies only new audio;
     /// after a stream restart (counter went back) it returns nothing and the new position.
     pub fn snapshot_since(&self, since_abs: u64, max_frames: usize) -> (Vec<f32>, usize, u32, u64) {
-        let g = self.open();
-        let ch = g.channels.max(1);
-        let fresh = g
-            .abs_frames
-            .saturating_sub(since_abs)
-            .min(max_frames as u64) as usize;
-        let take = fresh.min(g.ring.len() / ch);
-        let start = g.ring.len() - take * ch;
-        (
-            g.ring.range(start..).copied().collect(),
-            ch,
-            g.sample_rate,
-            g.abs_frames,
-        )
+        self.copy(|g| {
+            let fresh = g.abs_frames.saturating_sub(since_abs);
+            fresh.min(max_frames as u64) as usize
+        })
     }
 
     /// Absolute capture frames pushed so far.
@@ -397,6 +414,12 @@ impl LiveDspTap {
     /// The LTC decoder has a fault with every block, or no more.
     pub fn break_ltc(&self, broken: bool) {
         self.open().ltc_breaks = broken;
+    }
+
+    /// Nobody else gets at the sound while `job` runs.
+    pub fn while_held(&self, job: impl FnOnce()) {
+        let _held = self.open();
+        job();
     }
 
     /// Something had a fault while it held the lock.
