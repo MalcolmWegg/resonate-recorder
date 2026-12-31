@@ -219,6 +219,11 @@ export const cmdSetMonitorState = (patch: {
 export const cmdSetAudioFormat = (sampleRate: number, bitDepth: number, fps: string) =>
   invokeBridge<FullStateSnapshot>('set_audio_format', { sampleRate, bitDepth, fps });
 
+/** 16, 32, 48 or 64. Rejects while recording. */
+export const cmdSetTrackCount = (count: number) => invokeBridge<FullStateSnapshot>('set_track_count', { count });
+/** `false`: track 16 records like the others and nothing listens to LTC. */
+export const cmdSetTimecodeTrack = (on: boolean) => invokeBridge<FullStateSnapshot>('set_timecode_track', { on });
+
 export const cmdSetTcConfig = (mode: TcMode, ubits: UbitsConfig) =>
   invokeBridge<FullStateSnapshot>('set_tc_config', { mode, ubits });
 export const cmdSetAutoRoll = (enabled: boolean) =>

@@ -15,7 +15,7 @@ use super::console_wire::{listen, KeyKind, KeyStatus, Lights, Listening, Order};
 use super::dead_lines::{DeadLines, Line, BANNER_DEAD_LINE};
 use super::Health;
 use crate::cart::engine_bridge::DesktopEngine;
-use crate::cart::seed::build_default_tracks;
+use crate::cart::seed::{build_default_tracks, plain_name};
 use crate::cart::types::TrackDto;
 use crate::system::screen;
 use crate::system::stay_alive::lock;
@@ -395,6 +395,7 @@ impl Console {
             let name = &self.channel_of(t, status)?.name;
             let nobody_typed_it = t.name.trim().is_empty()
                 || usual.get(i).is_some_and(|u| u.name == t.name)
+                || t.name == plain_name(i)
                 || self.filled.get(&i) == Some(&t.name);
             (*name != t.name && (all || nobody_typed_it)).then(|| (i, name.clone()))
         });

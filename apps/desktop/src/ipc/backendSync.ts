@@ -91,6 +91,7 @@ export function applySnapshot(snap: FullStateSnapshot): void {
       holdToneOnRec: snap.holdToneOnRec,
     });
     useTcStore.setState(tcFields(snap));
+    useTracksStore.getState().keepTracks(snap.tracks);
     useTracksStore.setState((s) => ({
       tracks: s.tracks.map((t) => {
         const b = snap.tracks.find((bt) => bt.index === t.index);
@@ -109,6 +110,8 @@ export function applySnapshot(snap: FullStateSnapshot): void {
               stereoLinkedNext: b.stereoLinkedNext,
               name: b.name,
               inputSource: b.inputSource,
+              role: b.role,
+              colorGroup: b.colorGroup,
               ltcChannel: b.ltcChannel,
               slate: b.slate,
             }

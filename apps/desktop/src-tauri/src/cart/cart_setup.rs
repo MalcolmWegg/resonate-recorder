@@ -16,6 +16,7 @@ use crate::audio::bus_matrix_types::TrackMixSendDto;
 use crate::audio::monitor_commands::METER_POST;
 use crate::cart::commands::reopen_audio_device;
 use crate::cart::engine_bridge::{DesktopEngine, BANNER_AUDIO_OPEN};
+use crate::cart::seed::TIMECODE_TRACK;
 use crate::system::app_settings::{self, AppSettings};
 use crate::system::show_settings;
 use crate::system::stay_alive::{keep_doing, lock};
@@ -63,6 +64,9 @@ pub struct TrackSetup {
     pub stereo_linked_next: Option<bool>,
     /// It records SLATE and nothing else.
     pub slate: bool,
+    /// It listens to timecode. Only said of the track that can.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub timecode: Option<bool>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -107,6 +111,7 @@ impl DesktopEngine {
                     automix_weight_db: t.dugan_weight_db,
                     stereo_linked_next: Some(t.stereo_linked_next),
                     slate: t.slate,
+                    timecode: (t.index == TIMECODE_TRACK).then_some(t.ltc_channel),
                 })
                 .collect(),
             outputs: OutputSetup {
@@ -134,6 +139,7 @@ impl DesktopEngine {
         // Refused values (an edited or damaged file) leave the defaults in place.
         let _ = self.set_audio_format(cart.sample_rate, cart.bit_depth, &cart.fps);
         self.state.pre_roll_secs = cart.pre_roll_secs.min(15);
+        self.make_room_for(cart);
         for (t, saved) in self.state.tracks.iter_mut().zip(&cart.tracks) {
             if !saved.name.trim().is_empty() {
                 t.name = saved.name.clone();

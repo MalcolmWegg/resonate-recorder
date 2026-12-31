@@ -1,5 +1,6 @@
 import { CanvasMeter } from '../meters/CanvasMeter';
 import { RestartDriverKey } from './RestartDriverKey';
+import { TrackCountRow } from './TrackCountRow';
 import { InUseOption } from '../common/InUseOption';
 import { useEffect, useState } from 'react';
 import { cmdListAudioDevices, cmdSelectAudioDevice, cmdSetAudioFormat, cmdSetMeterBallistics } from '../../ipc/commands';
@@ -210,6 +211,8 @@ export function AudioEngineTab() {
           </select>
         </label>
       </div>
+
+      <TrackCountRow locked={isRec} onError={setErrorMsg} />
 
       <div className="flex flex-wrap items-end gap-4 pt-2 border-t border-border-soft">
         <label className="flex flex-col gap-1">

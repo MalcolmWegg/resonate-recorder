@@ -67,6 +67,20 @@ impl OutputBusMixer {
         }
     }
 
+    /// The strips start afresh; the controls are handed out with the next tick of the meters.
+    pub fn set_track_count(&mut self, count: usize) {
+        let have = self.state.track_sends.len();
+        self.state.track_sends.truncate(count);
+        self.input_sources.truncate(count);
+        let more = have..count;
+        self.state
+            .track_sends
+            .extend(more.clone().map(TrackMixSendDto::default_for));
+        self.input_sources.extend(more.map(Some));
+        self.feeds.clear();
+        self.monitor = MonitorBus::new(count, self.state.sample_rate);
+    }
+
     pub fn configure_sample_rate(&mut self, sample_rate: u32) {
         let sr = sample_rate.max(8_000);
         self.state.sample_rate = sr;

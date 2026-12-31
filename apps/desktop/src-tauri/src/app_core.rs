@@ -295,6 +295,8 @@ fn all_commands<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send +
         crate::cart::commands::devices::list_audio_devices,
         crate::cart::commands::devices::select_audio_device,
         crate::cart::commands::devices::set_audio_format,
+        crate::cart::track_count::set_track_count,
+        crate::cart::track_count::set_timecode_track,
         crate::cart::commands::devices::restart_audio_driver,
         crate::timecode::tc_commands::set_tc_config,
         crate::timecode::tc_commands::tc_action,

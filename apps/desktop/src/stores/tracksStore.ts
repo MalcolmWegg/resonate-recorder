@@ -37,6 +37,8 @@ interface TracksStoreState {
   cycleDuganMode: (index: number) => void;
   setDuganWeight: (index: number, weightDb: number) => void;
   setInputSource: (trackIndex: number, inputSource: number) => void;
+  /** The recorder has more tracks than are shown, or fewer. */
+  keepTracks: (all: TrackInfo[]) => void;
   applyTemplate: (templateName: string) => void;
   saveCurrentAsTemplate: (name: string) => void;
 }
@@ -74,6 +76,15 @@ export const useTracksStore = create<TracksStoreState>((set, get) => {
     armedOnly: false,
     lastArmedIndex: null,
     templates: loadTemplates(initial.tracks.map((t) => t.name)),
+    keepTracks: (all) => {
+      const have = get().tracks;
+      if (all.length === 0 || all.length === have.length) return;
+      set({
+        tracks: [...have.slice(0, all.length), ...withView(all.slice(have.length))],
+        displayOrder: savedOrder(all.length),
+        lastArmedIndex: null,
+      });
+    },
     toggleArmedOnly: () => set((s) => ({ armedOnly: !s.armedOnly })),
     toggleArm: (index, isRecording, shiftKey = false) => {
       if (isRecording) return false;

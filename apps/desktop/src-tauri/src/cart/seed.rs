@@ -5,6 +5,13 @@ use crate::cart::types::TakeDto;
 use crate::cart::types::{MonitorDto, TrackDto};
 
 pub const DEFAULT_TRACK_COUNT: usize = 16;
+/// Index of the track that can listen to timecode.
+pub const TIMECODE_TRACK: usize = 15;
+
+/// What a track is called that nobody has named.
+pub fn plain_name(index: usize) -> String {
+    format!("TRACK {}", index + 1)
+}
 
 pub fn build_default_monitor() -> MonitorDto {
     MonitorDto {
@@ -42,15 +49,18 @@ pub fn build_default_tracks(count: usize) -> Vec<TrackDto> {
 
     (0..count)
         .map(|i| {
-            let (name, role, group, armed, linked, ltc) =
-                presets
-                    .get(i)
-                    .copied()
-                    .unwrap_or(("ISO TRACK", "ISO", "lav", false, false, false));
+            let (name, role, group, armed, linked, ltc) = presets
+                .get(i)
+                .copied()
+                .unwrap_or(("", "ISO", "lav", false, false, false));
             TrackDto {
                 index: i,
                 number: i + 1,
-                name: name.into(),
+                name: if name.is_empty() {
+                    plain_name(i)
+                } else {
+                    name.into()
+                },
                 role: role.into(),
                 color_group: group.into(),
                 armed,
