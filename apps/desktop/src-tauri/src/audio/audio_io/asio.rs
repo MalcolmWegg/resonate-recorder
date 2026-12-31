@@ -18,7 +18,7 @@ use super::asio_pump::{Gone, Play, Pump, Record, Users, Wrong};
 use super::asio_ring::{Format, RecorderEnd};
 use super::asio_watch::{Quiet, Restarts, LOOK};
 use super::devices::{AudioDeviceDto, Need};
-use super::driver_trial::{self, may_load, Trial};
+use super::driver_trial::{self, may_load, Look, Trial};
 use super::pro_audio::ProAudio;
 use crate::system::error_log::{note, note_error};
 
@@ -28,6 +28,10 @@ pub use super::open_gate::ASIO_PREFIX as PREFIX;
 pub const FLAG: &str = "--try-asio-driver";
 /// A sound driver that needs longer to say what it has is not fit for a recording.
 const LIMIT: Duration = Duration::from_secs(8);
+/// The one that is about to be used gets longer: right after its start a computer is busy.
+const WANTED_LIMIT: Duration = Duration::from_secs(20);
+/// Every list would wait for one that never answers.
+const REST: Duration = Duration::from_secs(60);
 /// Input and output are listed right after each other: one trial does for both.
 const FRESH: Duration = Duration::from_secs(5);
 /// How long to wait for someone else to let go of a driver.
@@ -51,6 +55,8 @@ struct State {
     /// Every driver as it did in its trial, in the order Windows gives them.
     drivers: Vec<(String, Trial)>,
     tried: Option<Instant>,
+    /// When a driver last did not answer.
+    silent: Option<Instant>,
     session: Option<Session>,
     sessions: u64,
     lost: Lost,
@@ -67,11 +73,13 @@ fn state() -> MutexGuard<'static, State> {
 }
 
 impl State {
-    /// Try all drivers again, unless one is in use or awaited: that would disturb it. One that
-    /// crashed or hung gets no second chance until the app is started again.
-    fn refresh(&mut self) {
+    /// Try the drivers again, unless one is in use or awaited: that would disturb it. If one is
+    /// `wanted`, only that one and those not known yet.
+    fn refresh(&mut self, wanted: Option<&str>) {
         self.tidy();
-        if self.tried.is_some_and(|t| t.elapsed() < FRESH)
+        let hung = |(n, t): &(String, Trial)| Some(n.as_str()) == wanted && *t == Trial::Hangs;
+        let once_more = self.drivers.iter().any(hung);
+        if (self.tried.is_some_and(|t| t.elapsed() < FRESH) && !once_more)
             || self.session.is_some()
             || self.lost.awaited(Instant::now())
         {
@@ -81,18 +89,32 @@ impl State {
         let names = std::thread::spawn(|| asio_sys::Asio::new().driver_names());
         let names = names.join().unwrap_or_default();
         let before = std::mem::take(&mut self.drivers);
+        let rested = self.silent.is_none_or(|t| t.elapsed() > REST);
         self.drivers = names
             .into_iter()
             .map(|name| {
-                let bad = before
+                let how = match wanted {
+                    Some(w) if w == name => Look::Wanted,
+                    Some(_) => Look::NotAsked,
+                    None => Look::AtAll { rested },
+                };
+                let known = before
                     .iter()
-                    .find(|(n, t)| *n == name && t.is_dangerous())
+                    .find(|(n, t)| *n == name && !t.is_tried_again(how))
                     .map(|(_, t)| t.clone());
-                let trial = bad.unwrap_or_else(|| try_out(&name));
+                let limit = if how == Look::Wanted {
+                    WANTED_LIMIT
+                } else {
+                    LIMIT
+                };
+                let trial = known.unwrap_or_else(|| try_out(&name, limit));
                 (name, trial)
             })
             .collect();
         self.tried = Some(Instant::now());
+        if self.drivers.iter().any(|(_, t)| *t == Trial::Hangs) && (rested || once_more) {
+            self.silent = self.tried;
+        }
     }
 
     /// Forget a driver that has ended by itself, but not who used it.
@@ -209,7 +231,7 @@ fn serve(
     Some(at)
 }
 
-fn try_out(name: &str) -> Trial {
+fn try_out(name: &str, limit: Duration) -> Trial {
     use std::os::windows::process::CommandExt;
     let Ok(me) = std::env::current_exe() else {
         return Trial::NotThere;
@@ -217,7 +239,7 @@ fn try_out(name: &str) -> Trial {
     let mut cmd = std::process::Command::new(me);
     // CREATE_NO_WINDOW
     cmd.args([FLAG, name]).creation_flags(0x0800_0000);
-    let trial = driver_trial::try_driver(cmd, LIMIT);
+    let trial = driver_trial::try_driver(cmd, limit);
     note(&format!("ASIO driver {name}: {trial:?}"));
     trial
 }
@@ -282,7 +304,7 @@ impl Drop for Lease {
 pub fn list(input: bool, try_them: bool) -> Vec<AudioDeviceDto> {
     let mut state = state();
     if try_them {
-        state.refresh();
+        state.refresh(None);
     }
     let ready = state.drivers.iter().filter_map(|(name, trial)| {
         let Trial::Works(f) = trial else { return None };
@@ -317,8 +339,8 @@ pub fn problems() -> Vec<String> {
 
 /// Try the driver before it is needed: this may take longer than opening may.
 pub fn prepare(id: &str) {
-    if id.starts_with(PREFIX) {
-        state().refresh();
+    if let Some(name) = id.strip_prefix(PREFIX) {
+        state().refresh(Some(name));
     }
 }
 
@@ -330,7 +352,7 @@ pub fn open(id: &str, input: bool, need: Need) -> Result<Lease, String> {
         let mut state = state();
         state.tidy();
         if state.drivers.is_empty() {
-            state.refresh();
+            state.refresh(Some(name));
         }
         may_load(&state.drivers, name)?;
         let plan = state.session.as_ref().map(|s| {

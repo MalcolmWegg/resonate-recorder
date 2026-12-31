@@ -20,6 +20,17 @@ pub struct Found {
     pub readable: bool,
 }
 
+/// Why a driver is looked at.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Look {
+    /// This one is about to be used.
+    Wanted,
+    /// Another one is about to be used.
+    NotAsked,
+    /// For the list. `rested`: the last one that did not answer was some time ago.
+    AtAll { rested: bool },
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Trial {
     Works(Found),
@@ -35,6 +46,16 @@ impl Trial {
         matches!(self, Self::Crashes | Self::Hangs)
     }
 
+    /// One that crashed gets no second chance until the app is started again. One that did not
+    /// answer may have been slow only because the computer was busy, as it is after its start.
+    pub fn is_tried_again(&self, how: Look) -> bool {
+        match self {
+            Self::Crashes => false,
+            Self::Hangs => matches!(how, Look::Wanted | Look::AtAll { rested: true }),
+            _ => !matches!(how, Look::NotAsked),
+        }
+    }
+
     /// What the operator should know about the driver `name`.
     pub fn problem(&self, name: &str) -> Option<String> {
         match self {
@@ -46,7 +67,7 @@ impl Trial {
                 "ASIO driver {name}: its interface is not connected or in use"
             )),
             Self::Crashes => Some(format!("ASIO driver {name} CRASHED when tried and is left out. Install it again or remove it, then restart this app")),
-            Self::Hangs => Some(format!("ASIO driver {name} DID NOT ANSWER and is left out. Install it again or remove it, then restart this app")),
+            Self::Hangs => Some(format!("ASIO driver {name} DID NOT ANSWER. It is tried again when you choose it. If it never answers, install it again")),
         }
     }
 }
@@ -144,6 +165,23 @@ mod tests {
         let soon = Duration::from_millis(700);
         assert_eq!(try_for(soon, "exec sleep 30"), Trial::Hangs);
         assert!(started.elapsed() < Duration::from_secs(5));
+    }
+
+    #[test]
+    fn a_slow_driver_gets_another_chance_and_a_crashing_one_does_not() {
+        let list = |rested| Look::AtAll { rested };
+        assert!(Trial::Hangs.is_tried_again(Look::Wanted), "chosen or saved");
+        assert!(!Trial::Hangs.is_tried_again(Look::NotAsked));
+        assert!(
+            !Trial::Hangs.is_tried_again(list(false)),
+            "it costs seconds"
+        );
+        assert!(Trial::Hangs.is_tried_again(list(true)));
+        for how in [Look::Wanted, Look::NotAsked, list(true)] {
+            assert!(!Trial::Crashes.is_tried_again(how));
+        }
+        assert!(Trial::NotThere.is_tried_again(Look::Wanted));
+        assert!(!Trial::NotThere.is_tried_again(Look::NotAsked));
     }
 
     #[test]

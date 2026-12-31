@@ -1,9 +1,11 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { TrackCountRow } from '../components/settings/TrackCountRow';
+import { TrackTable } from '../components/meters/TrackTable';
 import * as commands from '../ipc/commands';
 import { createInitialSnapshot } from '../ipc/virtualSim';
 import type { FullStateSnapshot } from '../ipc/types';
+import { useLayoutStore } from '../stores/layoutStore';
 import { useTracksStore } from '../stores/tracksStore';
 
 const first = useTracksStore.getState();
@@ -39,4 +41,16 @@ it('says why the recorder refused', async () => {
   render(<TrackCountRow locked={false} onError={onError} />);
   fireEvent.click(screen.getByRole('checkbox'));
   await waitFor(() => expect(onError).toHaveBeenCalledWith('Tracks not changed: Track 16 records SLATE'));
+});
+
+it('has all 64 standing meters on one screen, and the number arms', () => {
+  useTracksStore.getState().keepTracks(recorderWith(64).tracks);
+  useLayoutStore.setState({ meterOrientation: 'vertical' });
+  render(<TrackTable />);
+  const wall = screen.getByLabelText('All Meters');
+  expect(wall.querySelectorAll('canvas')).toHaveLength(64);
+  const before = useTracksStore.getState().tracks[63].armed;
+  fireEvent.click(screen.getByRole('button', { name: 'Arm track 64' }));
+  expect(useTracksStore.getState().tracks[63].armed).toBe(!before);
+  useLayoutStore.setState({ meterOrientation: 'horizontal' });
 });

@@ -9,7 +9,11 @@ import { useTransportStore } from '../../stores/transportStore';
 import { Guard } from '../common/Guard';
 import { CanvasMeter } from './CanvasMeter';
 import { MeterScaleHeader } from './MeterScaleHeader';
+import { MeterWall } from './MeterWall';
 import { TrackRow } from './TrackRow';
+
+/** More standing meters than this get narrow, so that all are seen at once. */
+const MANY = 20;
 
 export function TrackTable() {
   const { tracks, displayOrder, armedOnly, toggleArm, setTrackArmed, toggleSolo, reorderTrackDisplay, resetDisplayOrder } = useTracksStore();
@@ -98,6 +102,8 @@ export function TrackTable() {
           )}
           <div className="flex-1 min-h-0 overflow-y-auto">{visible.filter((t) => !t.pinned).map(row)}</div>
         </>
+      ) : visible.length > MANY ? (
+        <MeterWall tracks={visible} locked={isRecording} />
       ) : (
         <div className="flex-1 overflow-x-auto flex items-stretch gap-1.5 p-2">
           {visible.map((track) => (
