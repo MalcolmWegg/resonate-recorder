@@ -68,9 +68,8 @@ fn a_drive_that_is_far_behind_loses_nothing() {
         assert!(block.iter().all(|s| *s == n as f32), "block {n}");
     }
     drop(held);
-    b.look();
     let begun = Instant::now();
-    while b.free.len() > 2 * b.ready {
+    while !b.lent.is_empty() || b.free.len() > 2 * b.ready {
         assert!(
             begun.elapsed() < Duration::from_secs(20),
             "{}",
@@ -79,7 +78,34 @@ fn a_drive_that_is_far_behind_loses_nothing() {
         std::thread::sleep(Duration::from_millis(1));
         b.look();
     }
-    assert!(b.lent.is_empty());
+}
+
+/// The tape hangs with what it has, for ever. Everybody else goes on, and so does the memory.
+#[test]
+fn a_drive_that_hangs_keeps_only_what_it_has() {
+    let mut b = stocked();
+    let sound = [0.5; 480 * 4];
+    let mut stuck = Vec::new();
+    let mut most = 0;
+    for n in 0..100_000 {
+        let block = b.with(&sound);
+        b.lend(&block);
+        if n < 2_000 {
+            stuck.push(block);
+        }
+        let heard = b.with(&sound);
+        b.lend(&heard);
+        most = most.max(b.free.len() + b.lent.len() + b.ordered);
+    }
+    assert!(most < 2_000 + 2 * b.ready + 1_000, "{most} blocks");
+}
+
+/// Now and then two blocks of the driver come together. They are not what the size is made for.
+#[test]
+fn blocks_are_as_large_as_what_usually_comes() {
+    let mut b = Blocks::new(64, 48_000);
+    (0..LEARN_FROM).for_each(|n| b.learn(if n % 7 == 0 { 1_024 } else { 512 }));
+    assert_eq!(b.at_once(), 64 * 512);
 }
 
 #[test]

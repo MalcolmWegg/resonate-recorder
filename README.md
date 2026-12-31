@@ -89,7 +89,7 @@
 
 ## Status
 
-**Version 0.4.0 is a test build. Don't make it your only recorder on a paid day yet.**
+**Version 0.5.0 is a test build. Don't make it your only recorder on a paid day yet.**
 
 | | |
 | :--- | :--- |
@@ -118,7 +118,7 @@ Rust, with a Tauri and React interface.
 - **Audio:** the recording callback never waits for a lock or asks for memory. Reports, transcripts and copies wait while you roll.
 - **Speech:** sherpa-onnx follows the script (a one-time download of about 60 MB) and Whisper writes the transcripts, both at low priority.
 
-More: [ASIO and Dante guide](docs/ASIO_BUILD_GUIDE.md) · [Reliability](docs/RELIABILITY_AND_DPC.md) · [File format](docs/BWF_IXML_SPEC.md) · [Full specification](SPEC.md) · [Contributing](CONTRIBUTING.md)
+More: [64 tracks from Dante](docs/DANTE_64_TRACKS.md) · [ASIO and Dante guide](docs/ASIO_BUILD_GUIDE.md) · [Reliability](docs/RELIABILITY_AND_DPC.md) · [File format](docs/BWF_IXML_SPEC.md) · [Full specification](SPEC.md) · [Contributing](CONTRIBUTING.md)
 
 ### Build it yourself
 
@@ -142,7 +142,7 @@ Also from me: **[TrueKeep](https://truekeepinvoice.com)**, invoicing and time ca
 
 This project was built with AI coding tools, but not from one prompt. A working mixer has directed it through more than 200 prompts and rounds of feedback, and answered [113 design questions](docs/DECISIONS_Q1_Q30.md) about how a sound cart should behave.
 
-So far, 221 faults have been found, fixed and [written up in public](REPORT.md). More than 1,000 automated tests check the code. The longest test take ran 8 hours with 0 samples lost by the recorder, in a Windows and in a Linux virtual machine. An earlier try on Windows did lose sound, and showed us two of those faults.
+So far, 223 faults have been found, fixed and [written up in public](REPORT.md). More than 1,000 automated tests check the code. The longest test take ran 8 hours with 0 samples lost by the recorder, in a Windows and in a Linux virtual machine. An earlier try on Windows did lose sound, and showed us two of those faults.
 
 **Not tested yet:** a real audio interface, a real timecode box, Dante Virtual Soundcard and macOS.
 

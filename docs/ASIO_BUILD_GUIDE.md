@@ -53,7 +53,7 @@ The app records from one interface. Two ASIO devices at once, for example Dante 
 
 | Interface / Scenario | Sample Rate | Recommended Buffer | Notes |
 | :--- | :--- | :--- | :--- |
-| Dante Virtual Soundcard (64ch) | 48 kHz | 512 samples (10.6 ms) | Lock DVS + Console to single PTPv1/v2 Grandmaster; watch the `WRONG SAMPLE RATE` banner. |
+| Dante Virtual Soundcard (64ch, [step by step](DANTE_64_TRACKS.md)) | 48 kHz | 512 samples (10.6 ms) | Lock DVS + Console to single PTPv1/v2 Grandmaster; watch the `WRONG SAMPLE RATE` banner. |
 | RME Babyface / Digiface / Fireface | 48 kHz / 96 kHz | 128–256 samples | Watch the DPC pill in the top bar. |
 | Sound Devices Scorpio / 8-Series USB | 48 kHz | 256–512 samples | Use dedicated USB root controller; disable USB Selective Suspend. |
 | High-DPC Rental Laptop (`p99 > 1 ms`) | 48 kHz | 512–1024 samples | Follow the buffer advice of the pre-flight check, and FIND WHAT STUTTERS. |

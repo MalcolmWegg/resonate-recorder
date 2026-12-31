@@ -3,7 +3,8 @@
 //! that time must never be spent by the sound worker.
 //!
 //! Each block is lent to the drives, the tape or the headphones and is free again when the last
-//! of them is done with it. When few are left, a thread of its own makes more. Only if there is
+//! of them is done with it, whatever became of the others: a drive that hangs keeps what it has
+//! and nothing else. When few are left, a thread of its own makes more. Only if there is
 //! none at all the worker makes one itself.
 
 use crate::audio::live_dsp_bridge::room;
@@ -21,7 +22,10 @@ const READY_SECS: usize = 10;
 const READY_SAMPLES: usize = 24_000_000;
 const READY_BLOCKS: usize = 16_384;
 /// Blocks looked at to learn how much the interface gives at once.
-const LEARN_FROM: u32 = 50;
+const LEARN_FROM: usize = 50;
+/// Lent blocks that are looked at each time. At most three are lent in that time, so what is free
+/// again is found long before it adds up.
+const LOOK_AT: usize = 16;
 
 enum Order {
     /// So many blocks, each with room for so many samples.
@@ -37,12 +41,13 @@ pub(super) struct Blocks {
     size: usize,
     /// How many are kept ready.
     ready: usize,
-    seen: u32,
-    largest: usize,
+    seen: usize,
+    /// Frames that came in at once.
+    amounts: [usize; LEARN_FROM],
     /// Taken from the front and put back at the end, so none lies unused for long: what is not
     /// used goes to the swap file first.
     free: VecDeque<Block>,
-    /// In the order they were lent, which is the order they come back in.
+    /// Looked through in turns.
     lent: VecDeque<Block>,
     ordered: usize,
     orders: Option<Sender<Order>>,
@@ -75,7 +80,7 @@ impl Blocks {
             size: 0,
             ready: 0,
             seen: 0,
-            largest: 0,
+            amounts: [0; LEARN_FROM],
             free: VecDeque::with_capacity(2 * READY_BLOCKS),
             lent: VecDeque::with_capacity(2 * READY_BLOCKS),
             ordered: 0,
@@ -104,10 +109,16 @@ impl Blocks {
         }
         // More than 25 ms was a wait and is not what the interface does.
         let most = (self.rate / 40).max(64);
-        self.largest = self.largest.max(frames.min(most));
+        if let Some(amount) = self.amounts.get_mut(self.seen) {
+            *amount = frames.min(most);
+        }
         self.seen += 1;
         if self.seen >= LEARN_FROM {
-            self.size = self.ch * self.largest.max(64).next_power_of_two();
+            // The usual amount, not the largest: what waits for a slow drive would take up twice
+            // the memory if the blocks were half empty.
+            self.amounts.sort_unstable();
+            let usual = self.amounts[LEARN_FROM / 2];
+            self.size = self.ch * usual.max(64).next_power_of_two();
             let samples = (READY_SECS * self.rate * self.ch).min(READY_SAMPLES);
             self.ready = (samples / self.size).clamp(16, READY_BLOCKS);
             self.look();
@@ -120,8 +131,12 @@ impl Blocks {
             self.ordered = self.ordered.saturating_sub(1);
             self.free.push_back(block);
         }
-        while (self.lent.front()).is_some_and(|b| Arc::strong_count(b) == 1) {
-            self.free.extend(self.lent.pop_front());
+        for _ in 0..LOOK_AT.min(self.lent.len()) {
+            match self.lent.pop_front() {
+                Some(b) if Arc::strong_count(&b) == 1 => self.free.push_back(b),
+                Some(b) => self.lent.push_back(b),
+                None => break,
+            }
         }
         let Some(orders) = &self.orders else {
             return;
