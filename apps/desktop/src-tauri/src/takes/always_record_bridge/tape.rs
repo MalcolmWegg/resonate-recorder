@@ -1,7 +1,7 @@
 //! The way of the sound to the tape's own thread.
 
 use crate::audio::audio_io::ArChunk;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 #[cfg(test)]
 use std::sync::mpsc;
 use std::sync::mpsc::Sender;
@@ -26,6 +26,8 @@ pub(super) struct TapeQueue {
     pub(super) waiting: AtomicU64,
     /// Frames that never got to the tape. 0 again once it has gone well for a while.
     pub(super) lost: AtomicU64,
+    /// The drive was too far behind and has not caught up yet.
+    pub(super) catching_up: AtomicBool,
 }
 
 /// Where the capture worker leaves sound for the tape. Never waits.
@@ -45,9 +47,20 @@ pub(super) struct Recovery {
 
 impl TapeSink {
     /// `false` = the drive is too far behind, or the tape has ended.
+    ///
+    /// Once it was too far behind, nothing more is taken until half of what waits is written.
+    /// Every hole begins a new file: if each block went in as soon as there is room for one, a
+    /// slow drive would have to make a hundred files a second on top.
     pub fn send(&self, chunk: ArChunk) -> bool {
         let n = chunk.samples.len() as u64;
-        if self.queue.waiting.load(Ordering::Acquire) + n > self.limit {
+        let waiting = self.queue.waiting.load(Ordering::Acquire);
+        let behind = self.queue.catching_up.load(Ordering::Relaxed);
+        let room = if behind { self.limit / 2 } else { self.limit };
+        let full = waiting > 0 && waiting + n > room;
+        if full != behind {
+            self.queue.catching_up.store(full, Ordering::Relaxed);
+        }
+        if full {
             return false;
         }
         self.queue.waiting.fetch_add(n, Ordering::AcqRel);

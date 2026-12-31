@@ -297,3 +297,27 @@ fn a_segment_never_replaces_another_one() {
     assert_eq!(frames, (1..=12).map(|n| n * 480).collect::<Vec<u64>>());
     let _ = fs::remove_dir_all(&dir);
 }
+
+/// Every hole is a new file. A drive that manages a quarter of what comes makes a few long ones,
+/// not one for each block.
+#[test]
+fn a_drive_that_is_too_slow_makes_few_holes() {
+    let (sink, rx) = TapeSink::into_memory(MAX_WAIT_SECS * 48_000 * 2);
+    let (mut holes, mut kept, mut whole) = (0, 0, true);
+    // Ten minutes in blocks of 10 ms.
+    for n in 0..60_000 {
+        let fits = sink.send(block(n * 480));
+        holes += u64::from(whole && !fits);
+        kept += u64::from(fits);
+        whole = fits;
+        if n % 4 == 0 {
+            if let Ok(c) = rx.try_recv() {
+                let n = c.samples.len() as u64;
+                sink.queue.waiting.fetch_sub(n, Ordering::AcqRel);
+            }
+        }
+    }
+    assert!((5..=20).contains(&holes), "{holes} holes");
+    // As much as the drive could write, and what waits.
+    assert!((15_000..=17_000).contains(&kept), "{kept} blocks");
+}
