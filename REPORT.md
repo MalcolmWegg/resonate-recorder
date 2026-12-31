@@ -686,3 +686,33 @@ Found and fixed after 0.4.0:
 With the memory full and the system drive standing still for 9 s, three times in each of three takes of about 1.5 minutes: nothing lost by the recorder, longest wait of the sound worker 1.8 s (up to 20 s of sound can wait). ASIO, recorder frozen for 1.5, 3 and 8 s: nothing lost.
 
 **Verified** (on this build): 519 tests of the app. The whole series in the real app: Linux all passed, one of the scripts only at the second try because it read a file while the app renamed it. Windows all passed, two of them only when repeated: the virtual MIDI port was not plugged in, and in one take that was cut off by killing the app the test's own player had paused for 10 ms. Nothing was missing in that take, on either drive.
+
+## 2026-12-31 — 0.5.0: really 64 tracks
+
+Asked for: 64 inputs of Dante Virtual Soundcard at 48 kHz, on Windows and on a Mac, from January 3. The README said 64 tracks. Nobody had tried it.
+
+Found and fixed:
+
+222. The app had 16 tracks and no way to get more. Now `SETTINGS`, `AUDIO ENGINE`, `TRACKS`: 16, 32, 48 or 64. Track 16 listens to LTC only while its box is ticked, so all 64 can record. All 64 meters fit on one screen.
+223. An ASIO driver that did not answer within 8 s, for example right after the computer started, was left out until the app was started again. It now gets 20 s, and another try a minute later. A driver that crashed stays out.
+224. Made by 221, never in a published build: when one drive hung, the memory for all sound after that was kept as well, by the drives that had long written it. With 64 tracks and a slow drive for Always-Record it grew to 4.5 GB in 6 minutes, and `STOP` took 16 s. Now a drive keeps only what it has not written.
+225. When the drive of Always-Record was too slow, each hole let one block through, and each block became a file of its own: 2,026 files in 3 minutes, on a drive that had no time for them. Now it goes on when half of what waits is written. The same test for 2 minutes: 3 files.
+
+**Tested** on Windows 11 in a virtual machine, with a test driver of 64 ASIO inputs at 48 kHz that numbers every sample, 24 bit, set up through the screen, main and backup drive, and Always-Record on a third:
+
+| Take | Main file | Backup | Always-Record | Memory |
+| :--- | :--- | :--- | :--- | :--- |
+| 10 minutes | 29,075,840 samples x 64, none missing or in the wrong track | the same to the byte | nothing missing | up to about 600 MB |
+| 10 minutes, build before 225, other work on the same SSD | 29,154,688 samples x 64, none missing | the same to the byte | a hole of 0.4 s, told | up to about 650 MB |
+| 2 minutes, the drive of Always-Record held at 2 MB/s, it needs 9 | 6,012,800 samples x 64, none missing | the same to the byte | holes, told, 3 files | up to about 730 MB, `STOP` 0.2 s |
+
+All three drives of the test are one SSD of the host. In both 10-minute takes it stopped for some seconds and up to 6 s of sound waited in memory; 60 s can. The recorder needs about a third of one processor core while it rolls, and draws 64 pictures a second.
+
+**Not tested:** Dante Virtual Soundcard itself, a real interface, a Mac, 64 inputs on Linux, longer than 10 minutes with 64 tracks. What to set for Dante: `docs/DANTE_64_TRACKS.md`.
+
+**Verified on this build:** 529 tests of the app. The series in the real app, two systems at once on one slow hard disk, then what failed again by itself:
+
+- **Linux:** passed, except: the LTC output at 29.97 DF failed once because the test's own input had a break, and passed when repeated. Edits, rename and batch edit failed while the disk stood still for more than 10 s; edits and rename passed when repeated. The batch edit test stopped in the middle at both tries, because it read a file while the app renamed it; the 8 checks up to there passed. The last group, drives that hang or fill up, was cut off by us after its first case.
+- **Windows:** SD card, the 0.4 features, tracks and songs passed, two of them only when repeated alone. Faults on purpose: 12 of 13. After the app was killed 6 s into a take, the check of the saved take failed; not repeated.
+- **Not run on this build:** MIDI timecode on Windows (the test was started without its timecode player), and the three frozen-drive takes of 0.4.
+- **Open:** right after Windows had started, the app once took more than a minute to open. The cause is not known.

@@ -142,7 +142,7 @@ Also from me: **[TrueKeep](https://truekeepinvoice.com)**, invoicing and time ca
 
 This project was built with AI coding tools, but not from one prompt. A working mixer has directed it through more than 200 prompts and rounds of feedback, and answered [113 design questions](docs/DECISIONS_Q1_Q30.md) about how a sound cart should behave.
 
-So far, 223 faults have been found, fixed and [written up in public](REPORT.md). More than 1,000 automated tests check the code. The longest test take ran 8 hours with 0 samples lost by the recorder, in a Windows and in a Linux virtual machine. An earlier try on Windows did lose sound, and showed us two of those faults.
+So far, 225 faults have been found, fixed and [written up in public](REPORT.md). More than 1,000 automated tests check the code. The longest test take ran 8 hours with 0 samples lost by the recorder, in a Windows and in a Linux virtual machine. An earlier try on Windows did lose sound, and showed us two of those faults.
 
 **Not tested yet:** a real audio interface, a real timecode box, Dante Virtual Soundcard and macOS.
 
