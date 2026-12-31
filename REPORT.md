@@ -669,4 +669,20 @@ The error log says what the recorder waited for when sound is missing.
 
 **Verified:** 515 tests of the app. Before the ASIO buffer, the whole series in the real app: Windows all passed; Linux two misses in a busy machine, a slow start and a key the test pressed late, both passed when repeated. After it: the tests of the app, the freeze test on Windows, slate 10/10 and round 22/22 on Linux.
 
-**Open:** the eight hours again on both systems with this build, running now. A real interface, real drives, macOS.
+**Open:** a real interface, real drives, macOS. The eight hours again: see 2026-12-31.
+
+## 2026-12-31 — Eight hours again, and memory that is used again
+
+**The same take of eight hours on both systems, with 0.4.0's code for the sound** (4 tracks, 48 kHz, 24 bit, two drives, a third drive, a card, Always-Record):
+
+- **Linux:** 1,382,659,200 samples in order, 720,086 frames of timecode without a jump, all copies the same to the byte. No warning in 8 hours.
+- **Windows:** 1,382,737,440 samples. The recorder lost none. The virtual cable stood still 31 times. At every silence in the file the sound goes on with the very next sample; the one place with sound out of order was heard by a second program in the same way. All copies the same to the byte. The main drive was up to 15 s behind twice and caught up.
+- **Always-Record on Windows: a hole of 1 s.** Its drive did not answer for about 20 s, and 20 s is all that waits in memory for it. A take has 60 s. The take had no hole there.
+
+Found and fixed after 0.4.0:
+
+221. For every block the sound worker asked for new memory twice, for the drives and for the headphones. With the memory of the computer full it once waited 8.7 s for it. The blocks come from a stock now and are used again; a thread of its own fills it (`audio_io/capture/blocks.rs`).
+
+With the memory full and the system drive standing still for 9 s, three times in each of three takes of about 1.5 minutes: nothing lost by the recorder, longest wait of the sound worker 1.8 s (up to 20 s of sound can wait). ASIO, recorder frozen for 1.5, 3 and 8 s: nothing lost.
+
+**Verified** (on this build): 519 tests of the app. The whole series in the real app: Linux all passed, one of the scripts only at the second try because it read a file while the app renamed it. Windows all passed, two of them only when repeated: the virtual MIDI port was not plugged in, and in one take that was cut off by killing the app the test's own player had paused for 10 ms. Nothing was missing in that take, on either drive.
